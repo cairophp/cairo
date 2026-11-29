@@ -6,9 +6,9 @@
 
 #include "extension.h"
 
-// PROTOTYPE: libc's waiting calls on the fiber, for the listed extensions.
-// nonblock.c has the list and the turns, nonblock_wait.c how a fiber waits
-// and what Go does in its place, nonblock_calls.c libc's calls themselves.
+// libc's waiting calls on the fiber, for the listed extensions. nonblock.c
+// has the list and the turns, nonblock_wait.c how a fiber waits and what Go
+// does in its place, nonblock_calls.c and nonblock_sockets.c libc's calls.
 extern const cairo_extension cairo_nonblock;
 
 // What an entry of the list says (NonBlocking in nonblocking.php).
@@ -30,13 +30,16 @@ enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
 // errno stays as it was.
 int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags);
 
-// Makes system call nr on a thread of Go's while the fiber is parked, and
-// returns what it returned, with its errno. Where the fiber cannot park,
-// the calling thread makes it.
-long nb_handoff(long nr, long a0, long a1, long a2);
+// The calls that have no descriptor to wait on, which Go makes while the
+// fiber is parked (fileWait in nonblock.go has the same numbers).
+enum { NB_FLOCK = 1, NB_FSYNC = 2, NB_FDATASYNC = 3 };
+#define NB_NOT_MADE 1
 
-// For Go's goroutine: makes the system call that a fiber left as ticket.
-void cairo_nb_run(uint64_t ticket);
+// Has Go make call on fd (arg: flock()'s operation). Returns what the call
+// did, 0 or -1 with its errno (ECANCELED: the context ended first, an
+// exception is thrown, and a lock that comes later is given back), or
+// NB_NOT_MADE where the fiber cannot wait: the caller makes it.
+int nb_handoff(int call, int fd, int arg);
 
 // App::detectBlocking(): a call that is not listed is timed, and one that
 // held the thread for the threshold or longer is reported with the PHP

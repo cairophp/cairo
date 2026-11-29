@@ -1,7 +1,7 @@
 <?php
 /**
- * PROTOTYPE: which extensions' waits suspend the fiber (nonblock.c), and how
- * the fibers of a thread take turns in one that was not reviewed.
+ * Which extensions' waits suspend the fiber (nonblock.c), and how the
+ * fibers of a thread take turns in one that was not reviewed.
  */
 
 declare(strict_types=1);
@@ -110,9 +110,10 @@ namespace Cairo\Internal {
     }
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
+        // With the hook off nothing is listed, and detectBlocking() still
+        // names the function behind a call that held the thread.
         $app = $scheduler->app();
-        if (($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0) {
-            \cairo_nonblocking(NonBlocking::entries($app->nonBlockingList()), $app->blockingAfter());
-        }
+        $on = ($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0;
+        \cairo_nonblocking($on ? NonBlocking::entries($app->nonBlockingList()) : [], $app->blockingAfter());
     });
 }

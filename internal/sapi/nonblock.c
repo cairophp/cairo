@@ -1,6 +1,7 @@
-// PROTOTYPE: waits of any extension on the fiber, by the extension that runs.
+// Waits of any extension on the fiber, by the extension that runs.
 //
-// Cairo defines libc's waiting calls in its own binary (nonblock_calls.c).
+// Cairo defines libc's waiting calls in its own binary (nonblock_calls.c,
+// nonblock_sockets.c).
 // Each call asks here which PHP function runs now: an internal function
 // knows the extension that declared it. When that extension (or that one
 // function) is on the thread's list (cairo_nonblocking(), from the list in
@@ -339,9 +340,9 @@ static int entry_index(const char *name, bool wrap)
 		&& (!pdo || strlen(rest) < sizeof(nb_entries[0].driver))) {
 		nb_entry *e = &nb_entries[nb_entry_count];
 		memset(e, 0, sizeof(*e));
-		strcpy(e->name, name);
+		snprintf(e->name, sizeof(e->name), "%s", name);
 		if (pdo) {
-			strcpy(e->driver, rest);
+			snprintf(e->driver, sizeof(e->driver), "%s", rest);
 			mark_module(m, NB_PDO, false);
 			found = nb_entry_count++;
 		} else if (mark_entry(m, rest, nb_entry_count, false)) {

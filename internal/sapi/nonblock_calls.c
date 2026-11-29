@@ -1,4 +1,6 @@
-// PROTOTYPE: libc's waiting calls, defined by the binary.
+// libc's waiting calls, defined by the binary: the ones on files, pipes and
+// any descriptor, sleeps and a child's exit. nonblock_sockets.c has the
+// sockets' own.
 //
 // The dynamic linker binds every library's calls to the executable first
 // (as for libpq_wait.c's poll), and a static binary has no other
@@ -14,61 +16,27 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/file.h>
 #include <sys/select.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/uio.h>
 #include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
 
 #include <php.h>
 
 #include "hooks.h"
-#include "nonblock.h"
+#include "nonblock_fd.h"
 
 #ifndef RWF_NOWAIT
 #define RWF_NOWAIT 0x00000008
 #endif
 
-// ---- libc's calls, made as system calls ----
-
-static int real_ppoll(struct pollfd *fds, nfds_t n, int ms)
-{
-	struct timespec ts, *at = NULL;
-	if (ms >= 0) {
-		ts.tv_sec = ms / 1000;
-		ts.tv_nsec = (long)(ms % 1000) * 1000000;
-		at = &ts;
-	}
-	return (int)syscall(SYS_ppoll, fds, n, at, NULL, (size_t)(_NSIG / 8));
-}
-#define real_recvfrom(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_recvfrom, fd, b, n, f, a, l))
-#define real_sendto(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_sendto, fd, b, n, f, a, l))
-#define real_recvmsg(fd, m, f) ((ssize_t)syscall(SYS_recvmsg, fd, m, f))
-#define real_sendmsg(fd, m, f) ((ssize_t)syscall(SYS_sendmsg, fd, m, f))
-#define real_read(fd, b, n) ((ssize_t)syscall(SYS_read, fd, b, n))
-#define real_write(fd, b, n) ((ssize_t)syscall(SYS_write, fd, b, n))
 #define real_readv(fd, v, n) ((ssize_t)syscall(SYS_readv, fd, v, n))
 #define real_writev(fd, v, n) ((ssize_t)syscall(SYS_writev, fd, v, n))
-#define real_connect(fd, a, l) ((int)syscall(SYS_connect, fd, a, l))
-#define real_accept4(fd, a, l, f) ((int)syscall(SYS_accept4, fd, a, l, f))
 #define real_wait4(p, s, o, r) ((pid_t)syscall(SYS_wait4, p, s, o, r))
 #define real_nanosleep(req, rem) ((int)syscall(SYS_nanosleep, req, rem))
-
-// A listed entry that covers every call, not only pipes, locks and syncs.
-static inline int listed_all(void)
-{
-	int fl = nb_listed();
-	return (fl & NB_PIPES) ? 0 : fl;
-}
 
 // ---- what a descriptor is ----
 
@@ -76,9 +44,12 @@ static inline int listed_all(void)
 // costs no system call more. close() and dup2() forget it. A stale entry
 // can only make a call block as it would without Cairo, never read wrong
 // data.
-enum { K_UNKNOWN, K_FILE, K_PIPE, K_SOCKET, K_OTHER };
 #define NB_FDS 4096
 static __thread uint8_t nb_kind[NB_FDS];
+
+#ifndef SYS_newfstatat
+#define SYS_newfstatat SYS_fstatat   // its name on some architectures
+#endif
 
 static uint8_t kind_from(mode_t mode)
 {
@@ -88,7 +59,7 @@ static uint8_t kind_from(mode_t mode)
 		: K_OTHER;   // a terminal, a device
 }
 
-static int kind_of(int fd)
+int nb_kind_of(int fd)
 {
 	if (fd >= 0 && fd < NB_FDS && nb_kind[fd] != K_UNKNOWN) {
 		return nb_kind[fd];
@@ -149,9 +120,7 @@ static int64_t now_ms(void)
 	return cairo_mono_ns() / 1000000;
 }
 
-// A socket's own timeout (SO_RCVTIMEO, SO_SNDTIMEO) in milliseconds; -1:
-// none, or not a socket.
-static int socket_timeout(int fd, int option)
+int nb_socket_timeout(int fd, int option)
 {
 	struct timeval tv;
 	socklen_t len = sizeof(tv);
@@ -165,13 +134,7 @@ static int socket_timeout(int fd, int option)
 	return ms;
 }
 
-// The call on fd would block: waits as the kernel would for it, for the
-// socket's own timeout at most (option: SO_RCVTIMEO or SO_SNDTIMEO, 0 for
-// none). Returns 1 to make the call again, 0 to make it as it is (the
-// fiber cannot wait here), -1 to fail it with errno: EAGAIN for a
-// descriptor that does not block and at the timeout, ECANCELED when the
-// context ended.
-static int wait_fd(int fd, short events, int option, int flags)
+int nb_wait_fd(int fd, short events, int option, int flags)
 {
 	int fl = (int)syscall(SYS_fcntl, fd, F_GETFL);
 	if (fl >= 0 && (fl & O_NONBLOCK)) {
@@ -179,7 +142,7 @@ static int wait_fd(int fd, short events, int option, int flags)
 		return -1;
 	}
 	struct pollfd p = {.fd = fd, .events = events};
-	switch (nb_park(&p, 1, option != 0 ? socket_timeout(fd, option) : -1, flags)) {
+	switch (nb_park(&p, 1, option != 0 ? nb_socket_timeout(fd, option) : -1, flags)) {
 		case NB_READY:
 			return 1;
 		case NB_TIMEOUT:
@@ -193,17 +156,17 @@ static int wait_fd(int fd, short events, int option, int flags)
 	}
 }
 
-static int ready_now(int fd, short events)
+int nb_ready_now(int fd, short events)
 {
 	struct pollfd p = {.fd = fd, .events = events};
 	return real_ppoll(&p, 1, 0) != 0;
 }
 
 // For a pipe or a device, which take no MSG_DONTWAIT: a look first, then
-// the wait. Returns as wait_fd() does, and 1 when it is ready already.
+// the wait. Returns as nb_wait_fd() does, and 1 when it is ready already.
 static int wait_first(int fd, short events, int flags)
 {
-	return ready_now(fd, events) ? 1 : wait_fd(fd, events, 0, flags);
+	return nb_ready_now(fd, events) ? 1 : nb_wait_fd(fd, events, 0, flags);
 }
 
 // ---- poll, select, epoll ----
@@ -376,220 +339,6 @@ int epoll_wait(int epfd, struct epoll_event *ev, int max, int timeout)
 }
 #endif
 
-// ---- receiving ----
-
-static int is_stream(int fd)
-{
-	int type = 0;
-	socklen_t len = sizeof(type);
-	int saved = errno;
-	int stream = syscall(SYS_getsockopt, fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 && type == SOCK_STREAM;
-	errno = saved;
-	return stream;
-}
-
-// recvfrom() on a socket that blocks: what has arrived at once, else the
-// fiber waits for the first byte, and with MSG_WAITALL on a stream for all
-// of them.
-static ssize_t nb_recv(int fd, void *buf, size_t len, int flags, struct sockaddr *addr, socklen_t *alen, int fl)
-{
-	size_t got = 0;
-	int all = -1;   // not asked yet
-	for (;;) {
-		ssize_t r = real_recvfrom(fd, (char *)buf + got, len - got, flags | MSG_DONTWAIT, addr, alen);
-		if (r > 0) {
-			got += (size_t)r;
-			if (got == len || !(flags & MSG_WAITALL) || (flags & MSG_PEEK)) {
-				return (ssize_t)got;
-			}
-			if (all < 0) {
-				all = is_stream(fd);
-			}
-			if (!all) {
-				return (ssize_t)got;
-			}
-			continue;
-		}
-		if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
-			return got > 0 ? (ssize_t)got : r;
-		}
-		int w = wait_fd(fd, POLLIN, SO_RCVTIMEO, fl);
-		if (w == 0) {
-			r = real_recvfrom(fd, (char *)buf + got, len - got, flags, addr, alen);
-			return r < 0 ? (got > 0 ? (ssize_t)got : r) : (ssize_t)got + r;
-		}
-		if (w < 0) {
-			return got > 0 ? (ssize_t)got : -1;
-		}
-	}
-}
-
-ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *addr, socklen_t *alen)
-{
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
-	if (fl == 0) {
-		return NB_WATCHED("recv", real_recvfrom(fd, buf, len, flags, addr, alen));
-	}
-	return nb_recv(fd, buf, len, flags, addr, alen, fl);
-}
-
-ssize_t recv(int fd, void *buf, size_t len, int flags)
-{
-	return recvfrom(fd, buf, len, flags, NULL, NULL);
-}
-
-static ssize_t nb_recvmsg(int fd, struct msghdr *msg, int flags, int fl)
-{
-	if (flags & MSG_WAITALL) {
-		// Filling several buffers over several waits is the kernel's to do.
-		return (ssize_t)nb_handoff(SYS_recvmsg, fd, (long)msg, flags);
-	}
-	for (;;) {
-		ssize_t r = real_recvmsg(fd, msg, flags | MSG_DONTWAIT);
-		if (r >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
-			return r;
-		}
-		int w = wait_fd(fd, POLLIN, SO_RCVTIMEO, fl);
-		if (w <= 0) {
-			return w < 0 ? -1 : real_recvmsg(fd, msg, flags);
-		}
-	}
-}
-
-ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
-{
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
-	if (fl == 0) {
-		return NB_WATCHED("recvmsg", real_recvmsg(fd, msg, flags));
-	}
-	return nb_recvmsg(fd, msg, flags, fl);
-}
-
-// ---- sending ----
-
-// sendto() on a socket that blocks returns once all of it is sent: so
-// does this, and the fiber waits whenever the socket is full.
-static ssize_t nb_send(int fd, const void *buf, size_t len, int flags, const struct sockaddr *addr, socklen_t alen, int fl)
-{
-	size_t sent = 0;
-	for (;;) {
-		ssize_t r = real_sendto(fd, (const char *)buf + sent, len - sent, flags | MSG_DONTWAIT, addr, alen);
-		if (r >= 0) {
-			sent += (size_t)r;
-			if (sent == len) {
-				return (ssize_t)sent;
-			}
-			continue;
-		}
-		if (errno != EAGAIN && errno != EWOULDBLOCK) {
-			return sent > 0 ? (ssize_t)sent : -1;
-		}
-		int w = wait_fd(fd, POLLOUT, SO_SNDTIMEO, fl);
-		if (w == 0) {
-			r = real_sendto(fd, (const char *)buf + sent, len - sent, flags, addr, alen);
-			return r < 0 ? (sent > 0 ? (ssize_t)sent : -1) : (ssize_t)sent + r;
-		}
-		if (w < 0) {
-			return sent > 0 ? (ssize_t)sent : -1;
-		}
-	}
-}
-
-ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *addr, socklen_t alen)
-{
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
-	if (fl == 0) {
-		return NB_WATCHED("send", real_sendto(fd, buf, len, flags, addr, alen));
-	}
-	return nb_send(fd, buf, len, flags, addr, alen, fl);
-}
-
-ssize_t send(int fd, const void *buf, size_t len, int flags)
-{
-	return sendto(fd, buf, len, flags, NULL, 0);
-}
-
-// Moves m past the n bytes that were sent. Ancillary data went with them.
-static void sent_of(struct msghdr *m, size_t n)
-{
-	while (n > 0 && m->msg_iovlen > 0) {
-		if (n >= m->msg_iov->iov_len) {
-			n -= m->msg_iov->iov_len;
-			m->msg_iov++;
-			m->msg_iovlen--;
-		} else {
-			m->msg_iov->iov_base = (char *)m->msg_iov->iov_base + n;
-			m->msg_iov->iov_len -= n;
-			n = 0;
-		}
-	}
-	m->msg_control = NULL;
-	m->msg_controllen = 0;
-}
-
-// The rest of a sendmsg() of total bytes after its first try sent first of
-// them (below 0: none, the socket was full): on a copy of the buffers'
-// list, which the caller's call must leave as it was.
-static ssize_t nb_sendmsg_rest(int fd, const struct msghdr *msg, int flags, ssize_t first, size_t total, int fl)
-{
-	struct iovec small[16];
-	struct iovec *iov = msg->msg_iovlen <= 16 ? small : safe_emalloc(msg->msg_iovlen, sizeof(struct iovec), 0);
-	memcpy(iov, msg->msg_iov, msg->msg_iovlen * sizeof(struct iovec));
-	struct msghdr m = *msg;
-	m.msg_iov = iov;
-	size_t sent = 0;
-	if (first > 0) {
-		sent = (size_t)first;
-		sent_of(&m, sent);
-	}
-	while (sent < total) {
-		int w = wait_fd(fd, POLLOUT, SO_SNDTIMEO, fl);
-		if (w < 0) {
-			break;
-		}
-		ssize_t r = real_sendmsg(fd, &m, w == 0 ? flags : flags | MSG_DONTWAIT);
-		if (r < 0) {
-			if (w != 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-				continue;
-			}
-			break;
-		}
-		sent += (size_t)r;
-		sent_of(&m, (size_t)r);
-		if (w == 0) {
-			break;   // the call that blocks sent what the kernel sends
-		}
-	}
-	if (iov != small) {
-		int saved = errno;
-		efree(iov);
-		errno = saved;
-	}
-	return sent > 0 ? (ssize_t)sent : -1;
-}
-
-static ssize_t nb_sendmsg(int fd, const struct msghdr *msg, int flags, int fl)
-{
-	size_t total = 0;
-	for (size_t i = 0; i < (size_t)msg->msg_iovlen; i++) {
-		total += msg->msg_iov[i].iov_len;
-	}
-	ssize_t r = real_sendmsg(fd, msg, flags | MSG_DONTWAIT);
-	if ((r >= 0 && (size_t)r == total) || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-		return r;
-	}
-	return nb_sendmsg_rest(fd, msg, flags, r, total, fl);
-}
-
-ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
-{
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
-	if (fl == 0) {
-		return NB_WATCHED("sendmsg", real_sendmsg(fd, msg, flags));
-	}
-	return nb_sendmsg(fd, msg, flags, fl);
-}
-
 // ---- read and write ----
 
 ssize_t read(int fd, void *buf, size_t len)
@@ -598,12 +347,12 @@ ssize_t read(int fd, void *buf, size_t len)
 	if (fl == 0) {
 		return NB_WATCHED("read", real_read(fd, buf, len));
 	}
-	int kind = kind_of(fd);
+	int kind = nb_kind_of(fd);
 	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
 		return real_read(fd, buf, len);
 	}
 	if (kind == K_SOCKET) {
-		return nb_recv(fd, buf, len, 0, NULL, NULL, fl);
+		return nb_recv(fd, buf, len, 0, NULL, fl);
 	}
 	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_read(fd, buf, len);
 }
@@ -614,7 +363,7 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 	if (fl == 0) {
 		return NB_WATCHED("readv", real_readv(fd, iov, n));
 	}
-	int kind = kind_of(fd);
+	int kind = nb_kind_of(fd);
 	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
 		return real_readv(fd, iov, n);
 	}
@@ -625,39 +374,56 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_readv(fd, iov, n);
 }
 
-// write() on a pipe that blocks returns once all of it is written: each
-// try here writes what fits without waiting (pwritev2 with RWF_NOWAIT,
-// all of it or nothing up to PIPE_BUF, as the kernel promises), and the
-// fiber waits while the pipe is full. A kernel that has no such write
-// leaves the whole call to Go.
+// One try at a pipe that would otherwise block: what fits without waiting
+// (pwritev2 with RWF_NOWAIT; all of it or nothing up to PIPE_BUF, as the
+// kernel promises). Linux before 6.4 has no such write for a pipe: there a
+// pipe that poll() calls writable takes PIPE_BUF bytes without waiting, so
+// that much is written. -1 with EAGAIN: the pipe is full.
+static ssize_t pipe_write_some(int fd, const void *buf, size_t len)
+{
+	static int nowait = 1;   // 0 once the kernel refused it: the same for every thread
+	if (__atomic_load_n(&nowait, __ATOMIC_RELAXED)) {
+		struct iovec v = {.iov_base = (void *)buf, .iov_len = len};
+		ssize_t r = (ssize_t)syscall(SYS_pwritev2, fd, &v, 1, -1L, 0L, RWF_NOWAIT);
+		if (r >= 0 || (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL)) {
+			return r;
+		}
+		__atomic_store_n(&nowait, 0, __ATOMIC_RELAXED);
+	}
+	if (!nb_ready_now(fd, POLLOUT)) {
+		errno = EAGAIN;
+		return -1;
+	}
+	return real_write(fd, buf, len < PIPE_BUF ? len : PIPE_BUF);
+}
+
+// write() on a pipe that blocks returns once all of it is written: so does
+// this, and the fiber waits while the pipe is full.
 static ssize_t nb_pipe_write(int fd, const void *buf, size_t len, int fl)
 {
 	size_t sent = 0;
-	for (;;) {
-		struct iovec v = {.iov_base = (char *)buf + sent, .iov_len = len - sent};
-		ssize_t r = (ssize_t)syscall(SYS_pwritev2, fd, &v, 1, -1L, 0L, RWF_NOWAIT);
+	while (sent < len) {
+		ssize_t r = pipe_write_some(fd, (const char *)buf + sent, len - sent);
 		if (r >= 0) {
 			sent += (size_t)r;
-			if (sent == len) {
-				return (ssize_t)sent;
-			}
 			continue;
 		}
 		if (errno != EAGAIN) {
-			if (sent == 0 && (errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL)) {
-				return (ssize_t)nb_handoff(SYS_write, fd, (long)buf, (long)len);
-			}
-			return sent > 0 ? (ssize_t)sent : -1;
+			break;
 		}
-		int w = wait_fd(fd, POLLOUT, 0, fl);
+		int w = nb_wait_fd(fd, POLLOUT, 0, fl);
+		if (w < 0) {
+			break;
+		}
 		if (w == 0) {
 			r = real_write(fd, (const char *)buf + sent, len - sent);
-			return r < 0 ? (sent > 0 ? (ssize_t)sent : -1) : (ssize_t)sent + r;
-		}
-		if (w < 0) {
-			return sent > 0 ? (ssize_t)sent : -1;
+			if (r > 0) {
+				sent += (size_t)r;
+			}
+			break;
 		}
 	}
+	return sent > 0 || len == 0 ? (ssize_t)sent : -1;
 }
 
 ssize_t write(int fd, const void *buf, size_t len)
@@ -666,12 +432,12 @@ ssize_t write(int fd, const void *buf, size_t len)
 	if (fl == 0) {
 		return NB_WATCHED("write", real_write(fd, buf, len));
 	}
-	int kind = kind_of(fd);
+	int kind = nb_kind_of(fd);
 	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
 		return real_write(fd, buf, len);
 	}
 	if (kind == K_SOCKET) {
-		return nb_send(fd, buf, len, 0, NULL, 0, fl);
+		return nb_send(fd, buf, len, 0, NULL, fl);
 	}
 	if (kind == K_PIPE) {
 		return nb_pipe_write(fd, buf, len, fl);
@@ -685,7 +451,7 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 	if (fl == 0) {
 		return NB_WATCHED("writev", real_writev(fd, iov, n));
 	}
-	int kind = kind_of(fd);
+	int kind = nb_kind_of(fd);
 	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
 		return real_writev(fd, iov, n);
 	}
@@ -696,71 +462,6 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 	// Several buffers to a pipe: the wait for room is the fiber's, the rest
 	// of a large one the thread's.
 	return wait_first(fd, POLLOUT, fl) < 0 ? -1 : real_writev(fd, iov, n);
-}
-
-// ---- connect and accept ----
-
-int connect(int fd, const struct sockaddr *addr, socklen_t len)
-{
-	int flags = listed_all();
-	if (flags == 0) {
-		return NB_WATCHED("connect", real_connect(fd, addr, len));
-	}
-	int fl = (int)syscall(SYS_fcntl, fd, F_GETFL);
-	if (fl < 0 || (fl & O_NONBLOCK)) {
-		return real_connect(fd, addr, len);
-	}
-	syscall(SYS_fcntl, fd, F_SETFL, fl | O_NONBLOCK);
-	int r = real_connect(fd, addr, len);
-	if (r == 0 || errno != EINPROGRESS) {
-		int saved = errno;
-		syscall(SYS_fcntl, fd, F_SETFL, fl);
-		errno = saved;
-		return r;
-	}
-	struct pollfd p = {.fd = fd, .events = POLLOUT};
-	int w = nb_park(&p, 1, socket_timeout(fd, SO_SNDTIMEO), flags);
-	if (w == NB_DECLINED) {
-		real_ppoll(&p, 1, -1);
-	}
-	syscall(SYS_fcntl, fd, F_SETFL, fl);
-	if (w == NB_ENDED || w == NB_TIMEOUT) {
-		errno = w == NB_ENDED ? ECANCELED : EINPROGRESS;   // the kernel's, at the socket's timeout
-		return -1;
-	}
-	int err = 0;
-	socklen_t el = sizeof(err);
-	if (syscall(SYS_getsockopt, fd, SOL_SOCKET, SO_ERROR, &err, &el) < 0) {
-		return -1;
-	}
-	if (err != 0) {
-		errno = err;
-		return -1;
-	}
-	return 0;
-}
-
-int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
-{
-	int fl = listed_all();
-	if (fl == 0) {
-		return NB_WATCHED("accept", real_accept4(fd, addr, len, flags));
-	}
-	for (;;) {
-		if (ready_now(fd, POLLIN)) {
-			return real_accept4(fd, addr, len, flags);
-		}
-		// A listener is never shut down for the fiber that left it.
-		int w = wait_fd(fd, POLLIN, SO_RCVTIMEO, fl | NB_RAW);
-		if (w <= 0) {
-			return w < 0 ? -1 : real_accept4(fd, addr, len, flags);
-		}
-	}
-}
-
-int accept(int fd, struct sockaddr *addr, socklen_t *len)
-{
-	return accept4(fd, addr, len, 0);
 }
 
 // ---- a child's exit, sleeps ----
@@ -841,17 +542,26 @@ int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, stru
 
 // ---- waits with no descriptor: Go makes the call ----
 
+// What Go answered for a call it made, or the call itself where the fiber
+// cannot wait.
+static int handed_off(int call, int fd, int arg, long nr)
+{
+	int r = nb_handoff(call, fd, arg);
+	return r != NB_NOT_MADE ? r : (int)syscall(nr, fd, arg);
+}
+
 int flock(int fd, int op)
 {
 	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed();
 	if (fl == 0) {
 		return NB_WATCHED("flock", (int)syscall(SYS_flock, fd, op));
 	}
+	// A lock that is free is taken here: only one that is held waits.
 	int r = (int)syscall(SYS_flock, fd, op | LOCK_NB);
 	if (r == 0 || errno != EWOULDBLOCK) {
 		return r;
 	}
-	return (int)nb_handoff(SYS_flock, fd, op, 0);
+	return handed_off(NB_FLOCK, fd, op, SYS_flock);
 }
 
 int fsync(int fd)
@@ -859,7 +569,7 @@ int fsync(int fd)
 	if (nb_listed() == 0) {
 		return NB_WATCHED("fsync", (int)syscall(SYS_fsync, fd));
 	}
-	return (int)nb_handoff(SYS_fsync, fd, 0, 0);
+	return handed_off(NB_FSYNC, fd, 0, SYS_fsync);
 }
 
 int fdatasync(int fd)
@@ -867,7 +577,7 @@ int fdatasync(int fd)
 	if (nb_listed() == 0) {
 		return NB_WATCHED("fdatasync", (int)syscall(SYS_fdatasync, fd));
 	}
-	return (int)nb_handoff(SYS_fdatasync, fd, 0, 0);
+	return handed_off(NB_FDATASYNC, fd, 0, SYS_fdatasync);
 }
 
 // ---- the hardened forms that glibc's headers turn the calls into ----
@@ -897,21 +607,5 @@ ssize_t __read_chk(int fd, void *buf, size_t len, size_t size)
 		__chk_fail();
 	}
 	return read(fd, buf, len);
-}
-
-ssize_t __recv_chk(int fd, void *buf, size_t len, size_t size, int flags)
-{
-	if (len > size) {
-		__chk_fail();
-	}
-	return recvfrom(fd, buf, len, flags, NULL, NULL);
-}
-
-ssize_t __recvfrom_chk(int fd, void *buf, size_t len, size_t size, int flags, struct sockaddr *addr, socklen_t *alen)
-{
-	if (len > size) {
-		__chk_fail();
-	}
-	return recvfrom(fd, buf, len, flags, addr, alen);
 }
 #endif

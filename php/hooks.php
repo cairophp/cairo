@@ -114,17 +114,18 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Have Go make the system call that a listed extension's call left
-         * as $ticket (nonblock_wait.c): one with no descriptor to wait on, a
-         * file lock or a sync. False when nobody made it.
+         * Have Go make a call that has no descriptor to wait on, for a
+         * listed extension (nb_handoff() in nonblock_wait.c): $call is 1 for
+         * flock($fd, $arg), 2 for fsync($fd), 3 for fdatasync($fd). Returns
+         * the call's errno, 0 when it succeeded, or -1 to let the thread
+         * make it as usual.
          */
-        public static function handOff(int $ticket): bool
+        public static function handOff(int $call, int $fd, int $arg): int
         {
             if (!self::on(\Cairo\Hook::EXTENSIONS)) {
-                return false;
+                return -1;
             }
-            Scheduler::instance()->call('handoff', '{"ticket":' . $ticket . '}');
-            return true;
+            return (int) Scheduler::instance()->call('filewait', '{"call":' . $call . ',"fd":' . $fd . ',"arg":' . $arg . '}');
         }
 
         /**

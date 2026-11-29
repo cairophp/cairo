@@ -132,6 +132,12 @@ int nb_listed(void)
 	if (ex == NULL || ex->func == NULL || ex->func->type != ZEND_INTERNAL_FUNCTION) {
 		return 0;
 	}
+	// A function that no extension declared is a trampoline made for one
+	// call, and its reserved pointers are its maker's: FFI keeps the C
+	// function's type and address there.
+	if (ex->func->internal_function.module == NULL) {
+		return 0;
+	}
 	const nb_fn *f = ex->func->internal_function.reserved[nb_slot];
 	int e;
 	if (f == NULL || (e = entry_of(ex, f)) < 0) {

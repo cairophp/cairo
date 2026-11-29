@@ -1,0 +1,478 @@
+// Waits of any extension on the fiber, by the extension that runs.
+//
+// Cairo defines libc's waiting calls in its own binary (nonblock_calls.c,
+// nonblock_sockets.c).
+// Each call asks here which PHP function runs now: an internal function
+// knows the extension that declared it. When that extension (or that one
+// function) is on the thread's list (cairo_nonblocking(), from the list in
+// nonblocking.php and App::nonBlocking()) and a Cairo fiber runs, a call
+// that would block parks the fiber. Every other call, of every other
+// thread, goes straight to the kernel.
+//
+// A listed function carries a mark, in a reserved pointer of the function,
+// so the question costs one load. An entry is concurrent or takes turns:
+// the functions of an extension that takes turns are wrapped, and while a
+// fiber of the thread is inside one, another that calls one waits there.
+// The library then sees one call at a time on a thread, as it does while
+// its waits block the thread: its locks, what it keeps for the thread and
+// a connection that requests share need no review.
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <php.h>
+#include <zend_exceptions.h>
+#include <zend_extensions.h>
+#include <zend_fibers.h>
+#include <ext/pdo/php_pdo_driver.h>
+
+#include "hooks.h"
+#include "nonblock.h"
+#include "_cgo_export.h"
+
+// ---- the entries of the process, and the mark of a listed function ----
+
+#define NB_MAX 64
+#define NB_PDO 0xffff   // nb_fn.entry of PDO's own functions: the entry is the driver's
+#define NB_STACK ((zend_fiber *)(uintptr_t)1)   // who is inside when no fiber is: the thread's own stack
+
+typedef struct {
+	char name[128];   // as listed, lower case: "ext", "ext:function", "ext:class::method", "pdo:driver"
+	char driver[32];  // of a PDO entry
+	bool wrapped;     // its functions are wrapped for turns
+} nb_entry;
+
+typedef struct {
+	zif_handler orig;   // the function's own handler once nb_turn stands in for it
+	uint16_t entry;
+} nb_fn;
+
+static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn
+static pthread_mutex_t nb_mu = PTHREAD_MUTEX_INITIALIZER;   // the entries, and the marking of functions
+static nb_entry nb_entries[NB_MAX];
+static int nb_entry_count;
+
+// ---- the calling thread ----
+
+typedef struct {
+	zend_fiber *owner;   // the fiber inside the extension
+	uint32_t depth;      // its calls inside one another
+	uint32_t waiting;    // fibers at the gate
+} nb_gate;
+
+static __thread uint8_t nb_on[NB_MAX];   // an entry's flags on this thread; 0: not listed here
+static __thread bool nb_any;
+static __thread uint8_t nb_pdo[8];       // its PDO entries
+static __thread int nb_pdo_count;
+static __thread nb_gate nb_gates[NB_MAX];
+static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off
+static __thread zend_function *turn_wait_fn, *turn_next_fn;   // Turns::wait and next of this PHP request
+
+static int lower_eq(const char *a, size_t an, const char *b)
+{
+	if (an != strlen(b)) {
+		return 0;
+	}
+	for (size_t i = 0; i < an; i++) {
+		if (zend_tolower_ascii(a[i]) != b[i]) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the PDO object that a method runs on has this driver.
+static int driver_matches(const zend_execute_data *ex, const char *driver)
+{
+	if (Z_TYPE(ex->This) != IS_OBJECT) {
+		return 0;
+	}
+	zend_object *obj = Z_OBJ(ex->This);
+	pdo_dbh_t *dbh = NULL;
+	if (instanceof_function(obj->ce, php_pdo_get_dbh_ce())) {
+		dbh = php_pdo_dbh_fetch_inner(obj);
+	} else {
+		// PDO has no getter for its statement class: walk to PDOStatement.
+		for (const zend_class_entry *ce = obj->ce; ce != NULL; ce = ce->parent) {
+			if (zend_string_equals_literal_ci(ce->name, "PDOStatement")) {
+				dbh = php_pdo_stmt_fetch_object(obj)->dbh;
+				break;
+			}
+		}
+	}
+	return dbh != NULL && dbh->driver != NULL
+		&& lower_eq(dbh->driver->driver_name, dbh->driver->driver_name_len, driver);
+}
+
+// The entry that a call of marked function f falls under on this thread, or -1.
+static int entry_of(const zend_execute_data *ex, const nb_fn *f)
+{
+	if (f->entry != NB_PDO) {
+		return nb_on[f->entry] != 0 ? f->entry : -1;
+	}
+	for (int i = 0; i < nb_pdo_count; i++) {
+		if (driver_matches(ex, nb_entries[nb_pdo[i]].driver)) {
+			return nb_pdo[i];
+		}
+	}
+	return -1;
+}
+
+int nb_listed(void)
+{
+	if (!nb_any || tsrm_get_ls_cache() == NULL || EG(active_fiber) == NULL) {
+		return 0;
+	}
+	const zend_execute_data *ex = EG(current_execute_data);
+	if (ex == NULL || ex->func == NULL || ex->func->type != ZEND_INTERNAL_FUNCTION) {
+		return 0;
+	}
+	const nb_fn *f = ex->func->internal_function.reserved[nb_slot];
+	int e;
+	if (f == NULL || (e = entry_of(ex, f)) < 0) {
+		return 0;
+	}
+	// A call that came in past the gate (a copy of the function made before
+	// it was wrapped) blocks as usual.
+	if ((nb_on[e] & NB_TURNS) && nb_gates[e].owner != EG(active_fiber)) {
+		return 0;
+	}
+	return nb_on[e];
+}
+
+// ---- turns ----
+
+static zend_function *turns_method(zend_function **cache, const char *name, size_t len)
+{
+	if (*cache == NULL) {
+		zend_string *cls = zend_string_init(ZEND_STRL("Cairo\\Internal\\Turns"), 0);
+		zend_class_entry *ce = zend_lookup_class(cls);
+		zend_string_release(cls);
+		*cache = ce == NULL ? NULL : zend_hash_str_find_ptr(&ce->function_table, name, len);
+	}
+	return *cache;
+}
+
+// Parks the fiber at gate e until the fiber inside has left. False with an
+// exception thrown: the context ended, and the call is not made.
+static bool turn_wait(int e)
+{
+	zend_function *fn = turns_method(&turn_wait_fn, ZEND_STRL("wait"));
+	if (EG(exception) != NULL) {
+		return false;
+	}
+	if (fn == NULL) {
+		// Entering now would put two fibers inside the library.
+		zend_throw_error(NULL, "cairo: no way to wait for a turn in an extension that takes turns");
+		return false;
+	}
+	zval arg, ret;
+	ZVAL_LONG(&arg, e);
+	ZVAL_UNDEF(&ret);
+	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
+	zval_ptr_dtor(&ret);
+	return EG(exception) == NULL;
+}
+
+// Wakes the first fiber at gate e. The call that just returned may have
+// thrown, and PHP runs no function with an exception pending: it is set
+// aside meanwhile, as for a destructor.
+static void turn_next(int e)
+{
+	zend_function *fn = turns_method(&turn_next_fn, ZEND_STRL("next"));
+	if (fn == NULL) {
+		return;
+	}
+	zend_object *thrown = EG(exception);
+	const zend_op *thrown_at = EG(opline_before_exception);
+	EG(exception) = NULL;
+	zval arg, ret;
+	ZVAL_LONG(&arg, e);
+	ZVAL_UNDEF(&ret);
+	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
+	zval_ptr_dtor(&ret);
+	if (thrown != NULL) {
+		EG(opline_before_exception) = thrown_at;
+		if (EG(exception) != NULL) {
+			zend_exception_set_previous(EG(exception), thrown);
+		} else {
+			EG(exception) = thrown;
+		}
+	}
+}
+
+// The handler of every function of an extension that takes turns.
+static ZEND_NAMED_FUNCTION(nb_turn)
+{
+	const nb_fn *f = execute_data->func->internal_function.reserved[nb_slot];
+	int e;
+	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || !(nb_on[e] & NB_TURNS)) {
+		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		return;
+	}
+	// A classic request runs on the thread's own stack, beside the fibers
+	// of its async() tasks: it takes its turn as one of them.
+	zend_fiber *fiber = EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
+	nb_gate *g = &nb_gates[e];
+	if (g->owner == fiber) {
+		g->depth++;
+		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		g->depth--;
+		return;
+	}
+	while (g->owner != NULL) {
+		g->waiting++;
+		bool free = turn_wait(e);
+		g->waiting--;
+		if (!free) {
+			return;
+		}
+	}
+	g->owner = fiber;
+	g->depth = 1;
+	f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	g->owner = NULL;
+	g->depth = 0;
+	if (g->waiting > 0) {
+		turn_next(e);
+	}
+}
+
+// ---- marking the functions of an entry (under nb_mu) ----
+
+// Other threads call fn meanwhile: its mark is whole before they can see
+// it, and the wrapper stands in only once the mark has the handler.
+static void mark(zend_function *fn, int entry, bool wrap)
+{
+	if (fn->type != ZEND_INTERNAL_FUNCTION) {
+		return;
+	}
+	nb_fn *f = fn->internal_function.reserved[nb_slot];
+	if (f == NULL) {
+		f = pecalloc(1, sizeof(*f), 1);
+		f->entry = (uint16_t)entry;
+		__atomic_store_n(&fn->internal_function.reserved[nb_slot], f, __ATOMIC_RELEASE);
+	}
+	if (wrap && f->orig == NULL && fn->internal_function.handler != nb_turn) {
+		f->orig = fn->internal_function.handler;
+		__atomic_store_n(&fn->internal_function.handler, nb_turn, __ATOMIC_RELEASE);
+	}
+}
+
+static void mark_module(const zend_module_entry *m, int entry, bool wrap)
+{
+	zend_function *fn;
+	ZEND_HASH_MAP_FOREACH_PTR(CG(function_table), fn) {
+		if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
+			mark(fn, entry, wrap);
+		}
+	} ZEND_HASH_FOREACH_END();
+	// Internal classes only: a user class's copy of a method may be in
+	// opcache's shared memory. Its calls block as usual.
+	zend_class_entry *ce;
+	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
+		if (ce->type != ZEND_INTERNAL_CLASS) {
+			continue;
+		}
+		ZEND_HASH_MAP_FOREACH_PTR(&ce->function_table, fn) {
+			if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
+				mark(fn, entry, wrap);
+			}
+		} ZEND_HASH_FOREACH_END();
+	} ZEND_HASH_FOREACH_END();
+}
+
+// Marks what entry names (rest: "" for the whole extension m, else a
+// function or class::method, lower case). False when there is no such
+// function.
+static bool mark_entry(const zend_module_entry *m, const char *rest, int entry, bool wrap)
+{
+	if (*rest == '\0') {
+		mark_module(m, entry, wrap);
+		return true;
+	}
+	const char *sep = strstr(rest, "::");
+	HashTable *table = CG(function_table);
+	if (sep != NULL) {
+		zend_class_entry *ce = zend_hash_str_find_ptr(CG(class_table), rest, (size_t)(sep - rest));
+		if (ce == NULL || ce->type != ZEND_INTERNAL_CLASS) {
+			return false;
+		}
+		table = &ce->function_table;
+		rest = sep + 2;
+	}
+	zend_function *fn = zend_hash_str_find_ptr(table, rest, strlen(rest));
+	if (fn == NULL || fn->type != ZEND_INTERNAL_FUNCTION || fn->internal_function.module != m) {
+		return false;
+	}
+	mark(fn, entry, wrap);
+	return true;
+}
+
+// The index of entry name (lower case) of the process, which is made and
+// its functions marked when it is new, and wrapped when wrap asks for the
+// first time. -1: not an extension that is loaded, no such function, or
+// the table is full.
+static int entry_index(const char *name, bool wrap)
+{
+	const char *colon = strchr(name, ':');
+	size_t mn = colon != NULL ? (size_t)(colon - name) : strlen(name);
+	const zend_module_entry *m = zend_hash_str_find_ptr(&module_registry, name, mn);
+	if (m == NULL) {
+		return -1;
+	}
+	const char *rest = colon != NULL ? colon + 1 : "";
+	bool pdo = mn == 3 && memcmp(name, "pdo", 3) == 0 && *rest != '\0';
+	int found = -1;
+	pthread_mutex_lock(&nb_mu);
+	for (int i = 0; i < nb_entry_count; i++) {
+		if (strcmp(nb_entries[i].name, name) == 0) {
+			found = i;
+			break;
+		}
+	}
+	if (found < 0 && nb_entry_count < NB_MAX && strlen(name) < sizeof(nb_entries[0].name)
+		&& (!pdo || strlen(rest) < sizeof(nb_entries[0].driver))) {
+		nb_entry *e = &nb_entries[nb_entry_count];
+		memset(e, 0, sizeof(*e));
+		snprintf(e->name, sizeof(e->name), "%s", name);
+		if (pdo) {
+			snprintf(e->driver, sizeof(e->driver), "%s", rest);
+			mark_module(m, NB_PDO, false);
+			found = nb_entry_count++;
+		} else if (mark_entry(m, rest, nb_entry_count, false)) {
+			found = nb_entry_count++;
+		}
+	}
+	if (found >= 0 && wrap && !nb_entries[found].wrapped) {
+		nb_entries[found].wrapped = true;
+		if (pdo) {
+			mark_module(m, NB_PDO, true);
+		} else {
+			mark_entry(m, rest, found, true);
+		}
+	}
+	pthread_mutex_unlock(&nb_mu);
+	return found;
+}
+
+// cairo_nonblocking(array $entries, float $watch): int
+// The thread's list: entries is name => flags (NB_*), a name being "ext",
+// "ext:function", "ext:Class::method" or "pdo:driver". Names of extensions
+// that are not loaded are left out; the number of entries kept is
+// returned. watch is App::detectBlocking()'s threshold in seconds.
+PHP_FUNCTION(cairo_nonblocking)
+{
+	HashTable *entries;
+	double watch = 0;
+	ZEND_PARSE_PARAMETERS_START(1, 2)
+		Z_PARAM_ARRAY_HT(entries)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_DOUBLE(watch)
+	ZEND_PARSE_PARAMETERS_END();
+	memset(nb_on, 0, sizeof(nb_on));
+	nb_pdo_count = 0;
+	nb_any = false;
+	nb_watch_ns = watch > 0 && watch < 1e6 ? (int64_t)(watch * 1e9) : 0;
+	if (nb_slot < 0) {
+		RETURN_LONG(0);   // PHP had no reserved pointer left for the marks
+	}
+	zend_long kept = 0;
+	zend_string *key;
+	zval *v;
+	ZEND_HASH_FOREACH_STR_KEY_VAL(entries, key, v) {
+		if (key == NULL || Z_TYPE_P(v) != IS_LONG || ZSTR_LEN(key) == 0 || ZSTR_LEN(key) >= sizeof(nb_entries[0].name)) {
+			continue;
+		}
+		zend_long flags = Z_LVAL_P(v);
+		if (!(flags & (NB_CONCURRENT | NB_TURNS)) || flags > 15) {
+			continue;
+		}
+		char name[sizeof(nb_entries[0].name)];
+		zend_str_tolower_copy(name, ZSTR_VAL(key), ZSTR_LEN(key));
+		int e = entry_index(name, (flags & NB_TURNS) != 0);
+		if (e < 0) {
+			continue;
+		}
+		nb_on[e] = (uint8_t)flags;
+		if (nb_entries[e].driver[0] != '\0' && nb_pdo_count < (int)sizeof(nb_pdo)) {
+			nb_pdo[nb_pdo_count++] = (uint8_t)e;
+		}
+		kept++;
+	} ZEND_HASH_FOREACH_END();
+	nb_any = kept > 0;
+	RETURN_LONG(kept);
+}
+
+// ---- App::detectBlocking(): the function whose call held the thread ----
+
+int64_t nb_watch_begin(void)
+{
+	if (nb_watch_ns == 0 || tsrm_get_ls_cache() == NULL || EG(active_fiber) == NULL) {
+		return 0;
+	}
+	const zend_execute_data *ex = EG(current_execute_data);
+	if (ex == NULL || ex->func == NULL || ex->func->type != ZEND_INTERNAL_FUNCTION || ex->func->internal_function.module == NULL) {
+		return 0;
+	}
+	return cairo_mono_ns();
+}
+
+void nb_watch_end(int64_t began, const char *call)
+{
+	int64_t ns = cairo_mono_ns() - began;
+	if (ns < nb_watch_ns) {
+		return;
+	}
+	int saved = errno;
+	const zend_function *fn = EG(current_execute_data)->func;
+	char name[160];
+	if (fn->common.scope != NULL) {
+		snprintf(name, sizeof(name), "%s::%s", ZSTR_VAL(fn->common.scope->name), ZSTR_VAL(fn->common.function_name));
+	} else {
+		snprintf(name, sizeof(name), "%s", ZSTR_VAL(fn->common.function_name));
+	}
+	goNonblockBlocked((char *)fn->internal_function.module->name, name, (char *)call, (long)(ns / 1000000));
+	errno = saved;
+}
+
+// ---- the extension ----
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_nonblocking, 0, 0, 1)
+	ZEND_ARG_INFO(0, entries)
+	ZEND_ARG_INFO(0, watch)
+ZEND_END_ARG_INFO()
+
+static const zend_function_entry nb_functions[] = {
+	PHP_FE(cairo_nonblocking, arginfo_cairo_nonblocking)
+	PHP_FE_END
+};
+
+static void nb_startup(void)
+{
+	nb_slot = zend_get_resource_handle("cairo nonblocking");
+}
+
+// The request's memory goes with it: its fibers, and Turns' methods. What
+// the thread calls from here on (its shutdown) is never listed.
+static void nb_request_end(void)
+{
+	nb_any = false;
+	nb_watch_ns = 0;
+	memset(nb_on, 0, sizeof(nb_on));
+	memset(nb_gates, 0, sizeof(nb_gates));
+	nb_pdo_count = 0;
+	turn_wait_fn = turn_next_fn = NULL;
+	nb_wait_request_end();
+}
+
+const cairo_extension cairo_nonblock = {
+	.startup = nb_startup,
+	.request_end = nb_request_end,
+	.functions = nb_functions,
+};

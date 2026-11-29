@@ -27,7 +27,9 @@ namespace Cairo {
         public const DNS = 8;
         /** PDO pgsql: libpq's waits for the server (queries, connects, COPY, large objects, getNotify()) suspend the fiber */
         public const PGSQL = 32;
-        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL;
+        /** the waits of what is on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, file locks, ... suspend the fiber */
+        public const EXTENSIONS = 64;
+        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
     }
 }
 
@@ -78,6 +80,52 @@ namespace Cairo\Internal {
                 return 1;
             }
             return $scheduler->waits->socket($ctx, $fd, $write, $timeout) ? 1 : -1;
+        }
+
+        /**
+         * Wait for any of $events (descriptor => 1 readable, 2 writable, 3
+         * either) or $timeout seconds (-1: none; no descriptors: a sleep),
+         * for a listed extension's call (nonblock.c). Returns 1 when one is
+         * ready, -1 at the timeout, 0 to let the call block as usual.
+         *
+         * @param array<int, int> $events
+         */
+        public static function waitFds(array $events, float $timeout): int
+        {
+            $ctx = Context::current();
+            if ($ctx->requestId === 0 || ((self::$flags ?? self::flags()) & \Cairo\Hook::EXTENSIONS) === 0) {
+                return 0;
+            }
+            $waits = Scheduler::instance()->waits;
+            if (\count($events) === 1) {
+                $fd = \array_key_first($events);
+                return $waits->socket($ctx, $fd, $events[$fd] === 2, $timeout) ? 1 : -1;
+            }
+            $read = $write = [];
+            foreach ($events as $fd => $ev) {
+                if ($ev & 1) {
+                    $read[] = $fd;
+                }
+                if ($ev & 2) {
+                    $write[] = $fd;
+                }
+            }
+            return $waits->sockets($ctx, $read, $write, $timeout) ? 1 : -1;
+        }
+
+        /**
+         * Have Go make a call that has no descriptor to wait on, for a
+         * listed extension (nb_handoff() in nonblock_wait.c): $call is 1 for
+         * flock($fd, $arg), 2 for fsync($fd), 3 for fdatasync($fd). Returns
+         * the call's errno, 0 when it succeeded, or -1 to let the thread
+         * make it as usual.
+         */
+        public static function handOff(int $call, int $fd, int $arg): int
+        {
+            if (!self::on(\Cairo\Hook::EXTENSIONS)) {
+                return -1;
+            }
+            return (int) Scheduler::instance()->call('filewait', '{"call":' . $call . ',"fd":' . $fd . ',"arg":' . $arg . '}');
         }
 
         /**

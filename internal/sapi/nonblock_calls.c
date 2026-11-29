@@ -1,0 +1,611 @@
+// libc's waiting calls, defined by the binary: the ones on files, pipes and
+// any descriptor, sleeps and a child's exit. nonblock_sockets.c has the
+// sockets' own.
+//
+// The dynamic linker binds every library's calls to the executable first
+// (as for libpq_wait.c's poll), and a static binary has no other
+// definition. A call that is not a listed extension's (nonblock.c) is the
+// system call and nothing more. A listed one moves its wait to the fiber
+// and changes nothing else: what it returns, when its socket's own
+// timeout ends it, and how much of a buffer it sends or fills are the
+// kernel's for a call that blocks. Go makes no libc calls for its own I/O.
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/file.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+#include <php.h>
+
+#include "hooks.h"
+#include "nonblock_fd.h"
+
+#ifndef RWF_NOWAIT
+#define RWF_NOWAIT 0x00000008
+#endif
+
+#define real_readv(fd, v, n) ((ssize_t)syscall(SYS_readv, fd, v, n))
+#define real_writev(fd, v, n) ((ssize_t)syscall(SYS_writev, fd, v, n))
+#define real_wait4(p, s, o, r) ((pid_t)syscall(SYS_wait4, p, s, o, r))
+#define real_nanosleep(req, rem) ((int)syscall(SYS_nanosleep, req, rem))
+
+// ---- what a descriptor is ----
+
+// What the thread has seen each descriptor to be, so that reading a file
+// costs no system call more. close() and dup2() forget it. A stale entry
+// can only make a call block as it would without Cairo, never read wrong
+// data.
+#define NB_FDS 4096
+static __thread uint8_t nb_kind[NB_FDS];
+
+#ifndef SYS_newfstatat
+#define SYS_newfstatat SYS_fstatat   // its name on some architectures
+#endif
+
+static uint8_t kind_from(mode_t mode)
+{
+	return S_ISREG(mode) || S_ISDIR(mode) || S_ISBLK(mode) ? K_FILE   // never waits
+		: S_ISFIFO(mode) ? K_PIPE
+		: S_ISSOCK(mode) ? K_SOCKET
+		: K_OTHER;   // a terminal, a device
+}
+
+int nb_kind_of(int fd)
+{
+	if (fd >= 0 && fd < NB_FDS && nb_kind[fd] != K_UNKNOWN) {
+		return nb_kind[fd];
+	}
+	struct stat st;
+	int saved = errno;
+	int kind = syscall(SYS_newfstatat, fd, "", &st, AT_EMPTY_PATH) == 0 ? kind_from(st.st_mode) : K_OTHER;
+	errno = saved;
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = (uint8_t)kind;
+	}
+	return kind;
+}
+
+static void forget(int fd)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = K_UNKNOWN;
+	}
+}
+
+// PHP looks at each file it opens (fstat() in plain_wrapper.c): what it
+// learns, the thread learns too.
+int fstat(int fd, struct stat *st)
+{
+	int r = (int)syscall(SYS_newfstatat, fd, "", st, AT_EMPTY_PATH);
+	if (r == 0 && fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = kind_from(st->st_mode);
+	}
+	return r;
+}
+
+int close(int fd)
+{
+	forget(fd);
+	return (int)syscall(SYS_close, fd);
+}
+
+int dup2(int old, int fd)
+{
+	forget(fd);
+	if (old == fd) {
+		return (int)syscall(SYS_fcntl, old, F_GETFD) < 0 ? -1 : fd;
+	}
+	return (int)syscall(SYS_dup3, old, fd, 0);
+}
+
+int dup3(int old, int fd, int flags)
+{
+	forget(fd);
+	return (int)syscall(SYS_dup3, old, fd, flags);
+}
+
+// ---- waiting for one descriptor ----
+
+static int64_t now_ms(void)
+{
+	return cairo_mono_ns() / 1000000;
+}
+
+int nb_socket_timeout(int fd, int option)
+{
+	struct timeval tv;
+	socklen_t len = sizeof(tv);
+	int saved = errno;
+	int ms = -1;
+	if (syscall(SYS_getsockopt, fd, SOL_SOCKET, option, &tv, &len) == 0 && (tv.tv_sec != 0 || tv.tv_usec != 0)) {
+		int64_t t = (int64_t)tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
+		ms = t > INT_MAX ? INT_MAX : (int)t;
+	}
+	errno = saved;
+	return ms;
+}
+
+int nb_wait_fd(int fd, short events, int option, int flags)
+{
+	int fl = (int)syscall(SYS_fcntl, fd, F_GETFL);
+	if (fl >= 0 && (fl & O_NONBLOCK)) {
+		errno = EAGAIN;
+		return -1;
+	}
+	struct pollfd p = {.fd = fd, .events = events};
+	switch (nb_park(&p, 1, option != 0 ? nb_socket_timeout(fd, option) : -1, flags)) {
+		case NB_READY:
+			return 1;
+		case NB_TIMEOUT:
+			errno = EAGAIN;
+			return -1;
+		case NB_ENDED:
+			errno = ECANCELED;
+			return -1;
+		default:
+			return 0;
+	}
+}
+
+int nb_ready_now(int fd, short events)
+{
+	struct pollfd p = {.fd = fd, .events = events};
+	return real_ppoll(&p, 1, 0) != 0;
+}
+
+// For a pipe or a device, which take no MSG_DONTWAIT: a look first, then
+// the wait. Returns as nb_wait_fd() does, and 1 when it is ready already.
+static int wait_first(int fd, short events, int flags)
+{
+	return nb_ready_now(fd, events) ? 1 : nb_wait_fd(fd, events, 0, flags);
+}
+
+// ---- poll, select, epoll ----
+
+// poll() for a listed call: ready descriptors at once, else the fiber
+// parks until one is or the time is up.
+static int nb_poll(struct pollfd *fds, nfds_t n, int ms, int flags)
+{
+	int r = real_ppoll(fds, n, 0);
+	if (r != 0 || ms == 0) {
+		return r;
+	}
+	int64_t end = ms < 0 ? -1 : now_ms() + ms;
+	for (;;) {
+		int left = end < 0 ? -1 : (int)(end - now_ms());
+		if (end >= 0 && left <= 0) {
+			return 0;
+		}
+		switch (nb_park(fds, n, left, flags)) {
+			case NB_DECLINED:
+				return real_ppoll(fds, n, left);
+			case NB_ENDED:
+				errno = ECANCELED;
+				return -1;
+			case NB_TIMEOUT:
+				return 0;
+		}
+		r = real_ppoll(fds, n, 0);
+		if (r != 0) {
+			return r;
+		}
+	}
+}
+
+// libpq_wait.c: the poll() of everything that is not a listed call.
+int cairo_libpq_route(struct pollfd *fds, nfds_t nfds, int timeout, uintptr_t ra);
+
+int poll(struct pollfd *fds, nfds_t nfds, int timeout)
+{
+	int fl = listed_all();
+	if (fl != 0) {
+		return nb_poll(fds, nfds, timeout, fl);
+	}
+	return cairo_libpq_route(fds, nfds, timeout, (uintptr_t)__builtin_return_address(0));
+}
+
+static int timespec_ms(const struct timespec *ts)
+{
+	if (ts == NULL) {
+		return -1;
+	}
+	int64_t ms = (int64_t)ts->tv_sec * 1000 + (ts->tv_nsec + 999999) / 1000000;
+	return ms > INT_MAX ? INT_MAX : (int)ms;
+}
+
+int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *mask)
+{
+	int fl = mask == NULL ? listed_all() : 0;
+	if (fl != 0) {
+		return nb_poll(fds, nfds, timespec_ms(timeout), fl);
+	}
+	struct timespec ts, *at = NULL;
+	if (timeout != NULL) {
+		ts = *timeout;   // the system call counts it down
+		at = &ts;
+	}
+	return NB_WATCHED("ppoll", (int)syscall(SYS_ppoll, fds, nfds, at, mask, (size_t)(_NSIG / 8)));
+}
+
+static int real_pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const struct timespec *timeout, const sigset_t *mask)
+{
+	struct timespec ts, *at = NULL;
+	if (timeout != NULL) {
+		ts = *timeout;
+		at = &ts;
+	}
+	struct { const sigset_t *ss; size_t len; } with_mask = {mask, (size_t)(_NSIG / 8)};
+	return (int)syscall(SYS_pselect6, nfds, rd, wr, ex, at, &with_mask);
+}
+
+// select() for a listed call, through poll().
+static int nb_select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, int ms, int flags)
+{
+	struct pollfd fds[FD_SETSIZE];
+	nfds_t n = 0;
+	for (int fd = 0; fd < nfds; fd++) {
+		short ev = (short)((rd && FD_ISSET(fd, rd) ? POLLIN : 0) | (wr && FD_ISSET(fd, wr) ? POLLOUT : 0)
+			| (ex && FD_ISSET(fd, ex) ? POLLPRI : 0));
+		if (ev != 0) {
+			fds[n].fd = fd;
+			fds[n].events = ev;
+			fds[n].revents = 0;
+			n++;
+		}
+	}
+	int r = nb_poll(fds, n, ms, flags);
+	if (r < 0) {
+		return r;
+	}
+	if (rd) {
+		FD_ZERO(rd);
+	}
+	if (wr) {
+		FD_ZERO(wr);
+	}
+	if (ex) {
+		FD_ZERO(ex);
+	}
+	int count = 0;
+	for (nfds_t i = 0; i < n; i++) {
+		short rv = fds[i].revents;
+		if (rd && (rv & (POLLIN | POLLHUP | POLLERR))) {
+			FD_SET(fds[i].fd, rd);
+			count++;
+		}
+		if (wr && (rv & (POLLOUT | POLLERR))) {
+			FD_SET(fds[i].fd, wr);
+			count++;
+		}
+		if (ex && (rv & POLLPRI)) {
+			FD_SET(fds[i].fd, ex);
+			count++;
+		}
+	}
+	return count;
+}
+
+int pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const struct timespec *timeout, const sigset_t *mask)
+{
+	int fl = mask == NULL && nfds > 0 && nfds <= FD_SETSIZE ? listed_all() : 0;
+	if (fl != 0) {
+		return nb_select(nfds, rd, wr, ex, timespec_ms(timeout), fl);
+	}
+	return NB_WATCHED("pselect", real_pselect(nfds, rd, wr, ex, timeout, mask));
+}
+
+int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
+{
+	struct timespec ts, *at = NULL;
+	if (tv != NULL) {
+		ts.tv_sec = tv->tv_sec;
+		ts.tv_nsec = tv->tv_usec * 1000;
+		at = &ts;
+	}
+	return pselect(nfds, rd, wr, ex, at, NULL);
+}
+
+// musl has these two in one object with epoll_ctl(), which Cairo's own
+// epoll pulls in: the static binary keeps musl's.
+#ifdef __GLIBC__
+int epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const sigset_t *mask)
+{
+	int fl = mask == NULL ? listed_all() : 0;
+	if (fl == 0) {
+		return NB_WATCHED("epoll_wait", (int)syscall(SYS_epoll_pwait, epfd, ev, max, timeout, mask, (size_t)(_NSIG / 8)));
+	}
+	int r = (int)syscall(SYS_epoll_pwait, epfd, ev, max, 0, NULL, (size_t)(_NSIG / 8));
+	if (r != 0 || timeout == 0) {
+		return r;
+	}
+	// An epoll is itself readable once it has an event.
+	struct pollfd p = {.fd = epfd, .events = POLLIN};
+	r = nb_poll(&p, 1, timeout, fl);
+	return r <= 0 ? r : (int)syscall(SYS_epoll_pwait, epfd, ev, max, 0, NULL, (size_t)(_NSIG / 8));
+}
+
+int epoll_wait(int epfd, struct epoll_event *ev, int max, int timeout)
+{
+	return epoll_pwait(epfd, ev, max, timeout, NULL);
+}
+#endif
+
+// ---- read and write ----
+
+ssize_t read(int fd, void *buf, size_t len)
+{
+	int fl = nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("read", real_read(fd, buf, len));
+	}
+	int kind = nb_kind_of(fd);
+	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+		return real_read(fd, buf, len);
+	}
+	if (kind == K_SOCKET) {
+		return nb_recv(fd, buf, len, 0, NULL, fl);
+	}
+	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_read(fd, buf, len);
+}
+
+ssize_t readv(int fd, const struct iovec *iov, int n)
+{
+	int fl = nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("readv", real_readv(fd, iov, n));
+	}
+	int kind = nb_kind_of(fd);
+	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+		return real_readv(fd, iov, n);
+	}
+	if (kind == K_SOCKET) {
+		struct msghdr m = {.msg_iov = (struct iovec *)iov, .msg_iovlen = (size_t)n};
+		return nb_recvmsg(fd, &m, 0, fl);
+	}
+	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_readv(fd, iov, n);
+}
+
+// One try at a pipe that would otherwise block: what fits without waiting
+// (pwritev2 with RWF_NOWAIT; all of it or nothing up to PIPE_BUF, as the
+// kernel promises). Linux before 6.4 has no such write for a pipe: there a
+// pipe that poll() calls writable takes PIPE_BUF bytes without waiting, so
+// that much is written. -1 with EAGAIN: the pipe is full.
+static ssize_t pipe_write_some(int fd, const void *buf, size_t len)
+{
+	static int nowait = 1;   // 0 once the kernel refused it: the same for every thread
+	if (__atomic_load_n(&nowait, __ATOMIC_RELAXED)) {
+		struct iovec v = {.iov_base = (void *)buf, .iov_len = len};
+		ssize_t r = (ssize_t)syscall(SYS_pwritev2, fd, &v, 1, -1L, 0L, RWF_NOWAIT);
+		if (r >= 0 || (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL)) {
+			return r;
+		}
+		__atomic_store_n(&nowait, 0, __ATOMIC_RELAXED);
+	}
+	if (!nb_ready_now(fd, POLLOUT)) {
+		errno = EAGAIN;
+		return -1;
+	}
+	return real_write(fd, buf, len < PIPE_BUF ? len : PIPE_BUF);
+}
+
+// write() on a pipe that blocks returns once all of it is written: so does
+// this, and the fiber waits while the pipe is full.
+static ssize_t nb_pipe_write(int fd, const void *buf, size_t len, int fl)
+{
+	size_t sent = 0;
+	while (sent < len) {
+		ssize_t r = pipe_write_some(fd, (const char *)buf + sent, len - sent);
+		if (r >= 0) {
+			sent += (size_t)r;
+			continue;
+		}
+		if (errno != EAGAIN) {
+			break;
+		}
+		int w = nb_wait_fd(fd, POLLOUT, 0, fl);
+		if (w < 0) {
+			break;
+		}
+		if (w == 0) {
+			r = real_write(fd, (const char *)buf + sent, len - sent);
+			if (r > 0) {
+				sent += (size_t)r;
+			}
+			break;
+		}
+	}
+	return sent > 0 || len == 0 ? (ssize_t)sent : -1;
+}
+
+ssize_t write(int fd, const void *buf, size_t len)
+{
+	int fl = nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("write", real_write(fd, buf, len));
+	}
+	int kind = nb_kind_of(fd);
+	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+		return real_write(fd, buf, len);
+	}
+	if (kind == K_SOCKET) {
+		return nb_send(fd, buf, len, 0, NULL, fl);
+	}
+	if (kind == K_PIPE) {
+		return nb_pipe_write(fd, buf, len, fl);
+	}
+	return wait_first(fd, POLLOUT, fl) < 0 ? -1 : real_write(fd, buf, len);
+}
+
+ssize_t writev(int fd, const struct iovec *iov, int n)
+{
+	int fl = nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("writev", real_writev(fd, iov, n));
+	}
+	int kind = nb_kind_of(fd);
+	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+		return real_writev(fd, iov, n);
+	}
+	if (kind == K_SOCKET) {
+		struct msghdr m = {.msg_iov = (struct iovec *)iov, .msg_iovlen = (size_t)n};
+		return nb_sendmsg(fd, &m, 0, fl);
+	}
+	// Several buffers to a pipe: the wait for room is the fiber's, the rest
+	// of a large one the thread's.
+	return wait_first(fd, POLLOUT, fl) < 0 ? -1 : real_writev(fd, iov, n);
+}
+
+// ---- a child's exit, sleeps ----
+
+// A pidfd becomes readable when the child has ended.
+pid_t wait4(pid_t pid, int *status, int options, struct rusage *ru)
+{
+	int fl = pid > 0 && !(options & WNOHANG) ? nb_listed() : 0;
+	if (fl == 0) {
+		return NB_WATCHED("waitpid", real_wait4(pid, status, options, ru));
+	}
+	pid_t r = real_wait4(pid, status, options | WNOHANG, ru);
+	if (r != 0) {
+		return r;
+	}
+	int pfd = (int)syscall(SYS_pidfd_open, pid, 0);
+	if (pfd >= 0) {
+		struct pollfd p = {.fd = pfd, .events = POLLIN};
+		int w = nb_park(&p, 1, -1, NB_RAW);
+		close(pfd);
+		if (w == NB_ENDED) {
+			errno = ECANCELED;
+			return -1;
+		}
+	}
+	return real_wait4(pid, status, options, ru);
+}
+
+pid_t waitpid(pid_t pid, int *status, int options)
+{
+	return wait4(pid, status, options, NULL);
+}
+
+// A library's sleep (a retry, SQLite's busy wait): the fiber waits it out.
+int nanosleep(const struct timespec *req, struct timespec *rem)
+{
+	if (req == NULL || nb_listed() == 0) {
+		return NB_WATCHED("sleep", real_nanosleep(req, rem));
+	}
+	int w = nb_park(NULL, 0, timespec_ms(req), NB_RAW);
+	if (w == NB_DECLINED) {
+		return real_nanosleep(req, rem);
+	}
+	if (rem != NULL) {
+		rem->tv_sec = 0;
+		rem->tv_nsec = 0;
+	}
+	if (w == NB_ENDED) {
+		errno = EINTR;
+		return -1;
+	}
+	return 0;
+}
+
+int usleep(useconds_t us)
+{
+	struct timespec ts = {.tv_sec = us / 1000000, .tv_nsec = (long)(us % 1000000) * 1000};
+	return nanosleep(&ts, NULL);
+}
+
+unsigned int sleep(unsigned int seconds)
+{
+	struct timespec ts = {.tv_sec = seconds}, rem = {0};
+	return nanosleep(&ts, &rem) == 0 ? 0 : (unsigned int)rem.tv_sec;
+}
+
+// Returns the error itself and leaves errno alone, unlike the others.
+int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, struct timespec *rem)
+{
+	int saved = errno;
+	int r = flags == 0 && (clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC)
+		? nanosleep(req, rem)
+		: (int)syscall(SYS_clock_nanosleep, clock, flags, req, rem);
+	int err = r == 0 ? 0 : errno;
+	errno = saved;
+	return err;
+}
+
+// ---- waits with no descriptor: Go makes the call ----
+
+// What Go answered for a call it made, or the call itself where the fiber
+// cannot wait.
+static int handed_off(int call, int fd, int arg, long nr)
+{
+	int r = nb_handoff(call, fd, arg);
+	return r != NB_NOT_MADE ? r : (int)syscall(nr, fd, arg);
+}
+
+int flock(int fd, int op)
+{
+	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("flock", (int)syscall(SYS_flock, fd, op));
+	}
+	// A lock that is free is taken here: only one that is held waits.
+	int r = (int)syscall(SYS_flock, fd, op | LOCK_NB);
+	if (r == 0 || errno != EWOULDBLOCK) {
+		return r;
+	}
+	return handed_off(NB_FLOCK, fd, op, SYS_flock);
+}
+
+int fsync(int fd)
+{
+	if (nb_listed() == 0) {
+		return NB_WATCHED("fsync", (int)syscall(SYS_fsync, fd));
+	}
+	return handed_off(NB_FSYNC, fd, 0, SYS_fsync);
+}
+
+int fdatasync(int fd)
+{
+	if (nb_listed() == 0) {
+		return NB_WATCHED("fdatasync", (int)syscall(SYS_fdatasync, fd));
+	}
+	return handed_off(NB_FDATASYNC, fd, 0, SYS_fdatasync);
+}
+
+// ---- the hardened forms that glibc's headers turn the calls into ----
+
+#ifdef __GLIBC__
+extern void __chk_fail(void) __attribute__((noreturn));
+
+int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t size)
+{
+	if (size / sizeof(*fds) < nfds) {
+		__chk_fail();
+	}
+	return poll(fds, nfds, timeout);
+}
+
+int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *mask, size_t size)
+{
+	if (size / sizeof(*fds) < nfds) {
+		__chk_fail();
+	}
+	return ppoll(fds, nfds, timeout, mask);
+}
+
+ssize_t __read_chk(int fd, void *buf, size_t len, size_t size)
+{
+	if (len > size) {
+		__chk_fail();
+	}
+	return read(fd, buf, len);
+}
+#endif

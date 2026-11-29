@@ -29,6 +29,7 @@
 
 #include "hooks.h"
 #include "libpq_wait.h"
+#include "nonblock.h"
 
 #if defined(CAIRO_STATIC_LIBPQ) && !defined(__GLIBC__)
 #include <signal.h>
@@ -127,16 +128,18 @@ void cairo_libpq_settle(void)
 
 static pthread_once_t found_poll = PTHREAD_ONCE_INIT;
 
-// Every poll() of the process comes here: libpq's calls, and pdo_pgsql's
-// wait in getNotify() (pdo_pgsql_defaults.c), go to cairo_libpq_poll().
-int poll(struct pollfd *fds, nfds_t nfds, int timeout)
+// Every poll() of the process that is not a listed extension's
+// (nonblock.c) comes here, with its caller's return address: libpq's calls,
+// and pdo_pgsql's wait in getNotify() (pdo_pgsql_defaults.c), go to
+// cairo_libpq_poll().
+int cairo_libpq_route(struct pollfd *fds, nfds_t nfds, int timeout, uintptr_t ra)
 {
 	pthread_once(&found_poll, find_real_poll);
-	if (from_libpq((uintptr_t)__builtin_return_address(0))
+	if (from_libpq(ra)
 		|| (tsrm_get_ls_cache() != NULL && cairo_pgsql_notify_wait())) {
 		return cairo_libpq_poll(fds, nfds, timeout);
 	}
-	return real_poll(fds, nfds, timeout);
+	return NB_WATCHED("poll", real_poll(fds, nfds, timeout));
 }
 
 int cairo_libpq_poll(struct pollfd *fds, nfds_t nfds, int timeout)

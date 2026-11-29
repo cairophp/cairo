@@ -7,6 +7,22 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- Waits that Cairo had no hook for suspend only their fiber. With nothing
+  declared: `stream_select()`, the pipes and the exit of a child process
+  (`proc_open()`, `shell_exec()`, `exec()`, `system()`, `passthru()`,
+  `proc_close()`), `stream_socket_accept()`, and `flock()`, `fsync()` and
+  `fdatasync()` (Go waits for a lock that is held). And any C extension
+  that opens its own sockets, once the app lists it:
+  `$app->nonBlocking(['memcached', 'sockets'])`. The fibers of a thread take
+  turns in a listed extension, which needs no knowledge of it;
+  `concurrent: true` lets them in together, each on a connection of its
+  own. The calls keep what the blocking ones do (a socket's own timeout,
+  whole sends, `MSG_WAITALL`). New flag `Hook::EXTENSIONS`.
+- `detectBlocking()` names the PHP function and the extension behind a call
+  that held the thread, besides the stack it logged before.
+
 ### Security
 
 - An HTTP server cuts a connection whose client takes more than 10 s to send

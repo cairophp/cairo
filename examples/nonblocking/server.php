@@ -1,0 +1,125 @@
+<?php
+
+// Waits that Cairo has no hook of its own for. Some suspend only their fiber
+// with no line of the app: stream_select(), the pipes and the exit of a child
+// process, a file lock that is held. A C extension that opens its own
+// sockets does once the app lists it with App::nonBlocking(): ext-sockets
+// here, and memcached, amqp or mongodb the same way.
+//
+// Listed, the fibers of a thread take turns in the extension: one is inside
+// at a time and every other request runs. With `concurrent: true` they are
+// inside together, each on a connection of its own.
+
+declare(strict_types=1);
+
+use Cairo\App;
+use Cairo\Http\Request;
+use Cairo\Http\Response;
+
+use function Cairo\all;
+use function Cairo\async;
+use function Cairo\await;
+
+$app = new App();
+$level = getenv('CAIRO_NB_LEVEL') ?: 'turns';
+if ($level !== 'off') {
+    $app->nonBlocking(['sockets'], concurrent: $level === 'concurrent');
+}
+if ($mode = getenv('CAIRO_CONCURRENCY')) {
+    $app->concurrency($mode);
+}
+// With the extension not listed, this names the function that blocked.
+$app->detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0));
+
+$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+
+$http->get('/ping', fn (): Response => Response::text('pong'));
+
+// ---- on Cairo's own list: nothing to declare ----
+
+// stream_select() on a socket that nobody writes to: one second.
+$http->get('/select', function (): Response {
+    [$mine, $theirs] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    $read = [$mine];
+    $write = $except = null;
+    return Response::json(['ready' => stream_select($read, $write, $except, 1), 'kept' => is_resource($theirs)]);
+});
+
+// The output of a command that takes ?secs= seconds.
+$http->get('/exec', function (Request $req): Response {
+    $secs = (float) ($req->query('secs') ?? '1');
+    return Response::text((string) shell_exec(sprintf('sleep %.2F; echo done', $secs)));
+});
+
+// A megabyte written to a child that starts reading after half a second,
+// and what the child counted.
+$http->get('/pipe', function (): Response {
+    $child = proc_open(['sh', '-c', 'sleep 0.5; wc -c'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+    $written = fwrite($pipes[0], str_repeat('x', 1 << 20));
+    fclose($pipes[0]);
+    $counted = (int) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    return Response::json(['written' => $written, 'counted' => $counted, 'exit' => proc_close($child)]);
+});
+
+// An exclusive lock on ?file=, which someone else may hold.
+$http->get('/lock', function (Request $req): Response {
+    $file = fopen((string) $req->query('file'), 'c');
+    $start = microtime(true);
+    $locked = flock($file, LOCK_EX);
+    $waited = microtime(true) - $start;
+    flock($file, LOCK_UN);
+    fclose($file);
+    return Response::json(['locked' => $locked, 'waited' => $waited]);
+});
+
+// ---- ext-sockets, listed above ----
+
+$connect = static function (string $addr): Socket {
+    [$host, $port] = explode(':', $addr);
+    $socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+    if ($socket === false || !socket_connect($socket, $host, (int) $port)) {
+        throw new RuntimeException('connect ' . $addr . ': ' . socket_strerror(socket_last_error()));
+    }
+    return $socket;
+};
+
+// Sends ?secs= on a line to ?addr= and reads the line that comes back.
+$http->get('/sockets/ask', function (Request $req) use ($connect): Response {
+    $socket = $connect((string) $req->query('addr'));
+    socket_write($socket, ($req->query('secs') ?? '1') . "\n");
+    $line = socket_read($socket, 100, PHP_NORMAL_READ);
+    socket_close($socket);
+    return Response::text(trim((string) $line));
+});
+
+// The socket's own timeout ends a read of a peer that says nothing.
+$http->get('/sockets/timeout', function (Request $req) use ($connect): Response {
+    $socket = $connect((string) $req->query('addr'));
+    socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 0, 'usec' => 150000]);
+    $start = microtime(true);
+    $read = @socket_read($socket, 100);
+    return Response::json(['read' => $read, 'errno' => socket_last_error($socket), 'took' => microtime(true) - $start]);
+});
+
+// A send returns once all of it is sent, and MSG_WAITALL fills the buffer.
+$http->get('/sockets/whole', function (Request $req) use ($connect): Response {
+    $socket = $connect((string) $req->query('addr'));
+    $sent = socket_send($socket, str_repeat('x', 4 << 20), 4 << 20, 0);
+    $received = socket_recv($socket, $data, 10, MSG_WAITALL);
+    return Response::json(['sent' => $sent, 'received' => $received, 'data' => $data]);
+});
+
+// Three tasks ask on ONE connection. Taking turns, each reads its own
+// answer; `concurrent: true` is for code that gives each task a connection.
+$http->get('/sockets/shared', function (Request $req) use ($connect): Response {
+    $socket = $connect((string) $req->query('addr'));
+    $ask = static function (string $who) use ($socket): string {
+        socket_write($socket, "$who\n");
+        return trim((string) socket_read($socket, 100, PHP_NORMAL_READ));
+    };
+    $tasks = array_map(static fn (string $who) => async(static fn (): string => $ask($who)), ['a', 'b', 'c']);
+    return Response::json(await(all($tasks)));
+});
+
+return $app;

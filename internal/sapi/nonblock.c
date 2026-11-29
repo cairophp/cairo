@@ -483,10 +483,86 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
 	}
 }
 
-// read() and write() have no MSG_DONTWAIT: a look with poll() first. A
-// regular file is always ready, so a file's read costs one poll() more.
+// What the thread has seen each descriptor to be, so that reading a file
+// costs no system call more: 0 not known, 1 a regular file or another that
+// never waits, 2 one that can (a pipe, a socket, a FIFO, a terminal). close()
+// and dup2() forget it. A stale entry can only make a call block as it
+// would without Cairo, never read wrong data.
+#define NB_FDS 4096
+static __thread uint8_t nb_kind[NB_FDS];
+
+static void nb_learn(int fd, mode_t mode);
+
+static int nb_may_wait(int fd)
+{
+	if (fd < 0 || fd >= NB_FDS) {
+		return 1;
+	}
+	if (nb_kind[fd] == 0) {
+		struct stat st;
+		int saved = errno;
+		if (syscall(SYS_newfstatat, fd, "", &st, AT_EMPTY_PATH) != 0) {
+			errno = saved;
+			return 1;
+		}
+		errno = saved;
+		nb_learn(fd, st.st_mode);
+	}
+	return nb_kind[fd] == 2;
+}
+
+static void nb_learn(int fd, mode_t mode)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = S_ISREG(mode) || S_ISDIR(mode) || S_ISBLK(mode) ? 1 : 2;
+	}
+}
+
+// PHP looks at each file it opens (fstat() in plain_wrapper.c): what it
+// learns, the thread learns too, so a file costs no system call more.
+int fstat(int fd, struct stat *st)
+{
+	int r = (int)syscall(SYS_newfstatat, fd, "", st, AT_EMPTY_PATH);
+	if (r == 0) {
+		nb_learn(fd, st->st_mode);
+	}
+	return r;
+}
+
+int close(int fd)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = 0;
+	}
+	return (int)syscall(SYS_close, fd);
+}
+
+int dup2(int old, int fd)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = 0;
+	}
+	if (old == fd) {
+		return (int)syscall(SYS_fcntl, old, F_GETFD) < 0 ? -1 : fd;
+	}
+	return (int)syscall(SYS_dup3, old, fd, 0);
+}
+
+int dup3(int old, int fd, int flags)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_kind[fd] = 0;
+	}
+	return (int)syscall(SYS_dup3, old, fd, flags);
+}
+
+// read() and write() have no MSG_DONTWAIT: a look with poll() first, for a
+// descriptor that can wait at all.
 static int nb_ready_now(int fd, short events)
 {
+	if (!nb_may_wait(fd)) {
+		return 1;
+	}
 	struct pollfd p = {.fd = fd, .events = events};
 	return real_ppoll(&p, 1, 0) != 0;
 }

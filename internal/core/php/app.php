@@ -26,6 +26,8 @@ namespace Cairo {
         /** @var list<string> "Class::$property" the leak detector skips */
         private array $leaksIgnored = [];
         private int $hooks = Hook::ALL;
+        /** @var list<string> */
+        private array $nonBlocking = [];
         private string $concurrency = 'fibers';
         /** @var list<object|callable> */
         private array $resets = [];
@@ -353,6 +355,37 @@ namespace Cairo {
         public function hookFlags(): int
         {
             return $this->hooks;
+        }
+
+        /**
+         * Make the waits of more extensions suspend the fiber instead of
+         * blocking the thread, beyond the ones Cairo has reviewed: their
+         * poll(), select(), recv(), read(), connect() and waitpid() calls.
+         * An entry is an extension's name ("memcached"), one of its
+         * functions ("sockets:socket_read", "redis:Redis::get") or a PDO
+         * driver ("pdo:pgsql"). At your own risk: an extension that holds a
+         * lock while it waits freezes the thread when another fiber enters it.
+         *
+         * @param list<string> $extensions
+         */
+        public function nonBlocking(array $extensions): static
+        {
+            foreach ($extensions as $name) {
+                if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
+                    throw new \InvalidArgumentException('nonBlocking(): not an extension name: ' . \var_export($name, true));
+                }
+            }
+            $this->nonBlocking = \array_values($extensions);
+            return $this;
+        }
+
+        /**
+         * @internal
+         * @return list<string>
+         */
+        public function nonBlockingList(): array
+        {
+            return $this->nonBlocking;
         }
 
         public function http(string $listen): Http\Server

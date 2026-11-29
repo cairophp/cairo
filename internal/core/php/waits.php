@@ -82,12 +82,12 @@ namespace Cairo\Internal {
         /**
          * socket() for the first of several sockets, as curl waits: any of
          * $read readable or any of $write writable. None at all waits out
-         * the time.
+         * the time. Says whether one became ready.
          *
          * @param list<int> $read
          * @param list<int> $write
          */
-        public function sockets(Context $ctx, array $read, array $write, float $seconds): void
+        public function sockets(Context $ctx, array $read, array $write, float $seconds): bool
         {
             $events = array_fill_keys($read, 1);
             foreach ($write as $fd) {
@@ -98,6 +98,7 @@ namespace Cairo\Internal {
             if (!$ready && ($ended = $ctx->endedAs()) !== null) {
                 throw self::exceptionOf($ctx, $ended);
             }
+            return $ready;
         }
 
         /**

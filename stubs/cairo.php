@@ -232,6 +232,29 @@ namespace Cairo {
         {
         }
 
+        /**
+         * Make the waits of more extensions suspend the fiber instead of
+         * blocking the thread, beyond the ones Cairo has reviewed: their
+         * poll(), select(), recv(), read(), connect() and waitpid() calls.
+         * An entry is an extension's name ("memcached"), one of its
+         * functions ("sockets:socket_read", "redis:Redis::get") or a PDO
+         * driver ("pdo:pgsql"). At your own risk: an extension that holds a
+         * lock while it waits freezes the thread when another fiber enters it.
+         *
+         * @param list<string> $extensions
+         */
+        public function nonBlocking(array $extensions): static
+        {
+        }
+
+        /**
+         * @internal
+         * @return list<string>
+         */
+        public function nonBlockingList(): array
+        {
+        }
+
         public function http(string $listen): Http\Server
         {
         }
@@ -771,7 +794,9 @@ namespace Cairo {
         public const DNS = 8;
         /** PDO pgsql: libpq's waits for the server (queries, connects, COPY, large objects, getNotify()) suspend the fiber */
         public const PGSQL = 32;
-        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL;
+        /** the waits of the extensions on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, ... suspend the fiber */
+        public const EXTENSIONS = 64;
+        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
     }
 }
 

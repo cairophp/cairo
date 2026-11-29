@@ -56,6 +56,7 @@ static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn
 static pthread_mutex_t nb_mu = PTHREAD_MUTEX_INITIALIZER;   // the entries, and the marking of functions
 static nb_entry nb_entries[NB_MAX];
 static int nb_entry_count;
+static bool nb_methods;   // a marked function is a method: classes of an app may have copies of it
 
 // ---- the calling thread ----
 
@@ -285,6 +286,9 @@ static void mark(zend_function *fn, int entry, bool wrap)
 		f = pecalloc(1, sizeof(*f), 1);
 		f->entry = (uint16_t)entry;
 		__atomic_store_n(&fn->internal_function.reserved[nb_slot], f, __ATOMIC_RELEASE);
+		if (fn->common.scope != NULL) {
+			__atomic_store_n(&nb_methods, true, __ATOMIC_RELEASE);
+		}
 	}
 	if (wrap && f->orig == NULL && fn->internal_function.handler != nb_turn) {
 		f->orig = fn->internal_function.handler;
@@ -300,8 +304,8 @@ static void mark_module(const zend_module_entry *m, int entry, bool wrap)
 			mark(fn, entry, wrap);
 		}
 	} ZEND_HASH_FOREACH_END();
-	// Internal classes only: a user class's copy of a method may be in
-	// opcache's shared memory. Its calls block as usual.
+	// The classes of extensions: an app's class has copies of the methods
+	// it inherits, which each thread marks for itself (mark_copies()).
 	zend_class_entry *ce;
 	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
 		if (ce->type != ZEND_INTERNAL_CLASS) {
@@ -389,6 +393,61 @@ static int entry_index(const char *name, bool wrap)
 	return found;
 }
 
+// ---- the copies of marked methods in the classes of an app ----
+
+// Gives fn, a class's copy of the method it inherits under key, the mark
+// and the handler of the method itself.
+static void mark_copy(zend_function *fn, zend_string *key)
+{
+	const zend_function *of = zend_hash_find_ptr(&fn->common.scope->function_table, key);
+	if (of == NULL || of == fn || of->type != ZEND_INTERNAL_FUNCTION) {
+		return;
+	}
+	nb_fn *f = __atomic_load_n(&of->internal_function.reserved[nb_slot], __ATOMIC_ACQUIRE);
+	if (f == NULL) {
+		return;
+	}
+	__atomic_store_n(&fn->internal_function.reserved[nb_slot], f, __ATOMIC_RELEASE);
+	zif_handler orig = __atomic_load_n(&f->orig, __ATOMIC_ACQUIRE);
+	if (orig != NULL && fn->internal_function.handler == orig) {
+		__atomic_store_n(&fn->internal_function.handler, nb_turn, __ATOMIC_RELEASE);
+	}
+}
+
+// A class of an app that extends a class of an extension has its own copy
+// of each method it inherits, made when PHP linked the class: before the
+// method was marked, for a class that server.php loads or that opcache has
+// kept. Such a copy passed no gate and its waits blocked. Each thread goes
+// through the classes it has when it first takes its list; a class linked
+// later copies the marked method. A copy that opcache keeps is every
+// thread's: all write the same there, as they do to the method itself.
+static void mark_copies(void)
+{
+	static __thread bool done;   // of the thread, not of its PHP request: nothing here points into one
+	if (done) {
+		return;
+	}
+	done = true;
+	bool write_protected = zend_ini_long(ZEND_STRL("opcache.protect_memory"), 0) != 0;
+	zend_class_entry *ce;
+	pthread_mutex_lock(&nb_mu);
+	ZEND_HASH_MAP_FOREACH_PTR(EG(class_table), ce) {
+		if (ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)
+			|| ((ce->ce_flags & ZEND_ACC_IMMUTABLE) && write_protected)) {
+			continue;
+		}
+		zend_string *key;
+		zend_function *fn;
+		ZEND_HASH_MAP_FOREACH_STR_KEY_PTR(&ce->function_table, key, fn) {
+			if (fn->type == ZEND_INTERNAL_FUNCTION && key != NULL && fn->common.scope != NULL
+				&& fn->common.scope != ce && fn->internal_function.module != NULL) {
+				mark_copy(fn, key);
+			}
+		} ZEND_HASH_FOREACH_END();
+	} ZEND_HASH_FOREACH_END();
+	pthread_mutex_unlock(&nb_mu);
+}
+
 // cairo_nonblocking(array $entries, float $watch): int
 // The thread's list: entries is name => flags (NB_*), a name being "ext",
 // "ext:function", "ext:Class::method" or "pdo:driver". Names of extensions
@@ -434,6 +493,9 @@ PHP_FUNCTION(cairo_nonblocking)
 		kept++;
 	} ZEND_HASH_FOREACH_END();
 	nb_any = kept > 0;
+	if (__atomic_load_n(&nb_methods, __ATOMIC_ACQUIRE)) {
+		mark_copies();
+	}
 	RETURN_LONG(kept);
 }
 

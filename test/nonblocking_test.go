@@ -27,9 +27,15 @@ type nonblockingServer struct {
 
 func startNonblocking(t *testing.T, level string, env ...string) nonblockingServer {
 	t.Helper()
+	return serveOnOneThread(t, "../examples/nonblocking/server.php", append(env, "CAIRO_NB_LEVEL="+level)...)
+}
+
+// serveOnOneThread serves file on one PHP thread.
+func serveOnOneThread(t *testing.T, file string, env ...string) nonblockingServer {
+	t.Helper()
 	s := nonblockingServer{addr: freeAddr(), logs: &syncBuffer{}}
-	cmd := exec.Command(cairoBin, "serve", "../examples/nonblocking/server.php", "--threads", "1", "--offload-threads", "1")
-	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr, "CAIRO_NB_LEVEL="+level), env...)
+	cmd := exec.Command(cairoBin, "serve", file, "--threads", "1", "--offload-threads", "1")
+	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, s.logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

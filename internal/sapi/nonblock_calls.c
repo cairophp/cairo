@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/epoll.h>
@@ -579,6 +580,98 @@ int fdatasync(int fd)
 	}
 	return handed_off(NB_FDATASYNC, fd, 0, SYS_fdatasync);
 }
+
+// ---- record locks ----
+
+// A lock of fcntl() that waits (F_SETLKW, F_OFD_SETLKW). Go cannot wait in
+// the fiber's place as for flock(): a lock of the process is dropped when
+// any descriptor of its file is closed, a duplicate too, and a wait that
+// was given up cannot hand back what came later without dropping a lock
+// the process had there before. So the fiber asks again, without waiting,
+// until the lock is free: at once, then after 1 ms, 2, 4, 8, and every
+// 16 ms from then on. The kernel looks for no deadlock on that path, so two
+// processes that wait for each other end at the request's deadline instead
+// of with EDEADLK.
+static int lock_on_fiber(int fd, int cmd, struct flock *lk)
+{
+	int asking = cmd == F_SETLKW ? F_SETLK : F_OFD_SETLK;
+	for (int ms = 1;; ms = ms < 16 ? ms * 2 : 16) {
+		int r = (int)syscall(SYS_fcntl, fd, asking, lk);
+		if (r == 0 || (errno != EAGAIN && errno != EACCES)) {
+			return r;
+		}
+		int w = nb_park(NULL, 0, ms, NB_RAW);
+		if (w == NB_DECLINED) {
+			return (int)syscall(SYS_fcntl, fd, cmd, lk);
+		}
+		if (w == NB_ENDED) {
+			errno = ECANCELED;
+			return -1;
+		}
+	}
+}
+
+// Every command but the waiting locks is the system call. libc's own
+// fcntl() does one thing more, which is kept: F_GETOWN asks with
+// F_GETOWN_EX, because the id of a process group is negative and the plain
+// call's answer would read as an error.
+int fcntl(int fd, int cmd, ...)
+{
+	va_list ap;
+	va_start(ap, cmd);
+	void *arg = va_arg(ap, void *);
+	va_end(ap);
+	if (cmd == F_SETLKW || cmd == F_OFD_SETLKW) {
+		if (arg == NULL || nb_listed() == 0) {
+			return NB_WATCHED("fcntl", (int)syscall(SYS_fcntl, fd, cmd, arg));
+		}
+		return lock_on_fiber(fd, cmd, arg);
+	}
+	if (cmd == F_GETOWN) {
+		struct f_owner_ex owner;
+		if (syscall(SYS_fcntl, fd, F_GETOWN_EX, &owner) < 0) {
+			return -1;
+		}
+		return owner.type == F_OWNER_PGRP ? -owner.pid : owner.pid;
+	}
+	return (int)syscall(SYS_fcntl, fd, cmd, arg);
+}
+
+#ifdef __GLIBC__
+// What glibc's headers make of fcntl() for a program built with 64-bit
+// file offsets.
+int fcntl64(int fd, int cmd, ...) __attribute__((alias("fcntl")));
+
+// glibc's lockf() does not come through fcntl() above (musl's does): this
+// is it, as glibc has it.
+int lockf(int fd, int cmd, off_t len)
+{
+	struct flock lk = {.l_type = F_WRLCK, .l_whence = SEEK_CUR, .l_len = len};
+	switch (cmd) {
+	case F_TEST:
+		lk.l_type = F_RDLCK;
+		if (fcntl(fd, F_GETLK, &lk) < 0) {
+			return -1;
+		}
+		if (lk.l_type == F_UNLCK || lk.l_pid == getpid()) {
+			return 0;
+		}
+		errno = EACCES;
+		return -1;
+	case F_ULOCK:
+		lk.l_type = F_UNLCK;
+		return fcntl(fd, F_SETLK, &lk);
+	case F_LOCK:
+		return fcntl(fd, F_SETLKW, &lk);
+	case F_TLOCK:
+		return fcntl(fd, F_SETLK, &lk);
+	}
+	errno = EINVAL;
+	return -1;
+}
+
+int lockf64(int fd, int cmd, off_t len) __attribute__((alias("lockf")));
+#endif
 
 // ---- the hardened forms that glibc's headers turn the calls into ----
 

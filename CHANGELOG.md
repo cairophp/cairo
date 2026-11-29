@@ -19,7 +19,9 @@ change the PHP API; patch versions do not.
   turns in a listed extension, which needs no knowledge of it;
   `concurrent: true` lets them in together, each on a connection of its
   own. The calls keep what the blocking ones do (a socket's own timeout,
-  whole sends, `MSG_WAITALL`). New flag `Hook::EXTENSIONS`.
+  whole sends, `MSG_WAITALL`), and a record lock (`fcntl()`, `lockf()`)
+  that is held is asked for again on the fiber until it is free. New flag
+  `Hook::EXTENSIONS`.
 - `detectBlocking()` names the PHP function and the extension behind a call
   that held the thread, besides the stack it logged before.
 

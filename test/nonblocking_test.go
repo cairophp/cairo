@@ -321,6 +321,34 @@ func TestListedPDODriverConnectsOnTheFiber(t *testing.T) {
 	}
 }
 
+// A class of the app that extends a listed extension's class waits on the
+// fiber in the methods it inherits: PHP copied them into the class before
+// the list marked them.
+func TestInheritedMethodOfAListedClassSuspendsOnlyTheFiber(t *testing.T) {
+	for _, level := range []string{"turns", "concurrent"} {
+		fifo := filepath.Join(t.TempDir(), "lines")
+		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Both ends, so that neither this open nor PHP's waits for the other.
+		w, err := os.OpenFile(fifo, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { w.Close() })
+		s := serveOnOneThread(t, "testdata/nonblocking-inherited/server.php", "CAIRO_NB_LEVEL="+level)
+		time.AfterFunc(500*time.Millisecond, func() { fmt.Fprintln(w, "hello") })
+		var got struct {
+			Line   string
+			Waited float64
+		}
+		decode(t, s.whileWaiting(t, "/line?fifo="+url.QueryEscape(fifo)), &got)
+		if got.Line != "hello" || got.Waited < 0.3 || got.Waited > 2 {
+			t.Errorf("%s: a line written after 0.5s: %+v", level, got)
+		}
+	}
+}
+
 // An extension that is not listed blocks the thread, and detectBlocking()
 // names the function and the extension that did.
 func TestBlockingReportNamesTheFunction(t *testing.T) {

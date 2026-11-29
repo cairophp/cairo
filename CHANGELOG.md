@@ -16,7 +16,8 @@ change the PHP API; patch versions do not.
   `fdatasync()` (Go waits for a lock that is held). And any C extension
   that opens its own sockets, once the app lists it:
   `$app->nonBlocking(['memcached', 'sockets'])`, a PDO driver as
-  `'pdo:dblib'`, from its connect on. The fibers of a thread take
+  `'pdo:dblib'`, from its connect on; a class of the app that extends a
+  class of a listed extension is covered with it. The fibers of a thread take
   turns in a listed extension, which needs no knowledge of it;
   `concurrent: true` lets them in together, each on a connection of its
   own. The calls keep what the blocking ones do (a socket's own timeout,

@@ -21,7 +21,10 @@ change the PHP API; patch versions do not.
   `concurrent: true` lets them in together, each on a connection of its
   own. The calls keep what the blocking ones do (a socket's own timeout,
   whole sends, `MSG_WAITALL`), and a record lock (`fcntl()`, `lockf()`)
-  that is held is asked for again on the fiber until it is free. New flag
+  that is held is asked for again on the fiber until it is free. An
+  extension loaded from a shared library counts like one that is built in:
+  with PHP 8.3 and 8.4 Cairo loads it without `RTLD_DEEPBIND`, as PHP 8.5
+  does, because a library bound that way calls past the binary. New flag
   `Hook::EXTENSIONS`.
 - `detectBlocking()` names the PHP function and the extension behind a call
   that held the thread, besides the stack it logged before.

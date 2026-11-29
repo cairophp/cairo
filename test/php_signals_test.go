@@ -19,9 +19,8 @@ const signalsScript = "../examples/cli/signals.php"
 type signalled struct {
 	t      *testing.T
 	cmd    *exec.Cmd
-	stdout *bufio.Reader
+	lines  chan string // what the script prints, a line each, closed at its end
 	stderr bytes.Buffer
-	done   chan error
 }
 
 // startSignalled starts cairo php with args and returns once the script
@@ -29,17 +28,29 @@ type signalled struct {
 // the environment says otherwise.
 func startSignalled(t *testing.T, env []string, args ...string) *signalled {
 	t.Helper()
-	s := &signalled{t: t, cmd: exec.Command(cairoBin, append([]string{"php"}, args...)...), done: make(chan error, 1)}
+	s := &signalled{t: t, cmd: exec.Command(cairoBin, append([]string{"php"}, args...)...), lines: make(chan string, 256)}
 	s.cmd.Env = append(os.Environ(), env...)
 	out, err := s.cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.stdout = bufio.NewReader(out)
 	s.cmd.Stderr = &s.stderr
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		defer close(s.lines)
+		stdout := bufio.NewReader(out)
+		for {
+			line, err := stdout.ReadString('\n')
+			if line != "" {
+				s.lines <- line
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	t.Cleanup(func() { s.cmd.Process.Kill() })
 	// A script that hangs must not hang the tests.
 	timer := time.AfterFunc(20*time.Second, func() { s.cmd.Process.Kill() })
@@ -52,8 +63,7 @@ func startSignalled(t *testing.T, env []string, args ...string) *signalled {
 
 // line is the script's next line of output, "" once it has ended.
 func (s *signalled) line() string {
-	line, _ := s.stdout.ReadString('\n')
-	return strings.TrimSuffix(line, "\n")
+	return strings.TrimSuffix(<-s.lines, "\n")
 }
 
 func (s *signalled) signal(sig syscall.Signal) {
@@ -67,11 +77,38 @@ func (s *signalled) signal(sig syscall.Signal) {
 // process ended in.
 func (s *signalled) end() (string, *os.ProcessState) {
 	var rest strings.Builder
-	for line, err := s.stdout.ReadString('\n'); line != "" || err == nil; line, err = s.stdout.ReadString('\n') {
+	for line := range s.lines {
 		rest.WriteString(line)
 	}
 	s.cmd.Wait()
 	return rest.String(), s.cmd.ProcessState
+}
+
+// until sends the signal until the script prints a line that begins with
+// want, and returns the lines it printed before that one. A signal ends a
+// sleep() only when it comes during it: one that comes just before is
+// handled and the sleep is whole, as under PHP, and a script cannot say
+// that it sleeps now. So a signal that woke nobody is sent again.
+func (s *signalled) until(sig syscall.Signal, want string) []string {
+	s.t.Helper()
+	again := time.NewTicker(time.Second)
+	defer again.Stop()
+	var before []string
+	s.signal(sig)
+	for {
+		select {
+		case line, more := <-s.lines:
+			if !more {
+				s.t.Fatalf("ended before %q, after %q; stderr %q", want, before, s.stderr.String())
+			}
+			if strings.HasPrefix(line, want) {
+				return before
+			}
+			before = append(before, strings.TrimSuffix(line, "\n"))
+		case <-again.C:
+			s.signal(sig)
+		}
+	}
 }
 
 // The two ways a script runs: as a fiber of Cairo's scheduler, and as PHP
@@ -88,13 +125,13 @@ func TestPHPSignalsStopAWorker(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			start := time.Now()
 			worker := startSignalled(t, env, signalsScript, "worker")
-			worker.signal(syscall.SIGUSR1)
-			if a, b := worker.line(), worker.line(); a != "jobs so far: 1" || !strings.HasPrefix(b, "woken with ") {
-				t.Fatalf("after SIGUSR1: %q, %q; stderr %q", a, b, worker.stderr.String())
+			// The report that came during the sleep is the last before it ended.
+			reports := worker.until(syscall.SIGUSR1, "woken with ")
+			if n := len(reports); n == 0 || reports[n-1] != "jobs so far: 1" {
+				t.Fatalf("after SIGUSR1: %q; stderr %q", reports, worker.stderr.String())
 			}
-			worker.signal(syscall.SIGTERM)
-			rest, state := worker.end()
-			if !strings.HasSuffix(rest, "stopped after the job in hand\n") || state.ExitCode() != 0 {
+			worker.until(syscall.SIGTERM, "stopped after the job in hand")
+			if rest, state := worker.end(); rest != "" || state.ExitCode() != 0 {
 				t.Errorf("after SIGTERM: %q, status %d, stderr %q", rest, state.ExitCode(), worker.stderr.String())
 			}
 			if took := time.Since(start); took > 10*time.Second {

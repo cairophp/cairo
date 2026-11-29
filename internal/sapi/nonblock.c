@@ -38,7 +38,7 @@
 // ---- the entries of the process, and the mark of a listed function ----
 
 #define NB_MAX 64
-#define NB_PDO 0xffff   // nb_fn.entry of PDO's own functions: the entry is the driver's
+#define NB_NONE 0xffff   // no entry
 #define NB_STACK ((zend_fiber *)(uintptr_t)1)   // who is inside when no fiber is: the thread's own stack
 
 typedef struct {
@@ -47,10 +47,18 @@ typedef struct {
 	bool wrapped;     // its functions are wrapped for turns
 } nb_entry;
 
+// A function is under the entry that names it when the thread has that
+// one on its list, and else under its extension's: which of the two an app
+// listed first makes no difference, and each thread goes by its own list.
 typedef struct {
 	zif_handler orig;   // the function's own handler once nb_turn stands in for it
-	uint16_t entry;
+	uint16_t own;       // the entry that names the function
+	uint16_t module;    // the entry of its whole extension
+	bool pdo;           // one of PDO's: the entry of its connection's driver comes first
 } nb_fn;
+
+// What an entry is of the functions it marks.
+typedef enum { NB_OWN, NB_MODULE, NB_DRIVER } nb_kind;
 
 static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn
 static pthread_mutex_t nb_mu = PTHREAD_MUTEX_INITIALIZER;   // the entries, and the marking of functions
@@ -135,15 +143,19 @@ static int driver_matches(const zend_execute_data *ex, const char *driver)
 // The entry that a call of marked function f falls under on this thread, or -1.
 static int entry_of(const zend_execute_data *ex, const nb_fn *f)
 {
-	if (f->entry != NB_PDO) {
-		return nb_on[f->entry] != 0 ? f->entry : -1;
-	}
-	for (int i = 0; i < nb_pdo_count; i++) {
-		if (driver_matches(ex, nb_entries[nb_pdo[i]].driver)) {
-			return nb_pdo[i];
+	if (__atomic_load_n(&f->pdo, __ATOMIC_RELAXED)) {
+		for (int i = 0; i < nb_pdo_count; i++) {
+			if (driver_matches(ex, nb_entries[nb_pdo[i]].driver)) {
+				return nb_pdo[i];
+			}
 		}
 	}
-	return -1;
+	uint16_t e = __atomic_load_n(&f->own, __ATOMIC_RELAXED);
+	if (e != NB_NONE && nb_on[e] != 0) {
+		return e;
+	}
+	e = __atomic_load_n(&f->module, __ATOMIC_RELAXED);
+	return e != NB_NONE && nb_on[e] != 0 ? e : -1;
 }
 
 int nb_listed(void)
@@ -276,15 +288,23 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 
 // Other threads call fn meanwhile: its mark is whole before they can see
 // it, and the wrapper stands in only once the mark has the handler.
-static void mark(zend_function *fn, int entry, bool wrap)
+static void mark(zend_function *fn, int entry, nb_kind kind, bool wrap)
 {
 	if (fn->type != ZEND_INTERNAL_FUNCTION) {
 		return;
 	}
 	nb_fn *f = fn->internal_function.reserved[nb_slot];
-	if (f == NULL) {
+	bool is_new = f == NULL;
+	if (is_new) {
 		f = pecalloc(1, sizeof(*f), 1);
-		f->entry = (uint16_t)entry;
+		f->own = f->module = NB_NONE;
+	}
+	if (kind == NB_DRIVER) {
+		__atomic_store_n(&f->pdo, true, __ATOMIC_RELAXED);
+	} else {
+		__atomic_store_n(kind == NB_OWN ? &f->own : &f->module, (uint16_t)entry, __ATOMIC_RELAXED);
+	}
+	if (is_new) {
 		__atomic_store_n(&fn->internal_function.reserved[nb_slot], f, __ATOMIC_RELEASE);
 		if (fn->common.scope != NULL) {
 			__atomic_store_n(&nb_methods, true, __ATOMIC_RELEASE);
@@ -296,12 +316,12 @@ static void mark(zend_function *fn, int entry, bool wrap)
 	}
 }
 
-static void mark_module(const zend_module_entry *m, int entry, bool wrap)
+static void mark_module(const zend_module_entry *m, int entry, nb_kind kind, bool wrap)
 {
 	zend_function *fn;
 	ZEND_HASH_MAP_FOREACH_PTR(CG(function_table), fn) {
 		if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
-			mark(fn, entry, wrap);
+			mark(fn, entry, kind, wrap);
 		}
 	} ZEND_HASH_FOREACH_END();
 	// The classes of extensions: an app's class has copies of the methods
@@ -313,7 +333,7 @@ static void mark_module(const zend_module_entry *m, int entry, bool wrap)
 		}
 		ZEND_HASH_MAP_FOREACH_PTR(&ce->function_table, fn) {
 			if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
-				mark(fn, entry, wrap);
+				mark(fn, entry, kind, wrap);
 			}
 		} ZEND_HASH_FOREACH_END();
 	} ZEND_HASH_FOREACH_END();
@@ -325,7 +345,7 @@ static void mark_module(const zend_module_entry *m, int entry, bool wrap)
 static bool mark_entry(const zend_module_entry *m, const char *rest, int entry, bool wrap)
 {
 	if (*rest == '\0') {
-		mark_module(m, entry, wrap);
+		mark_module(m, entry, NB_MODULE, wrap);
 		return true;
 	}
 	const char *sep = strstr(rest, "::");
@@ -342,7 +362,7 @@ static bool mark_entry(const zend_module_entry *m, const char *rest, int entry, 
 	if (fn == NULL || fn->type != ZEND_INTERNAL_FUNCTION || fn->internal_function.module != m) {
 		return false;
 	}
-	mark(fn, entry, wrap);
+	mark(fn, entry, NB_OWN, wrap);
 	return true;
 }
 
@@ -375,7 +395,7 @@ static int entry_index(const char *name, bool wrap)
 		snprintf(e->name, sizeof(e->name), "%s", name);
 		if (pdo) {
 			snprintf(e->driver, sizeof(e->driver), "%s", rest);
-			mark_module(m, NB_PDO, false);
+			mark_module(m, nb_entry_count, NB_DRIVER, false);
 			found = nb_entry_count++;
 		} else if (mark_entry(m, rest, nb_entry_count, false)) {
 			found = nb_entry_count++;
@@ -384,7 +404,7 @@ static int entry_index(const char *name, bool wrap)
 	if (found >= 0 && wrap && !nb_entries[found].wrapped) {
 		nb_entries[found].wrapped = true;
 		if (pdo) {
-			mark_module(m, NB_PDO, true);
+			mark_module(m, found, NB_DRIVER, true);
 		} else {
 			mark_entry(m, rest, found, true);
 		}

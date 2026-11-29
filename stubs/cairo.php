@@ -248,6 +248,10 @@ namespace Cairo {
          * extension that holds a lock while it waits freezes the thread
          * when a second fiber enters it.
          *
+         * A function that an entry names follows that entry and not its
+         * extension's, whichever was listed first: an extension can take
+         * turns while one function of it is concurrent.
+         *
          * @param list<string> $extensions
          */
         public function nonBlocking(array $extensions, bool $concurrent = false): static

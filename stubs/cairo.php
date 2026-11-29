@@ -234,24 +234,36 @@ namespace Cairo {
 
         /**
          * Make the waits of more extensions suspend the fiber instead of
-         * blocking the thread, beyond the ones Cairo has reviewed: their
-         * poll(), select(), recv(), read(), connect() and waitpid() calls.
-         * An entry is an extension's name ("memcached"), one of its
-         * functions ("sockets:socket_read", "redis:Redis::get") or a PDO
-         * driver ("pdo:pgsql"). At your own risk: an extension that holds a
-         * lock while it waits freezes the thread when another fiber enters it.
+         * blocking the thread: their poll(), select(), recv(), read(),
+         * connect() and waitpid() calls, file locks and syncs. An entry is
+         * an extension's name ("memcached"), one of its functions
+         * ("sockets:socket_read", "redis:Redis::get") or a PDO driver
+         * ("pdo:sqlite").
+         *
+         * The fibers of a thread take turns in such an extension: while one
+         * waits inside it, another that calls it waits for the first to
+         * come out, and every other fiber runs. That needs no knowledge of
+         * the extension. With $concurrent, fibers are inside it at the same
+         * time, each on a connection of its own: at your own risk, an
+         * extension that holds a lock while it waits freezes the thread
+         * when a second fiber enters it.
          *
          * @param list<string> $extensions
          */
-        public function nonBlocking(array $extensions): static
+        public function nonBlocking(array $extensions, bool $concurrent = false): static
         {
         }
 
         /**
          * @internal
-         * @return list<string>
+         * @return array<string, bool> name => whether fibers are inside it at the same time
          */
         public function nonBlockingList(): array
+        {
+        }
+
+        /** @internal The threshold of detectBlocking() in seconds, 0: off. */
+        public function blockingAfter(): float
         {
         }
 
@@ -794,7 +806,7 @@ namespace Cairo {
         public const DNS = 8;
         /** PDO pgsql: libpq's waits for the server (queries, connects, COPY, large objects, getNotify()) suspend the fiber */
         public const PGSQL = 32;
-        /** the waits of the extensions on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, ... suspend the fiber */
+        /** the waits of what is on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, file locks, ... suspend the fiber */
         public const EXTENSIONS = 64;
         public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
     }

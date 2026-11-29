@@ -29,6 +29,7 @@
 
 #include "hooks.h"
 #include "libpq_wait.h"
+#include "nonblock.h"
 
 #if defined(CAIRO_STATIC_LIBPQ) && !defined(__GLIBC__)
 #include <signal.h>
@@ -138,7 +139,7 @@ int cairo_libpq_route(struct pollfd *fds, nfds_t nfds, int timeout, uintptr_t ra
 		|| (tsrm_get_ls_cache() != NULL && cairo_pgsql_notify_wait())) {
 		return cairo_libpq_poll(fds, nfds, timeout);
 	}
-	return real_poll(fds, nfds, timeout);
+	return NB_WATCHED("poll", real_poll(fds, nfds, timeout));
 }
 
 int cairo_libpq_poll(struct pollfd *fds, nfds_t nfds, int timeout)

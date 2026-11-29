@@ -1,9 +1,58 @@
 #ifndef CAIRO_NONBLOCK_H
 #define CAIRO_NONBLOCK_H
 
+#include <poll.h>
+#include <stdint.h>
+
 #include "extension.h"
 
 // PROTOTYPE: libc's waiting calls on the fiber, for the listed extensions.
+// nonblock.c has the list and the turns, nonblock_wait.c how a fiber waits
+// and what Go does in its place, nonblock_calls.c libc's calls themselves.
 extern const cairo_extension cairo_nonblock;
+
+// What an entry of the list says (NonBlocking in nonblocking.php).
+#define NB_CONCURRENT 1   // fibers of a thread are inside the extension at the same time
+#define NB_TURNS 2        // one fiber of a thread at a time: the others wait at its functions
+#define NB_RAW 4          // PHP code speaks the protocol: a wait that a context ends leaves the socket open
+#define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: not what a stream wrapper does below
+
+// The entry's flags when the call that is being made is a listed
+// extension's, in a fiber; 0 for every other call. errno stays as it was.
+int nb_listed(void);
+
+enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
+
+// Parks the fiber until one of fds is ready or ms (-1: none) pass. Says
+// ready, timed out, declined (block as usual) or ended: the context did, an
+// exception is thrown, and unless flags has NB_RAW the sockets are shut
+// down, so that the answer to what was asked is never read as another's.
+// errno stays as it was.
+int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags);
+
+// Makes system call nr on a thread of Go's while the fiber is parked, and
+// returns what it returned, with its errno. Where the fiber cannot park,
+// the calling thread makes it.
+long nb_handoff(long nr, long a0, long a1, long a2);
+
+// For Go's goroutine: makes the system call that a fiber left as ticket.
+void cairo_nb_run(uint64_t ticket);
+
+// App::detectBlocking(): a call that is not listed is timed, and one that
+// held the thread for the threshold or longer is reported with the PHP
+// function that made it. begin returns 0 when nothing is to be timed.
+int64_t nb_watch_begin(void);
+void nb_watch_end(int64_t began, const char *call);
+
+#define NB_WATCHED(call, expr) __extension__({ \
+	int64_t nb_began_ = nb_watch_begin(); \
+	__typeof__(expr) nb_r_ = (expr); \
+	if (nb_began_ != 0) { \
+		nb_watch_end(nb_began_, call); \
+	} \
+	nb_r_; })
+
+// After a PHP request: what nonblock_wait.c kept of it.
+void nb_wait_request_end(void);
 
 #endif

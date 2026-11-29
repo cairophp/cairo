@@ -26,7 +26,7 @@ namespace Cairo {
         /** @var list<string> "Class::$property" the leak detector skips */
         private array $leaksIgnored = [];
         private int $hooks = Hook::ALL;
-        /** @var list<string> */
+        /** @var array<string, bool> App::nonBlocking()'s entries => concurrent */
         private array $nonBlocking = [];
         private string $concurrency = 'fibers';
         /** @var list<object|callable> */
@@ -359,33 +359,46 @@ namespace Cairo {
 
         /**
          * Make the waits of more extensions suspend the fiber instead of
-         * blocking the thread, beyond the ones Cairo has reviewed: their
-         * poll(), select(), recv(), read(), connect() and waitpid() calls.
-         * An entry is an extension's name ("memcached"), one of its
-         * functions ("sockets:socket_read", "redis:Redis::get") or a PDO
-         * driver ("pdo:pgsql"). At your own risk: an extension that holds a
-         * lock while it waits freezes the thread when another fiber enters it.
+         * blocking the thread: their poll(), select(), recv(), read(),
+         * connect() and waitpid() calls, file locks and syncs. An entry is
+         * an extension's name ("memcached"), one of its functions
+         * ("sockets:socket_read", "redis:Redis::get") or a PDO driver
+         * ("pdo:sqlite").
+         *
+         * The fibers of a thread take turns in such an extension: while one
+         * waits inside it, another that calls it waits for the first to
+         * come out, and every other fiber runs. That needs no knowledge of
+         * the extension. With $concurrent, fibers are inside it at the same
+         * time, each on a connection of its own: at your own risk, an
+         * extension that holds a lock while it waits freezes the thread
+         * when a second fiber enters it.
          *
          * @param list<string> $extensions
          */
-        public function nonBlocking(array $extensions): static
+        public function nonBlocking(array $extensions, bool $concurrent = false): static
         {
             foreach ($extensions as $name) {
                 if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
                     throw new \InvalidArgumentException('nonBlocking(): not an extension name: ' . \var_export($name, true));
                 }
+                $this->nonBlocking[\strtolower($name)] = $concurrent;
             }
-            $this->nonBlocking = \array_values($extensions);
             return $this;
         }
 
         /**
          * @internal
-         * @return list<string>
+         * @return array<string, bool> name => whether fibers are inside it at the same time
          */
         public function nonBlockingList(): array
         {
             return $this->nonBlocking;
+        }
+
+        /** @internal The threshold of detectBlocking() in seconds, 0: off. */
+        public function blockingAfter(): float
+        {
+            return $this->detectBlocking;
         }
 
         public function http(string $listen): Http\Server

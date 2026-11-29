@@ -1,0 +1,118 @@
+<?php
+/**
+ * PROTOTYPE: which extensions' waits suspend the fiber (nonblock.c), and how
+ * the fibers of a thread take turns in one that was not reviewed.
+ */
+
+declare(strict_types=1);
+
+namespace Cairo\Internal {
+
+    use Cairo\Context;
+
+    /** The list a request thread gives to cairo_nonblocking(): name => flags. */
+    final class NonBlocking
+    {
+        /** Fibers of a thread are inside the entry at the same time. */
+        public const CONCURRENT = 1;
+        /** One fiber of a thread at a time: the others wait at its functions (Turns). */
+        public const TURNS = 2;
+        /** PHP code speaks the protocol: a wait that a context ends leaves the socket open. */
+        public const RAW = 4;
+        /** Only pipes, locks and syncs: a stream wrapper's own socket is not this entry's. */
+        public const PIPES = 8;
+
+        /**
+         * Reviewed: these functions keep no lock and nothing of the thread
+         * across a wait. The stream functions are every wrapper's, so they
+         * cover what PHP's own hooks do not: the pipes of a child process.
+         */
+        public const DEFAULT = [
+            'standard:stream_select' => self::CONCURRENT | self::RAW,
+            'standard:proc_close' => self::CONCURRENT | self::RAW,
+            'standard:shell_exec' => self::CONCURRENT | self::RAW,
+            'standard:exec' => self::CONCURRENT | self::RAW,
+            'standard:system' => self::CONCURRENT | self::RAW,
+            'standard:passthru' => self::CONCURRENT | self::RAW,
+            'standard:stream_socket_accept' => self::CONCURRENT | self::RAW,
+            'standard:flock' => self::CONCURRENT | self::RAW,
+            'standard:fsync' => self::CONCURRENT | self::RAW,
+            'standard:fdatasync' => self::CONCURRENT | self::RAW,
+            'standard:fread' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fgets' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fwrite' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:stream_get_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:file_put_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+        ];
+
+        /** Extensions that hand PHP code a socket: nothing of theirs is mid-answer when a wait ends. */
+        private const RAW_EXTENSIONS = ['standard' => true, 'sockets' => true];
+
+        /**
+         * @param array<string, bool> $listed App::nonBlocking()'s entries => concurrent
+         * @return array<string, int>
+         */
+        public static function entries(array $listed): array
+        {
+            $entries = self::DEFAULT;
+            foreach ($listed as $name => $concurrent) {
+                $extension = \explode(':', $name, 2)[0];
+                $entries[$name] = ($concurrent ? self::CONCURRENT : self::TURNS)
+                    | (isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0);
+            }
+            return $entries;
+        }
+    }
+
+    /**
+     * The fibers of this thread that wait for their turn in an extension
+     * (nb_turn() in nonblock.c, which knows who is inside).
+     */
+    final class Turns
+    {
+        /** @var array<int, array<int, Waiter>> entry => the fibers at its gate, first come first */
+        private static array $queues = [];
+
+        /**
+         * Park the current fiber at $gate until next() wakes it. Throws when
+         * its context ends first.
+         */
+        public static function wait(int $gate): void
+        {
+            if (Scheduler::onStack()) {
+                \Cairo\await(\Cairo\async(static fn () => self::wait($gate)));
+                return;
+            }
+            $ctx = Context::current();
+            $waiter = new Waiter();
+            $key = \spl_object_id($waiter);
+            self::$queues[$gate][$key] = $waiter;
+            try {
+                $ended = Scheduler::instance()->waits->park($ctx, -1.0, $waiter);
+            } finally {
+                unset(self::$queues[$gate][$key]);
+            }
+            // A fiber that next() woke has the turn, whatever became of its context.
+            if ($ended !== null && !$waiter->done) {
+                throw Waits::exceptionOf($ctx, $ended);
+            }
+        }
+
+        /** The fiber inside left: wake the first at $gate. */
+        public static function next(int $gate): void
+        {
+            foreach (self::$queues[$gate] ?? [] as $key => $waiter) {
+                unset(self::$queues[$gate][$key]);
+                $waiter->wake(0, null, true);
+                return;
+            }
+        }
+    }
+
+    Scheduler::onStart(static function (Scheduler $scheduler): void {
+        $app = $scheduler->app();
+        if (($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0) {
+            \cairo_nonblocking(NonBlocking::entries($app->nonBlockingList()), $app->blockingAfter());
+        }
+    });
+}

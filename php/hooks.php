@@ -27,7 +27,7 @@ namespace Cairo {
         public const DNS = 8;
         /** PDO pgsql: libpq's waits for the server (queries, connects, COPY, large objects, getNotify()) suspend the fiber */
         public const PGSQL = 32;
-        /** the waits of the extensions on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, ... suspend the fiber */
+        /** the waits of what is on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, file locks, ... suspend the fiber */
         public const EXTENSIONS = 64;
         public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
     }
@@ -111,6 +111,20 @@ namespace Cairo\Internal {
                 }
             }
             return $waits->sockets($ctx, $read, $write, $timeout) ? 1 : -1;
+        }
+
+        /**
+         * Have Go make the system call that a listed extension's call left
+         * as $ticket (nonblock_wait.c): one with no descriptor to wait on, a
+         * file lock or a sync. False when nobody made it.
+         */
+        public static function handOff(int $ticket): bool
+        {
+            if (!self::on(\Cairo\Hook::EXTENSIONS)) {
+                return false;
+            }
+            Scheduler::instance()->call('handoff', '{"ticket":' . $ticket . '}');
+            return true;
         }
 
         /**
@@ -238,34 +252,4 @@ namespace Cairo\Internal {
             return Scheduler::running() ? self::$flags = Scheduler::instance()->app()->hookFlags() : 0;
         }
     }
-
-    /**
-     * PROTOTYPE: the extensions whose waits suspend the fiber by default,
-     * reviewed: no lock and no per-thread state held across a wait. An
-     * entry is an extension, one of its functions ("ext:function",
-     * "ext:Class::method") or a PDO driver ("pdo:pgsql").
-     */
-    final class NonBlocking
-    {
-        public const DEFAULT = [
-            'standard:stream_select',
-            'standard:proc_close',
-            'standard:shell_exec',
-            'standard:exec',
-            'standard:system',
-            'standard:passthru',
-            'standard:fread',
-            'standard:fgets',
-            'standard:fwrite',
-            'standard:stream_get_contents',
-            'standard:stream_socket_accept',
-        ];
-    }
-
-    Scheduler::onStart(static function (Scheduler $scheduler): void {
-        $app = $scheduler->app();
-        if (($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0) {
-            \cairo_nonblocking(\array_merge(NonBlocking::DEFAULT, $app->nonBlockingList()));
-        }
-    });
 }

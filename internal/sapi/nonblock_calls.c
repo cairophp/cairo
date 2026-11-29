@@ -315,9 +315,7 @@ int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
 	return pselect(nfds, rd, wr, ex, at, NULL);
 }
 
-// musl has these two in one object with epoll_ctl(), which Cairo's own
-// epoll pulls in: the static binary keeps musl's.
-#ifdef __GLIBC__
+// A library that waits in an epoll of its own.
 int epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const sigset_t *mask)
 {
 	int fl = mask == NULL ? listed_all() : 0;
@@ -337,6 +335,30 @@ int epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const si
 int epoll_wait(int epfd, struct epoll_event *ev, int max, int timeout)
 {
 	return epoll_pwait(epfd, ev, max, timeout, NULL);
+}
+
+// musl has all of epoll in one object, and a static binary that calls
+// epoll_ctl() (Cairo's own epoll does) would get that object's two waits
+// beside the two above. With the rest of the object defined here, musl's
+// is never linked.
+#ifndef __GLIBC__
+int epoll_create1(int flags)
+{
+	return (int)syscall(SYS_epoll_create1, flags);
+}
+
+int epoll_create(int size)
+{
+	if (size <= 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	return epoll_create1(0);
+}
+
+int epoll_ctl(int epfd, int op, int fd, struct epoll_event *ev)
+{
+	return (int)syscall(SYS_epoll_ctl, epfd, op, fd, ev);
 }
 #endif
 

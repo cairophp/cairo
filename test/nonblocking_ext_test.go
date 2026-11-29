@@ -86,3 +86,17 @@ func TestRecordLockSuspendsOnlyTheFiber(t *testing.T) {
 		}
 	}
 }
+
+// A library that waits in an epoll of its own suspends only the fiber, and
+// its wait ends with the epoll's first event.
+func TestLibraryEpollSuspendsOnlyTheFiber(t *testing.T) {
+	s := serveOnOneThread(t, "testdata/waits-ext/server.php", waitsExtension(t)...)
+	var got struct {
+		Events int
+		Waited float64
+	}
+	decode(t, s.whileWaiting(t, "/epoll?ms=500"), &got)
+	if got.Events != 1 || got.Waited < 0.3 || got.Waited > 1 {
+		t.Errorf("an epoll with one event after 0.5s: %+v", got)
+	}
+}

@@ -4,6 +4,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/epoll.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 #include <php.h>
@@ -37,8 +39,45 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_record_lock, 0, 1, IS_LONG
 	ZEND_ARG_TYPE_INFO(0, lockf, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
+// waits_epoll(int $ms): int
+// Waits in an epoll of its own, as an event library does, for a timer that
+// fires after $ms. Returns how many events epoll_wait() reported, or minus
+// the errno.
+PHP_FUNCTION(waits_epoll)
+{
+	zend_long ms;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(ms)
+	ZEND_PARSE_PARAMETERS_END();
+	if (ms < 1 || ms > 10000) {
+		RETURN_LONG(-EINVAL);
+	}
+	int ep = epoll_create1(EPOLL_CLOEXEC);
+	int timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	struct itimerspec after = {.it_value = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000}};
+	struct epoll_event ev = {.events = EPOLLIN};
+	int r = -1;
+	if (ep >= 0 && timer >= 0 && timerfd_settime(timer, 0, &after, NULL) == 0
+		&& epoll_ctl(ep, EPOLL_CTL_ADD, timer, &ev) == 0) {
+		r = epoll_wait(ep, &ev, 1, 20000);
+	}
+	int err = errno;
+	if (timer >= 0) {
+		close(timer);
+	}
+	if (ep >= 0) {
+		close(ep);
+	}
+	RETURN_LONG(r >= 0 ? r : -err);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_epoll, 0, 1, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_record_lock, arginfo_waits_record_lock)
+	PHP_FE(waits_epoll, arginfo_waits_epoll)
 	PHP_FE_END
 };
 

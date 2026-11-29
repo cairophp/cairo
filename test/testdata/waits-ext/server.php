@@ -31,4 +31,11 @@ $http->get('/lock', function (Request $req, Context $ctx): Response {
     return Response::json(['errno' => $errno, 'waited' => (hrtime(true) - $start) / 1e9]);
 });
 
+// An epoll of the extension's own, which has an event after ?ms=.
+$http->get('/epoll', function (Request $req): Response {
+    $start = hrtime(true);
+    $events = waits_epoll((int) $req->query('ms'));
+    return Response::json(['events' => $events, 'waited' => (hrtime(true) - $start) / 1e9]);
+});
+
 return $app;

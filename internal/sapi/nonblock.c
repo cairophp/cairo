@@ -86,16 +86,38 @@ static int lower_eq(const char *a, size_t an, const char *b)
 	return 1;
 }
 
+// Whether a call that connects (new PDO(), PDO::connect()) names this
+// driver: PDO finds the driver in the DSN, and the connection has none
+// until the connect is done. A DSN that names a file or an alias of
+// php.ini ("uri:...", a name with no colon) is left to PDO: its connect
+// blocks as usual.
+static int connects_with(const zend_execute_data *ex, const char *driver)
+{
+	const zend_string *fn = ex->func->common.function_name;
+	if (!zend_string_equals_literal(fn, "__construct") && !zend_string_equals_literal(fn, "connect")) {
+		return 0;
+	}
+	if (ZEND_CALL_NUM_ARGS(ex) < 1 || Z_TYPE_P(ZEND_CALL_ARG(ex, 1)) != IS_STRING) {
+		return 0;
+	}
+	const zend_string *dsn = Z_STR_P(ZEND_CALL_ARG(ex, 1));
+	size_t n = strlen(driver);
+	return ZSTR_LEN(dsn) > n && ZSTR_VAL(dsn)[n] == ':' && memcmp(ZSTR_VAL(dsn), driver, n) == 0;
+}
+
 // Whether the PDO object that a method runs on has this driver.
 static int driver_matches(const zend_execute_data *ex, const char *driver)
 {
 	if (Z_TYPE(ex->This) != IS_OBJECT) {
-		return 0;
+		return connects_with(ex, driver);   // PDO::connect()
 	}
 	zend_object *obj = Z_OBJ(ex->This);
 	pdo_dbh_t *dbh = NULL;
 	if (instanceof_function(obj->ce, php_pdo_get_dbh_ce())) {
 		dbh = php_pdo_dbh_fetch_inner(obj);
+		if (dbh != NULL && dbh->driver == NULL) {
+			return connects_with(ex, driver);
+		}
 	} else {
 		// PDO has no getter for its statement class: walk to PDOStatement.
 		for (const zend_class_entry *ce = obj->ce; ce != NULL; ce = ce->parent) {

@@ -295,6 +295,32 @@ func TestListedExtensionInClassicMode(t *testing.T) {
 	}
 }
 
+// The connect of a listed PDO driver waits on the fiber as its queries do:
+// PDO knows the driver of a connection only once it is connected, so the
+// call that connects is matched by its DSN.
+func TestListedPDODriverConnectsOnTheFiber(t *testing.T) {
+	// Linked into the binary, libpq waits through Cairo's own hook only,
+	// which the fixture turns off.
+	if libs, err := exec.Command("ldd", cairoBin).Output(); err != nil || !strings.Contains(string(libs), "libpq.so") {
+		t.Skip("needs libpq as a shared library")
+	}
+	// Takes the connection and hangs up half a second later.
+	silent := serveConns(t, func(c *net.TCPConn) { time.Sleep(500 * time.Millisecond) })
+	for _, level := range []string{"turns", "concurrent"} {
+		s := serveOnOneThread(t, "testdata/nonblocking-pdo/server.php", "CAIRO_NB_LEVEL="+level)
+		for _, how := range []string{"", "&static=1"} {
+			var got map[string]any
+			decode(t, s.whileWaiting(t, "/connect?addr="+silent+how), &got)
+			if got["supported"] == false {
+				continue // PDO::connect() is PHP 8.4's
+			}
+			if waited, _ := got["waited"].(float64); got["failed"] != true || waited < 0.3 || waited > 2 {
+				t.Errorf("%s, connect%s to a server that hangs up after 0.5s: %v", level, how, got)
+			}
+		}
+	}
+}
+
 // An extension that is not listed blocks the thread, and detectBlocking()
 // names the function and the extension that did.
 func TestBlockingReportNamesTheFunction(t *testing.T) {

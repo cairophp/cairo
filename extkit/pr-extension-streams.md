@@ -29,7 +29,7 @@ New: `TestStreamOfAListedExtensionWaitsOnTheFiber`, on one PHP thread. A functio
 
 With the real extension (ssh2 1.6.1 in the native image, PHP 8.5.13, a command that takes 0.3 s): at `concurrent: true` reading the command's output held the thread for 0.3 s before and for 3 to 5 ms now, and five fibers with a connection each take 0.5 s (0.8 s before), the time of one. Forty at once, five times in a row, took 1.1 to 1.2 s with every answer right. Taking turns it is as before. The other extensions of the kit measure as before.
 
-Docs: cairophp/docs, branch `claude/project-thread-0t9oss-extension-streams`: ssh2 becomes a yes at `concurrent: true`. Its pull request follows cairophp/docs#59, which adds that page.
+Docs: cairophp/docs#61: ssh2 becomes a yes at `concurrent: true`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

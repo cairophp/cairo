@@ -205,8 +205,9 @@ jobs:
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
           sudo tar -C / -xzf dist/cairo-dev.tar.gz
           sudo chown -R "$USER" "/opt/cairo/php$minor"
-          curl -fsSL "https://github.com/php/php-src/archive/refs/tags/php-${{ matrix.php }}.tar.gz" \
-            | tar -xz --strip-components=2 "php-src-php-${{ matrix.php }}/ext/shmop"
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o php-src.tar.gz \
+            "https://github.com/php/php-src/archive/refs/tags/php-${{ matrix.php }}.tar.gz"
+          tar -xzf php-src.tar.gz --strip-components=2 "php-src-php-${{ matrix.php }}/ext/shmop"
           (cd shmop && "/opt/cairo/php$minor/bin/phpize" && ./configure --with-php-config="/opt/cairo/php$minor/bin/php-config" && make && make install)
           test "$(dist/cairo php -d extension=shmop -r 'echo extension_loaded("shmop") ? "shmop" : "none";')" = shmop
           echo "extension=shmop" > ext.ini

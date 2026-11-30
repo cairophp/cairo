@@ -65,12 +65,23 @@ export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 built() { [ -e "$WORK/.built-$1" ]; }
 mark() { touch "$WORK/.built-$1"; }
 
+# Downloads the archive at $1 and unpacks it into $WORK. A server that
+# answers with an error once is asked again (GitHub's release downloads did,
+# and failed the build): into a file, because a retry into a pipe would send
+# tar the first bytes twice.
+fetch() {
+  local archive="$WORK/${1##*/}"
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$1"
+  tar -xf "$archive" -C "$WORK"
+  rm -f "$archive"
+}
+
 # libcurl, built small: TLS through OpenSSL and zlib, nothing else (no LDAP,
 # Kerberos, SSH or IDN), so the link does not drag in libraries most distros
 # ship only as shared objects. Cairo's curl hook and ext/curl both use it.
 if ! built curl; then
 if [ -z "${CURL_SRC:-}" ]; then
-  curl -fsSL "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" | tar -xJ -C "$WORK"
+  fetch "https://curl.se/download/curl-${CURL_VERSION}.tar.xz"
   CURL_SRC="$WORK/curl-${CURL_VERSION}"
 fi
 (
@@ -90,7 +101,7 @@ fi
 # library. Deflate through zlib only (no bzip2, xz, zstd or encryption).
 if ! built libzip; then
 if [ -z "${LIBZIP_SRC:-}" ]; then
-  curl -fsSL "https://github.com/nih-at/libzip/releases/download/v${LIBZIP_VERSION}/libzip-${LIBZIP_VERSION}.tar.xz" | tar -xJ -C "$WORK"
+  fetch "https://github.com/nih-at/libzip/releases/download/v${LIBZIP_VERSION}/libzip-${LIBZIP_VERSION}.tar.xz"
   LIBZIP_SRC="$WORK/libzip-${LIBZIP_VERSION}"
 fi
 cmake -S "$LIBZIP_SRC" -B "$WORK/libzip-build" -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -109,7 +120,7 @@ fi
 # names the plain ones: those are replaced by them.
 if ! built libpq; then
 if [ -z "${PG_SRC:-}" ]; then
-  curl -fsSL "https://ftp.postgresql.org/pub/source/v${PG_VERSION}/postgresql-${PG_VERSION}.tar.bz2" | tar -xj -C "$WORK"
+  fetch "https://ftp.postgresql.org/pub/source/v${PG_VERSION}/postgresql-${PG_VERSION}.tar.bz2"
   PG_SRC="$WORK/postgresql-${PG_VERSION}"
 fi
 (
@@ -139,7 +150,7 @@ fi
 # Oniguruma for mbstring. Debian ships it only as a shared library.
 if [ -n "$GLIBC" ] && ! built onig; then
 if [ -z "${ONIG_SRC:-}" ]; then
-  curl -fsSL "https://github.com/kkos/oniguruma/releases/download/v${ONIG_VERSION}/onig-${ONIG_VERSION}.tar.gz" | tar -xz -C "$WORK"
+  fetch "https://github.com/kkos/oniguruma/releases/download/v${ONIG_VERSION}/onig-${ONIG_VERSION}.tar.gz"
   ONIG_SRC="$WORK/onig-${ONIG_VERSION}"
 fi
 cmake -S "$ONIG_SRC" -B "$WORK/onig-build" -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -155,7 +166,7 @@ fi
 # libicudata.a has its data, and its libxml2.a needs that ICU.
 if [ -z "$GLIBC" ] && ! built icu; then
 if [ -z "${ICU_SRC:-}" ]; then
-  curl -fsSL "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION//./-}/icu4c-${ICU_VERSION//./_}-src.tgz" | tar -xz -C "$WORK"
+  fetch "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION//./-}/icu4c-${ICU_VERSION//./_}-src.tgz"
   ICU_SRC="$WORK/icu/source"
 fi
 (
@@ -171,7 +182,7 @@ fi
 
 if ! built "php-$PHP_VERSION"; then
 if [ -z "${PHP_SRC:-}" ]; then
-  curl -fsSL "https://github.com/php/php-src/archive/refs/tags/php-${PHP_VERSION}.tar.gz" | tar -xz -C "$WORK"
+  fetch "https://github.com/php/php-src/archive/refs/tags/php-${PHP_VERSION}.tar.gz"
   PHP_SRC="$WORK/php-src-php-${PHP_VERSION}"
 fi
 
@@ -221,7 +232,7 @@ for pkg in ${PECL_EXTENSIONS:-}; do
     *[!a-z0-9_:.A-Za-z]* | :* | *: | "$pkg:$pkg") echo "PECL_EXTENSIONS: $pkg is not name-version" >&2; exit 1 ;;
   esac
   if [ ! -d "$PHP_SRC/ext/$name" ]; then
-    curl -fsSL "https://pecl.php.net/get/${pkg}.tgz" | tar -xz -C "$WORK"
+    fetch "https://pecl.php.net/get/${pkg}.tgz"
     mv "$WORK/$pkg" "$PHP_SRC/ext/$name"
     rm -f "$PHP_SRC/configure"   # buildconf finds the new extension's config.m4
   fi

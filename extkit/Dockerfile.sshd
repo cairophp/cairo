@@ -1,0 +1,6 @@
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -s /bin/bash kit && echo 'kit:kit' | chpasswd \
+    && mkdir -p /run/sshd && ssh-keygen -A
+CMD ["/usr/sbin/sshd", "-D", "-e", "-o", "PasswordAuthentication=yes", "-o", "MaxStartups=500", "-o", "MaxSessions=200"]

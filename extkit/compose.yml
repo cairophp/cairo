@@ -1,0 +1,34 @@
+# The servers behind the extension-level kit. Nothing is published to the host.
+name: cairo-extkit
+services:
+  memcached:
+    image: memcached:1.6
+  redis:
+    image: redis:7
+  mongo:
+    image: mongo:7
+  rabbitmq:
+    image: rabbitmq:3
+    environment:
+      RABBITMQ_DEFAULT_USER: kit
+      RABBITMQ_DEFAULT_PASS: kit
+  gearmand:
+    build:
+      context: .
+      dockerfile: Dockerfile.gearmand
+  sshd:
+    build:
+      context: .
+      dockerfile: Dockerfile.sshd
+  # The slow links: what a server sends arrives 0.3 s late.
+  slow:
+    image: python:3-slim
+    volumes: [".:/kit:ro"]
+    command: ["python", "/kit/peers.py", "11311=memcached:11211", "6479=redis:6379", "27117=mongo:27017", "5772=rabbitmq:5672", "4830=gearmand:4730"]
+  cairo:
+    build:
+      context: .
+      args:
+        BASE: ${BASE:-cairo-native:extkit}
+    volumes: [".:/kit:ro"]
+    depends_on: [memcached, redis, mongo, rabbitmq, gearmand, sshd, slow]

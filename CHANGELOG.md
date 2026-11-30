@@ -52,10 +52,13 @@ change the PHP API; patch versions do not.
 
 - A descriptor that one fiber closes while another waits on it (a stream of
   a connection that fibers share, when its client gives it up after a failed
-  read; a pipe of a child process; a socket of a listed extension): the wait
-  ends at once, and what belongs to the descriptor is freed only after that
-  fiber has left its call. Before, the fiber woke at its timeout or never,
-  in memory that was freed, which could end the process.
+  read; a pipe of a child process; a socket of ext-sockets that is listed):
+  the wait ends at once, and what belongs to the descriptor is freed only
+  after that fiber has left its call. Before, the fiber woke at its timeout
+  or never, in memory that was freed, which could end the process. A fiber
+  that waits inside a library for the library's own connection is not woken:
+  an extension that is not written for calls that overlap on one connection
+  still cannot share it at `concurrent: true`.
 - A fiber that is woken for a socket and finds that another fiber of the
   thread took what came waits again in its fiber. Before, it waited in PHP's
   own read, with the whole thread, for the stream's timeout.

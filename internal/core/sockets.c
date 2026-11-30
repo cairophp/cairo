@@ -343,7 +343,9 @@ PHP_FUNCTION(cairo_wait_sockets)
 // from the epoll, so nothing would wake the fiber that waits on it before
 // its time is up, and one that was woken already would go on with a
 // descriptor that is gone. Ends that fiber's wait, which then returns null,
-// and returns its id: 0 when no fiber waits on $fd.
+// and returns its id: 0 when no fiber waits on $fd. The socket leaves the
+// epoll here, while it can still be named: its number is free for another
+// socket as soon as it is closed.
 PHP_FUNCTION(cairo_wake_socket)
 {
 	zend_long fd;
@@ -355,6 +357,7 @@ PHP_FUNCTION(cairo_wake_socket)
 			continue;
 		}
 		w->closed = true;
+		disarm(fd, w->id);
 		cairo_parked_wake(w->id);
 		RETURN_LONG(w->id);
 	}

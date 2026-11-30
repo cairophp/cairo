@@ -35,6 +35,31 @@ func TestDescriptorClosedUnderAWaitEndsTheWait(t *testing.T) {
 	}
 }
 
+// A fiber that waits inside a library for its connection is left alone when
+// another fiber closes that connection: woken there, the library would give
+// the connection up a second time, while the fiber that closes is in the
+// middle of doing so. Its wait goes on to its own end, and the close does
+// not wait for it.
+func TestConnectionClosedUnderALibrarysWaitLeavesItAlone(t *testing.T) {
+	s := serveOnOneThread(t, "testdata/waits-ext/server.php", waitsExtension(t)...)
+	silent := serveConns(t, func(c *net.TCPConn) { time.Sleep(5 * time.Second) })
+	var got struct {
+		Poll         int
+		Closed, Took float64
+	}
+	body, err := s.fetch("/closed?addr=" + silent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode(t, body, &got)
+	if got.Poll != 0 || got.Closed > 0.3 || got.Took < 0.4 || got.Took > 0.9 {
+		t.Errorf("a poll of 0.5s on a connection closed after 0.1s: %+v", got)
+	}
+	if body, err := s.fetch("/ping"); err != nil || body != "pong" {
+		t.Errorf("after the close: %q, %v", body, err)
+	}
+}
+
 // Fibers that share a connection of an extension whose calls overlap
 // (`concurrent: true`): the second wait on its socket is refused, and the
 // log says which function it was and what to do.

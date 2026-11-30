@@ -243,12 +243,18 @@ namespace Cairo\Internal {
 
         /**
          * Descriptor $fd is about to be closed (close() in nonblock_calls.c):
-         * a fiber that waits on it is woken first and has left its call
-         * before this returns (Waits::closing()). Says whether one waited.
+         * the wait of a fiber on it ends (Waits::closing()). Returns its id,
+         * or 0.
          */
-        public static function closing(int $fd): bool
+        public static function closing(int $fd): int
         {
             return Scheduler::instance()->waits->closing($fd);
+        }
+
+        /** After the close: the fiber of wait $id has left its call before this returns (Waits::closed()). */
+        public static function closed(int $id): void
+        {
+            Scheduler::instance()->waits->closed($id);
         }
 
         /**

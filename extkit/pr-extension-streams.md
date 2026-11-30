@@ -11,6 +11,7 @@ An ssh2 channel is a PHP stream. Its output is read with `stream_get_contents()`
 - An extension that takes turns. The gate would have to be passed before the library runs, and PHP does not know whose stream it reads until the library is already in the middle of its call. So the answer for ssh2 is `concurrent: true` with a connection for each fiber.
 - A library that waits in `select()` or in a `poll()` of several descriptors below the stream function.
 - A socket that the extension did not connect itself in one of its functions.
+- A stream function that is not on the list for pipes. On it are `fread()`, `fgets()`, `fwrite()`, `stream_get_contents()` and `file_put_contents()`.
 
 ## Options compared
 

@@ -95,6 +95,11 @@ void cairo_stack_set_deadline(int64_t tick);
 // does.
 void cairo_throw_deadline(void);
 
+// Whether a fiber of the calling thread is in a wait on sockets
+// (sockets.c). What closes a descriptor then asks Waits::closing() in PHP,
+// which ends the wait on it and lets that fiber leave its call first.
+int cairo_sockets_waited(void);
+
 // For the SAPI module.
 int cairo_extensions_startup(void);   // SUCCESS or FAILURE
 void cairo_extensions_request_end(void);

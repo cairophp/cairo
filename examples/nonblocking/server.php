@@ -122,4 +122,34 @@ $http->get('/sockets/shared', function (Request $req) use ($connect): Response {
     return Response::json(await(all($tasks)));
 });
 
+// ---- a descriptor that one task closes while another waits on it ----
+
+// The close ends the wait at once, and the task that waited has left its
+// read before what belongs to the descriptor is freed. A pipe of a child
+// that writes nothing:
+$http->get('/closed/pipe', function (): Response {
+    $child = proc_open(['sleep', '5'], [1 => ['pipe', 'w']], $pipes);
+    $start = microtime(true);
+    $reader = async(static fn (): string|false => fgets($pipes[1]));
+    Cairo\sleep(0.05);
+    $closed = fclose($pipes[1]);
+    $read = await($reader);
+    $took = microtime(true) - $start;
+    proc_terminate($child);
+    proc_close($child);
+    return Response::json(['read' => $read, 'closed' => $closed, 'took' => round($took, 2)]);
+});
+
+// And a socket of the listed extension, with `concurrent: true` (taking
+// turns, the close waits for the read as every call does). ?addr= says
+// nothing.
+$http->get('/closed/socket', function (Request $req) use ($connect): Response {
+    $socket = $connect((string) $req->query('addr'));
+    $start = microtime(true);
+    $reader = async(static fn (): string|false => @socket_read($socket, 100));
+    Cairo\sleep(0.05);
+    socket_close($socket);
+    return Response::json(['read' => await($reader), 'took' => round(microtime(true) - $start, 2)]);
+});
+
 return $app;

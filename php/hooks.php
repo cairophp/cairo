@@ -55,7 +55,8 @@ namespace Cairo\Internal {
         /**
          * Wait until socket $fd is readable (or writable). $timeout is the
          * stream's own timeout in seconds, -1 for none. Returns 1 when ready,
-         * -1 on the stream timeout, 0 to let PHP block as usual.
+         * -1 on the stream timeout, -3 when the socket was closed meanwhile,
+         * 0 to let PHP block as usual.
          */
         public static function wait(int $fd, bool $write, float $timeout): int
         {
@@ -79,14 +80,21 @@ namespace Cairo\Internal {
             if ($scheduler->waitHere($fd, $write)) {
                 return 1;
             }
-            return $scheduler->waits->socket($ctx, $fd, $write, $timeout) ? 1 : -1;
+            return self::waited($scheduler->waits->socket($ctx, $fd, $write, $timeout));
+        }
+
+        /** What a wait on sockets said, for the C code that asked. */
+        private static function waited(?bool $ready): int
+        {
+            return $ready === null ? -3 : ($ready ? 1 : -1);
         }
 
         /**
          * Wait for any of $events (descriptor => 1 readable, 2 writable, 3
          * either) or $timeout seconds (-1: none; no descriptors: a sleep),
          * for a listed extension's call (nonblock.c). Returns 1 when one is
-         * ready, -1 at the timeout, 0 to let the call block as usual.
+         * ready, -1 at the timeout, -3 when one was closed meanwhile, 0 to
+         * let the call block as usual.
          *
          * @param array<int, int> $events
          */
@@ -99,7 +107,7 @@ namespace Cairo\Internal {
             $waits = Scheduler::instance()->waits;
             if (\count($events) === 1) {
                 $fd = \array_key_first($events);
-                return $waits->socket($ctx, $fd, $events[$fd] === 2, $timeout) ? 1 : -1;
+                return self::waited($waits->socket($ctx, $fd, $events[$fd] === 2, $timeout));
             }
             $read = $write = [];
             foreach ($events as $fd => $ev) {
@@ -110,7 +118,7 @@ namespace Cairo\Internal {
                     $write[] = $fd;
                 }
             }
-            return $waits->sockets($ctx, $read, $write, $timeout) ? 1 : -1;
+            return self::waited($waits->sockets($ctx, $read, $write, $timeout));
         }
 
         /**
@@ -233,41 +241,14 @@ namespace Cairo\Internal {
             return (array) Scheduler::instance()->call('lookup', json_encode(['host' => $host], JSON_THROW_ON_ERROR));
         }
 
-        /** @var array<int, \Fiber|true> a socket => the fiber that waits to close its stream; true: the thread's own stack does */
-        private static array $closing = [];
-
         /**
-         * The stream of socket $fd is being closed while another fiber
-         * waits inside a read or a write of it (cairo_sock_close() in
-         * socket_hook.c, which has shut the socket down, so that wait is
-         * over). Waits until left() says that fiber is out, under no
-         * context: PHP frees the stream when this returns. False when
-         * nothing here can wait.
+         * Descriptor $fd is about to be closed (close() in nonblock_calls.c):
+         * a fiber that waits on it is woken first and has left its call
+         * before this returns (Waits::closing()). Says whether one waited.
          */
         public static function closing(int $fd): bool
         {
-            if (($fiber = \Fiber::getCurrent()) !== null) {
-                self::$closing[$fd] = $fiber;
-                \Fiber::suspend();
-                return true;
-            }
-            if (!Scheduler::onStack()) {
-                return false;
-            }
-            self::$closing[$fd] = true;
-            Scheduler::instance()->drive(static fn (): bool => !isset(self::$closing[$fd]));
-            return true;
-        }
-
-        /** The fiber that closing($fd) waits for is out of the stream. */
-        public static function left(int $fd): bool
-        {
-            $closing = self::$closing[$fd] ?? null;
-            unset(self::$closing[$fd]);
-            if ($closing instanceof \Fiber) {
-                Scheduler::instance()->ready($closing);
-            }
-            return $closing !== null;
+            return Scheduler::instance()->waits->closing($fd);
         }
 
         /**

@@ -22,13 +22,22 @@ extern const cairo_extension cairo_nonblock;
 int nb_listed(void);
 
 enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
+#define NB_CLOSED (-3)   // what Hooks::waitFds says of a descriptor that was closed: nb_park() says ended
 
 // Parks the fiber until one of fds is ready or ms (-1: none) pass. Says
 // ready, timed out, declined (block as usual) or ended: the context did, an
 // exception is thrown, and unless flags has NB_RAW the sockets are shut
 // down, so that the answer to what was asked is never read as another's.
-// errno stays as it was.
+// Ended as well, with nothing thrown: another fiber closes one of fds, and
+// waits until this one has left its call (nb_closing()). errno stays as it
+// was.
 int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags);
+
+// close(fd) while a fiber of the thread waits on sockets: one that waits on
+// fd is woken first, and has left its call before this returns. A library
+// frees what belongs to a descriptor right after it closed it. Not where
+// fibers cannot switch. errno stays as it was.
+void nb_closing(int fd);
 
 // The calls that have no descriptor to wait on, which Go makes while the
 // fiber is parked (fileWait in nonblock.go has the same numbers).

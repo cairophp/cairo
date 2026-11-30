@@ -91,6 +91,7 @@ void cairo_sockets_request_end(void)
 	}
 	epfd = waker = -1;
 	armed = nready = taken = 0;
+	cairo_sockets_forget_waits();
 }
 
 int cairo_sockets_take(bool all)
@@ -142,6 +143,60 @@ int cairo_sockets_wait(int64_t ns)
 	}
 	nready = 0;
 	return 0;
+}
+
+// A wait on sockets, on the stack of its fiber from before it parks until it
+// has come back: what closes one of the sockets meanwhile finds it here
+// (cairo_wake_socket()), whether the fiber is still parked or was woken and
+// has not run yet. Either fd, or the sockets that are the keys of fds.
+typedef struct waiting {
+	zend_long id, fd;
+	const HashTable *fds;
+	bool closed;
+	uint32_t list;
+	struct waiting *prev, *next;
+} waiting;
+
+// The stacks of fibers are the PHP request's memory: when it ends, another
+// list begins, and a fiber that comes back afterwards touches neither.
+static __thread waiting *waits;
+static __thread uint32_t waits_list;
+
+static void wait_begins(waiting *w)
+{
+	w->list = waits_list;
+	w->prev = NULL;
+	w->next = waits;
+	if (waits != NULL) {
+		waits->prev = w;
+	}
+	waits = w;
+}
+
+static void wait_is_over(waiting *w)
+{
+	if (w->list != waits_list) {
+		return;
+	}
+	if (w->next != NULL) {
+		w->next->prev = w->prev;
+	}
+	if (w->prev != NULL) {
+		w->prev->next = w->next;
+	} else {
+		waits = w->next;
+	}
+}
+
+int cairo_sockets_waited(void)
+{
+	return waits != NULL;
+}
+
+void cairo_sockets_forget_waits(void)
+{
+	waits = NULL;
+	waits_list++;
 }
 
 // The fiber of wait id waits for socket fd to be readable (events 1),
@@ -223,8 +278,15 @@ PHP_FUNCTION(cairo_wait_socket)
 		zend_throw_exception(spl_ce_RuntimeException, error, 0);
 		RETURN_THROWS();
 	}
+	waiting me = {.id = id, .fd = fd};
+	wait_begins(&me);
 	cairo_park_fiber(id, context, request, at, CAIRO_WAIT_SOCKET);
-	RETURN_BOOL(!disarm(fd, id));
+	wait_is_over(&me);
+	bool ready = !disarm(fd, id);
+	if (me.closed) {
+		RETURN_NULL();
+	}
+	RETURN_BOOL(ready);
 }
 
 // cairo_wait_sockets(array $events, int $id, object $context, int $request, int $at): bool
@@ -251,8 +313,11 @@ PHP_FUNCTION(cairo_wait_sockets)
 			break;
 		}
 	} ZEND_HASH_FOREACH_END();
+	waiting me = {.id = id, .fd = -1, .fds = sockets};
 	if (error == NULL) {
+		wait_begins(&me);
 		cairo_park_fiber(id, context, request, at, CAIRO_WAIT_SOCKETS);
+		wait_is_over(&me);
 	}
 	bool ready = false;
 	ZEND_HASH_FOREACH_NUM_KEY(sockets, fd) {
@@ -262,7 +327,33 @@ PHP_FUNCTION(cairo_wait_sockets)
 		zend_throw_exception(spl_ce_RuntimeException, error, 0);
 		RETURN_THROWS();
 	}
+	if (me.closed) {
+		RETURN_NULL();
+	}
 	RETURN_BOOL(ready);
+}
+
+// cairo_wake_socket(int $fd): int
+// Descriptor $fd is about to be closed. The kernel drops a closed descriptor
+// from the epoll, so nothing would wake the fiber that waits on it before
+// its time is up, and one that was woken already would go on with a
+// descriptor that is gone. Ends that fiber's wait, which then returns null,
+// and returns its id: 0 when no fiber waits on $fd.
+PHP_FUNCTION(cairo_wake_socket)
+{
+	zend_long fd;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(fd)
+	ZEND_PARSE_PARAMETERS_END();
+	for (waiting *w = waits; w != NULL; w = w->next) {
+		if (w->closed || (w->fds == NULL ? w->fd != fd : !zend_hash_index_exists(w->fds, (zend_ulong)fd))) {
+			continue;
+		}
+		w->closed = true;
+		cairo_parked_wake(w->id);
+		RETURN_LONG(w->id);
+	}
+	RETURN_LONG(0);
 }
 
 // Longest wait on the PHP thread itself, in milliseconds: long enough for a

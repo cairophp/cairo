@@ -23,6 +23,9 @@ namespace Cairo\Internal {
 
         private int $lastId = 0;
 
+        /** @var array<int, \Fiber|true> the id of a wait => who closes its socket (closing()); true: the thread's own stack does */
+        private array $closers = [];
+
         /**
          * Park the current fiber for at most $seconds (below 0: no limit),
          * until wake() with the id that $waiter got in `op`, or until $ctx
@@ -64,37 +67,74 @@ namespace Cairo\Internal {
         /**
          * Suspend the current fiber until socket $fd is readable (or
          * writable), for $seconds at most (below 0: no limit). Returns
-         * whether it is; false when the time was up. Throws when $ctx ends
+         * whether it is; false when the time was up, and null when the
+         * socket was closed meanwhile (closing()). Throws when $ctx ends
          * first. The thread's loop watches the socket and wakes the fiber
          * (cairo_wait_socket() in sockets.c); one fiber waits on a socket at
          * a time.
          */
-        public function socket(Context $ctx, int $fd, bool $write, float $seconds): bool
+        public function socket(Context $ctx, int $fd, bool $write, float $seconds): ?bool
         {
             $at = self::until($ctx, $seconds);
-            $ready = \cairo_wait_socket($fd, $write ? 2 : 1, ++$this->lastId, $ctx, $ctx->requestId, $at);
-            if (!$ready && ($ended = $ctx->endedAs()) !== null) {
-                throw self::exceptionOf($ctx, $ended);
-            }
-            return $ready;
+            $id = ++$this->lastId;
+            return $this->waited($ctx, $id, \cairo_wait_socket($fd, $write ? 2 : 1, $id, $ctx, $ctx->requestId, $at));
         }
 
         /**
          * socket() for the first of several sockets, as curl waits: any of
          * $read readable or any of $write writable. None at all waits out
-         * the time. Says whether one became ready.
+         * the time. Says whether one became ready; null when one was closed
+         * meanwhile.
          *
          * @param list<int> $read
          * @param list<int> $write
          */
-        public function sockets(Context $ctx, array $read, array $write, float $seconds): bool
+        public function sockets(Context $ctx, array $read, array $write, float $seconds): ?bool
         {
             $events = array_fill_keys($read, 1);
             foreach ($write as $fd) {
                 $events[$fd] = ($events[$fd] ?? 0) | 2;
             }
             $at = self::until($ctx, $seconds);
-            $ready = \cairo_wait_sockets($events, ++$this->lastId, $ctx, $ctx->requestId, $at);
+            $id = ++$this->lastId;
+            return $this->waited($ctx, $id, \cairo_wait_sockets($events, $id, $ctx, $ctx->requestId, $at));
+        }
+
+        /**
+         * Descriptor $fd is about to be closed. A fiber that waits on it is
+         * in the middle of a read or a write, of PHP's or of a library's,
+         * which holds what the close is about to free. Ends that wait, and
+         * waits, under no context, until that fiber has gone on: it runs
+         * until it has left the call, since this one runs again only when it
+         * suspends or ends. Says whether a fiber waited on $fd. Not for
+         * where fibers cannot switch.
+         */
+        public function closing(int $fd): bool
+        {
+            $fiber = \Fiber::getCurrent();
+            if (($fiber === null && !Scheduler::onStack()) || ($id = \cairo_wake_socket($fd)) === 0) {
+                return false;
+            }
+            $this->closers[$id] = $fiber ?? true;
+            if ($fiber !== null) {
+                \Fiber::suspend();
+            } else {
+                Scheduler::instance()->drive(fn (): bool => !isset($this->closers[$id]));
+            }
+            return true;
+        }
+
+        /** What a wait on sockets says once it is over: $ready, or null when closing() ended it, whose fiber now follows this one. */
+        private function waited(Context $ctx, int $id, ?bool $ready): ?bool
+        {
+            if ($ready === null) {
+                $closer = $this->closers[$id];
+                unset($this->closers[$id]);
+                if ($closer instanceof \Fiber) {
+                    Scheduler::instance()->ready($closer);
+                }
+                return null;
+            }
             if (!$ready && ($ended = $ctx->endedAs()) !== null) {
                 throw self::exceptionOf($ctx, $ended);
             }

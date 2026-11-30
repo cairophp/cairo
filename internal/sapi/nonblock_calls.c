@@ -96,6 +96,9 @@ int fstat(int fd, struct stat *st)
 int close(int fd)
 {
 	forget(fd);
+	if (cairo_sockets_waited()) {
+		nb_closing(fd);
+	}
 	return (int)syscall(SYS_close, fd);
 }
 

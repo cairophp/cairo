@@ -12,10 +12,12 @@
 #include <unistd.h>
 
 #include <php.h>
+#include <zend_exceptions.h>
+#include <zend_fibers.h>
 
 #include "nonblock.h"
 
-static __thread zend_function *wait_fds_fn, *hand_off_fn;   // Hooks::waitFds and handOff of this PHP request
+static __thread zend_function *wait_fds_fn, *hand_off_fn, *closing_fn;   // Hooks::waitFds, handOff and closing of this PHP request
 
 static zend_function *hooks_method(zend_function **cache, const char *name, size_t len)
 {
@@ -61,6 +63,10 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 	zval_ptr_dtor(&args[0]);
 	int out = EG(exception) != NULL ? NB_ENDED : Z_TYPE(retval) == IS_LONG ? (int)Z_LVAL(retval) : NB_DECLINED;
 	zval_ptr_dtor(&retval);
+	if (out == NB_CLOSED) {
+		errno = saved;
+		return NB_ENDED;
+	}
 	if (out == NB_ENDED && !(flags & NB_RAW)) {
 		// What the library asked is still answered: on a connection that is
 		// shut, nobody takes that answer for the next one.
@@ -72,6 +78,39 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 	}
 	errno = saved;
 	return out;
+}
+
+// ---- a descriptor that is closed under a wait ----
+
+void nb_closing(int fd)
+{
+	if (tsrm_get_ls_cache() == NULL || zend_fiber_switch_blocked()) {
+		return;
+	}
+	int saved = errno;
+	zend_function *fn = hooks_method(&closing_fn, ZEND_STRL("closing"));
+	if (fn != NULL) {
+		// An extension gives a connection up with its exception on the way.
+		// It is kept here, on this fiber's stack, because other fibers run
+		// until the call returns.
+		zend_object *thrown = EG(exception);
+		const zend_op *before = EG(opline_before_exception);
+		EG(exception) = NULL;
+		zval arg, retval;
+		ZVAL_LONG(&arg, fd);
+		ZVAL_UNDEF(&retval);
+		zend_call_known_function(fn, NULL, fn->common.scope, &retval, 1, &arg, NULL);
+		zval_ptr_dtor(&retval);
+		if (thrown != NULL) {
+			EG(opline_before_exception) = before;
+			if (EG(exception) != NULL) {
+				zend_exception_set_previous(EG(exception), thrown);
+			} else {
+				EG(exception) = thrown;
+			}
+		}
+	}
+	errno = saved;
 }
 
 // ---- a call that Go makes ----
@@ -103,5 +142,5 @@ int nb_handoff(int call, int fd, int arg)
 
 void nb_wait_request_end(void)
 {
-	wait_fds_fn = hand_off_fn = NULL;
+	wait_fds_fn = hand_off_fn = closing_fn = NULL;
 }

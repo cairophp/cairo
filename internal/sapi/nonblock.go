@@ -28,11 +28,13 @@ const (
 	fileFlock     = 1
 	fileFsync     = 2
 	fileFdatasync = 3
+	fileLibc      = 4
 )
 
 // opFileWait makes a call that has no descriptor to wait on, for a fiber
-// that is parked meanwhile: a file lock that is held, a sync. The result is
-// the call's errno, 0 when it succeeded.
+// that is parked meanwhile: a file lock that is held, a sync, a call that
+// waits inside libc (fd is then the id it was registered under). The result
+// is the call's errno, 0 when it succeeded.
 func opFileWait(ctx context.Context, payload []byte) (any, string) {
 	var req struct {
 		Call int `json:"call"`
@@ -52,6 +54,10 @@ func opFileWait(ctx context.Context, payload []byte) (any, string) {
 		err = untilDone(func() error { return syscall.Fsync(req.Fd) })
 	case fileFdatasync:
 		err = untilDone(func() error { return syscall.Fdatasync(req.Fd) })
+	case fileLibc:
+		if err = libcCall(ctx, req.Fd); err != nil && ctx.Err() != nil {
+			return nil, core.CtxError(ctx)
+		}
 	default:
 		return nil, "filewait: unknown call"
 	}

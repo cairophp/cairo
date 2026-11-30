@@ -9,6 +9,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The waits inside the C library suspend only their fiber, with nothing
+  declared: a DNS record (`dns_get_record()`, `checkdnsrr()`, `getmxrr()`),
+  the name of an address (`gethostbyaddr()`), `mail()` and `pclose()`,
+  which wait for their child. A thread of Go's makes the C library's own
+  call meanwhile, so the resolver, its configuration and every record type
+  stay as they are. A System V semaphore (`sem_acquire()`) and message
+  queue (`msg_receive()`, `msg_send()`) are asked for again from the fiber
+  until they are free, as a record lock is.
 - A PDO connection or statement that waits when it goes (PDO ODBC, Firebird
   and OCI say goodbye to their server, SQL Server frees a statement there)
   no longer holds the thread where the app lists the driver

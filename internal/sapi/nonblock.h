@@ -8,8 +8,9 @@
 
 // libc's waiting calls on the fiber, for the listed extensions. nonblock.c
 // has the list and the turns, nonblock_wait.c how a fiber waits and what Go
-// does in its place, nonblock_calls.c and nonblock_sockets.c libc's calls,
-// nonblock_free.c the waits of an object that goes.
+// does in its place, nonblock_calls.c, nonblock_sockets.c and
+// nonblock_sysv.c libc's calls, nonblock_libc.c the ones that wait inside
+// libc, nonblock_free.c the waits of an object that goes.
 extern const cairo_extension cairo_nonblock;
 
 // What an entry of the list says (NonBlocking in nonblocking.php).
@@ -54,7 +55,9 @@ void nb_closed(long wait);
 
 // The calls that have no descriptor to wait on, which Go makes while the
 // fiber is parked (fileWait in nonblock.go has the same numbers).
-enum { NB_FLOCK = 1, NB_FSYNC = 2, NB_FDATASYNC = 3 };
+// NB_LIBC is a call that waits inside libc (nonblock_libc.c): fd is the id
+// Go gave it.
+enum { NB_FLOCK = 1, NB_FSYNC = 2, NB_FDATASYNC = 3, NB_LIBC = 4 };
 #define NB_NOT_MADE 1
 
 // Has Go make call on fd (arg: flock()'s operation). Returns what the call

@@ -267,6 +267,9 @@ export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL
 LIBS="-lphp $($PHP_CONFIG --libs) $(pkg-config --libs libcurl libzip)"
 WRAP="-Wl,--wrap=curl_easy_perform -Wl,--wrap=curl_multi_wait -Wl,--wrap=curl_easy_cleanup -L$PREFIX/lib -L$DEPS/lib"
 if [ -z "$GLIBC" ]; then
+  # The calls that wait inside libc are taken over the same way where libc
+  # is linked in (see internal/sapi/nonblock_libc.c).
+  WRAP="$WRAP -Wl,--wrap=res_search -Wl,--wrap=getnameinfo -Wl,--wrap=pclose"
   export CGO_LDFLAGS="$WRAP -Wl,--start-group $LIBS -Wl,--end-group -lstdc++ -lm"
   EXTLDFLAGS="-static"
 else

@@ -7,6 +7,29 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+Waits that Cairo had no hook of its own for now suspend only their fiber:
+`stream_select()`, a child process and its pipes, a file lock, and any C
+extension that opens its own sockets, once the app lists it with
+`$app->nonBlocking()`. The docs say for each extension which of the two
+levels it can take
+([Which level each extension can take](https://github.com/cairophp/docs/blob/main/extension-levels.md)).
+An HTTP server now has timeouts against slow clients, and `static()` serves
+what `publicDir()` serves and no more.
+
+**Upgrading from 0.8.** `$http->static()` no longer serves PHP source,
+hidden files (`.env`, `.git/config`), directory listings or anything outside
+its directory: keep only public files there. A client that takes more than
+10 s to send a request's head, or that stays idle for 2 minutes between
+requests, is cut: `timeouts()` has `header` and `idle` for other values, and
+0 is no limit. In fiber and isolated mode, what a request sets with
+`putenv()` ends with that request: set what every request needs in
+`server.php`. A child process, `stream_select()` and `flock()` no longer hold
+the thread, so other requests of the thread run during them; to have them
+block as before, `$app->hooks(Hook::ALL & ~Hook::EXTENSIONS)`. Update the
+stubs package to `^0.9`, and the image tag to `0.9`.
+
 ### Added
 
 - Waits that Cairo had no hook for suspend only their fiber. With nothing
@@ -1029,7 +1052,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/cairophp/cairo/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/cairophp/cairo/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/cairophp/cairo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/cairophp/cairo/compare/v0.6.0...v0.7.0

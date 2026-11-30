@@ -1,7 +1,8 @@
 // A PHP extension for the tests of App::nonBlocking() and of streams that
-// fibers share: the waits that no function of PHP's own makes, and an
-// object that waits when it goes. nonblocking_ext_test.go builds it with
-// the C compiler and loads it into the server it tests.
+// fibers share: the waits that no function of PHP's own makes, an object
+// that waits when it goes, and a PDO driver whose objects do.
+// nonblocking_ext_test.go builds it with the C compiler and loads it into
+// the server it tests.
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -18,6 +19,7 @@
 #include <unistd.h>
 
 #include <php.h>
+#include <ext/pdo/php_pdo_driver.h>
 #include <zend_exceptions.h>
 
 // waits_record_lock(resource $stream, bool $lockf = false): int
@@ -217,15 +219,21 @@ typedef struct {
 
 static zend_object_handlers farewell_handlers;
 
+// Says goodbye on fd, waits for the server's answer and closes fd.
+static void goodbye(int fd)
+{
+	char answer[16];
+	if (send(fd, "bye\n", 4, MSG_NOSIGNAL) == 4) {
+		(void)!recv(fd, answer, sizeof(answer), 0);
+	}
+	close(fd);
+}
+
 static void farewell_free(zend_object *obj)
 {
 	farewell *f = (farewell *)((char *)obj - offsetof(farewell, std));
 	if (f->fd >= 0) {
-		char answer[16];
-		if (send(f->fd, "bye\n", 4, MSG_NOSIGNAL) == 4) {
-			(void)!recv(f->fd, answer, sizeof(answer), 0);
-		}
-		close(f->fd);
+		goodbye(f->fd);
 	}
 	zend_object_std_dtor(obj);
 }
@@ -271,6 +279,58 @@ static const zend_function_entry farewell_methods[] = {
 	PHP_FE_END
 };
 
+// PDO driver "waits" (DSN "waits:<ip>:<port>"): a connection says goodbye
+// when it goes, as PDO ODBC's do, and so does each statement of it, as SQL
+// Server's do. The classes of both are PDO's, and no function of PDO runs
+// when their last reference goes.
+static int pdo_waits_stmt_dtor(pdo_stmt_t *stmt)
+{
+	goodbye((int)(intptr_t)stmt->driver_data);
+	return 1;
+}
+
+static const struct pdo_stmt_methods pdo_waits_stmt_methods = {.dtor = pdo_waits_stmt_dtor};
+
+// The statement speaks on a descriptor of its own for the connection:
+// at request shutdown a connection may go before its statements.
+static bool pdo_waits_prepare(pdo_dbh_t *dbh, zend_string *sql, pdo_stmt_t *stmt, zval *options)
+{
+	int fd = dup((int)(intptr_t)dbh->driver_data);
+	if (fd < 0) {
+		return false;
+	}
+	stmt->driver_data = (void *)(intptr_t)fd;
+	stmt->methods = &pdo_waits_stmt_methods;
+	return true;
+}
+
+static void pdo_waits_close(pdo_dbh_t *dbh)
+{
+	goodbye((int)(intptr_t)dbh->driver_data);
+}
+
+static const struct pdo_dbh_methods pdo_waits_methods = {.closer = pdo_waits_close, .preparer = pdo_waits_prepare};
+
+// PDO throws when this fails.
+static int pdo_waits_connect(pdo_dbh_t *dbh, zval *options)
+{
+	char ip[64];
+	const char *colon = strchr(dbh->data_source, ':');
+	if (colon == NULL || (size_t)(colon - dbh->data_source) >= sizeof(ip)) {
+		return 0;
+	}
+	snprintf(ip, sizeof(ip), "%.*s", (int)(colon - dbh->data_source), dbh->data_source);
+	int fd = connected(ip, ZEND_STRTOL(colon + 1, NULL, 10));
+	if (fd < 0) {
+		return 0;
+	}
+	dbh->driver_data = (void *)(intptr_t)fd;
+	dbh->methods = &pdo_waits_methods;
+	return 1;
+}
+
+static const pdo_driver_t pdo_waits_driver = {PDO_DRIVER_HEADER(waits), pdo_waits_connect};
+
 static PHP_MINIT_FUNCTION(waits)
 {
 	zend_class_entry ce;
@@ -280,6 +340,20 @@ static PHP_MINIT_FUNCTION(waits)
 	farewell_handlers.offset = offsetof(farewell, std);
 	farewell_handlers.free_obj = farewell_free;
 	farewell_handlers.clone_obj = NULL;
+#if PHP_VERSION_ID >= 80400
+	// What PDO::connect() makes for the driver: a class of this extension
+	// that makes its objects as PDO does.
+	INIT_NS_CLASS_ENTRY(ce, "Pdo", "Waits", NULL);
+	if (php_pdo_register_driver_specific_ce(&pdo_waits_driver, zend_register_internal_class_ex(&ce, php_pdo_get_dbh_ce())) != SUCCESS) {
+		return FAILURE;
+	}
+#endif
+	return php_pdo_register_driver(&pdo_waits_driver);
+}
+
+static PHP_MSHUTDOWN_FUNCTION(waits)
+{
+	php_pdo_unregister_driver(&pdo_waits_driver);
 	return SUCCESS;
 }
 
@@ -292,11 +366,17 @@ static const zend_function_entry waits_functions[] = {
 	PHP_FE_END
 };
 
+static const zend_module_dep waits_deps[] = {
+	ZEND_MOD_REQUIRED("pdo")
+	ZEND_MOD_END
+};
+
 zend_module_entry waits_module_entry = {
-	STANDARD_MODULE_HEADER,
+	STANDARD_MODULE_HEADER_EX, NULL,
+	waits_deps,
 	"waits",
 	waits_functions,
-	PHP_MINIT(waits), NULL, NULL, NULL, NULL,
+	PHP_MINIT(waits), PHP_MSHUTDOWN(waits), NULL, NULL, NULL,
 	"1",
 	STANDARD_MODULE_PROPERTIES
 };

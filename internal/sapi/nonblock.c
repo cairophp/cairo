@@ -116,30 +116,56 @@ static int connects_with(const zend_execute_data *ex, const char *driver)
 	return ZSTR_LEN(dsn) > n && ZSTR_VAL(dsn)[n] == ':' && memcmp(ZSTR_VAL(dsn), driver, n) == 0;
 }
 
+// The connection of a PDO object, its own or its statement's, or NULL: of
+// an object that is neither, of a statement that never had one, and of one
+// whose connection went before it (at request shutdown, in the collector).
+static const pdo_dbh_t *dbh_of(zend_object *obj)
+{
+	if (instanceof_function(obj->ce, php_pdo_get_dbh_ce())) {
+		return php_pdo_dbh_fetch_inner(obj);
+	}
+	// PDO has no getter for its statement class: walk to PDOStatement.
+	const zend_class_entry *ce = obj->ce;
+	while (ce != NULL && !zend_string_equals_literal_ci(ce->name, "PDOStatement")) {
+		ce = ce->parent;
+	}
+	if (ce == NULL) {
+		return NULL;
+	}
+	const pdo_stmt_t *stmt = php_pdo_stmt_fetch_object(obj);
+#if PHP_VERSION_ID >= 80500
+	const zend_object *owner = stmt->database_object_handle;
+#else
+	const zend_object *owner = Z_TYPE(stmt->database_object_handle) == IS_OBJECT ? Z_OBJ(stmt->database_object_handle) : NULL;
+#endif
+	return owner != NULL && !(OBJ_FLAGS(owner) & IS_OBJ_FREE_CALLED) ? stmt->dbh : NULL;
+}
+
+static int has_driver(const pdo_dbh_t *dbh, const char *driver)
+{
+	return dbh != NULL && dbh->driver != NULL
+		&& lower_eq(dbh->driver->driver_name, dbh->driver->driver_name_len, driver);
+}
+
 // Whether the PDO object that a method runs on has this driver.
 static int driver_matches(const zend_execute_data *ex, const char *driver)
 {
 	if (Z_TYPE(ex->This) != IS_OBJECT) {
 		return connects_with(ex, driver);   // PDO::connect()
 	}
-	zend_object *obj = Z_OBJ(ex->This);
-	pdo_dbh_t *dbh = NULL;
-	if (instanceof_function(obj->ce, php_pdo_get_dbh_ce())) {
-		dbh = php_pdo_dbh_fetch_inner(obj);
-		if (dbh != NULL && dbh->driver == NULL) {
-			return connects_with(ex, driver);
-		}
-	} else {
-		// PDO has no getter for its statement class: walk to PDOStatement.
-		for (const zend_class_entry *ce = obj->ce; ce != NULL; ce = ce->parent) {
-			if (zend_string_equals_literal_ci(ce->name, "PDOStatement")) {
-				dbh = php_pdo_stmt_fetch_object(obj)->dbh;
-				break;
-			}
+	const pdo_dbh_t *dbh = dbh_of(Z_OBJ(ex->This));
+	return dbh != NULL && dbh->driver == NULL ? connects_with(ex, driver) : has_driver(dbh, driver);
+}
+
+int nb_pdo_entry(zend_object *obj)
+{
+	const pdo_dbh_t *dbh = nb_pdo_count > 0 ? dbh_of(obj) : NULL;
+	for (int i = 0; dbh != NULL && i < nb_pdo_count; i++) {
+		if (has_driver(dbh, nb_entries[nb_pdo[i]].driver)) {
+			return nb_pdo[i];
 		}
 	}
-	return dbh != NULL && dbh->driver != NULL
-		&& lower_eq(dbh->driver->driver_name, dbh->driver->driver_name_len, driver);
+	return -1;
 }
 
 // The entry that a call of marked function f falls under on this thread, or -1.
@@ -355,9 +381,7 @@ static void mark_module(const zend_module_entry *m, int entry, nb_kind kind, boo
 			}
 		} ZEND_HASH_FOREACH_END();
 	} ZEND_HASH_FOREACH_END();
-	if (kind == NB_MODULE) {
-		nb_free_mark(m, entry);
-	}
+	nb_free_mark(m, kind == NB_MODULE ? entry : NB_BY_DRIVER);
 }
 
 // Marks what entry names (rest: "" for the whole extension m, else a

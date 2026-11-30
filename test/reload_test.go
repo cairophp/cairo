@@ -151,7 +151,8 @@ func (a *reloadApp) declare(path, body string) {
 
 // hammer sends requests to path, one after the other, until the function it
 // returns is called, which reports the answers that were not 200 with one of
-// the bodies.
+// the bodies. It sends ten at least: a reload may be over within two, and
+// the ones after it are answered by the new threads.
 func (a *reloadApp) hammer(path string, bodies ...string) (stop func()) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -161,10 +162,9 @@ func (a *reloadApp) hammer(path string, bodies ...string) (stop func()) {
 		for sent := 0; ; sent++ {
 			select {
 			case <-done:
-				if sent < 10 {
-					a.t.Errorf("%s: only %d requests were sent", path, sent)
+				if sent >= 10 {
+					return
 				}
-				return
 			default:
 			}
 			code, body := a.get(path)

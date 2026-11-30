@@ -214,6 +214,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
 	PHP_FE(cairo_wait_socket, arginfo_cairo_wait_socket)
 	PHP_FE(cairo_wait_sockets, arginfo_cairo_wait_sockets)
+	PHP_FE(cairo_wake_socket, arginfo_cairo_wake_socket)
 	PHP_FE(cairo_wait_here, arginfo_cairo_wait_here)
 	PHP_FE(cairo_offload_send, arginfo_cairo_offload_send)
 	PHP_FE(cairo_offload_done, arginfo_cairo_offload_done)
@@ -521,6 +522,7 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 		EG(main_fiber_context)->reserved[cairo_fiber_slot] = NULL;
 	}
 	cairo_fibers_shutdown();
+	cairo_sockets_forget_waits();
 	cairo_extensions_request_shutdown();
 	return SUCCESS;
 }

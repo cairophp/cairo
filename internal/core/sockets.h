@@ -38,6 +38,9 @@ void cairo_sockets_wake(int32_t waker);
 // The PHP request of the calling thread has ended: its epoll is closed.
 void cairo_sockets_request_end(void);
 
+// The fibers of the calling thread are gone, and their waits with them.
+void cairo_sockets_forget_waits(void);
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_wait_socket, 0, 0, 6)
 	ZEND_ARG_INFO(0, fd)
 	ZEND_ARG_INFO(0, events)
@@ -55,6 +58,10 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_wait_sockets, 0, 0, 5)
 	ZEND_ARG_INFO(0, at)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_wake_socket, 0, 0, 1)
+	ZEND_ARG_INFO(0, fd)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_wait_here, 0, 0, 2)
 	ZEND_ARG_INFO(0, fd)
 	ZEND_ARG_INFO(0, write)
@@ -62,6 +69,7 @@ ZEND_END_ARG_INFO()
 
 PHP_FUNCTION(cairo_wait_socket);
 PHP_FUNCTION(cairo_wait_sockets);
+PHP_FUNCTION(cairo_wake_socket);
 PHP_FUNCTION(cairo_wait_here);
 
 #endif

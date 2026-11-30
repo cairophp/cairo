@@ -1,9 +1,10 @@
-// A PHP extension for the tests of App::nonBlocking(): the waits that no
-// function of PHP's own makes. nonblocking_ext_test.go builds it with the C
+// A PHP extension for the tests of App::nonBlocking() and of streams that
+// fibers share: the waits that no function of PHP's own makes. nonblocking_ext_test.go builds it with the C
 // compiler and loads it into the server it tests.
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
@@ -75,9 +76,65 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_epoll, 0, 1, IS_LONG, 0)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+// waits_line(resource $stream): string|false
+// Reads a line of $stream as the client of a server does that keeps its
+// connection in a stream: when the read fails it gives the connection up
+// and closes the stream, whatever exception is on its way.
+PHP_FUNCTION(waits_line)
+{
+	zval *zstream;
+	php_stream *stream;
+	size_t len;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_RESOURCE(zstream)
+	ZEND_PARSE_PARAMETERS_END();
+	php_stream_from_zval(stream, zstream);
+	char *line = php_stream_get_line(stream, NULL, 0, &len);
+	if (line == NULL) {
+		php_stream_free(stream, PHP_STREAM_FREE_KEEP_RSRC | PHP_STREAM_FREE_CLOSE);
+		RETURN_FALSE;
+	}
+	RETVAL_STRINGL(line, len);
+	efree(line);
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_waits_line, 0, 0, 1)
+	ZEND_ARG_INFO(0, stream)
+ZEND_END_ARG_INFO()
+
+// waits_poll(resource $stream, int $ms): int
+// Waits for the connection of $stream as a library waits for its own: in
+// poll() on the descriptor, for $ms at most. Returns what poll() did, or
+// minus the errno.
+PHP_FUNCTION(waits_poll)
+{
+	zval *zstream;
+	zend_long ms;
+	php_stream *stream;
+	int fd;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_RESOURCE(zstream)
+		Z_PARAM_LONG(ms)
+	ZEND_PARSE_PARAMETERS_END();
+	php_stream_from_zval(stream, zstream);
+	if (ms < 0 || ms > 10000 || php_stream_cast(stream, PHP_STREAM_AS_FD, (void **)&fd, 0) != SUCCESS) {
+		RETURN_LONG(-EBADF);
+	}
+	struct pollfd p = {.fd = fd, .events = POLLIN};
+	int r = poll(&p, 1, (int)ms);
+	RETURN_LONG(r >= 0 ? r : -errno);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
+	ZEND_ARG_INFO(0, stream)
+	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_record_lock, arginfo_waits_record_lock)
 	PHP_FE(waits_epoll, arginfo_waits_epoll)
+	PHP_FE(waits_line, arginfo_waits_line)
+	PHP_FE(waits_poll, arginfo_waits_poll)
 	PHP_FE_END
 };
 

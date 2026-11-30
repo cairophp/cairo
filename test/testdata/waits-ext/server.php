@@ -11,6 +11,9 @@ use Cairo\Context\DeadlineExceeded;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
+use function Cairo\async;
+use function Cairo\await;
+
 $app = new App();
 $app->nonBlocking(['waits']);
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
@@ -36,6 +39,18 @@ $http->get('/epoll', function (Request $req): Response {
     $start = hrtime(true);
     $events = waits_epoll((int) $req->query('ms'));
     return Response::json(['events' => $events, 'waited' => (hrtime(true) - $start) / 1e9]);
+});
+
+// A fiber waits inside the extension for the connection to ?addr=, for
+// 0.5 s at most, and this one closes that connection under it after 0.1 s.
+$http->get('/closed', function (Request $req): Response {
+    $connection = stream_socket_client('tcp://' . $req->query('addr'));
+    $start = hrtime(true);
+    $waiter = async(static fn (): int => waits_poll($connection, 500));
+    Cairo\sleep(0.1);
+    fclose($connection);
+    $closed = (hrtime(true) - $start) / 1e9;
+    return Response::json(['poll' => await($waiter), 'closed' => $closed, 'took' => (hrtime(true) - $start) / 1e9]);
 });
 
 return $app;

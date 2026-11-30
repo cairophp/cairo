@@ -528,36 +528,50 @@ static int cairo_not_ready(void)
 	return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
-// What PHP's own read does with the bytes of a successful recv().
-static ssize_t cairo_sock_got(php_stream *stream, php_netstream_data_t *sock, ssize_t n)
+// Whether a read or a write goes on to try again after its wait (1), or
+// is over: the stream's time is up (-1), the request's is, with its
+// exception thrown (-2), or another fiber closes the stream (-3), which
+// waits until this one is out of it (close() in nonblock_calls.c). 0: the
+// runtime declined, and PHP's own call blocks.
+static int cairo_sock_waited(php_netstream_data_t *sock, int write)
 {
-	sock->timeout_event = 0;
-	php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
-	return n;
+	int r = cairo_wait_fd(sock, write);
+	if (r == -1) {
+		sock->timeout_event = 1;
+	}
+	return r;
 }
 
+// A fiber that is woken for a socket may find that another fiber of the
+// thread was faster, so it tries again and waits again: PHP's own read and
+// write would wait for the socket with the whole thread.
 static ssize_t cairo_sock_read(php_stream *stream, char *buf, size_t count)
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked && !stream->has_buffered_data
 		&& !(sock->timeout.tv_sec == 0 && sock->timeout.tv_usec == 0)) {
-		ssize_t n = recv(sock->socket, buf, count, MSG_DONTWAIT);
-		if (n > 0) {
-			return cairo_sock_got(stream, sock, n);
-		}
-		// The end of the stream and an error are PHP's own read's to report.
-		if (n < 0 && cairo_not_ready()) {
-			int r = cairo_wait_fd(sock, 0);
-			if (r == -1) {
-				sock->timeout_event = 1;
+		for (;;) {
+			ssize_t n = recv(sock->socket, buf, count, MSG_DONTWAIT);
+			if (n > 0) {
+				sock->timeout_event = 0;
+				php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
+				return n;
+			}
+			// The end of the stream and an error are PHP's own read's to report.
+			if (n == 0 || !cairo_not_ready()) {
+				break;
+			}
+			int r = cairo_sock_waited(sock, 0);
+			if (r == -3) {
+				stream->eof = 1;
+				return 0;
+			}
+			if (r < 0) {
 				return -1;
 			}
-			if (r == -2) {
-				return -1;
-			}
-			if (r == 1 && (n = recv(sock->socket, buf, count, MSG_DONTWAIT)) > 0) {
-				return cairo_sock_got(stream, sock, n);
+			if (r == 0) {
+				break;
 			}
 		}
 	}
@@ -569,20 +583,22 @@ static ssize_t cairo_sock_write(php_stream *stream, const char *buf, size_t coun
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked) {
-		ssize_t n = send(sock->socket, buf, count, MSG_DONTWAIT);
-		if (n > 0) {
-			php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
-			return n;
-		}
-		// A failed send is sent again by PHP's own write, which reports it.
-		if (n < 0 && cairo_not_ready()) {
-			int r = cairo_wait_fd(sock, 1);
-			if (r == -1) {
-				sock->timeout_event = 1;
+		for (;;) {
+			ssize_t n = send(sock->socket, buf, count, MSG_DONTWAIT);
+			if (n > 0) {
+				php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
+				return n;
+			}
+			// A failed send is sent again by PHP's own write, which reports it.
+			if (n == 0 || !cairo_not_ready()) {
+				break;
+			}
+			int r = cairo_sock_waited(sock, 1);
+			if (r < 0) {
 				return -1;
 			}
-			if (r == -2) {
-				return -1;
+			if (r == 0) {
+				break;
 			}
 		}
 	}

@@ -96,7 +96,14 @@ int fstat(int fd, struct stat *st)
 int close(int fd)
 {
 	forget(fd);
-	return (int)syscall(SYS_close, fd);
+	// The descriptor is closed before another fiber runs: one that closes
+	// it too meanwhile would have this call close the next with its number.
+	long wait = cairo_sockets_waited() ? nb_closing(fd) : 0;
+	int r = (int)syscall(SYS_close, fd);
+	if (wait != 0) {
+		nb_closed(wait);
+	}
+	return r;
 }
 
 int dup2(int old, int fd)

@@ -533,6 +533,18 @@ int64_t nb_watch_begin(void)
 	return cairo_mono_ns();
 }
 
+// The function of an extension that is running, and its name for a report.
+static const zend_function *running(char *name, size_t size)
+{
+	const zend_function *fn = EG(current_execute_data)->func;
+	if (fn->common.scope != NULL) {
+		snprintf(name, size, "%s::%s", ZSTR_VAL(fn->common.scope->name), ZSTR_VAL(fn->common.function_name));
+	} else {
+		snprintf(name, size, "%s", ZSTR_VAL(fn->common.function_name));
+	}
+	return fn;
+}
+
 void nb_watch_end(int64_t began, const char *call)
 {
 	int64_t ns = cairo_mono_ns() - began;
@@ -540,14 +552,18 @@ void nb_watch_end(int64_t began, const char *call)
 		return;
 	}
 	int saved = errno;
-	const zend_function *fn = EG(current_execute_data)->func;
 	char name[160];
-	if (fn->common.scope != NULL) {
-		snprintf(name, sizeof(name), "%s::%s", ZSTR_VAL(fn->common.scope->name), ZSTR_VAL(fn->common.function_name));
-	} else {
-		snprintf(name, sizeof(name), "%s", ZSTR_VAL(fn->common.function_name));
-	}
+	const zend_function *fn = running(name, sizeof(name));
 	goNonblockBlocked((char *)fn->internal_function.module->name, name, (char *)call, (long)(ns / 1000000));
+	errno = saved;
+}
+
+void nb_report_shared(void)
+{
+	int saved = errno;
+	char name[160];
+	const zend_function *fn = running(name, sizeof(name));
+	goNonblockShared((char *)fn->internal_function.module->name, name);
 	errno = saved;
 }
 

@@ -158,3 +158,51 @@ func TestSocketReadFindsTheEnd(t *testing.T) {
 		t.Errorf("reading past the last line of a server that closed: %v", out)
 	}
 }
+
+// A stream that one fiber closes while another waits in a read of it: the
+// read ends at once, and the reader is out of the stream before PHP frees
+// it. It used to wake at the stream's timeout, in memory that was freed.
+func TestSocketClosedUnderAReadEndsTheRead(t *testing.T) {
+	out := getJSON(t, "/sockets/closed?addr="+pongAfter(t))
+	if took, _ := out["took"].(float64); out["read"] != false || out["closed"] != true || took > 0.25 {
+		t.Errorf("a read of an answer that takes 0.4s, of a stream that is closed at 0.05s: %v", out)
+	}
+	// Past the read's own timeout of 0.3s the thread still serves.
+	if out := getJSON(t, "/sockets/timeout?addr="+pongAfter(t)); out["second"] != "pong" {
+		t.Errorf("the request after it: %v", out)
+	}
+}
+
+// A fiber that is woken for a socket and finds that another fiber took what
+// came waits again in its fiber, not with the thread in PHP's own read.
+func TestSocketWaitGoesOnWhenTheAnswerWasTaken(t *testing.T) {
+	out := getJSON(t, "/sockets/taken?addr="+pongAfter(t))
+	got := []any{out["first"], out["second"]}
+	if !(got[0] == "pong\n" && got[1] == false) && !(got[0] == false && got[1] == "pong\n") {
+		t.Errorf("two fibers reading one answer: %v, want it once", got)
+	}
+	if slept, _ := out["slept"].(float64); slept < 0.35 || slept > 0.8 {
+		t.Errorf("next to the fiber that waits out the stream's 1s, a 0.4s sleep took %vs", slept)
+	}
+}
+
+// A client in C that fibers share closes its stream when a read fails. The
+// second fiber's read fails because the first waits on the socket, so the
+// stream is closed under the first, with an exception on its way: both
+// fibers end at once. The first used to wake at the stream's timeout of 1s.
+func TestSharedConnectionOfAClientInCIsClosedUnderAReader(t *testing.T) {
+	s := serveOnOneThread(t, "testdata/shared-stream/server.php", waitsExtension(t)...)
+	var got struct {
+		First, Second any
+		Took          float64
+		Open          bool
+	}
+	body, err := s.fetch("/client?addr=" + pongAfter(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode(t, body, &got)
+	if got.First != false || got.Second != "socket is already in use by another fiber" || got.Took > 0.3 || got.Open {
+		t.Errorf("two fibers on one connection of a client that closes it: %+v", got)
+	}
+}

@@ -349,6 +349,31 @@ func TestInheritedMethodOfAListedClassSuspendsOnlyTheFiber(t *testing.T) {
 	}
 }
 
+// The entry that names a function counts for it, whichever of the two the
+// app listed first: with ext-sockets taking turns and socket_read()
+// concurrent, five reads of 0.3s overlap, and three waits in socket_recv()
+// go one after the other.
+func TestEntryOfAFunctionComesBeforeItsExtensions(t *testing.T) {
+	for _, order := range []string{"extension-first", "function-first"} {
+		s := serveOnOneThread(t, "testdata/nonblocking-entries/server.php", "CAIRO_NB_ORDER="+order)
+		peer := pongAfter(t)
+		took, err := s.together(5, "/ask?secs=0.3&addr="+peer, "pong")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took > time.Second {
+			t.Errorf("%s: five reads of 0.3s with socket_read() concurrent took %s: they took turns", order, took.Round(time.Millisecond))
+		}
+		took, err = s.together(3, "/ask?with=recv&secs=0.3&addr="+peer, "pong")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took < 800*time.Millisecond {
+			t.Errorf("%s: three waits of 0.3s in socket_recv() took %s: they overlapped", order, took.Round(time.Millisecond))
+		}
+	}
+}
+
 // An extension that is not listed blocks the thread, and detectBlocking()
 // names the function and the extension that did.
 func TestBlockingReportNamesTheFunction(t *testing.T) {

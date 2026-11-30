@@ -233,6 +233,43 @@ namespace Cairo\Internal {
             return (array) Scheduler::instance()->call('lookup', json_encode(['host' => $host], JSON_THROW_ON_ERROR));
         }
 
+        /** @var array<int, \Fiber|true> a socket => the fiber that waits to close its stream; true: the thread's own stack does */
+        private static array $closing = [];
+
+        /**
+         * The stream of socket $fd is being closed while another fiber
+         * waits inside a read or a write of it (cairo_sock_close() in
+         * socket_hook.c, which has shut the socket down, so that wait is
+         * over). Waits until left() says that fiber is out, under no
+         * context: PHP frees the stream when this returns. False when
+         * nothing here can wait.
+         */
+        public static function closing(int $fd): bool
+        {
+            if (($fiber = \Fiber::getCurrent()) !== null) {
+                self::$closing[$fd] = $fiber;
+                \Fiber::suspend();
+                return true;
+            }
+            if (!Scheduler::onStack()) {
+                return false;
+            }
+            self::$closing[$fd] = true;
+            Scheduler::instance()->drive(static fn (): bool => !isset(self::$closing[$fd]));
+            return true;
+        }
+
+        /** The fiber that closing($fd) waits for is out of the stream. */
+        public static function left(int $fd): bool
+        {
+            $closing = self::$closing[$fd] ?? null;
+            unset(self::$closing[$fd]);
+            if ($closing instanceof \Fiber) {
+                Scheduler::instance()->ready($closing);
+            }
+            return $closing !== null;
+        }
+
         /**
          * Hooks run only in fibers Cairo started on a request thread, and
          * not in the only fiber a script has to run, which waits with its

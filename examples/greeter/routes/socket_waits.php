@@ -4,7 +4,8 @@
 // the stream's timeout or with its context, the thread still takes
 // everything else while a fiber waits on a socket, and one fiber waits on a
 // socket at a time. A read or a write is tried first and waits only when
-// the socket is not ready. ?addr= is a server that reads a number of seconds,
+// the socket is not ready. A stream that another fiber closes ends the read,
+// and a fiber that finds its answer taken waits again. ?addr= is a server that reads a number of seconds,
 // waits that long and answers "pong".
 
 declare(strict_types=1);
@@ -162,5 +163,43 @@ return function ($http): void {
             $second = $e->getMessage();
         }
         return Response::json(['first' => await($first), 'second' => $second]);
+    });
+
+    // One fiber waits in a read whose answer comes at 0.4s, and another
+    // closes the stream at 0.05s: the read ends then, as at the end of the
+    // stream, and the stream is freed only after the reader has left it.
+    $http->get('/sockets/closed', function (Request $req) use ($ask): Response {
+        $conn = $ask($req, 0.4);
+        stream_set_timeout($conn, 0, 300000);
+        $start = microtime(true);
+        $reader = async(fn () => fgets($conn));
+        sleep(0.05);
+        $closed = fclose($conn);
+        return Response::json(['read' => await($reader), 'closed' => $closed, 'took' => round(microtime(true) - $start, 2)]);
+    });
+
+    // Two fibers read one socket in turn, and both are woken in the same
+    // turn of the loop: the answer comes at 0.2s and the second fiber's sleep
+    // ends at 0.25s, while a third keeps the thread busy until 0.3s. One of
+    // them takes the answer. The other finds nothing and waits again in its
+    // fiber, for the stream's 1s: a sleep of 0.4s beside them takes its own
+    // time.
+    $http->get('/sockets/taken', function (Request $req) use ($ask): Response {
+        $conn = $ask($req, 0.2);
+        stream_set_timeout($conn, 1);
+        $beside = async(function (): float {
+            $start = microtime(true);
+            sleep(0.4);
+            return microtime(true) - $start;
+        });
+        $first = async(fn () => fgets($conn));
+        $second = async(function () use ($conn) {
+            sleep(0.25);
+            return fgets($conn);
+        });
+        sleep(0.15);
+        for ($until = hrtime(true) + 150_000_000; hrtime(true) < $until;) {
+        }
+        return Response::json(['first' => await($first), 'second' => await($second), 'slept' => round(await($beside), 2)]);
     });
 };

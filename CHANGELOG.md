@@ -47,6 +47,15 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A stream that one fiber closes while another waits in a read or a write of
+  it, as happens to a connection that fibers share when its client gives it
+  up after a failed read: the read ends at once, as at the end of the
+  stream, and PHP frees the stream only after that fiber has left it.
+  Before, the reader woke at the stream's timeout, in a stream that was
+  freed, which could end the process.
+- A fiber that is woken for a socket and finds that another fiber of the
+  thread took what came waits again in its fiber. Before, it waited in PHP's
+  own read, with the whole thread, for the stream's timeout.
 - `publicDir()` serves a top-level `.well-known` directory (security.txt,
   ACME challenges, app links) instead of handing it to the app.
 - In fiber and isolated mode, what a request sets with `putenv()` is that

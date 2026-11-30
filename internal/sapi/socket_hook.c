@@ -14,9 +14,12 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <php.h>
 #include <php_network.h>
+#include <zend_exceptions.h>
+#include <zend_fibers.h>
 #include <ext/json/php_json.h>
 #include <ext/standard/php_fopen_wrappers.h>
 #include <zend_smart_str.h>
@@ -114,15 +117,106 @@ int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 	return out;
 }
 
+// A fiber that waits inside a read or a write of a stream, on its own stack
+// while it does. PHP's read holds the stream across that wait, so the stream
+// must not be freed until the fiber is out (cairo_sock_close()).
+typedef struct inside {
+	php_stream *stream;
+	bool closing;   // a fiber waits for this one to leave: Hooks::closing()
+	uint32_t list;
+	struct inside *prev, *next;
+} inside;
+
+// The fibers of this thread that wait so. The list is the stacks of fibers,
+// which are the PHP request's memory: its shutdown begins another list, and
+// a fiber that leaves afterwards touches neither.
+static __thread inside *waiting;
+static __thread uint32_t waiting_list;
+
+static void inside_enter(inside *in)
+{
+	in->list = waiting_list;
+	in->next = waiting;
+	if (waiting != NULL) {
+		waiting->prev = in;
+	}
+	waiting = in;
+}
+
+static void inside_leave(inside *in)
+{
+	if (in->list != waiting_list) {
+		return;
+	}
+	if (in->next != NULL) {
+		in->next->prev = in->prev;
+	}
+	if (in->prev != NULL) {
+		in->prev->next = in->next;
+	} else {
+		waiting = in->next;
+	}
+}
+
+static inside *inside_of(const php_stream *stream)
+{
+	inside *in = waiting;
+	while (in != NULL && in->stream != stream) {
+		in = in->next;
+	}
+	return in;
+}
+
+// Calls Hooks::closing($fd) or Hooks::left($fd) and returns what it does.
+// Either may run with an exception on its way: the one that ended the wait,
+// or the one for which an extension gives its connection up. It is kept
+// here, on the fiber's own stack, because closing() lets other fibers run.
+static bool stream_hook(const char *method, size_t len, int fd)
+{
+	zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Internal\\Hooks"), 0);
+	zend_class_entry *hooks = zend_lookup_class(name);
+	zend_string_release(name);
+	zend_function *fn = hooks == NULL ? NULL : zend_hash_str_find_ptr(&hooks->function_table, method, len);
+	if (fn == NULL) {
+		return false;
+	}
+	zend_object *thrown = EG(exception);
+	const zend_op *before = EG(opline_before_exception);
+	EG(exception) = NULL;
+	zval arg, retval;
+	ZVAL_LONG(&arg, (zend_long)fd);
+	ZVAL_UNDEF(&retval);
+	zend_call_known_function(fn, NULL, fn->common.scope, &retval, 1, &arg, NULL);
+	bool out = EG(exception) == NULL && Z_TYPE(retval) == IS_TRUE;
+	zval_ptr_dtor(&retval);
+	if (thrown != NULL) {
+		EG(opline_before_exception) = before;
+		if (EG(exception) != NULL) {
+			zend_exception_set_previous(EG(exception), thrown);
+		} else {
+			EG(exception) = thrown;
+		}
+	}
+	return out;
+}
+
 // A stream's socket was just found not ready: waits for it under the
 // stream's own timeout.
-static int cairo_wait_fd(php_netstream_data_t *sock, int write)
+static int cairo_wait_fd(php_stream *stream, php_netstream_data_t *sock, int write)
 {
 	double timeout = -1;
 	if (sock->timeout.tv_sec != -1) {
 		timeout = (double)sock->timeout.tv_sec + (double)sock->timeout.tv_usec / 1e6;
 	}
-	return cairo_hook_wait((int)sock->socket, write, timeout, false);
+	int fd = (int)sock->socket;
+	inside me = {.stream = stream};
+	inside_enter(&me);
+	int r = cairo_hook_wait(fd, write, timeout, false);
+	inside_leave(&me);
+	if (me.closing) {
+		stream_hook(ZEND_STRL("left"), fd);
+	}
+	return r;
 }
 
 // TLS options from the stream context's "ssl" group, in Go's terms.
@@ -528,36 +622,44 @@ static int cairo_not_ready(void)
 	return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
-// What PHP's own read does with the bytes of a successful recv().
-static ssize_t cairo_sock_got(php_stream *stream, php_netstream_data_t *sock, ssize_t n)
+// Whether a read or a write goes on to try again after its wait (1), or
+// has failed (-1): the stream's time is up, or the request's is, with its
+// exception thrown. 0: the runtime declined, and PHP's own call blocks.
+static int cairo_sock_waited(php_stream *stream, php_netstream_data_t *sock, int write)
 {
-	sock->timeout_event = 0;
-	php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
-	return n;
+	int r = cairo_wait_fd(stream, sock, write);
+	if (r == -1) {
+		sock->timeout_event = 1;
+	}
+	return r == -2 ? -1 : r;
 }
 
+// A fiber that is woken for a socket may find that another fiber of the
+// thread was faster, so it tries again and waits again: PHP's own read and
+// write would wait for the socket with the whole thread.
 static ssize_t cairo_sock_read(php_stream *stream, char *buf, size_t count)
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked && !stream->has_buffered_data
 		&& !(sock->timeout.tv_sec == 0 && sock->timeout.tv_usec == 0)) {
-		ssize_t n = recv(sock->socket, buf, count, MSG_DONTWAIT);
-		if (n > 0) {
-			return cairo_sock_got(stream, sock, n);
-		}
-		// The end of the stream and an error are PHP's own read's to report.
-		if (n < 0 && cairo_not_ready()) {
-			int r = cairo_wait_fd(sock, 0);
-			if (r == -1) {
-				sock->timeout_event = 1;
+		for (;;) {
+			ssize_t n = recv(sock->socket, buf, count, MSG_DONTWAIT);
+			if (n > 0) {
+				sock->timeout_event = 0;
+				php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
+				return n;
+			}
+			// The end of the stream and an error are PHP's own read's to report.
+			if (n == 0 || !cairo_not_ready()) {
+				break;
+			}
+			int r = cairo_sock_waited(stream, sock, 0);
+			if (r < 0) {
 				return -1;
 			}
-			if (r == -2) {
-				return -1;
-			}
-			if (r == 1 && (n = recv(sock->socket, buf, count, MSG_DONTWAIT)) > 0) {
-				return cairo_sock_got(stream, sock, n);
+			if (r == 0) {
+				break;
 			}
 		}
 	}
@@ -569,24 +671,51 @@ static ssize_t cairo_sock_write(php_stream *stream, const char *buf, size_t coun
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked) {
-		ssize_t n = send(sock->socket, buf, count, MSG_DONTWAIT);
-		if (n > 0) {
-			php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
-			return n;
-		}
-		// A failed send is sent again by PHP's own write, which reports it.
-		if (n < 0 && cairo_not_ready()) {
-			int r = cairo_wait_fd(sock, 1);
-			if (r == -1) {
-				sock->timeout_event = 1;
+		for (;;) {
+			ssize_t n = send(sock->socket, buf, count, MSG_DONTWAIT);
+			if (n > 0) {
+				php_stream_notify_progress_increment(PHP_STREAM_CONTEXT(stream), n, 0);
+				return n;
+			}
+			// A failed send is sent again by PHP's own write, which reports it.
+			if (n == 0 || !cairo_not_ready()) {
+				break;
+			}
+			int r = cairo_sock_waited(stream, sock, 1);
+			if (r < 0) {
 				return -1;
 			}
-			if (r == -2) {
-				return -1;
+			if (r == 0) {
+				break;
 			}
 		}
 	}
 	return orig->write(stream, buf, count);
+}
+
+// A stream that is closed while a fiber waits inside a read or a write of
+// it: that fiber would wake at the stream's timeout, in PHP's read of a
+// stream that PHP has freed. So the socket is shut down first, which ends the
+// wait with the end of the stream, and the fiber that closes waits until the
+// other one is out. It cannot wait where fibers do not switch (a destructor
+// that the garbage collector runs): there the close is PHP's own.
+static int cairo_sock_close(php_stream *stream, int close_handle)
+{
+	const php_stream_ops *orig = find_orig_ops(stream->ops);
+	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
+	inside *in;
+	if (waiting != NULL && sock != NULL && sock->socket != -1 && !zend_fiber_switch_blocked()) {
+		int fd = (int)sock->socket;
+		while ((in = inside_of(stream)) != NULL) {
+			shutdown(fd, SHUT_RDWR);
+			in->closing = true;
+			if (!stream_hook(ZEND_STRL("closing"), fd)) {
+				in->closing = false;
+				break;
+			}
+		}
+	}
+	return orig->close(stream, close_handle);
 }
 
 // The hooked copy of a socket ops table, made the first time a stream with
@@ -609,6 +738,7 @@ static const php_stream_ops *hooked_ops_for(const php_stream_ops *ops, int kind)
 		sock_ops_hooked[i] = *ops;
 		sock_ops_hooked[i].read = cairo_sock_read;
 		sock_ops_hooked[i].write = cairo_sock_write;
+		sock_ops_hooked[i].close = cairo_sock_close;
 		if (ops->set_option != NULL) {
 			sock_ops_hooked[i].set_option = cairo_sock_set_option;
 		}
@@ -683,10 +813,23 @@ static void cairo_hook_sockets(void)
 	}
 }
 
+// PHP closes the streams that are left after its request has shut down,
+// when the fibers and their stacks are gone.
+static void cairo_socket_request_shutdown(void)
+{
+	waiting = NULL;
+	waiting_list++;
+}
+
 static void cairo_socket_request_end(void)
 {
 	wait_fn = wait_pgsql_fn = NULL;
 	crypto_setup_stream = NULL;
+	cairo_socket_request_shutdown();
 }
 
-const cairo_extension cairo_socket_hooks = {.startup = cairo_hook_sockets, .request_end = cairo_socket_request_end};
+const cairo_extension cairo_socket_hooks = {
+	.startup = cairo_hook_sockets,
+	.request_shutdown = cairo_socket_request_shutdown,
+	.request_end = cairo_socket_request_end,
+};

@@ -1,5 +1,6 @@
 // A PHP extension for the tests of App::nonBlocking() and of streams that
-// fibers share: the waits that no function of PHP's own makes, and an
+// fibers share: the waits that no function of PHP's own makes (and those
+// of sysvsem and sysvmsg, which the tests' PHP is built without), and an
 // object that waits when it goes. nonblocking_ext_test.go builds it with
 // the C compiler and loads it into the server it tests.
 
@@ -13,6 +14,9 @@
 #include <poll.h>
 #include <stddef.h>
 #include <sys/epoll.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/sem.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
@@ -137,6 +141,112 @@ PHP_FUNCTION(waits_poll)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
 	ZEND_ARG_INFO(0, stream)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+// System V semaphores and message queues, as sysvsem and sysvmsg call them.
+
+// waits_ipc_new(bool $queue): int
+// A message queue, or a semaphore with the value 0, of the process's own.
+// Returns its id, or minus the errno.
+PHP_FUNCTION(waits_ipc_new)
+{
+	bool queue;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_BOOL(queue)
+	ZEND_PARSE_PARAMETERS_END();
+	int id = queue ? msgget(IPC_PRIVATE, 0600) : semget(IPC_PRIVATE, 1, 0600);
+	RETURN_LONG(id >= 0 ? id : -errno);
+}
+
+// waits_ipc_remove(int $id, bool $queue): void
+PHP_FUNCTION(waits_ipc_remove)
+{
+	zend_long id;
+	bool queue;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(id)
+		Z_PARAM_BOOL(queue)
+	ZEND_PARSE_PARAMETERS_END();
+	if (queue) {
+		msgctl((int)id, IPC_RMID, NULL);
+	} else {
+		semctl((int)id, 0, IPC_RMID);
+	}
+}
+
+// waits_sem_add(int $id, int $by): int
+// Adds $by to the semaphore; a negative $by waits until the value allows
+// it. Returns 0, or the errno.
+PHP_FUNCTION(waits_sem_add)
+{
+	zend_long id, by;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(id)
+		Z_PARAM_LONG(by)
+	ZEND_PARSE_PARAMETERS_END();
+	struct sembuf op = {.sem_op = (short)by};
+	RETURN_LONG(semop((int)id, &op, 1) == 0 ? 0 : errno);
+}
+
+typedef struct {
+	long type;
+	char text[1024];
+} waits_message;
+
+// waits_msg_send(int $id, int $bytes, bool $wait): int
+// Sends a message of $bytes (1024 at most), waiting for room in a queue
+// that is full when $wait says so. Returns 0, or the errno.
+PHP_FUNCTION(waits_msg_send)
+{
+	zend_long id, bytes;
+	bool wait;
+	ZEND_PARSE_PARAMETERS_START(3, 3)
+		Z_PARAM_LONG(id)
+		Z_PARAM_LONG(bytes)
+		Z_PARAM_BOOL(wait)
+	ZEND_PARSE_PARAMETERS_END();
+	waits_message message = {.type = 1};
+	if (bytes < 0 || bytes > (zend_long)sizeof(message.text)) {
+		RETURN_LONG(EINVAL);
+	}
+	RETURN_LONG(msgsnd((int)id, &message, (size_t)bytes, wait ? 0 : IPC_NOWAIT) == 0 ? 0 : errno);
+}
+
+// waits_msg_receive(int $id): int
+// Waits for a message. Returns its size, or minus the errno.
+PHP_FUNCTION(waits_msg_receive)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	waits_message message;
+	ssize_t n = msgrcv((int)id, &message, sizeof(message.text), 0, 0);
+	RETURN_LONG(n >= 0 ? n : -errno);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_ipc_new, 0, 1, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, queue, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_ipc_remove, 0, 2, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, queue, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_sem_add, 0, 2, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, by, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_msg_send, 0, 3, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, bytes, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, wait, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_msg_receive, 0, 1, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
 // Connects to $ip:$port, or returns -1 with errno.
@@ -289,6 +399,11 @@ static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_line, arginfo_waits_line)
 	PHP_FE(waits_poll, arginfo_waits_poll)
 	PHP_FE(waits_open, arginfo_waits_open)
+	PHP_FE(waits_ipc_new, arginfo_waits_ipc_new)
+	PHP_FE(waits_ipc_remove, arginfo_waits_ipc_remove)
+	PHP_FE(waits_sem_add, arginfo_waits_sem_add)
+	PHP_FE(waits_msg_send, arginfo_waits_msg_send)
+	PHP_FE(waits_msg_receive, arginfo_waits_msg_receive)
 	PHP_FE_END
 };
 

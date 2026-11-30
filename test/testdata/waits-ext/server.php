@@ -89,6 +89,40 @@ $http->get('/farewell', function (Request $req): Response {
     return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'thrown' => $left]);
 });
 
+// A fiber waits for a semaphore (?what=sem), for a message (?what=receive)
+// or for room in a queue that is full (?what=send), and this one gives it
+// that after 0.3 s.
+$http->get('/sysv', function (Request $req): Response {
+    $what = (string) $req->query('what');
+    $queue = $what !== 'sem';
+    $id = waits_ipc_new($queue);
+    if ($id < 0) {
+        return Response::json(['errno' => -$id]);
+    }
+    try {
+        if ($what === 'send') {
+            while (waits_msg_send($id, 1024, false) === 0) {
+                // until the queue is full
+            }
+        }
+        $start = hrtime(true);
+        $waiter = async(static fn (): int => match ($what) {
+            'sem' => waits_sem_add($id, -1),
+            'receive' => waits_msg_receive($id),
+            default => waits_msg_send($id, 1024, true),
+        });
+        Cairo\sleep(0.3);
+        $gave = match ($what) {
+            'sem' => waits_sem_add($id, 1),
+            'receive' => waits_msg_send($id, 5, true),
+            default => waits_msg_receive($id),
+        };
+        return Response::json(['got' => await($waiter), 'gave' => $gave, 'waited' => (hrtime(true) - $start) / 1e9]);
+    } finally {
+        waits_ipc_remove($id, $queue);
+    }
+});
+
 // ?n= fibers that each open a stream of the extension's own to ?addr= and
 // ask over it with PHP's stream functions for an answer after ?after=
 // seconds.

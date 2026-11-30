@@ -10,13 +10,11 @@ import (
 	"time"
 )
 
-// pclose() and mail() wait for their child inside the C library, where no
-// call of the binary's is made: a thread of Go's makes the call, and the
-// fiber is parked. Twenty that each take a second, on one thread, and one
-// whose deadline comes first. The mail program reads its input to the end,
-// as sendmail does: a child of another fiber that kept its pipe open would
-// make it wait for that child, a second more.
-func TestWaitsInsideLibcSuspendOnlyTheFiber(t *testing.T) {
+// pclose() and mail() wait for the child of a popen(): twenty that each take
+// a second, on one thread. The mail program reads its input to the end, as
+// sendmail does: a child of another fiber that kept its pipe open would make
+// it wait for that child, a second more.
+func TestClosingACommandSuspendsOnlyTheFiber(t *testing.T) {
 	dir := t.TempDir()
 	ini := "sendmail_path = \"/bin/sh -c 'cat >/dev/null; sleep 1'\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "mail.ini"), []byte(ini), 0o600); err != nil {
@@ -24,7 +22,7 @@ func TestWaitsInsideLibcSuspendOnlyTheFiber(t *testing.T) {
 	}
 	s := startNonblocking(t, "off", "PHP_INI_SCAN_DIR="+dir)
 	for _, c := range []struct{ path, want string }{
-		{"/pclose?secs=1", `"exit":0`},
+		{"/pclose?secs=1&exit=3", `"exit":3`},
 		{"/mail", "sent"},
 	} {
 		took, err := s.together(20, c.path, c.want)
@@ -35,13 +33,32 @@ func TestWaitsInsideLibcSuspendOnlyTheFiber(t *testing.T) {
 			t.Errorf("20 requests of %s, 1s each, on one thread took %s", c.path, took.Round(time.Millisecond))
 		}
 	}
-	// A deadline ends the fiber's wait, not the C library's call.
-	took, err := s.together(1, "/pclose?secs=1&within=0.2", `"exit":"deadline"`)
+}
+
+// A deadline ends the fiber's wait for a command, not the command, which
+// is waited for when the next one starts: no child stays behind that
+// nobody waited for.
+func TestACommandLeftAtADeadlineIsWaitedForLater(t *testing.T) {
+	s := startNonblocking(t, "off")
+	took, err := s.together(1, "/pclose?secs=0.5&within=0.1", `"exit":"deadline"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took > 800*time.Millisecond {
-		t.Errorf("a pclose() of 1s under a deadline of 0.2s took %s", took.Round(time.Millisecond))
+	if took > 400*time.Millisecond {
+		t.Errorf("a pclose() of 0.5s under a deadline of 0.1s took %s", took.Round(time.Millisecond))
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err = s.together(1, "/pclose?secs=0", `"exit":0`); err == nil {
+			_, err = s.together(1, "/children", `"children":0`)
+		}
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the command that was left is still not waited for: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

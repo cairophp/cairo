@@ -193,6 +193,11 @@ int cairo_sockets_waited(void)
 	return waits != NULL;
 }
 
+int cairo_socket_armed(int fd)
+{
+	return epfd >= 0 && fd >= 0 && zend_hash_index_exists(&watched, (zend_ulong)fd);
+}
+
 void cairo_sockets_forget_waits(void)
 {
 	waits = NULL;

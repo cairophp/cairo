@@ -100,6 +100,10 @@ void cairo_throw_deadline(void);
 // which ends the wait on it and lets that fiber leave its call first.
 int cairo_sockets_waited(void);
 
+// Whether a fiber of the calling thread waits on descriptor fd: a second
+// wait on it is refused, since one fiber waits on a descriptor at a time.
+int cairo_socket_armed(int fd);
+
 // For the SAPI module.
 int cairo_extensions_startup(void);   // SUCCESS or FAILURE
 void cairo_extensions_request_end(void);

@@ -31,6 +31,9 @@ change the PHP API; patch versions do not.
   turns with one function of it concurrent. New flag `Hook::EXTENSIONS`.
 - `detectBlocking()` names the PHP function and the extension behind a call
   that held the thread, besides the stack it logged before.
+- A warning in the log when two fibers of a thread wait on one connection of
+  an extension that is listed with `concurrent: true`, with the function
+  that did: such a connection needs calls that take turns.
 
 ### Security
 
@@ -47,12 +50,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
-- A stream that one fiber closes while another waits in a read or a write of
-  it, as happens to a connection that fibers share when its client gives it
-  up after a failed read: the read ends at once, as at the end of the
-  stream, and PHP frees the stream only after that fiber has left it.
-  Before, the reader woke at the stream's timeout, in a stream that was
-  freed, which could end the process.
+- A descriptor that one fiber closes while another waits on it (a stream of
+  a connection that fibers share, when its client gives it up after a failed
+  read; a pipe of a child process; a socket of a listed extension): the wait
+  ends at once, and what belongs to the descriptor is freed only after that
+  fiber has left its call. Before, the fiber woke at its timeout or never,
+  in memory that was freed, which could end the process.
 - A fiber that is woken for a socket and finds that another fiber of the
   thread took what came waits again in its fiber. Before, it waited in PHP's
   own read, with the whole thread, for the stream's timeout.

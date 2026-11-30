@@ -2,6 +2,7 @@ package test
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,5 +32,22 @@ func TestDescriptorClosedUnderAWaitEndsTheWait(t *testing.T) {
 	}
 	if body, err := s.fetch("/ping"); err != nil || body != "pong" {
 		t.Errorf("after the closes: %q, %v", body, err)
+	}
+}
+
+// Fibers that share a connection of an extension whose calls overlap
+// (`concurrent: true`): the second wait on its socket is refused, and the
+// log says which function it was and what to do.
+func TestSharedConnectionOfAConcurrentExtensionIsReported(t *testing.T) {
+	s := startNonblocking(t, "concurrent")
+	// The answer does not matter here: the tasks fail or read each other's.
+	_, _ = s.fetch("/sockets/shared?addr=" + linesAfter(t, 100*time.Millisecond))
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(s.logs.String(), "wait on one connection") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	logs := s.logs.String()
+	if !strings.Contains(logs, "two fibers of a PHP thread wait on one connection") || !strings.Contains(logs, "function=socket_read") || !strings.Contains(logs, "extension=sockets") {
+		t.Fatalf("no report that names socket_read of ext-sockets:\n%s", logs)
 	}
 }

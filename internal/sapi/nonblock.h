@@ -64,6 +64,12 @@ void nb_watch_end(int64_t began, const char *call);
 	} \
 	nb_r_; })
 
+// A listed call is about to wait on a descriptor that another fiber of the
+// thread waits on, which is refused: reported with the function that made
+// it, because what follows (the call fails, its connection is shut) says
+// little of why.
+void nb_report_shared(void);
+
 // After a PHP request: what nonblock_wait.c kept of it.
 void nb_wait_request_end(void);
 

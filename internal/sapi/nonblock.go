@@ -103,7 +103,22 @@ func untilDone(call func() error) error {
 	}
 }
 
-var blockedLogged logOnce
+var blockedLogged, sharedLogged logOnce
+
+// goNonblockShared reports a listed call that waits on a descriptor another
+// fiber of its thread already waits on: a connection that fibers share at a
+// level where the extension's calls overlap.
+//
+//export goNonblockShared
+func goNonblockShared(ext, fn *C.char) {
+	function := C.GoString(fn)
+	if !sharedLogged.due(function, time.Now()) {
+		return
+	}
+	core.Logger().Warn("two fibers of a PHP thread wait on one connection",
+		"function", function, "extension", C.GoString(ext),
+		"hint", "give each fiber a connection of its own, or list the extension without concurrent: true so that its calls take turns")
+}
 
 // goNonblockBlocked is App::detectBlocking()'s report of a call that held a
 // PHP thread: which function of which extension, in which of libc's calls.

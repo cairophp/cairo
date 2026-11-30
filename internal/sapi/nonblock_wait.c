@@ -45,10 +45,12 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 	}
 	zval args[2], retval;
 	array_init_size(&args[0], (uint32_t)n);
+	bool shared = false;
 	for (nfds_t i = 0; i < n; i++) {
 		if (fds[i].fd < 0) {
 			continue;
 		}
+		shared = shared || cairo_socket_armed(fds[i].fd);
 		zend_long ev = ((fds[i].events & (POLLIN | POLLPRI)) ? 1 : 0) | ((fds[i].events & POLLOUT) ? 2 : 0);
 		zval *old = zend_hash_index_find(Z_ARRVAL(args[0]), (zend_ulong)fds[i].fd);
 		if (old != NULL) {
@@ -56,6 +58,9 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 		} else {
 			add_index_long(&args[0], (zend_ulong)fds[i].fd, ev == 0 ? 1 : ev);
 		}
+	}
+	if (shared) {
+		nb_report_shared();
 	}
 	ZVAL_DOUBLE(&args[1], ms < 0 ? -1.0 : ms / 1000.0);
 	ZVAL_UNDEF(&retval);

@@ -14,8 +14,14 @@ use Cairo\Http\Response;
 use function Cairo\async;
 use function Cairo\await;
 
+// Linked before the thread takes its list: it makes its objects as its
+// parent did then.
+final class Parting extends WaitsFarewell
+{
+}
+
 $app = new App();
-$app->nonBlocking(['waits']);
+$app->nonBlocking(['waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent');
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/ping', fn (): Response => Response::text('pong'));
@@ -51,6 +57,36 @@ $http->get('/closed', function (Request $req): Response {
     fclose($connection);
     $closed = (hrtime(true) - $start) / 1e9;
     return Response::json(['poll' => await($waiter), 'closed' => $closed, 'took' => (hrtime(true) - $start) / 1e9]);
+});
+
+// ?n= fibers that each connect to ?addr= and let the connection go, which
+// says goodbye and waits for the server's answer: at the end of the
+// function, or with ?thrown=1 while it unwinds. ?sub=1: of a class of the
+// app that extends the extension's.
+$http->get('/farewell', function (Request $req): Response {
+    [$ip, $port] = explode(':', (string) $req->query('addr'));
+    $class = $req->query('sub') === '1' ? Parting::class : WaitsFarewell::class;
+    $thrown = $req->query('thrown') === '1';
+    $leave = static function () use ($class, $ip, $port, $thrown): void {
+        $connection = new $class($ip, (int) $port);
+        if ($thrown) {
+            throw new RuntimeException('left');
+        }
+    };
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        $tasks[] = async($leave);
+    }
+    $left = 0;
+    foreach ($tasks as $task) {
+        try {
+            await($task);
+        } catch (RuntimeException) {
+            $left++;
+        }
+    }
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'thrown' => $left]);
 });
 
 return $app;

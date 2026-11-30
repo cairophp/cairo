@@ -19,7 +19,7 @@ namespace Cairo\Internal {
         public const TURNS = 2;
         /** PHP code speaks the protocol: a wait that a context ends leaves the socket open. */
         public const RAW = 4;
-        /** Only pipes, locks and syncs: a stream wrapper's own socket is not this entry's. */
+        /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
 
         /**

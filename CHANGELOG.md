@@ -50,6 +50,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Reading and writing a stream that a listed extension hands to PHP (the
+  output of `ssh2_exec()`) with `fread()`, `fgets()`, `fwrite()`,
+  `stream_get_contents()` or `file_put_contents()` suspends the fiber where
+  the extension is listed with `concurrent: true`. Before, it held the
+  thread at every level: those functions are PHP's, not the extension's.
+  Where the extension takes turns it still does.
 - An object of a listed extension that waits when it goes (a connection of
   ext-amqp that says goodbye to its broker) suspends its fiber. Before, its
   wait held the thread: the object goes at an `unset()` or at the end of a

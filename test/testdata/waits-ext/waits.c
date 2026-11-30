@@ -139,6 +139,74 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+// Connects to $ip:$port, or returns -1 with errno.
+static int connected(const char *ip, zend_long port)
+{
+	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+	if (port < 1 || port > 65535 || inet_pton(AF_INET, ip, &to.sin_addr) != 1) {
+		errno = EINVAL;
+		return -1;
+	}
+	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd >= 0 && connect(fd, (struct sockaddr *)&to, sizeof(to)) != 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+// waits_open(string $ip, int $port): resource|false
+// A stream of the extension's own, as an ssh2 channel is: PHP's stream
+// functions read it, and what reads below is the extension, with recv()
+// on the connection it made here.
+static ssize_t own_read(php_stream *stream, char *buf, size_t count)
+{
+	ssize_t n = recv((int)(intptr_t)stream->abstract, buf, count, 0);
+	if (n == 0) {
+		stream->eof = 1;
+	}
+	return n;
+}
+
+static ssize_t own_write(php_stream *stream, const char *buf, size_t count)
+{
+	return send((int)(intptr_t)stream->abstract, buf, count, MSG_NOSIGNAL);
+}
+
+static int own_close(php_stream *stream, int close_handle)
+{
+	return close_handle ? close((int)(intptr_t)stream->abstract) : 0;
+}
+
+static int own_flush(php_stream *stream)
+{
+	return 0;
+}
+
+static const php_stream_ops own_ops = {own_write, own_read, own_close, own_flush, "waits", NULL, NULL, NULL, NULL};
+
+PHP_FUNCTION(waits_open)
+{
+	char *ip;
+	size_t ip_len;
+	zend_long port;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_STRING(ip, ip_len)
+		Z_PARAM_LONG(port)
+	ZEND_PARSE_PARAMETERS_END();
+	int fd = connected(ip, port);
+	if (fd < 0) {
+		RETURN_FALSE;
+	}
+	php_stream *stream = php_stream_alloc(&own_ops, (void *)(intptr_t)fd, NULL, "r+");
+	php_stream_to_zval(stream, return_value);
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_waits_open, 0, 0, 2)
+	ZEND_ARG_TYPE_INFO(0, ip, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, port, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 // class WaitsFarewell: a connection that says goodbye when it goes, as the
 // client of a broker does: its free handler sends a line and waits for the
 // server's answer before it closes.
@@ -185,17 +253,9 @@ PHP_METHOD(WaitsFarewell, __construct)
 		Z_PARAM_LONG(port)
 	ZEND_PARSE_PARAMETERS_END();
 	farewell *f = (farewell *)((char *)Z_OBJ_P(ZEND_THIS) - offsetof(farewell, std));
-	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-	if (f->fd >= 0 || port < 1 || port > 65535 || inet_pton(AF_INET, ip, &to.sin_addr) != 1) {
-		zend_throw_exception(NULL, "WaitsFarewell: not an address, or connected already", 0);
-		RETURN_THROWS();
-	}
-	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (fd < 0 || connect(fd, (struct sockaddr *)&to, sizeof(to)) != 0) {
-		if (fd >= 0) {
-			close(fd);
-		}
-		zend_throw_exception(NULL, "WaitsFarewell: no connection", 0);
+	int fd = f->fd >= 0 ? -1 : connected(ip, port);
+	if (fd < 0) {
+		zend_throw_exception(NULL, "WaitsFarewell: no connection, or connected already", 0);
 		RETURN_THROWS();
 	}
 	f->fd = fd;
@@ -228,6 +288,7 @@ static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_epoll, arginfo_waits_epoll)
 	PHP_FE(waits_line, arginfo_waits_line)
 	PHP_FE(waits_poll, arginfo_waits_poll)
+	PHP_FE(waits_open, arginfo_waits_open)
 	PHP_FE_END
 };
 

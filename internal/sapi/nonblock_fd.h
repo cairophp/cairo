@@ -37,6 +37,26 @@ static inline int listed_all(void)
 	return (fl & NB_PIPES) ? 0 : fl;
 }
 
+// PHP's stream functions (NB_PIPES) read whatever stream they are given. A
+// stream that an extension hands to PHP (an ssh2 channel) is read by the
+// extension's library, from the connection that one of the extension's
+// functions made: the thread remembers under which listed entry a socket
+// was connected (nb_connected(), until it is closed), and a stream
+// function's call on that socket is that entry's. Only where fibers may be
+// inside the extension at the same time: one that takes turns would have
+// to be entered before its library runs, and PHP does not know whose
+// stream it reads until then. 0: nobody's, and the call blocks as usual.
+void nb_connected(int fd, int entry);
+int nb_owner_flags(int fd);
+
+// What a call on fd goes by: the listed entry, or for a stream function
+// the entry that connected fd.
+static inline int listed_on(int fd)
+{
+	int fl = nb_listed();
+	return (fl & NB_PIPES) ? nb_owner_flags(fd) : fl;
+}
+
 // What the thread has seen descriptor fd to be.
 enum { K_UNKNOWN, K_FILE, K_PIPE, K_SOCKET, K_OTHER };
 int nb_kind_of(int fd);

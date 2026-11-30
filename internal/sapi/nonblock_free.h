@@ -23,10 +23,8 @@ int nb_freeing(void);
 void nb_free_startup(void);   // once, before any PHP thread exists
 void nb_free_request_end(void);
 
-// From nonblock.c: an entry's flags on this thread (0: not listed here),
-// and the gate of one that takes turns. nb_enter() is false with an
-// exception thrown: the context ended at the gate.
-int nb_flags_of(int entry);
+// From nonblock.c: the gate of an entry that takes turns. nb_enter() is
+// false with an exception thrown: the context ended at the gate.
 bool nb_enter(int entry);
 void nb_leave(int entry);
 

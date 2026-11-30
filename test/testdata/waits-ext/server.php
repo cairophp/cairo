@@ -89,4 +89,25 @@ $http->get('/farewell', function (Request $req): Response {
     return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'thrown' => $left]);
 });
 
+// ?n= fibers that each open a stream of the extension's own to ?addr= and
+// ask over it with PHP's stream functions for an answer after ?after=
+// seconds.
+$http->get('/stream', function (Request $req): Response {
+    [$ip, $port] = explode(':', (string) $req->query('addr'));
+    $after = (string) $req->query('after');
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        $tasks[] = async(static function () use ($ip, $port, $after): string {
+            $stream = waits_open($ip, (int) $port);
+            fwrite($stream, $after . "\n");
+            $answer = fgets($stream);
+            fclose($stream);
+            return trim((string) $answer);
+        });
+    }
+    $answers = array_map(await(...), $tasks);
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'answers' => $answers]);
+});
+
 return $app;

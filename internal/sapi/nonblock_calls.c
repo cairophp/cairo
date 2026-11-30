@@ -47,6 +47,7 @@
 // data.
 #define NB_FDS 4096
 static __thread uint8_t nb_kind[NB_FDS];
+static __thread uint8_t nb_owner[NB_FDS];   // the entry that connected it, plus 1; 0: none
 
 #ifndef SYS_newfstatat
 #define SYS_newfstatat SYS_fstatat   // its name on some architectures
@@ -79,7 +80,31 @@ static void forget(int fd)
 {
 	if (fd >= 0 && fd < NB_FDS) {
 		nb_kind[fd] = K_UNKNOWN;
+		nb_owner[fd] = 0;
 	}
+}
+
+void nb_connected(int fd, int entry)
+{
+	if (fd >= 0 && fd < NB_FDS && entry >= 0 && entry < UINT8_MAX) {
+		nb_owner[fd] = (uint8_t)(entry + 1);
+	}
+}
+
+int nb_owner_flags(int fd)
+{
+	if (fd < 0 || fd >= NB_FDS || nb_owner[fd] == 0) {
+		return 0;
+	}
+	int fl = nb_flags_of(nb_owner[fd] - 1);
+	return (fl & NB_CONCURRENT) ? fl : 0;
+}
+
+// read() and write(): a stream function waits for pipes, and for a socket
+// that a listed extension connected.
+static int flags_on(int fd, int kind, int fl)
+{
+	return kind != K_PIPE && (fl & NB_PIPES) ? nb_owner_flags(fd) : fl;
 }
 
 // PHP looks at each file it opens (fstat() in plain_wrapper.c): what it
@@ -214,7 +239,7 @@ int cairo_libpq_route(struct pollfd *fds, nfds_t nfds, int timeout, uintptr_t ra
 
 int poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
-	int fl = listed_all();
+	int fl = nfds == 1 ? listed_on(fds[0].fd) : listed_all();
 	if (fl != 0) {
 		return nb_poll(fds, nfds, timeout, fl);
 	}
@@ -378,7 +403,8 @@ ssize_t read(int fd, void *buf, size_t len)
 		return NB_WATCHED("read", real_read(fd, buf, len));
 	}
 	int kind = nb_kind_of(fd);
-	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+	fl = flags_on(fd, kind, fl);
+	if (kind == K_FILE || fl == 0) {
 		return real_read(fd, buf, len);
 	}
 	if (kind == K_SOCKET) {
@@ -394,7 +420,8 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 		return NB_WATCHED("readv", real_readv(fd, iov, n));
 	}
 	int kind = nb_kind_of(fd);
-	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+	fl = flags_on(fd, kind, fl);
+	if (kind == K_FILE || fl == 0) {
 		return real_readv(fd, iov, n);
 	}
 	if (kind == K_SOCKET) {
@@ -463,7 +490,8 @@ ssize_t write(int fd, const void *buf, size_t len)
 		return NB_WATCHED("write", real_write(fd, buf, len));
 	}
 	int kind = nb_kind_of(fd);
-	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+	fl = flags_on(fd, kind, fl);
+	if (kind == K_FILE || fl == 0) {
 		return real_write(fd, buf, len);
 	}
 	if (kind == K_SOCKET) {
@@ -482,7 +510,8 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 		return NB_WATCHED("writev", real_writev(fd, iov, n));
 	}
 	int kind = nb_kind_of(fd);
-	if (kind == K_FILE || (kind != K_PIPE && (fl & NB_PIPES))) {
+	fl = flags_on(fd, kind, fl);
+	if (kind == K_FILE || fl == 0) {
 		return real_writev(fd, iov, n);
 	}
 	if (kind == K_SOCKET) {

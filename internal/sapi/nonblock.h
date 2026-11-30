@@ -16,11 +16,18 @@ extern const cairo_extension cairo_nonblock;
 #define NB_CONCURRENT 1   // fibers of a thread are inside the extension at the same time
 #define NB_TURNS 2        // one fiber of a thread at a time: the others wait at its functions
 #define NB_RAW 4          // PHP code speaks the protocol: a wait that a context ends leaves the socket open
-#define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: not what a stream wrapper does below
+#define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: a socket below a stream is the entry's that connected it
 
 // The entry's flags when the call that is being made is a listed
 // extension's, in a fiber; 0 for every other call. errno stays as it was.
 int nb_listed(void);
+
+// nb_listed(), and which entry of the process it is: -1 when there is none
+// or when it is not a function's (an object that goes).
+int nb_listed_under(int *entry);
+
+// An entry's flags on this thread; 0: not listed here.
+int nb_flags_of(int entry);
 
 enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
 #define NB_CLOSED (-3)   // what Hooks::waitFds says of a descriptor that was closed: nb_park() says ended

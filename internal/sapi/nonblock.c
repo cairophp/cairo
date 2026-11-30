@@ -162,6 +162,13 @@ static int entry_of(const zend_execute_data *ex, const nb_fn *f)
 
 int nb_listed(void)
 {
+	int entry;
+	return nb_listed_under(&entry);
+}
+
+int nb_listed_under(int *entry)
+{
+	*entry = -1;
 	if (!nb_any || tsrm_get_ls_cache() == NULL || EG(active_fiber) == NULL) {
 		return 0;
 	}
@@ -189,6 +196,7 @@ int nb_listed(void)
 	if ((nb_on[e] & NB_TURNS) && nb_gates[e].owner != EG(active_fiber)) {
 		return 0;
 	}
+	*entry = e;
 	return nb_on[e];
 }
 

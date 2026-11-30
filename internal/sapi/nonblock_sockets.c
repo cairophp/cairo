@@ -73,7 +73,7 @@ ssize_t nb_recv(int fd, void *buf, size_t len, int flags, const nb_from *from, i
 
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *addr, socklen_t *alen)
 {
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
+	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_on(fd);
 	if (fl == 0) {
 		return NB_WATCHED("recv", real_recvfrom(fd, buf, len, flags, addr, alen));
 	}
@@ -108,7 +108,7 @@ ssize_t nb_recvmsg(int fd, struct msghdr *msg, int flags, int fl)
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
 {
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
+	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_on(fd);
 	if (fl == 0) {
 		return NB_WATCHED("recvmsg", real_recvmsg(fd, msg, flags));
 	}
@@ -149,7 +149,7 @@ ssize_t nb_send(int fd, const void *buf, size_t len, int flags, const nb_to *to,
 
 ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *addr, socklen_t alen)
 {
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
+	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_on(fd);
 	if (fl == 0) {
 		return NB_WATCHED("send", real_sendto(fd, buf, len, flags, addr, alen));
 	}
@@ -236,7 +236,7 @@ ssize_t nb_sendmsg(int fd, const struct msghdr *msg, int flags, int fl)
 
 ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
 {
-	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_all();
+	int fl = (flags & MSG_DONTWAIT) ? 0 : listed_on(fd);
 	if (fl == 0) {
 		return NB_WATCHED("sendmsg", real_sendmsg(fd, msg, flags));
 	}
@@ -247,9 +247,13 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
 
 int connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
-	int flags = listed_all();
-	if (flags == 0) {
+	int entry;
+	int flags = nb_listed_under(&entry);
+	if (flags == 0 || (flags & NB_PIPES)) {
 		return NB_WATCHED("connect", real_connect(fd, addr, len));
+	}
+	if (!(flags & NB_RAW)) {
+		nb_connected(fd, entry);   // a library's connection
 	}
 	int fl = (int)syscall(SYS_fcntl, fd, F_GETFL);
 	if (fl < 0 || (fl & O_NONBLOCK)) {

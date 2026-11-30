@@ -1,39 +1,44 @@
 ## What changes
 
-Two faults of a socket stream that fibers of one thread share, as a framework's one Redis or queue connection per worker is shared.
+Three things about a descriptor that fibers of one thread share, as a framework's one Redis or queue connection per worker is shared.
 
-**A stream closed while a fiber waits in it.** A fiber that waits in a read or a write of a stream is parked in the middle of PHP's own read, which holds the stream. When another fiber closed it (`fclose()`, or a client written in C that gives its connection up after a failed read), PHP freed the stream under the fiber that waited, and that fiber woke only at the stream's timeout. The hooked streams now have a close of their own (`cairo_sock_close()` in `socket_hook.c`): it shuts the socket down, which ends the wait at once with the end of the stream, and the fiber that closes waits until the other one has left the read (`Hooks::closing()`, `Hooks::left()`). Only then PHP frees the stream. In classic mode, where the request runs on the thread's own stack, the close runs the scheduler's loop until then.
+**A descriptor closed while a fiber waits on it.** A fiber that waits is parked in the middle of a read or a write, of PHP's own or of a library's, which holds what belongs to the descriptor. When another fiber closed it (`fclose()`, a client written in C that gives its connection up after a failed read, an extension that drops its connection), the kernel dropped the descriptor from the thread's epoll, so the waiting fiber woke only at its timeout, or never, and what its call still used was freed under it.
+
+The thread now knows the waits on sockets that are under way: a struct on the stack of each waiting fiber, in `sockets.c`. The binary's own `close()` asks for the one on its descriptor (`nb_closing()`, `Waits::closing()`, `cairo_wake_socket()`). That wait ends and says so: a stream's read reports the end of the stream, a library's call fails with `ECANCELED`. The fiber that closes goes on only after the other has left its call, so nothing is freed under it. One mechanism covers socket streams, pipes and the sockets of extensions, in fiber, isolated and classic mode. A `close()` with no fiber waiting reads one thread-local pointer.
 
 **A woken fiber that finds its bytes taken.** A fiber that was woken for a socket, and found that another fiber had read what came, fell through to PHP's own read, which waits for the socket with the whole thread for the stream's timeout. It now tries again and waits again in its fiber, and so does a write.
+
+**A shared connection where an extension's calls overlap is reported.** A listed call that is about to wait on a descriptor another fiber waits on is refused, as before. The log now names the function and the extension and says what to do (a connection for each fiber, or calls that take turns).
 
 ## Options compared
 
 | Option | Security | Efficiency | Readability | |
 |---|---|---|---|---|
-| The close ends the wait and waits for the fiber | No stream is freed under a fiber | A node on the waiting fiber's stack, linked and unlinked per wait: no allocation, no system call. A close with no fiber waiting reads one thread-local pointer | About 150 lines of C, two PHP methods | **Chosen** |
+| The core knows the waits, and `close()` ends the one on its descriptor and waits for its fiber | Nothing is freed under a fiber, for every kind of descriptor | A struct on the waiting fiber's stack, linked and unlinked per wait: no allocation, no system call. `close()` reads one thread-local pointer when nobody waits | One mechanism: about 90 lines of C in the core, 40 in the generic waits, 45 of PHP | **Chosen** |
+| A close of their own for the hooked socket streams (the first version of this pull request) | Socket streams only: a pipe and an extension's socket stay as they were | The same | About 150 lines of C for one kind of descriptor, and it shut the socket down, which a duplicate of the descriptor would feel | Lost: replaced by the row above |
 | Pin the stream while a fiber waits in it, so PHP's close returns early | Fails open: the close is dropped without a word, and a client in C leaks its stream and socket each time | No cost | Smallest | Lost: the waiting fiber is still not woken |
-| One mechanism in the binary's own `close()`, for every descriptor | The same as the first, for pipes too | A lookup on every `close()` of the process | Touches the core's epoll and the generic waits, and has no stream to wait for | Lost for this change: larger, and not needed for sockets |
-| Refuse the close | | | | Not possible: a stream's close cannot fail, PHP frees the stream after it |
+| Refuse the close | | | | Not possible: a close cannot fail in a way that keeps what it frees |
 
 ## What it does not change
 
-- Streams that are not sockets.
-- A close where fibers cannot switch (a destructor that the garbage collector runs) is PHP's own, as before.
-- `socket_hook.c` is 835 lines after this: past the aim of 800, under the limit of 1,200.
+- A close where fibers cannot switch (a destructor that the garbage collector runs) is as before.
+- An extension that is not written for calls that overlap on one connection is still not safe to share at `concurrent: true`: its own code runs in both fibers. The docs say which level each extension takes.
 
 ## Tests
 
-Native build, PHP 8.5.12 ZTS, MariaDB and PostgreSQL. The whole suite: 489 passed, none failed, `TestStaticBinary` skipped (it needs the static binary).
+Native build, PHP 8.5.12 ZTS, MariaDB and PostgreSQL. The whole suite: 496 passed, none failed, `TestStaticBinary` skipped (it needs the static binary).
 
-New, each on one PHP thread, and each fails on `main`:
+New, each on one PHP thread:
 
 - `TestSocketClosedUnderAReadEndsTheRead`: the read ends at the close, not at the stream's timeout, and the server answers afterwards.
 - `TestSocketWaitGoesOnWhenTheAnswerWasTaken`: two fibers read one connection; a 0.4 s sleep beside them takes 0.4 s.
 - `TestSharedConnectionOfAClientInCIsClosedUnderAReader`: a function of the test extension reads a line in C and frees the stream when its read fails, as a client in C does. Skipped where the test extension cannot be built or loaded (the static binary).
+- `TestDescriptorClosedUnderAWaitEndsTheWait`: a pipe of a child process, and a socket of ext-sockets listed with `concurrent: true`.
+- `TestSharedConnectionOfAConcurrentExtensionIsReported`: the log line.
 
-Cairo's C built with `-fsanitize=address` is clean on the socket and TLS tests with this change. A close under a reader and under a writer was also run by hand in fiber, isolated and classic mode.
+Each of the first four fails on `main`. Cairo's C built with `-fsanitize=address` is clean on the socket, pipe, listed-extension and TLS tests. A close under a reader and under a writer was also run by hand in fiber, isolated and classic mode.
 
-No docs change: nothing of the API changes.
+Docs: cairophp/docs#59 (the page of the levels each extension takes) gets the lines on shared connections.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

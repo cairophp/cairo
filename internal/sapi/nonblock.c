@@ -33,6 +33,8 @@
 
 #include "hooks.h"
 #include "nonblock.h"
+#include "nonblock_free.h"
+#include "pending.h"
 #include "_cgo_export.h"
 
 // ---- the entries of the process, and the mark of a listed function ----
@@ -163,6 +165,10 @@ int nb_listed(void)
 	if (!nb_any || tsrm_get_ls_cache() == NULL || EG(active_fiber) == NULL) {
 		return 0;
 	}
+	int freeing = nb_freeing();
+	if (freeing != 0) {
+		return freeing;
+	}
 	const zend_execute_data *ex = EG(current_execute_data);
 	if (ex == NULL || ex->func == NULL || ex->func->type != ZEND_INTERNAL_FUNCTION) {
 		return 0;
@@ -221,29 +227,55 @@ static bool turn_wait(int e)
 }
 
 // Wakes the first fiber at gate e. The call that just returned may have
-// thrown, and PHP runs no function with an exception pending: it is set
-// aside meanwhile, as for a destructor.
+// thrown: that is kept aside meanwhile.
 static void turn_next(int e)
 {
 	zend_function *fn = turns_method(&turn_next_fn, ZEND_STRL("next"));
 	if (fn == NULL) {
 		return;
 	}
-	zend_object *thrown = EG(exception);
-	const zend_op *thrown_at = EG(opline_before_exception);
-	EG(exception) = NULL;
+	cairo_pending pending = cairo_pending_aside();
 	zval arg, ret;
 	ZVAL_LONG(&arg, e);
 	ZVAL_UNDEF(&ret);
 	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
 	zval_ptr_dtor(&ret);
-	if (thrown != NULL) {
-		EG(opline_before_exception) = thrown_at;
-		if (EG(exception) != NULL) {
-			zend_exception_set_previous(EG(exception), thrown);
-		} else {
-			EG(exception) = thrown;
+	cairo_pending_back(pending);
+}
+
+int nb_flags_of(int e)
+{
+	return nb_any ? nb_on[e] : 0;
+}
+
+bool nb_enter(int e)
+{
+	// A classic request runs on the thread's own stack, beside the fibers
+	// of its async() tasks: it takes its turn as one of them.
+	zend_fiber *fiber = EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
+	nb_gate *g = &nb_gates[e];
+	while (g->owner != NULL && g->owner != fiber) {
+		g->waiting++;
+		bool free = turn_wait(e);
+		g->waiting--;
+		if (!free) {
+			return false;
 		}
+	}
+	g->owner = fiber;
+	g->depth++;
+	return true;
+}
+
+void nb_leave(int e)
+{
+	nb_gate *g = &nb_gates[e];
+	if (--g->depth > 0) {
+		return;
+	}
+	g->owner = NULL;
+	if (g->waiting > 0) {
+		turn_next(e);
 	}
 }
 
@@ -256,31 +288,9 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
-	// A classic request runs on the thread's own stack, beside the fibers
-	// of its async() tasks: it takes its turn as one of them.
-	zend_fiber *fiber = EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
-	nb_gate *g = &nb_gates[e];
-	if (g->owner == fiber) {
-		g->depth++;
+	if (nb_enter(e)) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-		g->depth--;
-		return;
-	}
-	while (g->owner != NULL) {
-		g->waiting++;
-		bool free = turn_wait(e);
-		g->waiting--;
-		if (!free) {
-			return;
-		}
-	}
-	g->owner = fiber;
-	g->depth = 1;
-	f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	g->owner = NULL;
-	g->depth = 0;
-	if (g->waiting > 0) {
-		turn_next(e);
+		nb_leave(e);
 	}
 }
 
@@ -337,6 +347,9 @@ static void mark_module(const zend_module_entry *m, int entry, nb_kind kind, boo
 			}
 		} ZEND_HASH_FOREACH_END();
 	} ZEND_HASH_FOREACH_END();
+	if (kind == NB_MODULE) {
+		nb_free_mark(m, entry);
+	}
 }
 
 // Marks what entry names (rest: "" for the whole extension m, else a
@@ -441,6 +454,7 @@ static void mark_copy(zend_function *fn, zend_string *key)
 // through the classes it has when it first takes its list; a class linked
 // later copies the marked method. A copy that opcache keeps is every
 // thread's: all write the same there, as they do to the method itself.
+// The same goes for how such a class makes its objects (nb_free_copy()).
 static void mark_copies(void)
 {
 	static __thread bool done;   // of the thread, not of its PHP request: nothing here points into one
@@ -456,6 +470,7 @@ static void mark_copies(void)
 			|| ((ce->ce_flags & ZEND_ACC_IMMUTABLE) && write_protected)) {
 			continue;
 		}
+		nb_free_copy(ce);
 		zend_string *key;
 		zend_function *fn;
 		ZEND_HASH_MAP_FOREACH_STR_KEY_PTR(&ce->function_table, key, fn) {
@@ -582,6 +597,7 @@ static const zend_function_entry nb_functions[] = {
 static void nb_startup(void)
 {
 	nb_slot = zend_get_resource_handle("cairo nonblocking");
+	nb_free_startup();
 }
 
 // The request's memory goes with it: its fibers, and Turns' methods. What
@@ -594,6 +610,7 @@ static void nb_request_end(void)
 	memset(nb_gates, 0, sizeof(nb_gates));
 	nb_pdo_count = 0;
 	turn_wait_fn = turn_next_fn = NULL;
+	nb_free_request_end();
 	nb_wait_request_end();
 }
 

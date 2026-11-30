@@ -50,6 +50,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- An object of a listed extension that waits when it goes (a connection of
+  ext-amqp that says goodbye to its broker) suspends its fiber. Before, its
+  wait held the thread: the object goes at an `unset()` or at the end of a
+  function, where no function of the extension is running. In an extension
+  that takes turns the object waits for its turn first. An object that the
+  garbage collector frees still waits with the thread.
 - A descriptor that one fiber closes while another waits on it (a stream of
   a connection that fibers share, when its client gives it up after a failed
   read; a pipe of a child process; a socket of ext-sockets that is listed):

@@ -1,15 +1,23 @@
 // A PHP extension for the tests of App::nonBlocking() and of streams that
-// fibers share: the waits that no function of PHP's own makes. nonblocking_ext_test.go builds it with the C
-// compiler and loads it into the server it tests.
+// fibers share: the waits that no function of PHP's own makes, and an
+// object that waits when it goes. nonblocking_ext_test.go builds it with
+// the C compiler and loads it into the server it tests.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <sys/epoll.h>
+#include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
 #include <php.h>
+#include <zend_exceptions.h>
 
 // waits_record_lock(resource $stream, bool $lockf = false): int
 // Takes a write lock of the process on the whole file of $stream, waiting
@@ -130,6 +138,90 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+// class WaitsFarewell: a connection that says goodbye when it goes, as the
+// client of a broker does: its free handler sends a line and waits for the
+// server's answer before it closes.
+typedef struct {
+	int fd;
+	zend_object std;
+} farewell;
+
+static zend_object_handlers farewell_handlers;
+
+static void farewell_free(zend_object *obj)
+{
+	farewell *f = (farewell *)((char *)obj - XtOffsetOf(farewell, std));
+	if (f->fd >= 0) {
+		char answer[16];
+		if (send(f->fd, "bye\n", 4, MSG_NOSIGNAL) == 4) {
+			(void)!recv(f->fd, answer, sizeof(answer), 0);
+		}
+		close(f->fd);
+	}
+	zend_object_std_dtor(obj);
+}
+
+// The handlers are set here, as most extensions do: the class does not say
+// which ones its objects have.
+static zend_object *farewell_new(zend_class_entry *ce)
+{
+	farewell *f = zend_object_alloc(sizeof(*f), ce);
+	f->fd = -1;
+	zend_object_std_init(&f->std, ce);
+	object_properties_init(&f->std, ce);
+	f->std.handlers = &farewell_handlers;
+	return &f->std;
+}
+
+// WaitsFarewell::__construct(string $ip, int $port)
+PHP_METHOD(WaitsFarewell, __construct)
+{
+	char *ip;
+	size_t ip_len;
+	zend_long port;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_STRING(ip, ip_len)
+		Z_PARAM_LONG(port)
+	ZEND_PARSE_PARAMETERS_END();
+	farewell *f = (farewell *)((char *)Z_OBJ_P(ZEND_THIS) - XtOffsetOf(farewell, std));
+	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+	if (f->fd >= 0 || port < 1 || port > 65535 || inet_pton(AF_INET, ip, &to.sin_addr) != 1) {
+		zend_throw_exception(NULL, "WaitsFarewell: not an address, or connected already", 0);
+		RETURN_THROWS();
+	}
+	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0 || connect(fd, (struct sockaddr *)&to, sizeof(to)) != 0) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		zend_throw_exception(NULL, "WaitsFarewell: no connection", 0);
+		RETURN_THROWS();
+	}
+	f->fd = fd;
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_farewell_construct, 0, 0, 2)
+	ZEND_ARG_TYPE_INFO(0, ip, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, port, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+static const zend_function_entry farewell_methods[] = {
+	PHP_ME(WaitsFarewell, __construct, arginfo_farewell_construct, ZEND_ACC_PUBLIC)
+	PHP_FE_END
+};
+
+static PHP_MINIT_FUNCTION(waits)
+{
+	zend_class_entry ce;
+	INIT_CLASS_ENTRY(ce, "WaitsFarewell", farewell_methods);
+	zend_register_internal_class(&ce)->create_object = farewell_new;
+	memcpy(&farewell_handlers, &std_object_handlers, sizeof(farewell_handlers));
+	farewell_handlers.offset = XtOffsetOf(farewell, std);
+	farewell_handlers.free_obj = farewell_free;
+	farewell_handlers.clone_obj = NULL;
+	return SUCCESS;
+}
+
 static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_record_lock, arginfo_waits_record_lock)
 	PHP_FE(waits_epoll, arginfo_waits_epoll)
@@ -142,7 +234,7 @@ zend_module_entry waits_module_entry = {
 	STANDARD_MODULE_HEADER,
 	"waits",
 	waits_functions,
-	NULL, NULL, NULL, NULL, NULL,
+	PHP_MINIT(waits), NULL, NULL, NULL, NULL,
 	"1",
 	STANDARD_MODULE_PROPERTIES
 };

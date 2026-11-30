@@ -16,6 +16,7 @@
 #include <zend_fibers.h>
 
 #include "nonblock.h"
+#include "pending.h"
 
 static __thread zend_function *wait_fds_fn, *hand_off_fn, *closing_fn, *closed_fn;   // Hooks::waitFds, handOff, closing and closed of this PHP request
 
@@ -126,29 +127,18 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 // ---- a descriptor that is closed under a wait ----
 
 // Calls Hooks' method fn with arg and returns the integer it answers, or 0.
-// An extension gives a connection up with its exception on the way: it is
-// kept here, on this fiber's stack, because other fibers run until the
-// call returns.
+// An extension gives a connection up with its exception on the way.
 static long hooks_call(zend_function *fn, long arg)
 {
 	int saved = errno;
-	zend_object *thrown = EG(exception);
-	const zend_op *before = EG(opline_before_exception);
-	EG(exception) = NULL;
+	cairo_pending pending = cairo_pending_aside();
 	zval zarg, retval;
 	ZVAL_LONG(&zarg, arg);
 	ZVAL_UNDEF(&retval);
 	zend_call_known_function(fn, NULL, fn->common.scope, &retval, 1, &zarg, NULL);
 	long answer = Z_TYPE(retval) == IS_LONG ? (long)Z_LVAL(retval) : 0;
 	zval_ptr_dtor(&retval);
-	if (thrown != NULL) {
-		EG(opline_before_exception) = before;
-		if (EG(exception) != NULL) {
-			zend_exception_set_previous(EG(exception), thrown);
-		} else {
-			EG(exception) = thrown;
-		}
-	}
+	cairo_pending_back(pending);
 	errno = saved;
 	return answer;
 }

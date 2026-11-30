@@ -122,6 +122,22 @@ namespace Cairo\Internal {
         }
 
         /**
+         * Park the fiber for $ms milliseconds, whatever becomes of its
+         * context (nb_pause() in nonblock_wait.c): it waits for a lock of a
+         * library's own, which cannot be given up. Returns 1, or 0 where it
+         * cannot be parked.
+         */
+        public static function pause(int $ms): int
+        {
+            $ctx = Context::current();
+            if ($ctx->requestId === 0 || !self::on(\Cairo\Hook::EXTENSIONS)) {
+                return 0;
+            }
+            Scheduler::instance()->waits->park(new Context($ctx->requestId, null), $ms / 1000);
+            return 1;
+        }
+
+        /**
          * Have Go make a call that has no descriptor to wait on, for a
          * listed extension (nb_handoff() in nonblock_wait.c): $call is 1 for
          * flock($fd, $arg), 2 for fsync($fd), 3 for fdatasync($fd). Returns

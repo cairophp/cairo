@@ -2,6 +2,7 @@
 #define CAIRO_NONBLOCK_H
 
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "extension.h"
@@ -40,6 +41,13 @@ enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
 // closed one of fds, and waits until this one has left its call
 // (nb_closing()). errno stays as it was.
 int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags);
+
+// Parks the fiber for ms whatever becomes of its context, for a wait that
+// cannot be given up (a lock of a library's own). False, with nothing
+// done, where the fiber cannot be parked, which nb_can_pause() says ahead.
+// An exception that is on its way is kept. errno stays as it was.
+bool nb_can_pause(void);
+bool nb_pause(int ms);
 
 // close(fd) while a fiber of the thread waits on sockets. nb_closing(),
 // before the close, ends the wait of the one on fd and returns its id, or

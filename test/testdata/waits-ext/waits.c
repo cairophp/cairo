@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
@@ -137,6 +138,49 @@ PHP_FUNCTION(waits_poll)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
 	ZEND_ARG_INFO(0, stream)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+// A library with a lock of its own, kept across its wait, and one with a
+// pool of one session, waited for on a condition.
+static pthread_mutex_t library_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pool_free = PTHREAD_COND_INITIALIZER;
+static bool pool_taken;
+
+// waits_locked(int $ms, bool $pool = false): void
+// Waits $ms as a library waits for its server: holding its lock, or with
+// $pool holding the one session of its pool.
+PHP_FUNCTION(waits_locked)
+{
+	zend_long ms;
+	bool pool = false;
+	ZEND_PARSE_PARAMETERS_START(1, 2)
+		Z_PARAM_LONG(ms)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_BOOL(pool)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!pool) {
+		pthread_mutex_lock(&library_lock);
+		poll(NULL, 0, (int)ms);
+		pthread_mutex_unlock(&library_lock);
+		return;
+	}
+	pthread_mutex_lock(&pool_lock);
+	while (pool_taken) {
+		pthread_cond_wait(&pool_free, &pool_lock);
+	}
+	pool_taken = true;
+	pthread_mutex_unlock(&pool_lock);
+	poll(NULL, 0, (int)ms);
+	pthread_mutex_lock(&pool_lock);
+	pool_taken = false;
+	pthread_cond_signal(&pool_free);
+	pthread_mutex_unlock(&pool_lock);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_locked, 0, 1, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, pool, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
 // Connects to $ip:$port, or returns -1 with errno.
@@ -289,6 +333,7 @@ static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_line, arginfo_waits_line)
 	PHP_FE(waits_poll, arginfo_waits_poll)
 	PHP_FE(waits_open, arginfo_waits_open)
+	PHP_FE(waits_locked, arginfo_waits_locked)
 	PHP_FE_END
 };
 

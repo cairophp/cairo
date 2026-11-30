@@ -89,6 +89,20 @@ $http->get('/farewell', function (Request $req): Response {
     return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'thrown' => $left]);
 });
 
+// ?n= fibers inside a library that keeps a lock of its own while it waits
+// ?ms=, or with ?pool=1 has one session that they wait for on a condition.
+$http->get('/library', function (Request $req): Response {
+    $ms = (int) $req->query('ms');
+    $pool = $req->query('pool') === '1';
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        $tasks[] = async(static fn () => waits_locked($ms, $pool));
+    }
+    array_map(await(...), $tasks);
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9]);
+});
+
 // ?n= fibers that each open a stream of the extension's own to ?addr= and
 // ask over it with PHP's stream functions for an answer after ?after=
 // seconds.

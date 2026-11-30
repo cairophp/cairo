@@ -18,6 +18,7 @@
 #include "nonblock.h"
 #include "pending.h"
 
+static __thread zend_function *pause_fn;   // Hooks::pause
 static __thread zend_function *wait_fds_fn, *hand_off_fn, *closing_fn, *closed_fn;   // Hooks::waitFds, handOff, closing and closed of this PHP request
 
 // A wait of a library that is under way, on the stack of its fiber: its
@@ -160,6 +161,26 @@ void nb_closed(long wait)
 	}
 }
 
+// ---- a pause that no context ends ----
+
+bool nb_can_pause(void)
+{
+	return tsrm_get_ls_cache() != NULL && EG(active_fiber) != NULL
+		&& !(EG(active_fiber)->flags & ZEND_FIBER_FLAG_DESTROYED) && !zend_fiber_switch_blocked();
+}
+
+bool nb_pause(int ms)
+{
+	if (!nb_can_pause()) {
+		return false;
+	}
+	int saved = errno;
+	zend_function *fn = hooks_method(&pause_fn, ZEND_STRL("pause"));
+	bool paused = fn != NULL && hooks_call(fn, ms) == 1;
+	errno = saved;
+	return paused;
+}
+
 // ---- a call that Go makes ----
 
 int nb_handoff(int call, int fd, int arg)
@@ -189,6 +210,6 @@ int nb_handoff(int call, int fd, int arg)
 
 void nb_wait_request_end(void)
 {
-	wait_fds_fn = hand_off_fn = closing_fn = closed_fn = NULL;
+	wait_fds_fn = hand_off_fn = closing_fn = closed_fn = pause_fn = NULL;
 	libraries = NULL;   // the stacks of the request's fibers go with it
 }

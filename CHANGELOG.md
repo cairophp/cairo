@@ -17,6 +17,13 @@ change the PHP API; patch versions do not.
   stay as they are. A System V semaphore (`sem_acquire()`) and message
   queue (`msg_receive()`, `msg_send()`) are asked for again from the fiber
   until they are free, as a record lock is.
+- A PDO connection or statement that waits when it goes (PDO ODBC, Firebird
+  and OCI say goodbye to their server, SQL Server frees a statement there)
+  no longer holds the thread where the app lists the driver
+  (`'pdo:odbc'`): PDO's classes are every driver's, so such an object is
+  now under the entry of its connection's driver, as a call of its methods
+  is. Listing all of `'PDO'` for it is no longer needed. An entry that
+  takes turns is entered for the goodbye too.
 
 ## [0.9.0] - 2026-11-30
 

@@ -21,7 +21,10 @@ final class Parting extends WaitsFarewell
 }
 
 $app = new App();
-$app->nonBlocking(['waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent');
+// CAIRO_NB_LIST=pdo:waits lists the extension's PDO driver alone: the class
+// of PDO::connect()'s objects is the extension's, and would be under its
+// entry.
+$app->nonBlocking([getenv('CAIRO_NB_LIST') ?: 'waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent');
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/ping', fn (): Response => Response::text('pong'));
@@ -121,6 +124,30 @@ $http->get('/sysv', function (Request $req): Response {
     } finally {
         waits_ipc_remove($id, $queue);
     }
+});
+
+// ?n= fibers that each connect to ?addr= with the extension's PDO driver
+// and let the connection go, which says goodbye and waits for the server's
+// answer. ?statement=1: each prepares a statement first, which says its own
+// when it goes. ?connect=1: through PDO::connect() (PHP 8.4), which makes
+// an object of the driver's own class.
+$http->get('/pdo', function (Request $req): Response {
+    $dsn = 'waits:' . $req->query('addr');
+    $statement = $req->query('statement') === '1';
+    $connect = $req->query('connect') === '1' && method_exists(PDO::class, 'connect');
+    $leave = static function () use ($dsn, $statement, $connect): void {
+        $pdo = $connect ? PDO::connect($dsn) : new PDO($dsn);
+        if ($statement) {
+            $pdo->prepare('select 1');
+        }
+    };
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        $tasks[] = async($leave);
+    }
+    array_map(await(...), $tasks);
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9]);
 });
 
 // ?n= fibers that each open a stream of the extension's own to ?addr= and

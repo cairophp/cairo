@@ -26,7 +26,7 @@ namespace Cairo {
         /** @var list<string> "Class::$property" the leak detector skips */
         private array $leaksIgnored = [];
         private int $hooks = Hook::ALL;
-        /** @var array<string, bool> App::nonBlocking()'s entries => concurrent */
+        /** @var array<string, int> App::nonBlocking()'s entries => fibers of a thread inside at once (1: turns, 0: any number) */
         private array $nonBlocking = [];
         private string $concurrency = 'fibers';
         /** @var list<object|callable> */
@@ -373,26 +373,36 @@ namespace Cairo {
          * extension that holds a lock while it waits freezes the thread
          * when a second fiber enters it.
          *
+         * With $max as well, at most that many fibers of a thread are
+         * inside at the same time and the next one waits for a place, for
+         * a library that takes only so many calls of a thread at once.
+         * Oracle's client is one: "pdo:oci" has a limit of 16 unless you
+         * name another.
+         *
          * A function that an entry names follows that entry and not its
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
          *
          * @param list<string> $extensions
+         * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
-        public function nonBlocking(array $extensions, bool $concurrent = false): static
+        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0): static
         {
+            if ($max < 0 || $max > 64 || ($max !== 0 && !$concurrent)) {
+                throw new \InvalidArgumentException('nonBlocking(): max is 1 to 64, with concurrent: true');
+            }
             foreach ($extensions as $name) {
                 if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
                     throw new \InvalidArgumentException('nonBlocking(): not an extension name: ' . \var_export($name, true));
                 }
-                $this->nonBlocking[\strtolower($name)] = $concurrent;
+                $this->nonBlocking[\strtolower($name)] = $concurrent ? $max : 1;
             }
             return $this;
         }
 
         /**
          * @internal
-         * @return array<string, bool> name => whether fibers are inside it at the same time
+         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number)
          */
         public function nonBlockingList(): array
         {

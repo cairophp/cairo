@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `$app->nonBlocking([...], concurrent: true, max: 16)`: a limit on how many
+  fibers of a thread are inside a listed extension at once. The next one
+  waits on its fiber for a place. `pdo:oci` has a limit of 16 unless the
+  app names another: Oracle's client ends the process when more than 21
+  statements are under way on one thread.
+
 ## [0.9.0] - 2026-11-30
 
 Waits that Cairo had no hook of its own for now suspend only their fiber:

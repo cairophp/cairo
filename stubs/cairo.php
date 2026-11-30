@@ -248,19 +248,26 @@ namespace Cairo {
          * extension that holds a lock while it waits freezes the thread
          * when a second fiber enters it.
          *
+         * With $max as well, at most that many fibers of a thread are
+         * inside at the same time and the next one waits for a place, for
+         * a library that takes only so many calls of a thread at once.
+         * Oracle's client is one: "pdo:oci" has a limit of 16 unless you
+         * name another.
+         *
          * A function that an entry names follows that entry and not its
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
          *
          * @param list<string> $extensions
+         * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
-        public function nonBlocking(array $extensions, bool $concurrent = false): static
+        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0): static
         {
         }
 
         /**
          * @internal
-         * @return array<string, bool> name => whether fibers are inside it at the same time
+         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number)
          */
         public function nonBlockingList(): array
         {

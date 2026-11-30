@@ -8,7 +8,8 @@
 //
 // Listed, the fibers of a thread take turns in the extension: one is inside
 // at a time and every other request runs. With `concurrent: true` they are
-// inside together, each on a connection of its own.
+// inside together, each on a connection of its own, and with `max:` as well
+// no more than that many at once.
 
 declare(strict_types=1);
 
@@ -23,7 +24,7 @@ use function Cairo\await;
 $app = new App();
 $level = getenv('CAIRO_NB_LEVEL') ?: 'turns';
 if ($level !== 'off') {
-    $app->nonBlocking(['sockets'], concurrent: $level === 'concurrent');
+    $app->nonBlocking(['sockets'], concurrent: $level === 'concurrent', max: (int) getenv('CAIRO_NB_MAX'));
 }
 if ($mode = getenv('CAIRO_CONCURRENCY')) {
     $app->concurrency($mode);

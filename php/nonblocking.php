@@ -49,24 +49,33 @@ namespace Cairo\Internal {
         private const RAW_EXTENSIONS = ['standard' => true, 'sockets' => true];
 
         /**
-         * @param array<string, bool> $listed App::nonBlocking()'s entries => concurrent
-         * @return array<string, int>
+         * How many fibers of a thread a concurrent entry lets in when the
+         * app names no number. Oracle's client ends the process at the
+         * 22nd statement under way on one thread.
+         */
+        private const LIMITS = ['pdo:oci' => 16];
+
+        /**
+         * @param array<string, int> $listed App::nonBlocking()'s entries => fibers inside at once (1: turns, 0: any number)
+         * @return array<string, int> name => flags, with a concurrent entry's limit above them
          */
         public static function entries(array $listed): array
         {
             $entries = self::DEFAULT;
-            foreach ($listed as $name => $concurrent) {
+            foreach ($listed as $name => $atOnce) {
                 $extension = \explode(':', $name, 2)[0];
-                $entries[$name] = ($concurrent ? self::CONCURRENT : self::TURNS)
-                    | (isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0);
+                $raw = isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0;
+                $atOnce = $atOnce === 0 ? self::LIMITS[$name] ?? 0 : $atOnce;
+                $entries[$name] = $atOnce === 1 ? self::TURNS | $raw : self::CONCURRENT | $raw | $atOnce << 8;
             }
             return $entries;
         }
     }
 
     /**
-     * The fibers of this thread that wait for their turn in an extension
-     * (nb_turn() in nonblock.c, which knows who is inside).
+     * The fibers of this thread that wait for their turn in an extension,
+     * or for a place in one with a limit (nb_turn() in nonblock.c, which
+     * knows who is inside).
      */
     final class Turns
     {
@@ -98,7 +107,7 @@ namespace Cairo\Internal {
             }
         }
 
-        /** The fiber inside left: wake the first at $gate. */
+        /** A fiber inside left: wake the first at $gate. */
         public static function next(int $gate): void
         {
             foreach (self::$queues[$gate] ?? [] as $key => $waiter) {

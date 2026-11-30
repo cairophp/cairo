@@ -65,14 +65,21 @@ func TestEntryWithALimitCountsObjectsThatWaitWhenTheyGo(t *testing.T) {
 		now.Add(-1)
 		fmt.Fprintln(c, "bye")
 	})
-	s := serveOnOneThread(t, "testdata/waits-ext/server.php", env...)
-	var got struct{ Took float64 }
-	decode(t, s.whileWaiting(t, "/farewell?n=6&addr="+server), &got)
-	if got.Took < 0.85 || got.Took > 1.3 {
-		t.Errorf("6 goodbyes of 0.3s, two at a time, took %.2fs", got.Took)
-	}
-	if most.Load() != 2 {
-		t.Errorf("%d connections waited for their goodbye at once, want 2", most.Load())
+	// An object of PDO's is under the entry of its connection's driver, so
+	// that entry's limit is the one that counts it.
+	for _, c := range []struct{ list, route string }{{"waits", "/farewell"}, {"pdo:waits", "/pdo"}} {
+		t.Run(c.list, func(t *testing.T) {
+			s := serveOnOneThread(t, "testdata/waits-ext/server.php", append(env, "CAIRO_NB_LIST="+c.list)...)
+			most.Store(0)
+			var got struct{ Took float64 }
+			decode(t, s.whileWaiting(t, c.route+"?n=6&addr="+server), &got)
+			if got.Took < 0.85 || got.Took > 1.3 {
+				t.Errorf("6 goodbyes of 0.3s, two at a time, took %.2fs", got.Took)
+			}
+			if most.Load() != 2 {
+				t.Errorf("%d connections waited for their goodbye at once, want 2", most.Load())
+			}
+		})
 	}
 }
 

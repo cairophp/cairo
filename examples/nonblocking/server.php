@@ -2,7 +2,7 @@
 
 // Waits that Cairo has no hook of its own for. Some suspend only their fiber
 // with no line of the app: stream_select(), the pipes and the exit of a child
-// process, a file lock that is held. A C extension that opens its own
+// process, a file lock that is held, mail(), a DNS record. A C extension that opens its own
 // sockets does once the app lists it with App::nonBlocking(): ext-sockets
 // here, and memcached, amqp or mongodb the same way.
 //
@@ -14,6 +14,8 @@
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Context;
+use Cairo\Context\DeadlineExceeded;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
@@ -51,6 +53,27 @@ $http->get('/exec', function (Request $req): Response {
     $secs = (float) ($req->query('secs') ?? '1');
     return Response::text((string) shell_exec(sprintf('sleep %.2F; echo done', $secs)));
 });
+
+// A command that nothing is read from, closed while it still runs for
+// ?secs= seconds: pclose() waits for it, for ?within= seconds at most.
+$http->get('/pclose', function (Request $req, Context $ctx): Response {
+    $command = popen(sprintf('sleep %.2F', (float) ($req->query('secs') ?? '1')), 'w');
+    try {
+        $exit = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run(static fn (): int => pclose($command));
+    } catch (DeadlineExceeded) {
+        $exit = 'deadline';
+    }
+    return Response::json(['exit' => $exit]);
+});
+
+// mail() waits for the mail program of php.ini's sendmail_path.
+$http->get('/mail', function (): Response {
+    return Response::text(mail('nobody@example.com', 'Waiting', 'For the mail program.') ? 'sent' : 'failed');
+});
+
+// What the resolver says of this machine (names.php): its questions wait
+// inside the C library.
+$http->get('/names', fn (): Response => Response::json(require __DIR__ . '/names.php'));
 
 // A megabyte written to a child that starts reading after half a second,
 // and what the child counted.

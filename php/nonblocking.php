@@ -26,6 +26,9 @@ namespace Cairo\Internal {
          * Reviewed: these functions keep no lock and nothing of the thread
          * across a wait. The stream functions are every wrapper's, so they
          * cover what PHP's own hooks do not: the pipes of a child process.
+         * The last ones wait inside libc, where a thread of Go's makes the
+         * call (nonblock_libc.c), or for a semaphore or a message queue,
+         * which the fiber asks for again (nonblock_sysv.c).
          */
         public const DEFAULT = [
             'standard:stream_select' => self::CONCURRENT | self::RAW,
@@ -43,6 +46,19 @@ namespace Cairo\Internal {
             'standard:fwrite' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:stream_get_contents' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:file_put_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:pclose' => self::CONCURRENT | self::RAW,
+            'standard:mail' => self::CONCURRENT | self::RAW,
+            'mbstring:mb_send_mail' => self::CONCURRENT | self::RAW,
+            'standard:dns_get_record' => self::CONCURRENT | self::RAW,
+            'standard:checkdnsrr' => self::CONCURRENT | self::RAW,
+            'standard:dns_check_record' => self::CONCURRENT | self::RAW,
+            'standard:getmxrr' => self::CONCURRENT | self::RAW,
+            'standard:dns_get_mx' => self::CONCURRENT | self::RAW,
+            'standard:gethostbyaddr' => self::CONCURRENT | self::RAW,
+            'sysvsem:sem_get' => self::CONCURRENT | self::RAW,
+            'sysvsem:sem_acquire' => self::CONCURRENT | self::RAW,
+            'sysvmsg:msg_send' => self::CONCURRENT | self::RAW,
+            'sysvmsg:msg_receive' => self::CONCURRENT | self::RAW,
         ];
 
         /** Extensions that hand PHP code a socket: nothing of theirs is mid-answer when a wait ends. */

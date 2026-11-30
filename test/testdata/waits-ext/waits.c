@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <stddef.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
@@ -150,7 +151,7 @@ static zend_object_handlers farewell_handlers;
 
 static void farewell_free(zend_object *obj)
 {
-	farewell *f = (farewell *)((char *)obj - XtOffsetOf(farewell, std));
+	farewell *f = (farewell *)((char *)obj - offsetof(farewell, std));
 	if (f->fd >= 0) {
 		char answer[16];
 		if (send(f->fd, "bye\n", 4, MSG_NOSIGNAL) == 4) {
@@ -183,7 +184,7 @@ PHP_METHOD(WaitsFarewell, __construct)
 		Z_PARAM_STRING(ip, ip_len)
 		Z_PARAM_LONG(port)
 	ZEND_PARSE_PARAMETERS_END();
-	farewell *f = (farewell *)((char *)Z_OBJ_P(ZEND_THIS) - XtOffsetOf(farewell, std));
+	farewell *f = (farewell *)((char *)Z_OBJ_P(ZEND_THIS) - offsetof(farewell, std));
 	struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
 	if (f->fd >= 0 || port < 1 || port > 65535 || inet_pton(AF_INET, ip, &to.sin_addr) != 1) {
 		zend_throw_exception(NULL, "WaitsFarewell: not an address, or connected already", 0);
@@ -216,7 +217,7 @@ static PHP_MINIT_FUNCTION(waits)
 	INIT_CLASS_ENTRY(ce, "WaitsFarewell", farewell_methods);
 	zend_register_internal_class(&ce)->create_object = farewell_new;
 	memcpy(&farewell_handlers, &std_object_handlers, sizeof(farewell_handlers));
-	farewell_handlers.offset = XtOffsetOf(farewell, std);
+	farewell_handlers.offset = offsetof(farewell, std);
 	farewell_handlers.free_obj = farewell_free;
 	farewell_handlers.clone_obj = NULL;
 	return SUCCESS;

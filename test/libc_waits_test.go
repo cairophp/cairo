@@ -13,7 +13,9 @@ import (
 // pclose() and mail() wait for their child inside the C library, where no
 // call of the binary's is made: a thread of Go's makes the call, and the
 // fiber is parked. Twenty that each take a second, on one thread, and one
-// whose deadline comes first.
+// whose deadline comes first. The mail program reads its input to the end,
+// as sendmail does: a child of another fiber that kept its pipe open would
+// make it wait for that child, a second more.
 func TestWaitsInsideLibcSuspendOnlyTheFiber(t *testing.T) {
 	dir := t.TempDir()
 	ini := "sendmail_path = \"/bin/sh -c 'cat >/dev/null; sleep 1'\"\n"
@@ -29,7 +31,7 @@ func TestWaitsInsideLibcSuspendOnlyTheFiber(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if took < 900*time.Millisecond || took > 2500*time.Millisecond {
+		if took < 900*time.Millisecond || took > 1800*time.Millisecond {
 			t.Errorf("20 requests of %s, 1s each, on one thread took %s", c.path, took.Round(time.Millisecond))
 		}
 	}

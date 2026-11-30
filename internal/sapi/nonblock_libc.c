@@ -22,12 +22,14 @@
 #include <arpa/nameser.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <resolv.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <php.h>
 
@@ -256,6 +258,24 @@ int OWN(getnameinfo)(const struct sockaddr *addr, socklen_t addrlen, char *host,
 	return r;
 }
 
+// Closes the pipe of a popen() stream and leaves its descriptor open on
+// /dev/null for libc's pclose(), which Go's thread makes while this thread
+// runs other fibers. libc's takes the stream off its list of popen()'s
+// before it closes the descriptor, and a popen() of another fiber in
+// between starts a child that keeps this pipe open: a program that reads to
+// the end of its input (sendmail) then waits until that child is gone.
+static void hang_up(FILE *file)
+{
+	int fd = fileno(file);
+	int null = fd >= 0 ? open("/dev/null", O_RDWR | O_CLOEXEC) : -1;
+	if (null < 0) {
+		return;
+	}
+	fflush(file);
+	dup3(null, fd, O_CLOEXEC);
+	close(null);
+}
+
 int OWN(pclose)(FILE *file)
 {
 	lc_pclose *q = nb_listed() != 0 ? calloc(1, sizeof(*q)) : NULL;
@@ -263,6 +283,7 @@ int OWN(pclose)(FILE *file)
 	if (q != NULL) {
 		q->head.call = LC_PCLOSE;
 		q->file = file;
+		hang_up(file);
 		made = handed(&q->head);
 	}
 	if (made == LC_ENDED) {

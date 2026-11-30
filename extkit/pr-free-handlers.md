@@ -37,7 +37,7 @@ By hand: an object that the collector frees, a request whose deadline ends the w
 
 With the real extensions (amqp 2.2.0 and mongodb 2.5.9 in the native image, PHP 8.5.13, on a link of 0.3 s a round trip): freeing a connection held the thread for 0.3 s before and for 0 to 4 ms now, taking turns and at `concurrent: true`. Five fibers with a connection each at `concurrent: true` take 2.4 s with amqp (3.6 s before) and 0.9 s with mongodb (2.1 s before), each the time of one. Forty at once, five times in a row, all got their own answer. The other extensions of the kit (redis, memcached, ssh2, gearman, rdkafka) measure as before.
 
-Docs: cairophp/docs, branch `claude/project-thread-0t9oss-free-handlers`: the rows of amqp and mongodb lose their exception, and the limit that is left (the collector) is said. Its pull request follows cairophp/docs#59, which adds that page.
+Docs: cairophp/docs#60: the rows of amqp and mongodb lose their exception, and the limit that is left (the collector) is said.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

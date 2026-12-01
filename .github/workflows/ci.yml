@@ -66,15 +66,22 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: make test
+      # Once: the Go modules are the same for every PHP.
+      - name: Check the Go modules for known vulnerabilities
+        if: matrix.php == needs.versions.outputs.newest
+        run: make vuln
 
   versions:
     runs-on: ubuntu-24.04
     outputs:
       php: ${{ steps.list.outputs.php }}
+      newest: ${{ steps.list.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
       - id: list
-        run: echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+          echo "newest=$(jq -r '.[-1]' .github/php-versions.json)" >> "$GITHUB_OUTPUT"
 
   # The native image (Dockerfile.native) of each PHP, on the official php
   # image: an app's image adds an extension with docker-php-ext-install, and

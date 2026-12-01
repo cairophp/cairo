@@ -151,16 +151,6 @@ func (c *responseCache) refresh(ctx context.Context, key string, p *cachePolicy,
 	}()
 }
 
-// release gives back the claim on a stale entry whose refresh did not
-// start, so that a later request makes it.
-func (c *responseCache) release(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.entries[key]; ok {
-		el.Value.(*cacheEntry).refreshing = false
-	}
-}
-
 // lookup returns the entry for key if it is fresh or stale and not purged.
 // With claim, it also reports whether the caller should start the entry's
 // refresh (true once per stale entry).

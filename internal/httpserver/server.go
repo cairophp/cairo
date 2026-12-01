@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -32,9 +31,6 @@ type Dispatcher interface {
 	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, release func(), err error)
 }
 
-// maxBody caps request bodies read into memory for PHP.
-const maxBody = 32 << 20
-
 var paramRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}`)
 
 // Server is one HTTP listener, and with $http->redirectHttp() the plain
@@ -44,12 +40,14 @@ type Server struct {
 	ln       net.Listener
 	redirect *redirect
 	log      *slog.Logger
+	intake   *intake
 }
 
 // New builds one declared HTTP server and opens its listener. With tel, its
 // requests are traced and measured, as declared.
 func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (_ *Server, err error) {
-	handler, hub, err := decl.handler(php, log, tel)
+	in := newIntake(decl.Inputs, decl.MaxBodies, decl.ReadTimeout)
+	handler, hub, err := decl.handler(php, log, tel, in)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +82,7 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 		srv.Protocols.SetHTTP1(true)
 		srv.Protocols.SetUnencryptedHTTP2(true)
 	}
-	s := &Server{srv: srv, log: log}
+	s := &Server{srv: srv, log: log, intake: in}
 	if s.ln, err = net.Listen("tcp", decl.Listen); err != nil {
 		return nil, err
 	}
@@ -101,7 +99,7 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 // handler builds the server's router with what is around it: the files Go
 // serves, the measuring, the Mercure hub (returned for the server to stop)
 // and the declared middleware.
-func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (http.Handler, *mercurehub.Hub, error) {
+func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry, in *intake) (http.Handler, *mercurehub.Hub, error) {
 	mux := http.NewServeMux()
 	if err := decl.handleOps(mux, tel); err != nil {
 		return nil, nil, err
@@ -114,7 +112,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, seconds(decl.WriteTimeout))
+		var h http.Handler = routeHandler(r, php, cache, log, served{stall: seconds(decl.WriteTimeout), intake: in})
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -208,6 +206,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.redirect != nil {
 		_ = s.redirect.srv.Shutdown(ctx) // its requests are answered at once
 	}
+	defer s.intake.uploads.remove()
 	return s.srv.Shutdown(ctx)
 }
 
@@ -239,6 +238,21 @@ type event struct {
 	values  map[string]any
 	form    *multipartForm
 	script  *script // the script of a request to $http->scripts() (scripts.go)
+	holds   *bodies // what the body's bytes are counted in, held of them
+	held    int64
+}
+
+// release gives back what the request's body held: its bytes of the
+// server's budget, and the files of its form, which stand in for the body
+// they came in and count until they are removed.
+func (ev *event) release() {
+	if ev.held > 0 {
+		ev.holds.give(ev.held)
+		ev.held = 0
+	}
+	if ev.form != nil {
+		ev.form.cleanup()
+	}
 }
 
 // AppendWire encodes the request for PHP; the body goes as raw bytes.
@@ -311,7 +325,16 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 // (wire.TailEvent).
 func (ev *event) Tail() []byte { return ev.body }
 
-func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, stall time.Duration) http.Handler {
+// served is what the routes of one server have in common.
+type served struct {
+	stall  time.Duration // the server's write timeout (event.stall)
+	intake *intake
+}
+
+func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
+	if srv.intake == nil {
+		srv.intake = newIntake(defaultInputs, 0, 0)
+	}
 	var names []string
 	for _, m := range paramRe.FindAllStringSubmatch(r.Path, -1) {
 		names = append(names, m[1])
@@ -323,9 +346,11 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The cache first: a request it answers needs no event, because PHP
-		// does not see it. A multipart request never uses the cache.
+		// does not see it. A request with a body never uses the cache: PHP
+		// reads the body, which is no part of the key, so the answer to one
+		// client's body would be served to all.
 		key, cached := policy.key(req)
-		cached = cached && !isMultipart(req.Header)
+		cached = cached && req.ContentLength == 0
 		var stale *response // served while this request's call rebuilds it
 		if cached {
 			resp, refresh := cache.lookup(key, policy, req.Method == http.MethodGet)
@@ -338,17 +363,17 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 			// GET stored and never fills the cache.
 			cached = req.Method == http.MethodGet
 		}
-		ev, cleanup, ok := newEvent(w, req, r, names)
-		if !ok {
-			if stale != nil {
-				cache.release(key)
-			}
-			return
+		ev := srv.intake.newEvent(w, req, r, names)
+		if ev == nil {
+			return // not a request of the cache's: those have no body to refuse
 		}
-		ev.name, ev.stall = name, stall
-		defer cleanup()
+		ev.name, ev.stall = name, srv.stall
+		defer ev.release()
 		if !cached {
 			resp, err := callPHP(ev, php, ev)
+			// PHP has answered: what the request held is free for the next
+			// one, however long this client takes to read its answer.
+			ev.release()
 			if st := ev.end(); st != nil {
 				resp.free()
 				st.finish(err != nil || resp.status >= http.StatusInternalServerError)
@@ -390,32 +415,31 @@ func isMultipart(h http.Header) bool {
 }
 
 // newEvent reads req into the event PHP receives. It answers the client
-// itself and returns false when the request is malformed.
-func newEvent(w http.ResponseWriter, req *http.Request, route Route, names []string) (*event, func(), bool) {
+// itself and returns nil when the request is refused. The event holds the
+// body's share of the budget and the form's files until its release.
+func (t *intake) newEvent(w http.ResponseWriter, req *http.Request, route Route, names []string) *event {
 	if route.StreamBody {
 		ev := &event{upload: openBody(w, req)}
 		ev.fill(w, req, route.ID, pathParams(req, names))
-		return ev, func() {}, true
+		return ev
 	}
-	body, err := readBody(w, req)
+	body, held, err := t.readBody(w, req)
 	if err != nil {
-		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-		return nil, nil, false
+		refuse(w, err)
+		return nil
 	}
-	cleanup := func() {}
-	var form *multipartForm
+	ev := &event{body: body, holds: &t.bodies, held: held}
 	if !route.RawBody && isMultipart(req.Header) {
-		form, err = parseMultipart(body, req.Header.Get("Content-Type"), os.TempDir())
+		ev.form, err = t.parseMultipart(body, req.Header.Get("Content-Type"))
 		if err != nil {
+			ev.release()
 			http.Error(w, "malformed multipart body", http.StatusBadRequest)
-			return nil, nil, false
+			return nil
 		}
-		cleanup = form.cleanup
-		body = nil // like PHP, php://input is empty for multipart/form-data
+		ev.body = nil // like PHP, php://input is empty for multipart/form-data
 	}
-	ev := &event{body: body, form: form}
 	ev.fill(w, req, route.ID, pathParams(req, names))
-	return ev, cleanup, true
+	return ev
 }
 
 // pathParams are the values of the route's parameters in req's path.

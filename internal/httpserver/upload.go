@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"os"
@@ -13,12 +14,12 @@ import (
 // PHP's upload error codes (UPLOAD_ERR_*).
 const (
 	uploadOK      = 0
+	uploadIniSize = 1
 	uploadNoFile  = 4
 	uploadCantWrt = 7
 )
 
-// maxUploads mirrors PHP's max_file_uploads default; further files are dropped.
-const maxUploads = 20
+var errTooManyParts = errors.New("multipart body with too many parts")
 
 // formField is one non-file part, in request order, so PHP can rebuild
 // $_POST with its own bracket rules ("tags[]", "a[b]").
@@ -50,9 +51,10 @@ func (f *multipartForm) cleanup() {
 	}
 }
 
-// parseMultipart reads a multipart/form-data body like PHP's rfc1867 handler:
-// fields stay strings, files go to temporary files under dir.
-func parseMultipart(body []byte, contentType, dir string) (*multipartForm, error) {
+// parseMultipart reads a multipart/form-data body like PHP's rfc1867 handler,
+// within php.ini's limits: fields stay strings, files go to temporary files
+// in the server's own directory.
+func (t *intake) parseMultipart(body []byte, contentType string) (*multipartForm, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return nil, err
@@ -63,10 +65,13 @@ func parseMultipart(body []byte, contentType, dir string) (*multipartForm, error
 	}
 	form := &multipartForm{}
 	r := multipart.NewReader(bytes.NewReader(body), boundary)
-	for {
+	for parts := 0; ; parts++ {
 		part, err := r.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			return form, nil
+		}
+		if err == nil && parts >= t.maxParts() {
+			err = errTooManyParts
 		}
 		if err != nil {
 			form.cleanup()
@@ -79,6 +84,9 @@ func parseMultipart(body []byte, contentType, dir string) (*multipartForm, error
 		}
 		filename, isFile := disp["filename"]
 		if !isFile {
+			if len(form.fields) >= t.MaxInputVars {
+				continue // PHP leaves the fields past max_input_vars out
+			}
 			v, err := io.ReadAll(part)
 			if err != nil {
 				form.cleanup()
@@ -87,31 +95,69 @@ func parseMultipart(body []byte, contentType, dir string) (*multipartForm, error
 			form.fields = append(form.fields, formField{name, string(v)})
 			continue
 		}
-		if len(form.files) >= maxUploads {
+		if !t.FileUploads || len(form.files) >= t.MaxFileUploads || !fileField(name) {
 			continue
 		}
 		u := uploadedFile{Field: name, Name: baseName(filename), FullPath: filename, Type: part.Header.Get("Content-Type")}
 		if filename == "" {
 			u.Error = uploadNoFile
-			form.files = append(form.files, u)
-			continue
-		}
-		tmp, err := os.CreateTemp(dir, "cairo-upload-")
-		if err != nil {
-			u.Error = uploadCantWrt
-			form.files = append(form.files, u)
-			continue
-		}
-		u.Size, err = io.Copy(tmp, part)
-		if cerr := tmp.Close(); err == nil {
-			err = cerr
-		}
-		u.TmpName = tmp.Name()
-		if err != nil {
-			u.Error = uploadCantWrt
+		} else {
+			u.TmpName, u.Size, u.Error = t.keep(part)
 		}
 		form.files = append(form.files, u)
 	}
+}
+
+// keep writes an uploaded file to a temporary one and returns its name,
+// its size and PHP's error code for it.
+func (t *intake) keep(part io.Reader) (name string, size int64, code int) {
+	dir, err := t.uploads.get()
+	if err != nil {
+		return "", 0, uploadCantWrt
+	}
+	tmp, err := os.CreateTemp(dir, "cairo-upload-")
+	if err != nil {
+		return "", 0, uploadCantWrt
+	}
+	limit := t.UploadMaxFilesize
+	if limit <= 0 {
+		limit = math.MaxInt64 - 1
+	}
+	size, err = io.Copy(tmp, io.LimitReader(part, limit+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	switch {
+	case err != nil:
+		code = uploadCantWrt
+	case size > limit:
+		code = uploadIniSize
+	default:
+		return tmp.Name(), size, uploadOK
+	}
+	_ = os.Remove(tmp.Name())
+	return "", 0, code
+}
+
+// fileField reports whether PHP takes a file under this field name. Its
+// rfc1867 handler never repairs one: brackets must pair up, and nothing
+// but another bracket may follow a closing one ("a", "a[]", "a[b][c]").
+// What it skips never reaches PHP here either, so no code of an app or of
+// Cairo has to make sense of such a name.
+func fileField(name string) bool {
+	open := 0
+	for i := 0; i < len(name); i++ {
+		switch name[i] {
+		case '[':
+			open++
+		case ']':
+			open--
+			if open < 0 || i+1 < len(name) && name[i+1] != '[' {
+				return false
+			}
+		}
+	}
+	return open == 0
 }
 
 // baseName is the file name without any client-supplied directories, as PHP

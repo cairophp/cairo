@@ -12,6 +12,7 @@
 #
 # Usage: scripts/build-static.sh [php-version] [output]
 #   PHP_SRC, CURL_SRC, LIBZIP_SRC, ICU_SRC, ONIG_SRC, PG_SRC   unpacked sources to use instead of downloading
+#   CURL_VERSION, CURL_SHA256   the curl release to build in, and the SHA-256 of its archive
 #   PHP_EXTENSIONS      configure flags for the extensions (default below)
 #   EXTRA_EXTENSIONS    configure flags added to those, for PHP's own extensions
 #                       left out by default and for the PECL ones below
@@ -35,7 +36,10 @@ set -euo pipefail
 
 PHP_VERSION="${1:-8.6.0}"
 OUT="${2:-dist/cairo}"
-CURL_VERSION="${CURL_VERSION:-8.11.1}"
+CURL_VERSION="${CURL_VERSION:-8.23.0}"
+# The SHA-256 of that version's curl-<version>.tar.xz: another CURL_VERSION
+# needs its own.
+CURL_SHA256="${CURL_SHA256:-8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5}"
 LIBZIP_VERSION="${LIBZIP_VERSION:-1.11.2}"
 ICU_VERSION="${ICU_VERSION:-74.2}"
 ONIG_VERSION="${ONIG_VERSION:-6.9.10}"
@@ -65,13 +69,18 @@ export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 built() { [ -e "$WORK/.built-$1" ]; }
 mark() { touch "$WORK/.built-$1"; }
 
-# Downloads the archive at $1 and unpacks it into $WORK. A server that
-# answers with an error once is asked again (GitHub's release downloads did,
-# and failed the build): into a file, because a retry into a pipe would send
-# tar the first bytes twice.
+# Downloads the archive at $1 and unpacks it into $WORK, after checking it
+# against the SHA-256 in $2 when there is one. A server that answers with an
+# error once is asked again (GitHub's release downloads did, and failed the
+# build): into a file, because a retry into a pipe would send tar the first
+# bytes twice.
 fetch() {
   local archive="$WORK/${1##*/}"
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$1"
+  if [ -n "${2:-}" ]; then
+    echo "$2  $archive" | sha256sum -c - >/dev/null \
+      || { echo "$1: not the archive with SHA-256 $2" >&2; exit 1; }
+  fi
   tar -xf "$archive" -C "$WORK"
   rm -f "$archive"
 }
@@ -81,7 +90,7 @@ fetch() {
 # ship only as shared objects. Cairo's curl hook and ext/curl both use it.
 if ! built curl; then
 if [ -z "${CURL_SRC:-}" ]; then
-  fetch "https://curl.se/download/curl-${CURL_VERSION}.tar.xz"
+  fetch "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" "$CURL_SHA256"
   CURL_SRC="$WORK/curl-${CURL_VERSION}"
 fi
 (
@@ -89,7 +98,7 @@ fi
   ./configure --prefix="$DEPS" --disable-shared --enable-static --with-pic \
     --with-openssl --with-zlib \
     --without-libpsl --without-libidn2 --without-nghttp2 --without-nghttp3 --without-ngtcp2 \
-    --without-brotli --without-zstd --without-libssh2 --without-libssh --without-librtmp \
+    --without-brotli --without-zstd --without-libssh2 --without-libssh \
     --without-gssapi --disable-ldap --disable-ldaps --disable-manual --disable-docs
   make -j"$JOBS"
   make install

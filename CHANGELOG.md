@@ -63,6 +63,24 @@ change the PHP API; patch versions do not.
   else: its call is answered with an error, or the fiber of its operation
   gets an exception. And a value that failed to decode is no longer freed
   twice.
+- grpc-go 1.85.0 (from 1.79.1), which has the fixes for the ways a client
+  could slow down or stop a gRPC server (GO-2026-6443, GO-2026-6348,
+  GO-2026-6441, GO-2026-6061), the OpenTelemetry OTLP exporter 1.47.0
+  (GO-2026-6505, GO-2026-4985) and golang.org/x/crypto 0.59.0
+  (GO-2026-5932). CI now checks the Go modules against the vulnerability
+  database on every pull request (`make vuln`).
+- The static binaries and the image have curl 8.23.0 (from 8.11.1, which
+  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them), and the
+  build checks the archive it downloads against its SHA-256.
+- A PHP thread knows the locale as PHP's first thread does. PHP notes for
+  each thread whether the locale is ASCII's and whether a character has one
+  byte, and Cairo's threads never set that: `basename()`, `pathinfo()`,
+  `tempnam()` and the case functions took one code path or the other by
+  what happened to be in memory.
+- A classic request whose CGI variables hold a string that every thread
+  shares (an empty or one-character value, as a header `X-Flag: 1` gives)
+  no longer counts a reference in it. With `opcache.protect_memory=1` that
+  write ended the process.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file

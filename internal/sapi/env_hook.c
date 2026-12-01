@@ -85,7 +85,7 @@ static void cgi_over(HashTable *array)
 	zval *v;
 	ZEND_HASH_FOREACH_STR_KEY(cgi, key) {
 		if (key != NULL && (v = cgi_find(key)) != NULL) {
-			Z_ADDREF_P(v);
+			Z_TRY_ADDREF_P(v);  // an interned string ("", "1") is every thread's, and has no count
 			zend_symtable_update(array, key, v);
 		}
 	} ZEND_HASH_FOREACH_END();

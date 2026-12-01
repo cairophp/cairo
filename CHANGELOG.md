@@ -93,6 +93,26 @@ change the PHP API; patch versions do not.
 - An isolated thread takes its next request once the work a request
   deferred (`Context::defer()`) and the scheduler's own clean-up are done.
   It took one while they ran, with the globals of the request before.
+- grpc-go 1.85.0 (from 1.79.1), which has the fixes for the ways a client
+  could slow down or stop a gRPC server (GO-2026-6443, GO-2026-6348,
+  GO-2026-6441, GO-2026-6061), the OpenTelemetry OTLP exporter 1.47.0
+  (GO-2026-6505, GO-2026-4985) and golang.org/x/crypto 0.59.0
+  (GO-2026-5932). CI now checks the Go modules against the vulnerability
+  database on every pull request and each week (`make vuln`).
+- The static binaries and the image have curl 8.23.0 (from 8.11.1, which
+  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them). The build
+  checks the archives of curl, libzip, ICU, Oniguruma and PostgreSQL
+  against their SHA-256, and CI says each week when curl has a newer
+  release.
+- A PHP thread knows the locale as PHP's first thread does. PHP notes for
+  each thread whether the locale is ASCII's and whether a character has one
+  byte, and Cairo's threads never set that: `basename()`, `pathinfo()`,
+  `tempnam()` and the case functions took one code path or the other by
+  what happened to be in memory.
+- A classic request whose CGI variables hold a string that every thread
+  shares (an empty or one-character value, as a header `X-Flag: 1` gives)
+  no longer counts a reference in it. With `opcache.protect_memory=1` that
+  write ended the process.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file

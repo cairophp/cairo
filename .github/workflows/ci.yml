@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Each Monday on main: the vulnerability database and the releases of the
+  # libraries change while the code stands still.
+  schedule:
+    - cron: "23 5 * * 1"
 
 jobs:
   # The suite on a native ZTS build (scripts/build-php.sh, opcache shared)
@@ -66,15 +70,42 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: make test
+      # Once: the Go modules are the same for every PHP.
+      - name: Check the Go modules for known vulnerabilities
+        if: matrix.php == needs.versions.outputs.newest
+        run: make vuln
+
+  # curl is the pinned library whose releases most often fix a flaw: the
+  # weekly run fails once the pin of the static binary is not the newest.
+  curl:
+    name: curl is the newest
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(sed -n 's/^CURL_VERSION="${CURL_VERSION:-\(.*\)}"$/\1/p' scripts/build-static.sh)"
+          tag="$(gh api repos/curl/curl/releases/latest --jq .tag_name)"
+          newest="${tag#curl-}"
+          newest="${newest//_/.}"
+          echo "pinned $pinned, newest $newest"
+          [ -n "$pinned" ] && [ "$pinned" = "$newest" ]
 
   versions:
     runs-on: ubuntu-24.04
     outputs:
       php: ${{ steps.list.outputs.php }}
+      newest: ${{ steps.list.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
       - id: list
-        run: echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+          echo "newest=$(jq -r '.[-1]' .github/php-versions.json)" >> "$GITHUB_OUTPUT"
 
   # The native image (Dockerfile.native) of each PHP, on the official php
   # image: an app's image adds an extension with docker-php-ext-install, and

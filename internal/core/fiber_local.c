@@ -7,7 +7,8 @@
 // any switch on a thread with no slot, costs one comparison.
 //
 // The boot store holds the values outside any request (the scheduler,
-// server.php); a request starts with copies of them. A request's store is
+// server.php); a request starts with copies of them, and a fiber bound to no
+// request runs with the values of whoever resumed it. A request's store is
 // referenced by the request, until cairo_local_end(), and by each fiber
 // bound to it, so it lives as long as any of its fibers.
 
@@ -76,19 +77,19 @@ static cairo_local_store *cairo_new_store(void)
 	s->next_dead = NULL;
 	s->values = safe_emalloc(cairo_slot_count, sizeof(zval), 0);
 	for (uint32_t i = 0; i < cairo_slot_count; i++) {
-		// The boot values are in the slots while no request runs.
-		ZVAL_COPY(&s->values[i], cairo_live == NULL ? cairo_slots[i] : &cairo_boot.values[i]);
+		// The boot values are in the slots while no request runs. One that
+		// boot code passed by reference (sort(), a &$var) is a reference
+		// still: the request gets its value, not the reference, through
+		// which its writes would be every request's.
+		ZVAL_COPY_DEREF(&s->values[i], cairo_live == NULL ? cairo_slots[i] : &cairo_boot.values[i]);
 	}
 	return s;
 }
 
-static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
+// Moves the values of the store that runs out of the slots, and those of
+// next (NULL: the boot store) in.
+static void cairo_local_move(cairo_local_store *next)
 {
-	(void)from;
-	if (cairo_slot_count == 0) {
-		return;
-	}
-	cairo_local_store *next = to->reserved[cairo_local_slot];
 	if (next == cairo_live) {
 		return;
 	}
@@ -104,6 +105,23 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 		out->next_dead = cairo_dead;
 		cairo_dead = out;
 	}
+}
+
+static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
+{
+	(void)from;
+	if (cairo_slot_count == 0) {
+		return;
+	}
+	cairo_local_store *next = to->reserved[cairo_local_slot];
+	// A fiber that no request was bound to is one that the app's code made
+	// (new Fiber): it runs with the values of the code that resumed it, as
+	// a function it called would. With the boot values instead, what it
+	// wrote would be where every later request starts.
+	if (next == NULL && to != EG(main_fiber_context)) {
+		return;
+	}
+	cairo_local_move(next);
 }
 
 static void cairo_local_destroy(zend_fiber_context *ctx)
@@ -173,7 +191,7 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 	ctx->reserved[cairo_local_slot] = s;
 	if (ctx == EG(current_fiber_context)) {
 		// Rebinding the running fiber: move the slots to the new store now.
-		cairo_local_switch(ctx, ctx);
+		cairo_local_move(s);
 	}
 	cairo_release(old);
 }

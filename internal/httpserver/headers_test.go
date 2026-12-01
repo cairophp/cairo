@@ -45,3 +45,12 @@ func TestHeadersThatReachPHP(t *testing.T) {
 		t.Errorf("X-Forwarded-For is %q", got.Get("X-Forwarded-For"))
 	}
 }
+
+func BenchmarkCleanHeaders(b *testing.B) {
+	h := cleanHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	req := browserRequest()
+	b.ReportAllocs()
+	for b.Loop() {
+		h.ServeHTTP(nil, req)
+	}
+}

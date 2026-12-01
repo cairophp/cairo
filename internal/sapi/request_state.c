@@ -8,6 +8,7 @@
 #include <zend_ini.h>
 #include <zend_modules.h>
 
+#include "filter_input.h"
 #include "request_state.h"
 
 // Set at module startup, before any PHP thread exists.
@@ -80,11 +81,12 @@ static PHP_FUNCTION(cairo_session_refuse)
 // A request of an isolated thread has ended, or the thread begins to
 // serve. The session extension ends its request as it does with a PHP
 // request: an open session is written and closed, and its id is forgotten.
-// So is a seed of mt_srand(), as PHP forgets it. Throws what the session's
-// save handler threw.
+// So is a seed of mt_srand(), as PHP forgets it, and what filter_input()
+// read of the request. Throws what the session's save handler threw.
 static PHP_FUNCTION(cairo_request_state_end)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
+	cairo_filter_input_end();
 	if (rng != NULL && rng->request_startup_func != NULL) {
 		rng->request_startup_func(rng->type, rng->module_number);
 	}

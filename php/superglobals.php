@@ -51,6 +51,7 @@ namespace Cairo\Internal {
             $_SERVER = $g['server'] + self::$thread;
             $_REQUEST = array_merge($g['get'], $_POST);
             $_FILES = $g['files'];
+            \cairo_input_for_filter($_GET, $_POST, $_COOKIE, $_SERVER);   // for filter_input()
         }
 
         /**

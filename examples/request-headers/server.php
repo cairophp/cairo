@@ -1,6 +1,6 @@
 <?php
 
-// What PHP gets of a request's headers and cookies. Go hands on the headers
+// What PHP gets of a request's headers, cookies and input. Go hands on the headers
 // whose names are letters, digits and "-" (so that X_Forwarded_For cannot
 // stand in for X-Forwarded-For in $_SERVER), and neither Proxy nor a Host
 // field. Cookies are read by PHP's own rules, in every mode.
@@ -32,6 +32,11 @@ $http->get('/seen', static function (Request $req): Response {
         'cookies' => $_COOKIE,
         'query' => count($_GET),
     ]);
+});
+
+// filter_input() reads the request's input in isolated and classic mode.
+$http->route('*', '/filter', static function (): void {
+    require __DIR__ . '/../classic/site/filter.php';
 });
 
 return $app;

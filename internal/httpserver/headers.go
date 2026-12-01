@@ -27,8 +27,13 @@ func cleanHeaders(next http.Handler) http.Handler {
 }
 
 func plainHeader(name string) bool {
-	if name == "" || strings.EqualFold(name, "Proxy") || strings.EqualFold(name, "Host") {
+	switch len(name) {
+	case 0:
 		return false
+	case 4, 5:
+		if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Proxy") {
+			return false
+		}
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]

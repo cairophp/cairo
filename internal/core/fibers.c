@@ -8,6 +8,7 @@
 
 #include "extension.h"
 #include "fiber_local.h"
+#include "fiber_output.h"
 #include "fibers.h"
 #include "loop.h"
 
@@ -149,6 +150,7 @@ static void fiber_destroyed(zend_fiber_context *ctx)
 
 static void release_orphans(void)
 {
+	cairo_fiber_output_release();
 	while (norphans > 0) {
 		OBJ_RELEASE(orphans[--norphans]);
 	}
@@ -164,6 +166,11 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 	if (old != NULL) {
 		OBJ_RELEASE(old);
 	}
+}
+
+bool cairo_fiber_bound(const zend_fiber_context *ctx)
+{
+	return ctx->reserved[slot] != NULL;
 }
 
 // cairo_fiber_context(): ?object
@@ -264,6 +271,7 @@ PHP_FUNCTION(cairo_fiber_idle)
 		RETURN_THROWS();
 	}
 	release_orphans();
+	cairo_fiber_output_idle();
 	set_context(&fiber->context, NULL);
 	cairo_local_bind_fiber(&fiber->context, 0);
 	if (EG(exception) != NULL || nidle >= CAIRO_IDLE_FIBERS || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED)) {

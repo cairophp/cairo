@@ -20,6 +20,8 @@ final class Tenant
     public static string $current = 'none';
     /** @var list<string> */
     private static array $seen = [];
+    /** @var list<string> */
+    public static array $features = ['search', 'billing'];
 
     /** @return list<string> */
     public static function seen(string $name): array
@@ -30,7 +32,8 @@ final class Tenant
 }
 
 Tenant::$current = 'boot';   // what each request starts with
-RequestLocal::register(Tenant::class, 'current', 'seen');
+sort(Tenant::$features);     // passed by reference: still each request's own
+RequestLocal::register(Tenant::class, 'current', 'seen', 'features');
 
 // putenv() is request-local too: each request starts from what server.php
 // set, and what a request sets ends with it.
@@ -61,6 +64,28 @@ $http->get('/env', function (Request $req): Response {
     sleep(0.2);
     $after = await(async(fn (): array => ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')]));
     return Response::json(['before' => $before, 'after' => $after, 'listed' => getenv()['TENANT'] ?? null]);
+});
+
+// Adds a feature to the tenant's list, waits while other requests run, and
+// answers the list: the boot list and its own.
+$http->get('/features', function (Request $req): Response {
+    Tenant::$features[] = (string) $req->query('add');
+    sleep(0.2);
+    return Response::json(Tenant::$features);
+});
+
+// A fiber the app makes itself runs with the request's values, as a function
+// it called would: what it sets is the request's, and ends with it.
+$http->get('/fiber', function (Request $req): Response {
+    $name = (string) $req->query('name');
+    $fiber = new Fiber(static function () use ($name): void {
+        Tenant::$current = $name;
+        Fiber::suspend();
+        putenv('TENANT=' . $name);
+    });
+    $fiber->start();
+    $fiber->resume();
+    return Response::json(['tenant' => Tenant::$current, 'env' => getenv('TENANT')]);
 });
 
 return $app;

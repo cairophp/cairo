@@ -9,6 +9,7 @@
 #include "classic.h"
 #include "extension.h"
 #include "fiber_local.h"
+#include "fiber_output.h"
 #include "fibers.h"
 #include "loop.h"
 #include "parked.h"
@@ -24,6 +25,7 @@ void cairo_request_ended(void)
 {
 	cairo_fibers_request_end();
 	cairo_local_request_end();
+	cairo_fiber_output_request_end();
 	cairo_parked_request_end();
 	cairo_loop_request_end();
 	cairo_sockets_request_end();

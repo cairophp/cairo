@@ -63,6 +63,36 @@ change the PHP API; patch versions do not.
   else: its call is answered with an error, or the fiber of its operation
   gets an exception. And a value that failed to decode is no longer freed
   twice.
+- Isolated mode ends PHP's session with each request and starts it for the
+  next, as PHP-FPM does between requests. PHP has one session for a thread,
+  and it stayed open after the request that started it: the next visitor on
+  that thread was given the session of the one before. `session.auto_start`
+  works, and a save handler stays the thread's, whether server.php sets it
+  or the first request that needs it does.
+- `session_start()` in fiber mode throws an `Error` that names
+  `concurrency('isolated')`. The requests a thread runs side by side there
+  would share PHP's one session.
+- A seed that an isolated request gives `mt_srand()` ends with it. The next
+  requests of the thread drew the rest of its sequence.
+- `set_time_limit()` and `ini_set('max_execution_time')` are refused (they
+  return false) in fiber and isolated mode. PHP's timer is the thread's: it
+  went off during a later request and ended the thread with every request it
+  had. A request's time is `Middleware::timeout()` there; classic mode, where PHP
+  has one request at a time, keeps PHP's limit.
+- In fiber mode an output buffer (`ob_start()`) is its fiber's. PHP has one
+  stack of buffers for a thread, so a request that waited with a buffer open
+  got the output of the requests that ran meanwhile, and they got none. A
+  buffer that a request leaves open ends with the request.
+- A fiber that the app makes itself (`new Fiber`) runs with the
+  request-local statics and the environment of the request that resumed it.
+  It ran with the thread's boot values, and what it wrote there, a
+  `putenv()` included, was where every later request started.
+- A request-local static that server.php passed by reference before
+  registering it (`sort()`, `&$var`) is each request's own: every request
+  wrote through the one reference.
+- An isolated thread takes its next request once the work a request
+  deferred (`Context::defer()`) and the scheduler's own clean-up are done.
+  It took one while they ran, with the globals of the request before.
 - `$_SERVER['REQUEST_URI']` is the path as the client wrote it, as under
   PHP-FPM, in every mode and in the requests of the Symfony, Laravel and
   PSR-7 adapters. It was the decoded path: an app that printed it got the
@@ -100,11 +130,15 @@ change the PHP API; patch versions do not.
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
 (`upload_max_filesize`). Raise them in php.ini (`cairo serve --php-ini`) for
-an app that takes more. `$_SERVER['REQUEST_URI']` is no longer decoded:
-code that compared it with a decoded path uses `Request::path()` or
-`PATH_INFO`, or decodes it (`rawurldecode()`), as under PHP-FPM. A route
-that took a path in a one-part parameter through `%2F` declares the
-parameter as the rest of the path (`{name...}`).
+an app that takes more. `set_time_limit()` no longer changes anything in
+fiber and isolated mode: use `Middleware::timeout()`. In isolated mode a
+session ends with its request, so a handler calls `session_start()` in each
+request that uses one (or php.ini has `session.auto_start`).
+`$_SERVER['REQUEST_URI']` is no longer decoded: code that compared it with
+a decoded path uses `Request::path()` or `PATH_INFO`, or decodes it
+(`rawurldecode()`), as under PHP-FPM. A route that took a path in a
+one-part parameter through `%2F` declares the parameter as the rest of the
+path (`{name...}`).
 
 ## [0.10.0] - 2026-12-01
 

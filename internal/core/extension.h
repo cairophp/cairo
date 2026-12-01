@@ -91,6 +91,12 @@ int64_t cairo_stack_deadline(void);
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
 
+// Whether the PHP request of the calling thread is the request's own, and
+// ends with it (classic mode): what PHP keeps for a PHP request is then
+// that request's, as under PHP-FPM. Everywhere else the PHP request is the
+// thread's, and serves requests for as long as the thread lives.
+bool cairo_request_is_php(void);
+
 // Throws Cairo\Context\DeadlineExceeded, as the hard stop at the deadline
 // does.
 void cairo_throw_deadline(void);

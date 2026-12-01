@@ -1,0 +1,194 @@
+// What PHP keeps for a request. See request_state.h.
+
+#include <string.h>
+
+#include <php.h>
+#include <SAPI.h>
+#include <zend_exceptions.h>
+#include <zend_ini.h>
+#include <zend_modules.h>
+
+#include "request_state.h"
+
+// Set at module startup, before any PHP thread exists.
+static zend_module_entry *session;  // PHP's session extension, where PHP has it
+static zend_module_entry *rng;      // and its random extension (PHP 8.2)
+static zend_string *save_handler;   // "session.save_handler"
+static zif_handler session_start_original, set_handler_original;
+static ZEND_INI_MH((*time_limit_original));
+
+// All of a thread, in the memory of its PHP request.
+static __thread bool shared;       // its requests run side by side
+static __thread bool session_due;  // the session extension's request start
+static __thread bool applying;     // cairo_session_begin() sets the handler again
+static __thread zval *handler;     // what session_set_save_handler() was given last
+static __thread uint32_t handler_argc;
+
+static void forget_handler(void)
+{
+	for (uint32_t i = 0; i < handler_argc; i++) {
+		zval_ptr_dtor(&handler[i]);
+	}
+	if (handler != NULL) {
+		efree(handler);
+	}
+	handler = NULL;
+	handler_argc = 0;
+}
+
+// session_set_save_handler(). PHP forgets a handler as a request ends. On
+// an isolated thread the code that sets it runs once, in server.php or in a
+// file that the first request includes, and means every request: the
+// handler is kept, and set again as each request begins.
+static ZEND_NAMED_FUNCTION(set_save_handler)
+{
+	set_handler_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	if (applying || shared || EG(exception) != NULL || Z_TYPE_P(return_value) != IS_TRUE) {
+		return;
+	}
+	forget_handler();
+	handler = safe_emalloc(ZEND_NUM_ARGS(), sizeof(zval), 0);
+	handler_argc = ZEND_NUM_ARGS();
+	for (uint32_t i = 0; i < handler_argc; i++) {
+		ZVAL_COPY(&handler[i], ZEND_CALL_ARG(execute_data, i + 1));
+	}
+}
+
+// session_start(). PHP has one session for a thread, with one $_SESSION.
+static ZEND_NAMED_FUNCTION(session_start_alone)
+{
+	if (shared) {
+		zend_throw_error(NULL, "session_start(): PHP has one session for a thread, which the requests that a thread runs side by side would share. Serve the app with concurrency('isolated') to use PHP's sessions");
+		RETURN_THROWS();
+	}
+	session_start_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_state_none, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+// cairo_session_refuse(): void
+// The requests of the calling thread run side by side: session_start()
+// throws there from now on.
+static PHP_FUNCTION(cairo_session_refuse)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	shared = true;
+}
+
+// cairo_request_state_end(): void
+// A request of an isolated thread has ended, or the thread begins to
+// serve. The session extension ends its request as it does with a PHP
+// request: an open session is written and closed, and its id is forgotten.
+// So is a seed of mt_srand(), as PHP forgets it. Throws what the session's
+// save handler threw.
+static PHP_FUNCTION(cairo_request_state_end)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (rng != NULL && rng->request_startup_func != NULL) {
+		rng->request_startup_func(rng->type, rng->module_number);
+	}
+	if (session == NULL || session->request_shutdown_func == NULL) {
+		return;
+	}
+	session->request_shutdown_func(session->type, session->module_number);
+	// "user" stands for the handler that was set, which is gone: PHP puts
+	// the setting back as a request ends, and reads it as one begins.
+	zend_ini_entry *entry = zend_hash_find_ptr(EG(ini_directives), save_handler);
+	if (entry != NULL && entry->value != NULL && zend_string_equals_literal_ci(entry->value, "user")) {
+		zend_restore_ini_entry(save_handler, ZEND_INI_STAGE_DEACTIVATE);
+	}
+	// A global, which outlives the session it was filled from.
+	zend_hash_str_del(&EG(symbol_table), ZEND_STRL("_SESSION"));
+	session_due = true;
+}
+
+// cairo_session_begin(): void
+// A request begins that may use PHP's session, and has its cookies: the
+// session extension begins its request, as it does once PHP has read a
+// request (session.auto_start starts a session here).
+static PHP_FUNCTION(cairo_session_begin)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (!session_due) {
+		return;
+	}
+	session_due = false;
+	zend_function *set = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("session_set_save_handler"));
+	if (handler_argc > 0 && set != NULL) {
+		// Before the extension's request start: session.auto_start must
+		// find the handler. Without it the start reads the setting, which
+		// stands for the handler by then.
+		zval ret;
+		ZVAL_UNDEF(&ret);
+		applying = true;
+		zend_call_known_function(set, NULL, NULL, &ret, handler_argc, handler, NULL);
+		applying = false;
+		zval_ptr_dtor(&ret);
+	}
+	if (session->request_startup_func != NULL && EG(exception) == NULL) {
+		session->request_startup_func(session->type, session->module_number);
+	}
+}
+
+static const zend_function_entry state_functions[] = {
+	PHP_FE(cairo_session_refuse, arginfo_cairo_state_none)
+	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
+	PHP_FE_END
+};
+
+// max_execution_time, which set_time_limit() sets too. PHP's timer ends the
+// PHP request with a fatal error. Where that request is the thread's, the
+// timer would go off in whatever request the thread serves by then, and end
+// the thread with all it holds. No limit (0) is what the thread has.
+static ZEND_INI_MH(time_limit)
+{
+	if (stage == ZEND_INI_STAGE_RUNTIME && cairo_thread_id() >= 0 && !cairo_request_is_php()
+		&& ZEND_STRTOL(ZSTR_VAL(new_value), NULL, 10) != 0) {
+		return FAILURE;
+	}
+	return time_limit_original(entry, new_value, mh_arg1, mh_arg2, mh_arg3, stage);
+}
+
+static void swap(const char *name, zif_handler with, zif_handler *original)
+{
+	zend_function *fn = zend_hash_str_find_ptr(CG(function_table), name, strlen(name));
+	if (fn != NULL && fn->type == ZEND_INTERNAL_FUNCTION) {
+		*original = fn->internal_function.handler;
+		fn->internal_function.handler = with;
+	}
+}
+
+// Before any PHP thread copies the function table and the ini settings.
+static void state_startup(void)
+{
+	rng = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("random"));
+	session = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("session"));
+	if (session != NULL) {
+		save_handler = zend_string_init_interned(ZEND_STRL("session.save_handler"), true);
+		swap("session_start", session_start_alone, &session_start_original);
+		swap("session_set_save_handler", set_save_handler, &set_handler_original);
+	}
+	// `cairo php` runs a script as PHP does: its time limit is the script's.
+	zend_ini_entry *limit = strcmp(sapi_module.name, "cli") == 0 ? NULL
+		: zend_hash_str_find_ptr(EG(ini_directives), ZEND_STRL("max_execution_time"));
+	if (limit != NULL && limit->on_modify != NULL) {
+		time_limit_original = limit->on_modify;
+		limit->on_modify = time_limit;
+	}
+}
+
+static void state_request_end(void)
+{
+	shared = session_due = applying = false;
+	handler = NULL;
+	handler_argc = 0;
+}
+
+const cairo_extension cairo_request_state = {
+	.startup = state_startup,
+	.request_shutdown = forget_handler,
+	.request_end = state_request_end,
+	.functions = state_functions,
+};

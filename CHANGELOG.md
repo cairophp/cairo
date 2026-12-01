@@ -9,6 +9,40 @@ change the PHP API; patch versions do not.
 
 ### Security
 
+- A file field's name in a multipart form could add entries of its own to
+  `$_FILES`, with a `tmp_name` the client chose, in isolated and declared
+  classic mode and for the Symfony, Laravel and PSR-7 adapters. `$_FILES` and
+  a PSR-7 request's files are built by PHP's own rules now, every byte of a
+  name encoded, and a name PHP's own handler skips (unpaired brackets, text
+  after a closing one) is no upload.
+- A PSR-7 request's uploaded files nest as deep as PHP nests a form (64) and
+  no deeper: a field name of many thousands of brackets built a tree that
+  crashed the process when it was freed.
+- A multipart field's value reaches `$_POST` as it came. It was encoded and
+  decoded again, which took seven times its size: one large field ended the
+  PHP thread with every request it held.
+- php.ini's limits on a request hold wherever Go reads the body:
+  `post_max_size` (the largest body; it was 32 MiB whatever php.ini said),
+  `upload_max_filesize`, `max_file_uploads`, `file_uploads`,
+  `max_input_vars`, `max_multipart_body_parts` and `upload_tmp_dir`. A form
+  could bring any number of fields, each of which cost the PHP thread
+  memory.
+- `$http->maxBodies()`: the bytes of request bodies a server holds at once,
+  in memory and as uploaded files, 256 MiB by default. Past it a request is
+  answered 503. Nothing bounded what clients sent in parallel: 60
+  connections took the process from 119 MB to 2.9 GB, and uploads could fill
+  the disk. A request gives back what it held once PHP has answered, not
+  once its client has read the answer.
+- A request body has 60 seconds to arrive on a server with no read timeout.
+  A client that sent a head and then nothing held its connection for good.
+- Uploaded files are kept in a directory of the server's own (mode 0700),
+  not in the shared temporary directory.
+- In fiber mode `is_uploaded_file()` and `move_uploaded_file()` take a file
+  for an upload only in the request it came with, not in every request of
+  the thread.
+- A request with a body is neither answered from the response cache nor
+  stored there: PHP reads the body, which is no part of the key. `$_POST` is
+  filled for POST alone, as PHP fills it.
 - A gRPC message nested about as deep as the binary form goes (60 to 63
   messages inside one another) no longer ends the PHP thread that takes it,
   with every request the thread has. What Go wraps a message in on its way
@@ -29,6 +63,11 @@ change the PHP API; patch versions do not.
   else: its call is answered with an error, or the fiber of its operation
   gets an exception. And a value that failed to decode is no longer freed
   twice.
+
+**Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
+are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
+(`upload_max_filesize`). Raise them in php.ini (`cairo serve --php-ini`) for
+an app that takes more.
 
 ## [0.10.0] - 2026-12-01
 

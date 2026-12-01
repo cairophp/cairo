@@ -3,41 +3,153 @@ package httpserver
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"sync/atomic"
+	"time"
 )
 
-// bodyStep is how much of the length a client declares readBody takes on
-// trust.
-const bodyStep = 1 << 20
+// bodyStep is the first buffer of a body: it then doubles as it fills, so
+// a client makes Cairo reserve at most twice what it has sent, whatever
+// length it declared.
+const bodyStep = 64 << 10
 
-var errBodyTooLarge = errors.New("request body too large")
+// bodyWait is how long a body may take to arrive on a server that declared
+// no read timeout: without one, a client that sends its head and then
+// nothing held a goroutine, a connection and a buffer for as long as it
+// liked.
+const bodyWait = 60 * time.Second
 
-// readBody reads the request's body for PHP, maxBody at most. The declared
-// length sizes the buffer, so the body is read into one allocation and not
-// into one that grows and is copied as the bytes arrive. Only bodyStep of
-// that length is taken on trust: past it the buffer doubles as it fills, so
-// a client makes Cairo reserve at most twice what it has sent.
-func readBody(w http.ResponseWriter, req *http.Request) ([]byte, error) {
+// defaultBodies is the budget of a server that declares none (bodies).
+const defaultBodies = 256 << 20
+
+var (
+	errBodyTooLarge = errors.New("request body too large")
+	errBodiesFull   = errors.New("too many request bodies in flight")
+)
+
+// bodies is how many bytes of request bodies one server holds for PHP at
+// once, in memory and as uploaded files: each request takes what it reads
+// and gives it back when it is answered. A request that would pass max is
+// refused (503), so what clients send in parallel cannot grow the process
+// or fill the disk without bound.
+type bodies struct {
+	max  int64
+	held atomic.Int64
+}
+
+func (b *bodies) take(n int64) bool {
+	if b.held.Add(n) > b.max {
+		b.held.Add(-n)
+		return false
+	}
+	return true
+}
+
+func (b *bodies) give(n int64) { b.held.Add(-n) }
+
+// intake is how one server reads what a request brings for PHP: the body
+// and a form's fields and files, within PHP's own limits (Inputs).
+type intake struct {
+	Inputs
+	bodies  bodies
+	wait    time.Duration // for a body to arrive; 0: the server's read timeout bounds it
+	uploads uploadDir
+}
+
+func newIntake(in Inputs, maxBodies int64, readTimeout float64) *intake {
+	t := &intake{Inputs: in, uploads: uploadDir{parent: in.UploadTmpDir}}
+	if t.bodies.max = maxBodies; maxBodies <= 0 {
+		t.bodies.max = defaultBodies
+	}
+	if readTimeout <= 0 {
+		t.wait = bodyWait
+	}
+	return t
+}
+
+// readBody reads the request's body for PHP, PostMaxSize at most, and
+// returns it with how many bytes it took from the budget, which the caller
+// gives back.
+func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte, held int64, err error) {
 	n := req.ContentLength
+	limit := t.PostMaxSize
+	if limit <= 0 {
+		limit = math.MaxInt64 // PHP's 0: no limit but the budget
+	}
 	switch {
 	case n == 0:
-		return nil, nil
-	case n > maxBody:
-		return nil, errBodyTooLarge
-	case n < 0: // chunked: the length is not known
-		return io.ReadAll(http.MaxBytesReader(w, req.Body, maxBody))
+		return nil, 0, nil
+	case n > limit:
+		return nil, 0, errBodyTooLarge
 	}
-	buf := make([]byte, min(n, bodyStep))
-	for read := 0; ; {
-		m, err := io.ReadFull(req.Body, buf[read:])
+	if t.wait > 0 {
+		rc := http.NewResponseController(w)
+		if rc.SetReadDeadline(time.Now().Add(t.wait)) == nil {
+			// Not left for the handler: net/http reads on to learn that
+			// the client left, and a deadline there ends the request. A
+			// body that failed keeps it, so that net/http does not wait
+			// for the rest of that body before it answers.
+			defer func() {
+				if err == nil {
+					_ = rc.SetReadDeadline(time.Time{})
+				}
+			}()
+		}
+	}
+	var r io.Reader = req.Body
+	size := int64(bodyStep)
+	if n < 0 { // chunked: the length is not known
+		r = http.MaxBytesReader(w, req.Body, limit)
+	} else {
+		size = min(n, size)
+	}
+	defer func() {
 		if err != nil {
-			return nil, err // the client sent less than it declared, or went away
+			t.bodies.give(held)
+			body, held = nil, 0
 		}
-		if read += m; int64(read) == n {
-			return buf, nil
+	}()
+	if !t.bodies.take(size) {
+		return nil, 0, errBodiesFull
+	}
+	held = size
+	buf := make([]byte, size)
+	for read := 0; ; {
+		m, err := io.ReadFull(r, buf[read:])
+		read += m
+		switch {
+		case n >= 0 && int64(read) == n:
+			return buf, held, nil
+		case n < 0 && (err == io.EOF || err == io.ErrUnexpectedEOF):
+			return buf[:read], held, nil
+		case err != nil:
+			return nil, held, err // the client sent less than it declared, too much, or went away
 		}
-		grown := make([]byte, min(n, 2*int64(read)))
+		size = 2 * int64(len(buf))
+		if n >= 0 {
+			size = min(n, size)
+		}
+		if !t.bodies.take(size - held) {
+			return nil, held, errBodiesFull
+		}
+		held = size
+		grown := make([]byte, size)
 		copy(grown, buf)
 		buf = grown
+	}
+}
+
+// refuse answers a request whose body could not be read.
+func refuse(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.Is(err, errBodiesFull):
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "server busy", http.StatusServiceUnavailable)
+	case errors.Is(err, errBodyTooLarge) || errors.As(err, &tooLarge):
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	default:
+		http.Error(w, "request body not received", http.StatusBadRequest)
 	}
 }

@@ -17,10 +17,15 @@ type Declaration struct {
 	WriteTimeout float64 `json:"write_timeout"`
 	// HeaderTimeout and IdleTimeout are timeouts()'s $header and $idle,
 	// which PHP sends with their defaults: 0 is no limit.
-	HeaderTimeout float64      `json:"header_timeout"`
-	IdleTimeout   float64      `json:"idle_timeout"`
-	Routes        []Route      `json:"routes"`
-	Static        []StaticPath `json:"static"`
+	HeaderTimeout float64 `json:"header_timeout"`
+	IdleTimeout   float64 `json:"idle_timeout"`
+	Routes        []Route `json:"routes"`
+	// Inputs are php.ini's limits on a request's body and form.
+	Inputs Inputs `json:"inputs"`
+	// MaxBodies is $http->maxBodies(): how many bytes of request bodies
+	// the server holds at once (0: defaultBodies).
+	MaxBodies int64        `json:"max_bodies"`
+	Static    []StaticPath `json:"static"`
 	// PublicDir is $http->publicDir(): files served at their own paths,
 	// with everything else going to the routes ("" when not set).
 	PublicDir string `json:"public_dir"`

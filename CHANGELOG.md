@@ -68,10 +68,12 @@ change the PHP API; patch versions do not.
   GO-2026-6441, GO-2026-6061), the OpenTelemetry OTLP exporter 1.47.0
   (GO-2026-6505, GO-2026-4985) and golang.org/x/crypto 0.59.0
   (GO-2026-5932). CI now checks the Go modules against the vulnerability
-  database on every pull request (`make vuln`).
+  database on every pull request and each week (`make vuln`).
 - The static binaries and the image have curl 8.23.0 (from 8.11.1, which
-  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them), and the
-  build checks the archive it downloads against its SHA-256.
+  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them). The build
+  checks the archives of curl, libzip, ICU, Oniguruma and PostgreSQL
+  against their SHA-256, and CI says each week when curl has a newer
+  release.
 - A PHP thread knows the locale as PHP's first thread does. PHP notes for
   each thread whether the locale is ASCII's and whether a character has one
   byte, and Cairo's threads never set that: `basename()`, `pathinfo()`,

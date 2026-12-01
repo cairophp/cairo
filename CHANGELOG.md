@@ -7,6 +7,22 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+More waits suspend only their fiber, with nothing declared: the lookups
+that wait inside the C library (a DNS record, the name of an address),
+`mail()` and `pclose()`, and a System V semaphore or message queue. A listed
+extension can have a limit on how many fibers of a thread are inside it at
+once.
+
+**Upgrading from 0.9.** PHP's end of a `popen()` pipe is close-on-exec now:
+a process that PHP starts later no longer inherits it (with the C library's
+`popen()` every later child did). A command that is handed a pipe on purpose,
+through `proc_open()`'s descriptors, gets it as before. `pdo:oci` listed with
+`concurrent: true` lets 16 fibers of a thread in at once unless the app names
+another `max:`. Update the stubs package to `^0.10`, and the image tag to
+`0.10`.
+
 ### Added
 
 - `$app->nonBlocking([...], concurrent: true, max: 16)`: a limit on how many
@@ -1085,7 +1101,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/cairophp/cairo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/cairophp/cairo/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/cairophp/cairo/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/cairophp/cairo/compare/v0.7.0...v0.8.0

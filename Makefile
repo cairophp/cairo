@@ -14,7 +14,7 @@ export CGO_ENABLED = 1
 export CGO_CFLAGS  = $(shell $(PHP_CONFIG) --includes) -DCAIRO_PHP_VERNUM=$(shell $(PHP_CONFIG) --vernum)
 export CGO_LDFLAGS = -L$(PHP_PREFIX)/lib -Wl,-rpath,$(PHP_PREFIX)/lib
 
-.PHONY: build test run php static stubs
+.PHONY: build test vuln run php static stubs
 
 build:
 	go build -tags "$(TAGS)" -ldflags "-X main.version=$(VERSION)" -o bin/cairo ./cmd/cairo
@@ -24,6 +24,13 @@ test:
 	go vet -tags nomercure ./...
 	go test -tags "$(TAGS)" ./... -count=1 -v
 	go test -tags nomercure ./internal/mercurehub -count=1
+
+# The Go modules with a known vulnerability (vuln.go.dev) that Cairo's code
+# reaches. CI runs it; a finding there means a module needs its fixed version.
+# The tool is built with this module's Go, not the older one its own go.mod
+# asks for: it reads the standard library of the Go it was built with.
+vuln:
+	GOTOOLCHAIN=$(shell go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$(TAGS)" ./...
 
 run: build
 	./bin/cairo serve examples/greeter/server.php

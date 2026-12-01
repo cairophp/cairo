@@ -1163,10 +1163,12 @@ namespace Cairo\Http {
         {
         }
 
+        /** The path, decoded ("/a b" for /a%20b). REQUEST_URI has it as the client wrote it. */
         public function path(): string
         {
         }
 
+        /** A route parameter, decoded. A path that puts a slash into one of a single part, or ".." into any, is a 404. */
         public function param(string $name): ?string
         {
         }

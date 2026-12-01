@@ -93,6 +93,81 @@ change the PHP API; patch versions do not.
 - An isolated thread takes its next request once the work a request
   deferred (`Context::defer()`) and the scheduler's own clean-up are done.
   It took one while they ran, with the globals of the request before.
+- grpc-go 1.85.0 (from 1.79.1), which has the fixes for the ways a client
+  could slow down or stop a gRPC server (GO-2026-6443, GO-2026-6348,
+  GO-2026-6441, GO-2026-6061), the OpenTelemetry OTLP exporter 1.47.0
+  (GO-2026-6505, GO-2026-4985) and golang.org/x/crypto 0.59.0
+  (GO-2026-5932). CI now checks the Go modules against the vulnerability
+  database on every pull request and each week (`make vuln`).
+- The static binaries and the image have curl 8.23.0 (from 8.11.1, which
+  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them). The build
+  checks the archives of curl, libzip, ICU, Oniguruma and PostgreSQL
+  against their SHA-256, and CI says each week when curl has a newer
+  release.
+- A PHP thread knows the locale as PHP's first thread does. PHP notes for
+  each thread whether the locale is ASCII's and whether a character has one
+  byte, and Cairo's threads never set that: `basename()`, `pathinfo()`,
+  `tempnam()` and the case functions took one code path or the other by
+  what happened to be in memory.
+- A classic request whose CGI variables hold a string that every thread
+  shares (an empty or one-character value, as a header `X-Flag: 1` gives)
+  no longer counts a reference in it. With `opcache.protect_memory=1` that
+  write ended the process.
+- `$_SERVER['REQUEST_URI']` is the path as the client wrote it, as under
+  PHP-FPM, in every mode and in the requests of the Symfony, Laravel and
+  PSR-7 adapters. It was the decoded path: an app that printed it got the
+  `"` and `<` a browser had encoded, a `%3F` moved where the query began,
+  and a framework decoded the path a second time. `Request::path()`,
+  `PATH_INFO` and the parameters of a route stay decoded.
+- A path with a control character in it (`%00`, `%0D%0A`) is answered with
+  400 before any route, file or script sees it.
+- A route parameter of one part (`{name}`) never holds a slash, and no
+  parameter a part that is `.` or `..`: `/files/..%2Fsecret` reached the
+  handler of `/files/{name}` with `../secret`, and a handler that joined the
+  parameter to a directory left it. Such a path matches no route now (404),
+  as in the routers of the frameworks.
+- The redirect of `scripts()` from a directory to its path with a slash
+  goes to the directory that was found. A path could spell another host
+  before it (`/%2Fother.example%2F..%2Fblog`), and the redirect went there.
+- The lookup of `scripts()` reads a path once and asks the disk as deep as
+  the directories go. One request with a path of very many parts kept a
+  core busy for minutes.
+- A cached route's key has the path as the client wrote it. Two spellings
+  of a path could give PHP other parameters and still share one cached
+  answer.
+- `sendfile()` keeps working beside `publicDir()` and `scripts()`: there an
+  answer's `X-Sendfile` went to the client as a header, with the file's
+  path on the server and no body, and a client's `X-Sendfile-Type` reached
+  PHP.
+- `X-Accel-Redirect` refuses a name with a `..` part, as nginx does. It was
+  resolved, so a name that PHP built below one folder could reach a file of
+  another folder of the `sendfile()` directories.
+- `static()`, `publicDir()` and `scripts()` send no file whose name says it
+  is PHP code: besides `.php` also `.phtml`, `.pht`, `.phar`, `.inc` and a
+  `.php` with more behind it (`config.php.bak`, `index.php~`, `page.php5`),
+  which is what an editor or a deploy leaves of a script.
+- Only the request headers whose names are letters, digits and `-` reach
+  PHP, as behind nginx and Apache. PHP has a header as `HTTP_` and its name
+  with every other character turned into `_`, so `X_Forwarded_For` and
+  `X.Forwarded.For` were the variable of `X-Forwarded-For` and replaced what
+  a proxy had set there, or what Cairo sets for `sendfile()`.
+- A `Proxy` header never reaches PHP. It was `HTTP_PROXY`, which much code
+  takes for the proxy of its own outgoing requests, in `$_SERVER` and, in
+  classic mode, in `getenv()`. Nor does a `Host` field that an HTTP/2
+  request has beside `:authority`: `HTTP_HOST` is the host that
+  `SERVER_NAME` and the response cache have.
+- `$_COOKIE` in isolated mode and in a classic route, and the cookies of the
+  Symfony, Laravel and PSR-7 requests in every mode, are read by PHP's own
+  rules. A cookie's name was URL-decoded, so a name that only decodes to
+  `__Host-` or `__Secure-` passed for one, and the last of two cookies with
+  one name won; PHP decodes no name and keeps the first. No more than
+  `max_input_vars` cookies are read.
+- A warning while a request's input is read (more fields than
+  `max_input_vars`) is the request's. With an error handler that throws for
+  a warning, as Laravel's does, it ended the PHP thread in isolated mode.
+- `filter_input()`, `filter_input_array()` and `filter_has_var()` find the
+  request's input in isolated mode and in a classic route, where they found
+  nothing. `INPUT_SERVER` works in every script of classic mode.
 - A write to a client has 60 seconds on a server with no write timeout: a
   piece of a streamed answer, a WebSocket's message, an event of a topic, a
   piece (64 KiB) of a large answer. A client that stopped reading held what
@@ -132,7 +207,15 @@ are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
 an app that takes more. `set_time_limit()` no longer changes anything in
 fiber and isolated mode: use `Middleware::timeout()`. In isolated mode a
 session ends with its request, so a handler calls `session_start()` in each
-request that uses one (or php.ini has `session.auto_start`) A gRPC server
+request that uses one (or php.ini has `session.auto_start`).
+`$_SERVER['REQUEST_URI']` is no longer decoded: code that compared it with
+a decoded path uses `Request::path()` or `PATH_INFO`, or decodes it
+(`rawurldecode()`), as under PHP-FPM. A route that took a path in a
+one-part parameter through `%2F` declares the parameter as the rest of the
+path (`{name...}`). A request header with `_` or another character that is
+no letter, digit or `-` in its name no longer reaches PHP: a client that
+sent `X_Token` sends `X-Token`. A cookie's name is not URL-decoded and a
+`+` in its value stays a plus sign, as under PHP-FPM. A gRPC server
 answers reflection (grpcurl, Postman) only with `$grpc->reflection()` in its
 declaration. A WebSocket handler that asked for messages of more than 1 GiB
 (`maxMessage:`) throws.

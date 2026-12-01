@@ -26,6 +26,11 @@ func TestPublicFiles(t *testing.T) {
 	write("build/app.css", "css")
 	write("index.php", "<?php source")
 	write("upload.PHP", "<?php source")
+	for _, name := range []string{"config.php.bak", "index.php~", "old.php5", "view.phtml", "db.inc", "tool.phar", "page.PHP.orig", "lib/x.php.save"} {
+		write(name, "<?php source")
+	}
+	write("jquery.inc.js", "js")
+	write("php.txt", "about php")
 	write(".env", "SECRET=1")
 	write(".well-known/x", "well-known")
 	write("css/.well-known/x", "hidden dir")
@@ -53,6 +58,16 @@ func TestPublicFiles(t *testing.T) {
 		{"GET", "/missing.css", "app /missing.css"},
 		{"GET", "/index.php", "app /index.php"},
 		{"GET", "/upload.PHP", "app /upload.PHP"},
+		{"GET", "/config.php.bak", "app /config.php.bak"},
+		{"GET", "/index.php~", "app /index.php~"},
+		{"GET", "/old.php5", "app /old.php5"},
+		{"GET", "/view.phtml", "app /view.phtml"},
+		{"GET", "/db.inc", "app /db.inc"},
+		{"GET", "/tool.phar", "app /tool.phar"},
+		{"GET", "/page.PHP.orig", "app /page.PHP.orig"},
+		{"GET", "/lib/x.php.save", "app /lib/x.php.save"},
+		{"GET", "/jquery.inc.js", "js"},
+		{"GET", "/php.txt", "about php"},
 		{"GET", "/.env", "app /.env"},
 		{"GET", "/.well-known/x", "well-known"},
 		{"GET", "/css/.well-known/x", "app /css/.well-known/x"},

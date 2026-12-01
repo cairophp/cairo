@@ -214,6 +214,7 @@ static zend_object *nb_create(zend_class_entry *ce)
 	for (const zend_class_entry *c = ce; c != NULL && w == NULL; c = c->parent) {
 		w = wrap_of(c);
 	}
+	ZEND_ASSERT(w != NULL);  // only a wrapped class, or one that extends it, has this create_object
 	zend_object *obj = w->orig.create(ce);
 	if (obj != NULL && obj->handlers != &std_object_handlers) {
 		zend_object_free_obj_t free = __atomic_load_n(&obj->handlers->free_obj, __ATOMIC_ACQUIRE);

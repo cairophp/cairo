@@ -72,11 +72,13 @@ func (p *cachePolicy) key(req *http.Request) (string, bool) {
 			return "", false
 		}
 	}
-	// Length-prefixed fields, so no two requests share a key. The raw query
-	// is used as PHP sees it: a parsed one would drop malformed pairs.
+	// Length-prefixed fields, so no two requests share a key. The path and
+	// the query are the raw ones, as PHP sees them: two spellings of a path
+	// are two requests to PHP (REQUEST_URI), and a parsed query would drop
+	// malformed pairs.
 	b := strconv.AppendInt(make([]byte, 0, 128), int64(p.route), 10)
 	b = appendField(b, req.Host)
-	b = appendField(b, req.URL.Path)
+	b = appendField(b, req.URL.EscapedPath())
 	b = appendField(b, req.URL.RawQuery)
 	for _, h := range p.vary {
 		vs := req.Header[h]

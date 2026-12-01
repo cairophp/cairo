@@ -20,7 +20,7 @@ func TestSentFilesStayInTheirDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, link := filepath.Join(tmp, "files"), filepath.Join(tmp, "link")
-	for name, content := range map[string]string{"files/in.txt": "inside", "files/sub/deep file.txt": "deep", "secret.txt": "secret"} {
+	for name, content := range map[string]string{"files/in.txt": "inside", "files/sub/deep file.txt": "deep", "files/other/b.txt": "other", "files/a..b.txt": "dots", "secret.txt": "secret"} {
 		path := filepath.Join(tmp, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -66,7 +66,13 @@ func TestSentFilesStayInTheirDirectory(t *testing.T) {
 		{"X-Sendfile", "in.txt", 404, "not found\n"},
 		{"X-Sendfile", dir, 404, "not found\n"},
 		{"X-Sendfile", filepath.Join(dir, "sub"), 404, "not found\n"},
+		{"X-Accel-Redirect", "/protected/a..b.txt", 200, "dots"},
 		{"X-Accel-Redirect", "/protected/../secret.txt", 404, "not found\n"},
+		{"X-Accel-Redirect", "/protected/sub/../other/b.txt", 404, "not found\n"}, // up, as nginx refuses it
+		{"X-Accel-Redirect", "/protected/sub/..%2Fother%2Fb.txt", 404, "not found\n"},
+		{"X-Accel-Redirect", "/protected/sub/..", 404, "not found\n"},
+		{"X-Accel-Redirect", "/other/../protected/in.txt", 404, "not found\n"},
+		{"X-Accel-Redirect", "/protected/in.txt%00.png", 404, "not found\n"},
 		{"X-Accel-Redirect", "/protected/%2e%2e/secret.txt", 404, "not found\n"},
 		{"X-Accel-Redirect", "/other/in.txt", 404, "not found\n"},
 		{"X-Accel-Redirect", filepath.Join(dir, "in.txt"), 404, "not found\n"},

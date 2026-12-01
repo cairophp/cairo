@@ -478,11 +478,13 @@ namespace Cairo\Http {
             return $this->event['method'];
         }
 
+        /** The path, decoded ("/a b" for /a%20b). REQUEST_URI has it as the client wrote it. */
         public function path(): string
         {
             return $this->event['path'];
         }
 
+        /** A route parameter, decoded. A path that puts a slash into one of a single part, or ".." into any, is a 404. */
         public function param(string $name): ?string
         {
             return $this->event['params'][$name] ?? null;

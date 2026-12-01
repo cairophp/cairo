@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -59,11 +60,12 @@ func openScripts(dir, front string) (*scripts, error) {
 // path with a slash, whose index.php then answers.
 func (s *scripts) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		sc, redirect := s.find(req.URL.Path)
+		sc, dir := s.find(req.URL.Path)
 		switch {
-		case redirect:
-			u := *req.URL
-			u.Path += "/"
+		case dir != "":
+			// To the directory that was found, not to the path as it came:
+			// that one may spell another host ("//host/..").
+			u := url.URL{Path: "/" + dir + "/", RawQuery: req.URL.RawQuery}
 			http.Redirect(w, req, u.String(), http.StatusMovedPermanently)
 		case sc == nil:
 			http.NotFound(w, req)
@@ -80,31 +82,41 @@ func (s *scripts) handler(next http.Handler) http.Handler {
 // a .php file, with the rest as its PATH_INFO; else the index.php of the
 // directory the path names; else the root's front controller (index.php
 // by default: WordPress' pretty links). A directory named without its
-// slash is redirected to it. Hidden parts (.git, .env) are never a file
-// here, and os.Root keeps every lookup inside the directory, symlinks
-// included.
-func (s *scripts) find(urlPath string) (sc *script, redirect bool) {
-	clean := path.Clean("/" + urlPath)
-	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-	for i, part := range parts {
+// slash is to be redirected to it, and is returned by its name. Hidden
+// parts (.git, .env) are never a file here, and os.Root keeps every lookup
+// inside the directory, symlinks included.
+func (s *scripts) find(urlPath string) (sc *script, dir string) {
+	name := strings.TrimPrefix(path.Clean("/"+urlPath), "/")
+	// Each part by where it ends in name, so that a path of many parts is
+	// read once, and the disk is asked once for each part that ends in
+	// .php, as deep as the directories really go.
+	for start := 0; start < len(name); {
+		end := len(name)
+		if i := strings.IndexByte(name[start:], '/'); i >= 0 {
+			end = start + i
+		}
+		part := name[start:end]
 		if strings.HasPrefix(part, ".") {
-			return s.frontScript(), false
+			return s.frontScript(), ""
 		}
 		if strings.EqualFold(path.Ext(part), ".php") {
-			name := strings.Join(parts[:i+1], "/")
-			if s.isFile(name) {
-				return s.at(name, "/"+strings.Join(parts[i+1:], "/")), false
+			fi, err := s.root.Stat(name[:end])
+			if err == nil && fi.Mode().IsRegular() {
+				return s.at(name[:end], name[end:]), ""
+			}
+			if err != nil || !fi.IsDir() {
+				break // nothing is below what is no directory
 			}
 		}
+		start = end + 1
 	}
-	name := strings.TrimPrefix(clean, "/")
 	if fi, err := s.root.Stat(dirName(name)); err == nil && fi.IsDir() && s.isFile(path.Join(name, "index.php")) {
 		if name != "" && !strings.HasSuffix(urlPath, "/") {
-			return nil, true
+			return nil, name
 		}
-		return s.at(path.Join(name, "index.php"), ""), false
+		return s.at(path.Join(name, "index.php"), ""), ""
 	}
-	return s.frontScript(), false
+	return s.frontScript(), ""
 }
 
 // dirName is how os.Root names the directory of a cleaned URL path.

@@ -13,6 +13,7 @@ type Declaration struct {
 	Listen      string                   `json:"listen"`
 	Protos      []string                 `json:"protos"`
 	MaxDuration float64                  `json:"max_duration"`
+	Reflection  bool                     `json:"reflection"` // $grpc->reflection()
 	Services    []Service                `json:"services"`
 	Middleware  []middleware.Declaration `json:"middleware"`
 	// TLS is $grpc->tls(): nil serves gRPC without TLS.

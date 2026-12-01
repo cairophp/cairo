@@ -60,7 +60,7 @@ func init() {
 		}
 		return nil, httpserver.WaitSocket(ctx, req.ID)
 	})
-	core.RegisterOp("http.ws.close", func(_ context.Context, payload []byte) (any, error) {
+	core.RegisterOp("http.ws.close", func(ctx context.Context, payload []byte) (any, error) {
 		var req struct {
 			ID     int64  `json:"id"`
 			Code   int    `json:"code"`
@@ -69,7 +69,7 @@ func init() {
 		if err := wire.Unmarshal(payload, &req); err != nil {
 			return nil, fmt.Errorf("http.ws.close: %w", err)
 		}
-		httpserver.CloseSocket(req.ID, req.Code, req.Reason)
+		httpserver.CloseSocket(ctx, req.ID, req.Code, req.Reason)
 		return nil, nil
 	})
 	core.RegisterOp("http.ws.subscribe", func(_ context.Context, payload []byte) (any, error) {

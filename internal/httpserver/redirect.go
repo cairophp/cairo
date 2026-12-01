@@ -30,13 +30,21 @@ func newRedirect(listen string, https net.Addr, secure *servertls.TLS, errorLog 
 	return &redirect{
 		srv: &http.Server{
 			Handler: secure.HTTPHandler(toHTTPS(port)),
-			// A redirect needs the request line and the headers only.
-			ReadHeaderTimeout: 10 * time.Second,
+			// A redirect needs the request line and the headers only,
+			// and its client no connection kept for long.
+			ReadHeaderTimeout: redirectTime,
+			ReadTimeout:       redirectTime,
+			WriteTimeout:      redirectTime,
+			IdleTimeout:       redirectTime,
 			ErrorLog:          errorLog,
 		},
 		ln: ln,
 	}, nil
 }
+
+// redirectTime bounds each step of a redirect's request, and how long its
+// connection may wait for another.
+var redirectTime = 10 * time.Second
 
 func (r *redirect) serve() error { return r.srv.Serve(r.ln) }
 

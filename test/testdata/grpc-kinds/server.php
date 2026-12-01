@@ -107,6 +107,7 @@ final class Kinds
 $app = new App();
 $app->grpc(getenv('CAIRO_GRPC') ?: ':9000')
     ->proto(KINDS_PROTO)
+    ->reflection() // a tool may ask this server what it serves
     ->service('kinds.Kinds', Kinds::class);
 
 return $app;

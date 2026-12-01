@@ -345,8 +345,10 @@ func (t *topicsAnswer) finish(failed bool) {
 	t.listen()
 	leave(t, &t.subscription, nil)
 	if t.slow {
-		// The writer may be held by the client: it ends with the connection.
-		go func() { _ = t.st.sends.Close() }()
+		// The writer may be held by the client. Its write is ended first:
+		// it must be done with w before this handler returns.
+		t.st.giveUp()
+		_ = t.st.sends.Close()
 		panic(http.ErrAbortHandler)
 	}
 	if t.st.sends.Close() != nil {

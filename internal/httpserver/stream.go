@@ -81,7 +81,31 @@ type stream struct {
 	rc       *http.ResponseController
 	sends    *duplex.SendQueue
 	stall    time.Duration // how long one write may take; 0 for no limit
+	until    time.Time     // the write deadline that is set; the writer's
 	stopping atomic.Bool   // the server is stopping: PHP's next piece is refused
+
+	mu      sync.Mutex  // a deadline is set
+	givenUp atomic.Bool // the client did not keep up: no write gets time any more
+}
+
+// defaultStall is how long one write to a client may take on a server with
+// no write timeout: of a streamed answer, of a WebSocket's message, of a
+// piece of a large answer. A client that takes nothing for that long has
+// stopped reading, and would hold what is written to it for good: the
+// answer's memory, and in isolated and classic mode the PHP thread that
+// streams.
+const defaultStall = 60 * time.Second
+
+// stallPiece is how much of an answer has one write's time to leave: a
+// large answer is not cut for a client that reads it slowly but reads.
+const stallPiece = 64 << 10
+
+// stallOf is the time one write has on a server with this write timeout.
+func stallOf(writeTimeout float64) time.Duration {
+	if writeTimeout > 0 {
+		return seconds(writeTimeout)
+	}
+	return defaultStall
 }
 
 var (
@@ -109,8 +133,9 @@ func stopStreams() {
 // OpenStream begins the answer of the request that ctx is an operation of:
 // it sends the status and the headers, and returns the id under which PHP
 // sends the body. A stream lasts as long as its handler, so the server's
-// write timeout bounds each of its writes instead of the whole answer: a
-// client that stops reading is dropped, and one that reads may stay.
+// write timeout (defaultStall with none) bounds each of its writes instead
+// of the whole answer: a client that stops reading is dropped, and one
+// that reads may stay.
 func OpenStream(ctx context.Context, status int, header map[string][]string) (int64, error) {
 	if status < 200 || status > 599 {
 		return 0, fmt.Errorf("a streamed answer cannot have status %d", status)
@@ -143,17 +168,49 @@ func (ev *event) openStream(status int, header map[string][]string) *stream {
 	return st
 }
 
-// extend gives the next write its own time.
-func (st *stream) extend() {
-	if st.stall > 0 {
-		_ = st.rc.SetWriteDeadline(time.Now().Add(st.stall)) // a writer without deadlines had none to pass
+// extend gives the next write its time, unless the client was given up.
+// Setting a deadline costs more than a small write does, so the one that
+// is set stays while at least 7/8 of the stall is left of it: a write has
+// that much time at least, and the stall at most.
+func (st *stream) extend() bool {
+	if st.givenUp.Load() {
+		return false
 	}
+	if st.stall <= 0 {
+		return true
+	}
+	if time.Until(st.until) < st.stall-st.stall/8 {
+		st.mu.Lock()
+		if !st.givenUp.Load() {
+			st.until = time.Now().Add(st.stall)
+			_ = st.rc.SetWriteDeadline(st.until) // a writer without deadlines had none to pass
+		}
+		st.mu.Unlock()
+	}
+	return true
+}
+
+// giveUp ends the write that the client holds and lets no other begin, so
+// that the queue's writer is done with w when its Close returns.
+func (st *stream) giveUp() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.givenUp.Store(true)
+	_ = st.rc.SetWriteDeadline(time.Now())
 }
 
 func (st *stream) write(b []byte) error {
-	st.extend()
-	_, err := st.w.Write(b)
-	return err
+	for len(b) > 0 {
+		if !st.extend() {
+			return duplex.ErrStopped
+		}
+		n := min(len(b), stallPiece)
+		if _, err := st.w.Write(b[:n]); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return nil
 }
 
 // flush sends what the server buffered: the queue calls it once it has

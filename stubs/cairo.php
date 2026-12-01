@@ -1229,7 +1229,9 @@ namespace Cairo\Http {
         {
         }
     }
+}
 
+namespace Cairo\Http {
     /**
      * A file from a multipart/form-data request. Its temporary file is removed
      * after the request unless moved with moveTo() (or move_uploaded_file()).

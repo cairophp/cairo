@@ -44,10 +44,12 @@ namespace Cairo\Internal {
             $g = self::build($event);
             self::$filled = [(int) $event['id'], $g];
             $_GET = $g['get'];
-            $_POST = $g['post'];
+            // PHP reads a form for POST alone. The adapters take a body's
+            // fields for the other methods too, as the frameworks do.
+            $_POST = $event['method'] === 'POST' ? $g['post'] : [];
             $_COOKIE = $g['cookies'];
             $_SERVER = $g['server'] + self::$thread;
-            $_REQUEST = array_merge($g['get'], $g['post']);
+            $_REQUEST = array_merge($g['get'], $_POST);
             $_FILES = $g['files'];
         }
 

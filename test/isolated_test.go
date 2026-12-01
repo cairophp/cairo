@@ -134,7 +134,7 @@ func TestIsolatedUploads(t *testing.T) {
 	w, _ = mw.CreateFormFile("empty", "")
 	_ = mw.Close()
 
-	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "cairo-upload-*"))
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "cairo-uploads-*", "*"))
 	resp, err := http.Post("http://"+addr+"/upload", mw.FormDataContentType(), &body)
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestIsolatedUploads(t *testing.T) {
 	if out.FakeIsUpload || out.FakeMove {
 		t.Errorf("a file that was not uploaded passed is_uploaded_file/move_uploaded_file")
 	}
-	after, _ := filepath.Glob(filepath.Join(os.TempDir(), "cairo-upload-*"))
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), "cairo-uploads-*", "*"))
 	if len(after) > len(before) {
 		t.Errorf("temporary upload files left behind: %v", after)
 	}

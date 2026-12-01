@@ -10,18 +10,14 @@ namespace Cairo\Internal {
     /** Form bodies and uploads: $_POST/$_FILES shapes and move_uploaded_file(). */
     final class Form
     {
-        /** @var array<string, true> temporary files of requests in flight on this thread */
+        /** @var array<string, int> temporary files of requests in flight on this thread, each with its request's id */
         private static array $uploads = [];
 
         public static function fields(array $event): array
         {
             $fields = [];
             if (isset($event['form'])) {
-                $pairs = [];
-                foreach ($event['form'] as [$name, $value]) {
-                    $pairs[] = urlencode($name) . '=' . urlencode($value);
-                }
-                parse_str(implode('&', $pairs), $fields);
+                $fields = self::tree($event['form']);
             } else {
                 foreach ($event['headers'] ?? [] as $name => $values) {
                     if (strcasecmp($name, 'Content-Type') === 0
@@ -36,6 +32,9 @@ namespace Cairo\Internal {
         /**
          * PHP's $_FILES layout: "doc" gives $_FILES['doc']['name'], "docs[]"
          * gives $_FILES['docs']['name'][0], "a[b]" gives $_FILES['a']['name']['b'].
+         * A field's name is the client's: every byte of it is encoded, so
+         * that none is a separator to parse_str(), which then reads the
+         * brackets by PHP's own rules and to PHP's own depth.
          */
         public static function superglobal(array $files): array
         {
@@ -49,7 +48,7 @@ namespace Cairo\Internal {
                     continue;
                 }
                 foreach (['name', 'full_path', 'type', 'tmp_name', 'error', 'size'] as $key) {
-                    $pairs[] = urlencode($base) . '[' . $key . ']' . self::encodeBrackets($rest) . '=' . urlencode((string) $f[$key]);
+                    $pairs[] = urlencode($base) . '[' . $key . ']' . urlencode($rest) . '=' . urlencode((string) $f[$key]);
                 }
             }
             parse_str(implode('&', $pairs), $out);
@@ -66,17 +65,30 @@ namespace Cairo\Internal {
             return $out;
         }
 
-        private static function encodeBrackets(string $rest): string
+        /**
+         * $values by their form fields, as PHP nests them: "doc" gives
+         * ['doc' => $value], "docs[]" gives ['docs' => [$value]]. PHP reads
+         * the names, so a client nests no deeper than it lets a form.
+         * @param list<array{string, mixed}> $values each a field and its value
+         * @return array<int|string, mixed>
+         */
+        public static function tree(array $values): array
         {
-            return preg_replace_callback('/\[([^\]]*)\]/', static fn (array $m): string => '[' . urlencode($m[1]) . ']', $rest) ?? '';
+            $pairs = [];
+            foreach ($values as $i => [$field]) {
+                $pairs[] = urlencode($field) . '=' . $i;
+            }
+            parse_str(implode('&', $pairs), $tree);
+            array_walk_recursive($tree, static function (&$leaf) use ($values): void { $leaf = $values[(int) $leaf][1]; });
+            return $tree;
         }
 
-        /** @param list<array{tmp_name: string}> $files */
-        public static function track(array $files): void
+        /** @param list<array{tmp_name: string}> $files of request $request */
+        public static function track(array $files, int $request): void
         {
             foreach ($files as $f) {
                 if ($f['tmp_name'] !== '') {
-                    self::$uploads[$f['tmp_name']] = true;
+                    self::$uploads[$f['tmp_name']] = $request;
                 }
             }
         }
@@ -89,9 +101,14 @@ namespace Cairo\Internal {
             }
         }
 
+        /**
+         * Whether $path is a file that came with the request that asks.
+         * Not with another one that the thread serves meanwhile: a request
+         * could then move the upload of a stranger.
+         */
         public static function isUpload(string $path): bool
         {
-            return isset(self::$uploads[$path]);
+            return (self::$uploads[$path] ?? null) === \Cairo\Context::current()->requestId;
         }
 
         public static function move(string $from, string $to): bool

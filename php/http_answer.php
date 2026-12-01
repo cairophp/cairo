@@ -43,10 +43,10 @@ namespace Cairo\Internal {
             if ($isolated) {
                 Superglobals::fill($event);
             }
-            if (isset($event['files'])) {
-                Form::track($event['files']);
-            }
             $id = (int) $event['id'];
+            if (isset($event['files'])) {
+                Form::track($event['files'], $id);
+            }
             try {
                 $handler = $this->handler((int) $event['route']);
                 $run = static fn () => $handler(new Http\Request($event), Context::current());

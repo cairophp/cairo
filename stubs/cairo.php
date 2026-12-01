@@ -946,8 +946,8 @@ namespace Cairo\Http {
          * the request's body in pieces, with Request::read(), while the
          * client sends it: an upload that is larger than memory, or a client
          * that goes on speaking while it is answered. body() is empty then,
-         * a form is not parsed, and neither the 32 MiB limit nor the
-         * server's read timeout applies: the handler says when it has
+         * a form is not parsed, and neither php.ini's post_max_size nor
+         * the server's read timeout applies: the handler says when it has
          * read enough.
          */
         public function streamBody(): static
@@ -1022,6 +1022,22 @@ namespace Cairo\Http {
         {
         }
 
+        /**
+         * How many bytes of request bodies the server holds at once for
+         * PHP, in memory and as uploaded files: 256 MiB unless this says
+         * otherwise. A request that would pass it is answered 503 with
+         * Retry-After, so what clients send in parallel cannot grow the
+         * process or fill the disk without bound. One request's body is
+         * limited by php.ini's post_max_size, and a form by
+         * upload_max_filesize, max_file_uploads, max_input_vars,
+         * max_multipart_body_parts and file_uploads, as under PHP-FPM; its
+         * files are kept under upload_tmp_dir, in a directory that only the
+         * server can read.
+         */
+        public function maxBodies(int $bytes): static
+        {
+        }
+
         /** Add Go-side middleware; see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
@@ -1070,7 +1086,8 @@ namespace Cairo\Http {
          * long a client takes to send a request's head and $idle how long a
          * kept-alive connection waits for its next request: they have
          * defaults, so a client that sends nothing cannot hold a connection
-         * forever.
+         * forever. With no $read, a body still has 60 seconds to arrive,
+         * unless its route reads it itself (streamBody()).
          */
         public function timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static
         {

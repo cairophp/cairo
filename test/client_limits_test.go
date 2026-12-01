@@ -28,9 +28,9 @@ func reflected(t *testing.T, conn *grpc.ClientConn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := call.Send(&reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}}); err != nil {
-		return nil, err
-	}
+	// A call that the server has ended by now fails the send with io.EOF,
+	// and Recv has the status.
+	_ = call.Send(&reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}})
 	answer, err := call.Recv()
 	if err != nil {
 		return nil, err

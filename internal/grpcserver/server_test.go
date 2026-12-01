@@ -25,9 +25,9 @@ func services(t *testing.T, php Dispatcher, on bool) ([]string, error) {
 		return nil, err
 	}
 	ask := &reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}}
-	if err := call.Send(ask); err != nil {
-		return nil, err
-	}
+	// A call that the server has ended by now fails the send with io.EOF,
+	// and Recv has the status.
+	_ = call.Send(ask)
 	answer, err := call.Recv()
 	if err != nil {
 		return nil, err

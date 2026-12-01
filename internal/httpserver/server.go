@@ -171,7 +171,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		hub.Stop()
 		return nil, nil, err
 	}
-	return handler, hub, nil
+	return cleanHeaders(handler), hub, nil
 }
 
 // Addr is the address the server listens on.

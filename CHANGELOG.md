@@ -27,6 +27,10 @@ change the PHP API; patch versions do not.
   now under the entry of its connection's driver, as a call of its methods
   is. Listing all of `'PDO'` for it is no longer needed. An entry that
   takes turns is entered for the goodbye too.
+- The static build (`scripts/build-static.sh`, `make static`) and
+  `scripts/build-php.sh` ask a download server again, up to five times,
+  when it answers with an error: one failed download of a source archive
+  no longer fails the whole build.
 
 ## [0.9.0] - 2026-11-30
 

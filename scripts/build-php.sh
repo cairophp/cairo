@@ -8,7 +8,8 @@ PREFIX="${2:-/opt/php-zts}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-curl -fsSL "https://github.com/php/php-src/archive/refs/tags/php-${VERSION}.tar.gz" -o "$WORK/php.tar.gz"
+curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+  "https://github.com/php/php-src/archive/refs/tags/php-${VERSION}.tar.gz" -o "$WORK/php.tar.gz"
 tar -xzf "$WORK/php.tar.gz" -C "$WORK"
 cd "$WORK/php-src-php-${VERSION}"
 ./buildconf --force

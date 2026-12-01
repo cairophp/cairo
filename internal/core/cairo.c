@@ -881,6 +881,11 @@ int cairo_thread_run(int tid, const char *runtime_file)
 {
 	cairo_tid = tid;
 	(void)ts_resource(0);
+	// PHP sets what it knows of the locale (whether it is ASCII's, whether a
+	// character has one byte) for the thread that starts it. A new thread
+	// has whatever was in the memory, so basename() and the case functions
+	// would take one path on this thread and another on the next.
+	zend_update_current_locale();
 	cairo_opcache_thread();
 	cairo_classic_forget();
 	cairo_cserve_forget();

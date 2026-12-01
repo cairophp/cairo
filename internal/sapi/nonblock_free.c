@@ -178,9 +178,10 @@ static void nb_free(zend_object *obj)
 	cairo_pending pending = cairo_pending_aside();
 	// A fiber whose context ended at the gate frees its object all the
 	// same, as before: its waits hold the thread, so no other fiber runs.
-	bool turn = (flags & NB_TURNS) && nb_enter(entry);
+	bool gated = nb_gated(entry);
+	bool turn = gated && nb_enter(entry);
 	freeing me = {EG(active_fiber), EG(current_execute_data), flags, frees};
-	if (turn || !(flags & NB_TURNS)) {
+	if (turn || !gated) {
 		frees = &me;
 	}
 	w->orig.free(obj);

@@ -24,7 +24,7 @@ $app = new App();
 // CAIRO_NB_LIST=pdo:waits lists the extension's PDO driver alone: the class
 // of PDO::connect()'s objects is the extension's, and would be under its
 // entry.
-$app->nonBlocking([getenv('CAIRO_NB_LIST') ?: 'waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent');
+$app->nonBlocking([getenv('CAIRO_NB_LIST') ?: 'waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent', max: (int) getenv('CAIRO_NB_MAX'));
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/ping', fn (): Response => Response::text('pong'));
@@ -48,6 +48,18 @@ $http->get('/epoll', function (Request $req): Response {
     $start = hrtime(true);
     $events = waits_epoll((int) $req->query('ms'));
     return Response::json(['events' => $events, 'waited' => (hrtime(true) - $start) / 1e9]);
+});
+
+// ?n= fibers that are each inside the extension for ?ms=.
+$http->get('/inside', function (Request $req): Response {
+    $ms = (int) $req->query('ms');
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        $tasks[] = async(static fn (): int => waits_epoll($ms));
+    }
+    array_map(await(...), $tasks);
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9]);
 });
 
 // A fiber waits inside the extension for the connection to ?addr=, for

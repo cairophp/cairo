@@ -15,7 +15,9 @@
 // fiber of the thread is inside one, another that calls one waits there.
 // The library then sees one call at a time on a thread, as it does while
 // its waits block the thread: its locks, what it keeps for the thread and
-// a connection that requests share need no review.
+// a connection that requests share need no review. A concurrent entry
+// with a limit is the same gate with more places: a library that takes
+// only so many calls of a thread at once (Oracle's client).
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -46,7 +48,7 @@
 typedef struct {
 	char name[128];   // as listed, lower case: "ext", "ext:function", "ext:class::method", "pdo:driver"
 	char driver[32];  // of a PDO entry
-	bool wrapped;     // its functions are wrapped for turns
+	bool wrapped;     // its functions are wrapped for the gate
 } nb_entry;
 
 // A function is under the entry that names it when the thread has that
@@ -70,9 +72,17 @@ static bool nb_methods;   // a marked function is a method: classes of an app ma
 
 // ---- the calling thread ----
 
+#define NB_PLACES 64   // the most fibers a gate lets in
+
 typedef struct {
-	zend_fiber *owner;   // the fiber inside the extension
+	zend_fiber *fiber;   // a fiber inside the extension
 	uint32_t depth;      // its calls inside one another
+} nb_inside;
+
+// The gate of an entry that takes turns (one place) or has a limit.
+typedef struct {
+	nb_inside *in;       // the fibers inside, n of places; NULL: no gate
+	uint16_t places, n;
 	uint32_t waiting;    // fibers at the gate
 } nb_gate;
 
@@ -83,6 +93,16 @@ static __thread int nb_pdo_count;
 static __thread nb_gate nb_gates[NB_MAX];
 static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off
 static __thread zend_function *turn_wait_fn, *turn_next_fn;   // Turns::wait and next of this PHP request
+
+static nb_inside *inside(const nb_gate *g, const zend_fiber *fiber)
+{
+	for (int i = 0; i < g->n; i++) {
+		if (g->in[i].fiber == fiber) {
+			return &g->in[i];
+		}
+	}
+	return NULL;
+}
 
 static int lower_eq(const char *a, size_t an, const char *b)
 {
@@ -219,7 +239,7 @@ int nb_listed_under(int *entry)
 	}
 	// A call that came in past the gate (a copy of the function made before
 	// it was wrapped) blocks as usual.
-	if ((nb_on[e] & NB_TURNS) && nb_gates[e].owner != EG(active_fiber)) {
+	if (nb_gates[e].in != NULL && inside(&nb_gates[e], EG(active_fiber)) == NULL) {
 		return 0;
 	}
 	*entry = e;
@@ -239,7 +259,7 @@ static zend_function *turns_method(zend_function **cache, const char *name, size
 	return *cache;
 }
 
-// Parks the fiber at gate e until the fiber inside has left. False with an
+// Parks the fiber at gate e until a fiber inside has left. False with an
 // exception thrown: the context ended, and the call is not made.
 static bool turn_wait(int e)
 {
@@ -248,7 +268,7 @@ static bool turn_wait(int e)
 		return false;
 	}
 	if (fn == NULL) {
-		// Entering now would put two fibers inside the library.
+		// Entering now would put one fiber too many inside the library.
 		zend_throw_error(NULL, "cairo: no way to wait for a turn in an extension that takes turns");
 		return false;
 	}
@@ -282,13 +302,24 @@ int nb_flags_of(int e)
 	return nb_any ? nb_on[e] : 0;
 }
 
+bool nb_gated(int e)
+{
+	return nb_any && nb_gates[e].in != NULL;
+}
+
+// A classic request runs on the thread's own stack, beside the fibers of
+// its async() tasks: it takes its place as one of them.
+static zend_fiber *running_fiber(void)
+{
+	return EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
+}
+
 bool nb_enter(int e)
 {
-	// A classic request runs on the thread's own stack, beside the fibers
-	// of its async() tasks: it takes its turn as one of them.
-	zend_fiber *fiber = EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
+	zend_fiber *fiber = running_fiber();
 	nb_gate *g = &nb_gates[e];
-	while (g->owner != NULL && g->owner != fiber) {
+	nb_inside *me = inside(g, fiber);
+	while (me == NULL && g->n == g->places) {
 		g->waiting++;
 		bool free = turn_wait(e);
 		g->waiting--;
@@ -296,29 +327,33 @@ bool nb_enter(int e)
 			return false;
 		}
 	}
-	g->owner = fiber;
-	g->depth++;
+	if (me == NULL) {
+		me = &g->in[g->n++];
+		*me = (nb_inside){.fiber = fiber};
+	}
+	me->depth++;
 	return true;
 }
 
 void nb_leave(int e)
 {
 	nb_gate *g = &nb_gates[e];
-	if (--g->depth > 0) {
+	nb_inside *me = inside(g, running_fiber());
+	if (me == NULL || --me->depth > 0) {
 		return;
 	}
-	g->owner = NULL;
+	*me = g->in[--g->n];
 	if (g->waiting > 0) {
 		turn_next(e);
 	}
 }
 
-// The handler of every function of an extension that takes turns.
+// The handler of every function of an extension with a gate.
 static ZEND_NAMED_FUNCTION(nb_turn)
 {
 	const nb_fn *f = execute_data->func->internal_function.reserved[nb_slot];
 	int e;
-	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || !(nb_on[e] & NB_TURNS)) {
+	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || nb_gates[e].in == NULL) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
@@ -515,11 +550,28 @@ static void mark_copies(void)
 	pthread_mutex_unlock(&nb_mu);
 }
 
+// Gives entry e of this thread a gate of so many places, or none for 0.
+// The places are the request's memory, as the fibers in them are.
+static void gate(int e, zend_long places)
+{
+	nb_gate *g = &nb_gates[e];
+	if (g->in != NULL) {
+		efree(g->in);
+	}
+	*g = (nb_gate){0};
+	if (places > 0) {
+		g->in = ecalloc((size_t)places, sizeof(*g->in));
+		g->places = (uint16_t)places;
+	}
+}
+
 // cairo_nonblocking(array $entries, float $watch): int
 // The thread's list: entries is name => flags (NB_*), a name being "ext",
-// "ext:function", "ext:Class::method" or "pdo:driver". Names of extensions
-// that are not loaded are left out; the number of entries kept is
-// returned. watch is App::detectBlocking()'s threshold in seconds.
+// "ext:function", "ext:Class::method" or "pdo:driver". A concurrent entry
+// has above its flags (from the ninth bit on) how many fibers it lets in
+// at once, 0 for any number. Names of extensions that are not loaded are
+// left out; the number of entries kept is returned. watch is
+// App::detectBlocking()'s threshold in seconds.
 PHP_FUNCTION(cairo_nonblocking)
 {
 	HashTable *entries;
@@ -530,6 +582,9 @@ PHP_FUNCTION(cairo_nonblocking)
 		Z_PARAM_DOUBLE(watch)
 	ZEND_PARSE_PARAMETERS_END();
 	memset(nb_on, 0, sizeof(nb_on));
+	for (int e = 0; e < NB_MAX; e++) {
+		gate(e, 0);
+	}
 	nb_pdo_count = 0;
 	nb_any = false;
 	nb_watch_ns = watch > 0 && watch < 1e6 ? (int64_t)(watch * 1e9) : 0;
@@ -543,17 +598,21 @@ PHP_FUNCTION(cairo_nonblocking)
 		if (key == NULL || Z_TYPE_P(v) != IS_LONG || ZSTR_LEN(key) == 0 || ZSTR_LEN(key) >= sizeof(nb_entries[0].name)) {
 			continue;
 		}
-		zend_long flags = Z_LVAL_P(v);
-		if (!(flags & (NB_CONCURRENT | NB_TURNS)) || flags > 15) {
+		zend_long flags = Z_LVAL_P(v) & 0xff, places = Z_LVAL_P(v) >> 8;
+		if (!(flags & (NB_CONCURRENT | NB_TURNS)) || flags > 15 || places < 0 || places > NB_PLACES) {
 			continue;
+		}
+		if (flags & NB_TURNS) {
+			places = 1;
 		}
 		char name[sizeof(nb_entries[0].name)];
 		zend_str_tolower_copy(name, ZSTR_VAL(key), ZSTR_LEN(key));
-		int e = entry_index(name, (flags & NB_TURNS) != 0);
+		int e = entry_index(name, places > 0);
 		if (e < 0) {
 			continue;
 		}
 		nb_on[e] = (uint8_t)flags;
+		gate(e, places);
 		if (nb_entries[e].driver[0] != '\0' && nb_pdo_count < (int)sizeof(nb_pdo)) {
 			nb_pdo[nb_pdo_count++] = (uint8_t)e;
 		}

@@ -7,6 +7,29 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Security
+
+- A gRPC message nested about as deep as the binary form goes (60 to 63
+  messages inside one another) no longer ends the PHP thread that takes it,
+  with every request the thread has. What Go wraps a message in on its way
+  to PHP counted toward the decoder's limit of 64 levels; the decoder now
+  takes those levels on top. The same held for the replies that
+  `Cairo\Grpc\Client` receives.
+- A gRPC message whose array would take more than about 32 MiB of a PHP
+  thread's memory, or whose JSON form nests deeper than PHP decodes (512
+  levels), is refused with `RESOURCE_EXHAUSTED` before a thread sees it. A
+  message's array has every field of every message in it, so a few hundred
+  kilobytes of empty messages could be more than `memory_limit`. The
+  replies that `Cairo\Grpc\Client` receives are measured the same way.
+- A request that the thread's `memory_limit` has no room for gets a 500 and
+  nothing else happens. Decoding it was a fatal error in the thread's loop,
+  which ended every request on the thread; on PHP 8.6, past twice the limit,
+  and for a script served in C on older versions, it ended the process.
+- An event that a PHP thread cannot decode fails what it was for and nothing
+  else: its call is answered with an error, or the fiber of its operation
+  gets an exception. And a value that failed to decode is no longer freed
+  twice.
+
 ## [0.10.0] - 2026-12-01
 
 More waits suspend only their fiber, with nothing declared: the lookups

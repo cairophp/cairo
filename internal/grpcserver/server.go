@@ -262,7 +262,7 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) error {
 		}
 		var err error
 		if ev.Message, err = m.in.ToPHP(make([]byte, 0, 2*len(in.Data)+64), in.Data); err != nil {
-			return status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
+			return err
 		}
 	}
 	if m.desc.IsStreamingClient() || m.desc.IsStreamingServer() {

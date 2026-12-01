@@ -7,6 +7,30 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `$http->compress()`: Go compresses what the server answers for the
+  clients that accept it. An answer made for one request leaves as zstd or
+  gzip, by the client's Accept-Encoding; the answer of a route with
+  `cache()` is compressed once for each encoding and kept, with Brotli for
+  the clients that take it. It covers the routes, the files of `static()`,
+  `publicDir()` and `sendfile()`, and a stream piece by piece. A body under
+  1024 bytes, a type that is not text-like (an image, an archive),
+  server-sent events, a Range request and an answer with
+  `Cache-Control: no-transform` leave as they are. `encodings`, `minBytes`,
+  `types` and `levels` change the defaults; `encodings: ['zstd', 'br',
+  'gzip']` has Brotli for every answer. A strong ETag gets the encoding's
+  name, which is taken off `If-None-Match` and `If-Match` before PHP sees
+  them. Nothing is compressed unless the server declares it.
+- `cairo serve <dir | script.php> --compress`: the same for a folder or a
+  plain script.
+
+### Fixed
+
+- A server with both `sendfile()` and `publicDir()` sends the file an
+  answer names. Before, the answer left as PHP made it, with its
+  `X-Sendfile` header and no file.
+
 ## [0.10.0] - 2026-12-01
 
 More waits suspend only their fiber, with nothing declared: the lookups

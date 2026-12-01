@@ -1022,6 +1022,41 @@ namespace Cairo\Http {
         {
         }
 
+        /**
+         * Compress the answers for the clients that accept it
+         * (Accept-Encoding). Go does it, for everything this server
+         * answers: the routes, the files of static(), publicDir() and
+         * sendfile(), and a stream piece by piece, each flush() ending one.
+         *
+         * $encodings are what an answer made for one request may be encoded
+         * with, in the server's order of preference: 'zstd', 'gzip', 'br'.
+         * Empty is zstd, then gzip, and Brotli where an answer is compressed
+         * once and sent many times (a route with cache()): Brotli makes the
+         * smallest answer and costs several times the CPU of the other two.
+         * A body shorter than $minBytes leaves as it is: it fits one packet
+         * already, and compressing costs CPU whatever the size. So does a
+         * body whose Content-Type is not in $types: media types, with one *
+         * for any run of characters ('text/*', 'application/*+json'). Empty
+         * is the text-like types (HTML, CSS, JavaScript, JSON, XML, SVG,
+         * fonts); a list replaces them.
+         * $levels by encoding: zstd 1 to 22 (1), br 0 to 11 (5), gzip 1 to 9
+         * (1). The fastest levels are the default for what is compressed at
+         * every request: a higher one costs much more CPU for a few percent.
+         *
+         * Never compressed: server-sent events, a part of a body (a Range
+         * request), an answer with a Content-Encoding of its own, and one
+         * with `Cache-Control: no-transform`. Send that header with a page
+         * that holds a secret next to text its client chose: the size of a
+         * compressed answer tells about both (BREACH).
+         *
+         * @param list<string> $encodings
+         * @param list<string> $types
+         * @param array<string, int> $levels
+         */
+        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
+        {
+        }
+
         /** Add Go-side middleware; see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {

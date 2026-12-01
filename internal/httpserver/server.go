@@ -107,6 +107,10 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		return nil, nil, err
 	}
 	cache := newResponseCache(cacheMaxBytes)
+	comp, err := newCompressor(decl.Compress)
+	if err != nil {
+		return nil, nil, err
+	}
 	var untimed func(*http.Request) bool
 	noTimeout := map[string]bool{}
 	for _, r := range decl.Routes {
@@ -114,7 +118,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, seconds(decl.WriteTimeout))
+		var h http.Handler = routeHandler(r, php, cache, comp, log, seconds(decl.WriteTimeout))
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -159,7 +163,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 			return nil, nil, err
 		}
 	}
-	routes = tel.HTTP(routes, decl.isOps)
+	routes = tel.HTTP(comp.handler(routes), decl.isOps)
 	var hub *mercurehub.Hub
 	if decl.Mercure != nil {
 		var err error
@@ -311,7 +315,7 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 // (wire.TailEvent).
 func (ev *event) Tail() []byte { return ev.body }
 
-func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, stall time.Duration) http.Handler {
+func routeHandler(r Route, php Dispatcher, cache *responseCache, comp *compressor, log *slog.Logger, stall time.Duration) http.Handler {
 	var names []string
 	for _, m := range paramRe.FindAllStringSubmatch(r.Path, -1) {
 		names = append(names, m[1])
@@ -330,7 +334,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		if cached {
 			resp, refresh := cache.lookup(key, policy, req.Method == http.MethodGet)
 			if resp != nil && !refresh {
-				resp.write(w)
+				comp.writeKept(w, req, resp, cache, key)
 				return
 			}
 			stale = resp
@@ -359,17 +363,18 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 				return
 			}
 			defer resp.free()
-			resp.write(w)
+			comp.write(w, &resp)
 			return
 		}
 		call := func(ctx context.Context) (*response, error) {
 			r, err := callPHP(ctx, php, ev)
 			r.own() // the cache and the requests that share the answer keep it
+			comp.keep(&r)
 			return &r, err
 		}
 		if stale != nil {
 			cache.refresh(req.Context(), key, policy, call)
-			stale.write(w)
+			comp.writeKept(w, req, stale, cache, key)
 			return
 		}
 		resp, err := cache.fetch(req.Context(), key, policy, call)
@@ -377,7 +382,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 			writeError(w, req, err, log)
 			return
 		}
-		resp.write(w)
+		comp.writeKept(w, req, resp, cache, key)
 	})
 }
 
@@ -449,6 +454,7 @@ type response struct {
 	header  http.Header
 	body    []byte
 	release func()
+	packed  *packed // the body compressed, for a response that is kept (compress_cache.go)
 }
 
 // free ends the use of a lent body.
@@ -508,7 +514,12 @@ func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.L
 // never handed over; a value slice is, because decodeAnswer left it no room
 // to be appended to in place.
 func (r *response) write(w http.ResponseWriter) {
-	h := w.Header()
+	r.head(w.Header())
+	w.WriteHeader(r.status)
+	_, _ = w.Write(r.body)
+}
+
+func (r *response) head(h http.Header) {
 	for k, vs := range r.header {
 		if old, ok := h[k]; ok {
 			h[k] = append(old, vs...)
@@ -516,8 +527,6 @@ func (r *response) write(w http.ResponseWriter) {
 		}
 		h[k] = vs
 	}
-	w.WriteHeader(r.status)
-	_, _ = w.Write(r.body)
 }
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }

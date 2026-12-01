@@ -10,8 +10,8 @@ import (
 )
 
 // $http->publicDir(): files that exist are served by Go, everything else
-// (missing files, PHP sources, hidden files but a top-level .well-known)
-// reaches the app.
+// (missing files, PHP sources and what an editor left of one, hidden files
+// but a top-level .well-known) reaches the app.
 func TestPublicDir(t *testing.T) {
 	addr := freeAddr()
 	cmd := exec.Command(cairoBin, "serve", "../examples/public/server.php", "--threads", "1", "--offload-threads", "1")
@@ -34,6 +34,7 @@ func TestPublicDir(t *testing.T) {
 		{"/users/7", "app /users/7"},
 		{"/css/missing.css", "app /css/missing.css"},
 		{"/index.php", "app /index.php"},
+		{"/index.php.bak", "app /index.php.bak"},
 		{"/.env", "app /.env"},
 		{"/.well-known/security.txt", "Contact: https://github.com/cairophp/cairo/security\n"},
 		{"/css/.well-known/x", "app /css/.well-known/x"},

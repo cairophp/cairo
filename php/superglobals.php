@@ -68,7 +68,9 @@ namespace Cairo\Internal {
             $cookies = [];
             $server = [
                 'REQUEST_METHOD' => $event['method'],
-                'REQUEST_URI' => $event['path'] . (($event['query'] ?? '') !== '' ? '?' . $event['query'] : ''),
+                // The path as the client wrote it, as under every PHP server:
+                // an app prints it, and decodes it once itself.
+                'REQUEST_URI' => ($event['raw_path'] ?? $event['path']) . (($event['query'] ?? '') !== '' ? '?' . $event['query'] : ''),
                 'SCRIPT_NAME' => '',
                 'PATH_INFO' => $event['path'],
                 'QUERY_STRING' => (string) ($event['query'] ?? ''),

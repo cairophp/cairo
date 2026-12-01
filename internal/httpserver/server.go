@@ -153,7 +153,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 	}
 	if decl.PublicDir != "" {
 		var err error
-		if routes, err = publicFiles(decl.PublicDir, mux); err != nil {
+		if routes, err = publicFiles(decl.PublicDir, routes); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -171,7 +171,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		hub.Stop()
 		return nil, nil, err
 	}
-	return cleanHeaders(handler), hub, nil
+	return refuseControls(cleanHeaders(handler)), hub, nil
 }
 
 // Addr is the address the server listens on.
@@ -227,6 +227,7 @@ type event struct {
 	name    string // "GET /users/{id}", for logs
 	method  string
 	path    string
+	rawPath string // as the client wrote it, when that is not path (target.go)
 	query   string
 	headers http.Header
 	params  map[string]string
@@ -273,6 +274,9 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	if ev.script != nil {
 		n++
 	}
+	if ev.rawPath != "" {
+		n++
+	}
 	b = wire.AppendMap(b, n)
 	b = wire.AppendString(wire.AppendKey(b, "type"), "http")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
@@ -282,6 +286,9 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	b = wire.AppendInt(wire.AppendKey(b, "route"), int64(ev.route))
 	b = wire.AppendString(wire.AppendKey(b, "method"), ev.method)
 	b = wire.AppendString(wire.AppendKey(b, "path"), ev.path)
+	if ev.rawPath != "" {
+		b = wire.AppendString(wire.AppendKey(b, "raw_path"), ev.rawPath)
+	}
 	b = wire.AppendString(wire.AppendKey(b, "query"), ev.query)
 	b = wire.AppendHeader(wire.AppendKey(b, "headers"), ev.headers)
 	b = wire.AppendValue(wire.AppendKey(b, "params"), ev.params)
@@ -335,9 +342,12 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 	if srv.intake == nil {
 		srv.intake = newIntake(defaultInputs, 0, 0)
 	}
-	var names []string
+	var names, single []string
 	for _, m := range paramRe.FindAllStringSubmatch(r.Path, -1) {
 		names = append(names, m[1])
+		if m[2] == "" {
+			single = append(single, m[1])
+		}
 	}
 	name := r.Method + " " + r.Path
 	var policy *cachePolicy
@@ -345,6 +355,10 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		policy = newCachePolicy(r.ID, *r.Cache)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if leavesItsPlace(req, names, single) {
+			http.NotFound(w, req)
+			return
+		}
 		// The cache first: a request it answers needs no event, because PHP
 		// does not see it. A request with a body never uses the cache: PHP
 		// reads the body, which is no part of the key, so the answer to one
@@ -459,6 +473,7 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 	ev.Context, ev.w, ev.req = req.Context(), w, req
 	ev.route, ev.params = route, params
 	ev.method, ev.path, ev.query = req.Method, req.URL.Path, req.URL.RawQuery
+	ev.rawPath = rawPath(req)
 	ev.headers, ev.host, ev.proto = req.Header, req.Host, req.Proto
 	ev.remote, ev.tls = req.RemoteAddr, req.TLS != nil
 	ev.values = middleware.Values(req.Context())

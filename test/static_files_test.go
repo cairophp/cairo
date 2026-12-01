@@ -28,6 +28,9 @@ func TestStaticServesOnlyItsFiles(t *testing.T) {
 	write("ok.txt", "ok\n")
 	write(".env", "SECRET=1\n")
 	write("config.php", "<?php $password = 1;\n")
+	for _, name := range []string{"config.php.bak", "config.php~", "config.inc", "old.php5", "view.phtml", "tool.phar"} {
+		write(name, "<?php $password = 1;\n")
+	}
 	write("site/index.html", "index\n")
 	write("listed/a.txt", "a\n")
 	write(".well-known/security.txt", "Contact: x\n")
@@ -69,6 +72,12 @@ func TestStaticServesOnlyItsFiles(t *testing.T) {
 		{"/assets/.well-known/security.txt", 200, "Contact: x\n"},
 		{"/assets/.env", 404, ""},
 		{"/assets/config.php", 404, ""},
+		{"/assets/config.php.bak", 404, ""},
+		{"/assets/config.php~", 404, ""},
+		{"/assets/config.inc", 404, ""},
+		{"/assets/old.php5", 404, ""},
+		{"/assets/view.phtml", 404, ""},
+		{"/assets/tool.phar", 404, ""},
 		{"/assets/listed/", 404, ""},
 		{"/assets/", 404, ""},
 		{"/assets/out.txt", 404, ""},

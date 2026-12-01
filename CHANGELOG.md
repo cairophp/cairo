@@ -63,11 +63,48 @@ change the PHP API; patch versions do not.
   else: its call is answered with an error, or the fiber of its operation
   gets an exception. And a value that failed to decode is no longer freed
   twice.
+- `$_SERVER['REQUEST_URI']` is the path as the client wrote it, as under
+  PHP-FPM, in every mode and in the requests of the Symfony, Laravel and
+  PSR-7 adapters. It was the decoded path: an app that printed it got the
+  `"` and `<` a browser had encoded, a `%3F` moved where the query began,
+  and a framework decoded the path a second time. `Request::path()`,
+  `PATH_INFO` and the parameters of a route stay decoded.
+- A path with a control character in it (`%00`, `%0D%0A`) is answered with
+  400 before any route, file or script sees it.
+- A route parameter of one part (`{name}`) never holds a slash, and no
+  parameter a part that is `.` or `..`: `/files/..%2Fsecret` reached the
+  handler of `/files/{name}` with `../secret`, and a handler that joined the
+  parameter to a directory left it. Such a path matches no route now (404),
+  as in the routers of the frameworks.
+- The redirect of `scripts()` from a directory to its path with a slash
+  goes to the directory that was found. A path could spell another host
+  before it (`/%2Fother.example%2F..%2Fblog`), and the redirect went there.
+- The lookup of `scripts()` reads a path once and asks the disk as deep as
+  the directories go. One request with a path of very many parts kept a
+  core busy for minutes.
+- A cached route's key has the path as the client wrote it. Two spellings
+  of a path could give PHP other parameters and still share one cached
+  answer.
+- `sendfile()` keeps working beside `publicDir()` and `scripts()`: there an
+  answer's `X-Sendfile` went to the client as a header, with the file's
+  path on the server and no body, and a client's `X-Sendfile-Type` reached
+  PHP.
+- `X-Accel-Redirect` refuses a name with a `..` part, as nginx does. It was
+  resolved, so a name that PHP built below one folder could reach a file of
+  another folder of the `sendfile()` directories.
+- `static()`, `publicDir()` and `scripts()` send no file whose name says it
+  is PHP code: besides `.php` also `.phtml`, `.pht`, `.phar`, `.inc` and a
+  `.php` with more behind it (`config.php.bak`, `index.php~`, `page.php5`),
+  which is what an editor or a deploy leaves of a script.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
 (`upload_max_filesize`). Raise them in php.ini (`cairo serve --php-ini`) for
-an app that takes more.
+an app that takes more. `$_SERVER['REQUEST_URI']` is no longer decoded:
+code that compared it with a decoded path uses `Request::path()` or
+`PATH_INFO`, or decodes it (`rawurldecode()`), as under PHP-FPM. A route
+that took a path in a one-part parameter through `%2F` declares the
+parameter as the rest of the path (`{name...}`).
 
 ## [0.10.0] - 2026-12-01
 

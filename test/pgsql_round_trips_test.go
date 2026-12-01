@@ -54,19 +54,28 @@ func TestPDOPgsqlCancelledQueryLeavesTheThread(t *testing.T) {
 
 // A deadline that passes in the middle of a query ends its wait at the
 // deadline, and the connection's next query fails rather than read the
-// answer of the query that was cut.
+// answer of the query that was cut: also an answer that was in the socket
+// already when the fiber came to run, which shutting the socket leaves there.
 func TestPDOPgsqlDeadlineEndsTheQuery(t *testing.T) {
 	pgsqlEnv(t)
-	var got struct {
-		Cut     string  `json:"cut"`
-		Seconds float64 `json:"seconds"`
-		Next    string  `json:"next"`
-	}
-	raw := get(t, "/pgsql/deadline")
-	if err := json.Unmarshal([]byte(raw), &got); err != nil {
-		t.Fatalf("%s: %v", raw, err)
-	}
-	if got.Cut != "deadline" || got.Seconds > 0.5 || got.Next != "failed" {
-		t.Fatalf("/pgsql/deadline = %s, want the deadline at 0.2 s and the next query failed", raw)
+	for _, c := range []struct {
+		path    string
+		seconds float64
+	}{
+		{"/pgsql/deadline", 0.5},
+		{"/pgsql/deadline?sleep=0.25&busy", 0.6},
+	} {
+		var got struct {
+			Cut     string  `json:"cut"`
+			Seconds float64 `json:"seconds"`
+			Next    string  `json:"next"`
+		}
+		raw := get(t, c.path)
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if got.Cut != "deadline" || got.Seconds > c.seconds || got.Next != "failed" {
+			t.Errorf("%s = %s, want the query cut at its deadline and the next query failed", c.path, raw)
+		}
 	}
 }

@@ -159,12 +159,15 @@ int cairo_libpq_poll(struct pollfd *fds, nfds_t nfds, int timeout)
 			fds->revents = 0;
 			return 0;
 		case -2:
+		case -4:
 			// The request's context ended (cancelled, past its deadline):
 			// libpq fails the call, and the exception is the one PHP sees.
 			// The server still answers the query, and libpq, which thinks
 			// it done, would read that answer as the next query's: so the
-			// connection is shut, and its next query fails instead.
-			shutdown(fds->fd, SHUT_RDWR);
+			// connection is cut, and its next query fails instead. So is
+			// one that fibers share, where the wait was refused (-4): libpq
+			// is in the middle of its call.
+			cairo_hook_cut(fds->fd);
 			errno = ECANCELED;
 			return -1;
 		default:

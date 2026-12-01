@@ -183,6 +183,47 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	}
 }
 
+// A read asks Go for memory that PHP's memory_limit does not count, so it
+// has a limit, and a datagram from a unix socket with no name has no sender.
+func TestNetReadLimitsAndANamelessSender(t *testing.T) {
+	raw := get(t, "/net/limits")
+	var out struct {
+		Long     int    `json:"long"`
+		Exactly  string `json:"exactly"`
+		Some     string `json:"some"`
+		Nameless struct {
+			Data string `json:"data"`
+			From string `json:"from"`
+		} `json:"nameless"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if out.Long != 200000 {
+		t.Fatalf("a read of 200000 bytes returned %d", out.Long)
+	}
+	const limit = "a read takes 16777216 bytes at most"
+	if out.Exactly != limit || out.Some != limit {
+		t.Fatalf("reads past the limit: got %s", strings.TrimSpace(raw))
+	}
+	if out.Nameless.Data != "hello" || out.Nameless.From != "" {
+		t.Fatalf("a datagram with no sender: got %s", strings.TrimSpace(raw))
+	}
+}
+
+// A read that the request's deadline ends leaves its question open, so the
+// connection is closed: the next read on it would take the late answer.
+func TestNetReadCutAtADeadlineClosesTheConn(t *testing.T) {
+	raw := get(t, "/net/cut?addr="+url.QueryEscape(linesAfter(t, 300*time.Millisecond)))
+	var out struct{ First, Second string }
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if out.First != "deadline" || out.Second != "closed" {
+		t.Fatalf("got %s", strings.TrimSpace(raw))
+	}
+}
+
 // 50 requests each wait 1s for a line from a server; they overlap on one PHP
 // thread.
 func TestNetDoesNotBlockTheThread(t *testing.T) {

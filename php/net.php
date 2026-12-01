@@ -119,13 +119,13 @@ namespace Cairo\Net {
             return $this;
         }
 
-        /** Up to $max bytes, as soon as any arrive; '' at end of stream. */
+        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream. */
         public function read(int $max = 65536): string
         {
             return $this->readMode('some', $max)[0];
         }
 
-        /** Exactly $length bytes; throws NetException (kind "eof") if the peer closes first. */
+        /** Exactly $length bytes (16 MiB at most); throws NetException (kind "eof") if the peer closes first. */
         public function readExactly(int $length): string
         {
             [$data, $eof] = $this->readMode('exact', $length);
@@ -218,7 +218,7 @@ namespace Cairo\Net {
             $this->close();
         }
 
-        /** @return array{0: string, 1: string} the datagram and the sender's address */
+        /** @return array{0: string, 1: string} the datagram and the sender's address ('' for a unix socket with no name) */
         public function readFrom(int $max = 65536, ?float $timeout = null): array
         {
             $r = Net::call('net.readFrom', ['id' => $this->id, 'max' => $max, 'timeout' => (float) $timeout]);

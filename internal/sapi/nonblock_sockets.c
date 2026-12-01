@@ -12,6 +12,7 @@
 
 #include <php.h>
 
+#include "hooks.h"
 #include "nonblock_fd.h"
 
 #define real_recvfrom(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_recvfrom, fd, b, n, f, a, l))
@@ -31,6 +32,23 @@ static int is_stream(int fd)
 	int stream = syscall(SYS_getsockopt, fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 && type == SOCK_STREAM;
 	errno = saved;
 	return stream;
+}
+
+// The wait of a recv or a send. A context that ends it leaves a question
+// open on a connection, or half a message. A library's connection is cut
+// by nb_park(); one that PHP code speaks on (NB_RAW) is cut here, because
+// the exception passes through that code as through any other, and whoever
+// has the socket next would read the late answer as their own. Not a
+// datagram socket, where no message follows from another, and not where
+// the wait ended for another reason: a socket that another fiber closed
+// under it, or waits on.
+static int wait_for(int fd, short events, int option, int fl)
+{
+	int w = nb_wait_fd(fd, events, option, fl);
+	if (w < 0 && errno == ECANCELED && (fl & NB_RAW) && cairo_hook_ended() && is_stream(fd)) {
+		cairo_hook_cut(fd);
+	}
+	return w;
 }
 
 // recvfrom() on a socket that blocks: what has arrived at once, else the
@@ -60,7 +78,7 @@ ssize_t nb_recv(int fd, void *buf, size_t len, int flags, const nb_from *from, i
 		if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
 			return got > 0 ? (ssize_t)got : r;
 		}
-		int w = nb_wait_fd(fd, POLLIN, SO_RCVTIMEO, fl);
+		int w = wait_for(fd, POLLIN, SO_RCVTIMEO, fl);
 		if (w == 0) {
 			r = real_recvfrom(fd, (char *)buf + got, len - got, flags, addr, alen);
 			return r < 0 ? (got > 0 ? (ssize_t)got : r) : (ssize_t)got + r;
@@ -91,7 +109,7 @@ ssize_t nb_recvmsg(int fd, struct msghdr *msg, int flags, int fl)
 	if (flags & MSG_WAITALL) {
 		// Filling several buffers over several waits is the kernel's to do:
 		// the fiber waits for the first bytes, the thread for the rest.
-		int w = nb_ready_now(fd, POLLIN) ? 1 : nb_wait_fd(fd, POLLIN, SO_RCVTIMEO, fl);
+		int w = nb_ready_now(fd, POLLIN) ? 1 : wait_for(fd, POLLIN, SO_RCVTIMEO, fl);
 		return w < 0 ? -1 : real_recvmsg(fd, msg, flags);
 	}
 	for (;;) {
@@ -99,7 +117,7 @@ ssize_t nb_recvmsg(int fd, struct msghdr *msg, int flags, int fl)
 		if (r >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
 			return r;
 		}
-		int w = nb_wait_fd(fd, POLLIN, SO_RCVTIMEO, fl);
+		int w = wait_for(fd, POLLIN, SO_RCVTIMEO, fl);
 		if (w <= 0) {
 			return w < 0 ? -1 : real_recvmsg(fd, msg, flags);
 		}
@@ -136,7 +154,7 @@ ssize_t nb_send(int fd, const void *buf, size_t len, int flags, const nb_to *to,
 		if (errno != EAGAIN && errno != EWOULDBLOCK) {
 			return sent > 0 ? (ssize_t)sent : -1;
 		}
-		int w = nb_wait_fd(fd, POLLOUT, SO_SNDTIMEO, fl);
+		int w = wait_for(fd, POLLOUT, SO_SNDTIMEO, fl);
 		if (w == 0) {
 			r = real_sendto(fd, (const char *)buf + sent, len - sent, flags, addr, alen);
 			return r < 0 ? (sent > 0 ? (ssize_t)sent : -1) : (ssize_t)sent + r;
@@ -196,7 +214,7 @@ static ssize_t nb_sendmsg_rest(int fd, const struct msghdr *msg, int flags, ssiz
 		sent_of(&m, sent);
 	}
 	while (sent < total) {
-		int w = nb_wait_fd(fd, POLLOUT, SO_SNDTIMEO, fl);
+		int w = wait_for(fd, POLLOUT, SO_SNDTIMEO, fl);
 		if (w < 0) {
 			break;
 		}

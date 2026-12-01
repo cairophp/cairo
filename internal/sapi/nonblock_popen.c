@@ -14,7 +14,7 @@
 // started with posix_spawn(), a stream on this side's end, and the child's
 // pid kept by its stream. pclose() closes the stream and waits with
 // waitpid(), which parks the fiber of a listed call on the child's pidfd
-// (nonblock_calls.c). This side's end is close-on-exec, so no other child
+// (nonblock_calls.c), and leaves a child whose fiber waits no more to Go. This side's end is close-on-exec, so no other child
 // holds it, whoever starts one: the list of streams that a new child has to
 // close is not needed.
 
@@ -32,9 +32,7 @@
 
 extern char **environ;
 
-// The children of popen(), each with its stream. One whose fiber waits no
-// more (its context ended) has no stream, and is waited for when the next
-// one starts.
+// The children of popen(), each with its stream.
 typedef struct piped {
 	struct piped *next;
 	FILE *file;
@@ -52,22 +50,16 @@ static void keep(piped *child)
 	pthread_mutex_unlock(&children_lock);
 }
 
-// Takes the child of file off the list, and with no file the children
-// without a stream that have ended. Returns the one of file.
+// Takes the child of file off the list and returns it.
 static piped *take(FILE *file)
 {
 	piped *found = NULL;
 	pthread_mutex_lock(&children_lock);
-	for (piped **at = &children; *at != NULL;) {
-		piped *child = *at;
-		if (file != NULL && child->file == file && found == NULL) {
-			found = child;
-			*at = child->next;
-		} else if (file == NULL && child->file == NULL && waitpid(child->pid, NULL, WNOHANG) != 0) {
-			*at = child->next;
-			free(child);
-		} else {
-			at = &child->next;
+	for (piped **at = &children; *at != NULL; at = &(*at)->next) {
+		if ((*at)->file == file) {
+			found = *at;
+			*at = found->next;
+			break;
 		}
 	}
 	pthread_mutex_unlock(&children_lock);
@@ -107,7 +99,6 @@ FILE *popen(const char *command, const char *mode)
 	if (pipe2(ends, O_CLOEXEC) != 0) {
 		return NULL;
 	}
-	take(NULL);
 	piped *child = malloc(sizeof(*child));
 	FILE *file = child != NULL ? fdopen(ends[mine], mine == 0 ? "r" : "w") : NULL;
 	int err = file != NULL ? shell(command, ends[1 - mine], 1 - mine, &child->pid) : errno;
@@ -139,14 +130,10 @@ int pclose(FILE *file)
 	pid_t ended;
 	while ((ended = waitpid(child->pid, &status, 0)) < 0 && errno == EINTR) {
 	}
-	int err = ended < 0 ? errno : 0;
-	if (err == ECANCELED) {
-		// The fiber's context ended. The child goes on, and is waited for later.
-		child->file = NULL;
-		keep(child);
-	} else {
-		free(child);
-	}
+	// A fiber whose context ended waits no more (ECANCELED): the child
+	// goes on, and waitpid() has left it to Go.
+	int err = errno;
+	free(child);
 	if (ended < 0) {
 		errno = err;
 		return -1;

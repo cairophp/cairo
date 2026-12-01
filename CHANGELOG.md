@@ -219,6 +219,41 @@ change the PHP API; patch versions do not.
   waits suspend the fiber. It listened in clear text, with `local_cert` and
   the checks of client certificates dropped. A PHP without ext/openssl
   refuses to open one.
+- A connection whose wait ended with its request (a deadline, a context
+  that was cancelled) answers nobody else. A stream of PHP's
+  (`fsockopen()`, `stream_socket_client()`, a persistent one too, and so a
+  connection of mysqlnd or Predis), a socket of ext-sockets where the app
+  lists it, and a `Cairo\Net` connection are closed, and their next use
+  fails: the answer came late, and whoever used the connection next read it
+  as the answer to their own question. A connection of PDO pgsql and of a
+  listed extension's library, which was shut already, also drops what had
+  arrived by then, which the next query could still read as its answer.
+- A persistent stream (`pfsockopen()`, `STREAM_CLIENT_PERSISTENT`) is one
+  for all requests of a thread, as under PHP. While a fiber waits in a read
+  or a write of it, another fiber's read or write throws a
+  `RuntimeException` instead of taking the first one's answer. Two requests
+  that open the same one at the same moment each connect first, and the
+  thread keeps the first that is ready: PHP freed the stream that was not
+  connected yet under the fiber that waited for its connection, which
+  could crash the process.
+- An operation in Go that panics fails alone, with an error in PHP and the
+  panic and its stack in the log. It ended the process.
+- `Cairo\Net`: a read takes 16 MiB at most (`read()`, `readExactly()`,
+  `readLine()`, `readFrom()`), and `readExactly()` takes memory as the bytes
+  arrive. A length that the peer had announced was allocated at once, in
+  memory that `memory_limit` does not count. A datagram from a unix socket
+  with no name has `''` for its sender: reading one ended the process.
+- A lookup that waits inside the C library (a DNS record,
+  `getnameinfo()`) is not made once its request has ended while it waited
+  for one of the 32 places: it stayed in line, with its memory, behind
+  calls that nothing can end.
+- `flock()` in a fiber asks again until the lock is free (after 1 ms, then
+  2, 4, 8, and every 16 ms) instead of waiting for it on a thread of Go's.
+  A wait that its request had given up held that thread and a descriptor of
+  the file until the lock came, however long after.
+- A command (`popen()`, `proc_open()`) whose fiber left `pclose()` or
+  `proc_close()` at a deadline is waited for when it ends. It stayed a
+  zombie until the next `popen()`, or for good.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -240,7 +275,12 @@ declaration. A WebSocket handler that asked for messages of more than 1 GiB
 (`maxMessage:`) throws. A TLS stream whose context has `verify_peer` off
 still verifies the server's name, as under PHP: turn `verify_peer_name` off
 as well where that is meant. A context with an `ssl` option that Cairo's
-TLS cannot follow no longer connects, and the error names the option.
+TLS cannot follow no longer connects, and the error names the option. A
+stream, a socket of ext-sockets or a `Cairo\Net` connection whose read or
+write ended at the request's deadline (or a `withTimeout()`) is closed:
+code that caught the exception and went on with it opens a new one, or
+uses the connection's own timeout (`stream_set_timeout()`, `setTimeout()`).
+`Cairo\Net` reads of more than 16 MiB are made in pieces.
 
 ## [0.10.0] - 2026-12-01
 

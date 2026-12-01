@@ -15,6 +15,7 @@
 #include <zend_exceptions.h>
 #include <zend_fibers.h>
 
+#include "hooks.h"
 #include "nonblock.h"
 #include "pending.h"
 
@@ -113,10 +114,10 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 	}
 	if (out == NB_ENDED && !(flags & NB_RAW)) {
 		// What the library asked is still answered: on a connection that is
-		// shut, nobody takes that answer for the next one.
+		// cut, nobody takes that answer for the next one.
 		for (nfds_t i = 0; i < n; i++) {
 			if (fds[i].fd >= 0) {
-				syscall(SYS_shutdown, fds[i].fd, SHUT_RDWR);
+				cairo_hook_cut(fds[i].fd);
 			}
 		}
 	}

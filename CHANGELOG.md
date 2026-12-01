@@ -93,6 +93,25 @@ change the PHP API; patch versions do not.
 - An isolated thread takes its next request once the work a request
   deferred (`Context::defer()`) and the scheduler's own clean-up are done.
   It took one while they ran, with the globals of the request before.
+- The TLS that Go does for PHP's streams (`tls://`, `ssl://`, `https://`,
+  `stream_socket_enable_crypto()`) follows the context's `ssl` options as
+  ext/openssl does. `peer_fingerprint` pins the server's certificate,
+  whatever `verify_peer` says: it was dropped without a word, and a pinned
+  connection took any certificate. `verify_peer_name` is a check of its
+  own, so the name is verified when only `verify_peer` is off. Also
+  followed now: `verify_depth`, `SNI_enabled`, `alpn_protocols`,
+  `crypto_method`, `min_proto_version`, `max_proto_version`, and
+  `capture_peer_cert` and `capture_peer_cert_chain` where PHP has
+  ext/openssl. An option that Go's TLS cannot follow (`psk_client_cb`, a
+  `security_level` above 1, a name PHP does not know) fails the connection
+  with its name instead of being ignored. `Cairo\Net\dial('tls', ...)`
+  takes `peer_fingerprint` and the others too, and throws for an option it
+  does not have.
+- A TLS server that PHP opens in a fiber (`stream_socket_server('tls://...')`,
+  also in a script of `cairo php`) speaks TLS: it is ext/openssl's, and its
+  waits suspend the fiber. It listened in clear text, with `local_cert` and
+  the checks of client certificates dropped. A PHP without ext/openssl
+  refuses to open one.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -100,7 +119,11 @@ are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
 an app that takes more. `set_time_limit()` no longer changes anything in
 fiber and isolated mode: use `Middleware::timeout()`. In isolated mode a
 session ends with its request, so a handler calls `session_start()` in each
-request that uses one (or php.ini has `session.auto_start`).
+request that uses one (or php.ini has `session.auto_start`). A TLS stream
+whose context has `verify_peer` off still verifies the server's name, as
+under PHP: turn `verify_peer_name` off as well where that is meant. A
+context with an `ssl` option that Cairo's TLS cannot follow no longer
+connects, and the error names the option.
 
 ## [0.10.0] - 2026-12-01
 

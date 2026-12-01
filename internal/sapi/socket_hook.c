@@ -21,6 +21,7 @@
 #include <ext/standard/php_fopen_wrappers.h>
 #include <zend_smart_str.h>
 #include "hooks.h"
+#include "tls_options.h"
 #include "_cgo_export.h"
 
 // What a hooked ops table is for. TLS streams are plain sockets to Go, which
@@ -125,27 +126,6 @@ static int cairo_wait_fd(php_netstream_data_t *sock, int write)
 	return cairo_hook_wait((int)sock->socket, write, timeout, false);
 }
 
-// TLS options from the stream context's "ssl" group, in Go's terms.
-static void cairo_tls_options(php_stream *stream, int kind, zval *out)
-{
-	array_init(out);
-	add_assoc_long(out, "version", kind == SOCK_TLS10 ? 10 : kind == SOCK_TLS11 ? 11 : kind == SOCK_TLS12 ? 12 : kind == SOCK_TLS13 ? 13 : 0);
-	php_stream_context *ctx = PHP_STREAM_CONTEXT(stream);
-	const char *bools[] = {"verify_peer", "verify_peer_name", "allow_self_signed"};
-	const int defaults[] = {1, 1, 0};
-	for (int i = 0; i < 3; i++) {
-		zval *v = ctx ? php_stream_context_get_option(ctx, "ssl", bools[i]) : NULL;
-		add_assoc_bool(out, bools[i], v ? zend_is_true(v) : defaults[i]);
-	}
-	const char *strs[] = {"peer_name", "cafile", "capath", "local_cert", "local_pk", "passphrase", "SNI_server_name"};
-	for (int i = 0; i < 7; i++) {
-		zval *v = ctx ? php_stream_context_get_option(ctx, "ssl", strs[i]) : NULL;
-		if (v != NULL && Z_TYPE_P(v) == IS_STRING) {
-			add_assoc_str(out, strs[i], zend_string_copy(Z_STR_P(v)));
-		}
-	}
-}
-
 // Applies a connect result: a descriptor (>= 0) or an error message.
 static void cairo_connect_result(php_netstream_data_t *sock, php_stream_xport_param *xparam, zval *result)
 {
@@ -192,12 +172,38 @@ static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_
 	zval_ptr_dtor(&result);
 }
 
+// The crypto method that a TLS transport's name asks for, 0 for the
+// context's own.
+static int tls_method(int kind)
+{
+	switch (kind) {
+		case SOCK_TLS10: return STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT;
+		case SOCK_TLS11: return STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT;
+		case SOCK_TLS12: return STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+		case SOCK_TLS13: return STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+		default: return 0;
+	}
+}
+
+static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind);
+
+// Connects through Go, and gives the context of a TLS stream the peer's
+// certificates where it asked for them. Returns as cairo_sock_dial() does.
+static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
+{
+	int handled = cairo_sock_dial(stream, sock, xparam, kind);
+	if (handled && kind >= SOCK_TLS && xparam->outputs.returncode == 0 && sock->socket != -1) {
+		cairo_tls_capture(stream, (int)sock->socket);
+	}
+	return handled;
+}
+
 // Connects through Go (Cairo\Internal\Hooks::connect): the name lookup, the
 // connect and, for TLS, the handshake run as a Go operation of the fiber with Go's
 // resolver and netpoller. Returns 1 when handled (xparam filled in), 0 to let
 // PHP connect itself. TLS streams are always handled: PHP only sees a plain
 // socket to Go, which encrypts and decrypts.
-static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
+static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
 {
 	int is_tls = kind >= SOCK_TLS;
 	if (sock == NULL || sock->socket != -1 || xparam->inputs.name == NULL) {
@@ -210,7 +216,7 @@ static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, ph
 	zval opts;
 	ZVAL_UNDEF(&opts);
 	if (is_tls) {
-		cairo_tls_options(stream, kind, &opts);
+		cairo_tls_options(stream, tls_method(kind), &opts);
 	}
 	// Options Go's dialer does not take (a local bind address): let PHP do it.
 	if (!is_tls && (EG(active_fiber) == NULL || (kind == SOCK_TCP && PHP_STREAM_CONTEXT(stream)
@@ -295,16 +301,8 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		php_error_docref(NULL, E_WARNING, "Cairo supports TLS only as a client");
 		return -1;
 	}
-	int version = 0;
-	switch (method) {
-		case STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT: version = SOCK_TLS10; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT: version = SOCK_TLS11; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT: version = SOCK_TLS12; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT: version = SOCK_TLS13; break;
-		default: version = SOCK_TLS; break;
-	}
 	zval opts;
-	cairo_tls_options(stream, version, &opts);
+	cairo_tls_options(stream, method, &opts);
 	zend_string *host = crypto_peer_host(stream);
 	double timeout = -1;
 	if (sock->timeout.tv_sec != -1) {
@@ -361,6 +359,7 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		int nfd = (int)Z_LVAL(result);
 		if (dup2(nfd, fd) >= 0) {
 			out = 1;
+			cairo_tls_capture(stream, fd);
 		} else {
 			php_error_docref(NULL, E_WARNING, "SSL: could not swap the socket: %s", strerror(errno));
 		}
@@ -660,9 +659,17 @@ static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
 		php_stream_context *context STREAMS_DC)
 {
 	int kind = sock_kind(proto, protolen);
-	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && EG(active_fiber) == NULL) {
+	// A TLS server is ext/openssl's, in a fiber too: Go's TLS here is a
+	// client's, and the plain socket below would listen in clear text.
+	int serves = kind >= SOCK_TLS && (flags & STREAM_XPORT_SERVER);
+	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && (serves || EG(active_fiber) == NULL)) {
 		return tls_factory_orig[kind](proto, protolen, resourcename, resourcenamelen,
 			persistent_id, options, flags, timeout, context STREAMS_REL_CC);
+	}
+	if (serves) {
+		php_error_docref(NULL, E_WARNING, "a %.*s:// server needs PHP's openssl extension, which this PHP was built without",
+			(int)protolen, proto);
+		return NULL;
 	}
 	// TLS streams start as plain TCP sockets; connecting goes through Go.
 	php_stream *stream = php_stream_generic_socket_factory(kind >= SOCK_TLS ? "tcp" : proto, kind >= SOCK_TLS ? 3 : protolen,

@@ -14,6 +14,7 @@
 #include <php.h>
 #include <zend_exceptions.h>
 
+#include "cserve.h"
 #include "extension.h"
 #include "loop.h"
 #include "fibers.h"
@@ -155,6 +156,11 @@ PHP_FUNCTION(cairo_hold_calls)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	holding = true;
+}
+
+bool cairo_request_is_php(void)
+{
+	return holding || cairo_cserving() != NULL;
 }
 
 // The thread's next event, or NULL.

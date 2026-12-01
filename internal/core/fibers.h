@@ -24,6 +24,10 @@ bool cairo_fiber_may_switch(void);
 // exception: there is no fiber to suspend, or it is being destroyed.
 zend_result cairo_fiber_suspend(zval *ret);
 
+// Whether ctx is a fiber that the scheduler runs under a context, not one
+// that the app made itself (new Fiber), nor PHP's main context in fiber mode.
+bool cairo_fiber_bound(const zend_fiber_context *ctx);
+
 // Queues fiber, which is suspended, for cairo_run_ready() to resume; and
 // how many fibers are queued.
 void cairo_fibers_queue(zend_fiber *fiber);

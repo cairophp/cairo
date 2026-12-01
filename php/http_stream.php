@@ -170,6 +170,9 @@ namespace Cairo\Internal {
             $out = new self(self::CLASSIC_HOLD);
             header_remove();
             http_response_code(200);
+            // After the headers of the request before are gone: the cookie
+            // of a session that session.auto_start begins is this answer's.
+            \cairo_session_begin();
             ob_start();
             $out->level = ob_get_level();
             return $out;

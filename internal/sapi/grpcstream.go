@@ -95,8 +95,8 @@ func grpcServerRecv(ctx context.Context, req grpcServerStreamRequest) map[string
 	return map[string]any{"ok": true, "messages": msgs}
 }
 
-func grpcServerSend(_ context.Context, req grpcServerStreamRequest) map[string]any {
-	if err := grpcserver.StreamSend(req.ID, req.Message); err != nil {
+func grpcServerSend(ctx context.Context, req grpcServerStreamRequest) map[string]any {
+	if err := grpcserver.StreamSend(ctx, req.ID, req.Message); err != nil {
 		return grpcStatusFail(err)
 	}
 	return map[string]any{"ok": true}

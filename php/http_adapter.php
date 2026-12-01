@@ -183,7 +183,7 @@ namespace Cairo\Http {
         {
             $host = (string) ($event['host'] ?? '') ?: 'localhost';
             $query = (string) ($event['query'] ?? '');
-            return (!empty($event['tls']) ? 'https' : 'http') . '://' . $host . $event['path'] . ($query !== '' ? '?' . $query : '');
+            return (!empty($event['tls']) ? 'https' : 'http') . '://' . $host . ($event['raw_path'] ?? $event['path']) . ($query !== '' ? '?' . $query : '');
         }
     }
 }

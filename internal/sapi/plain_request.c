@@ -211,7 +211,11 @@ static void server_vars(zval *arr)
 	const char *name = str(script, "name", &nn), *info = str(script, "path_info", &pin);
 	const char *v = str(e, "method", &n);
 	put(arr, "REQUEST_METHOD", v, n);
-	put_joined(arr, "REQUEST_URI", path, pn, "?", query, qn);
+	// As the client wrote it, which Go sends when it is not the decoded
+	// path: a script prints REQUEST_URI, and decodes it once itself.
+	size_t rn;
+	const char *raw = str(e, "raw_path", &rn);
+	put_joined(arr, "REQUEST_URI", rn > 0 ? raw : path, rn > 0 ? rn : pn, "?", query, qn);
 	put(arr, "SCRIPT_NAME", name, nn);
 	if (pin > 0) {
 		put(arr, "PATH_INFO", info, pin);

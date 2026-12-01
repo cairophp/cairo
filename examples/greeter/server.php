@@ -377,4 +377,10 @@ $grpc = $app->grpc(getenv('CAIRO_GRPC') ?: ':9000')
 
 $grpc->service('helloworld.Greeter', Greeter::class);
 
+// Reflection lets grpcurl and Postman ask the server what it serves. It
+// describes the whole API to whoever reaches the port, so it is a choice.
+if (getenv('CAIRO_GRPC_REFLECTION') === '1') {
+    $grpc->reflection();
+}
+
 return $app;

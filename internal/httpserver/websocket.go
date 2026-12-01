@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -40,8 +41,12 @@ type SocketOptions struct {
 	Ping       float64  `json:"ping"`        // seconds between pings; 0 for none
 }
 
-// What a message of the client may have when PHP names no limit.
-const maxSocketMessage = 64 << 10
+// What a message of the client may have when PHP names no limit, and the
+// most PHP can ask for: a message is one string of a PHP thread's memory.
+const (
+	maxSocketMessage = 64 << 10
+	MaxSocketMessage = 1 << 30
+)
 
 type socket struct {
 	id    int64
@@ -49,6 +54,7 @@ type socket struct {
 	sends *duplex.SendQueue
 	reads *duplex.ReadAhead[[]byte]
 	stall time.Duration // how long one write may take; 0 for no limit
+	watch *time.Timer   // runs while a message is written; the writer's
 	ctx   context.Context
 	leave context.CancelFunc // ends the reader and the pings
 	subscription
@@ -116,11 +122,14 @@ func accept(ev *event, opts SocketOptions) (*websocket.Conn, error) {
 	if limit <= 0 {
 		limit = maxSocketMessage
 	}
-	conn.SetReadLimit(limit)
+	conn.SetReadLimit(min(limit, MaxSocketMessage))
 	return conn, nil
 }
 
-// read is the next message of the client, its type in front.
+// read is the next message of the client, its type in front. A text
+// message is UTF-8 (RFC 6455, 5.6): one that is not ends the connection
+// with status 1007, as the protocol asks, and never reaches PHP, whose
+// code takes text for text (json_decode(), a database's column).
 func (s *socket) read() ([]byte, error) {
 	typ, r, err := s.conn.Reader(s.ctx)
 	if err != nil {
@@ -132,17 +141,29 @@ func (s *socket) read() ([]byte, error) {
 	if _, err := buf.ReadFrom(r); err != nil {
 		return nil, err
 	}
+	if typ == websocket.MessageText && !utf8.Valid(buf.Bytes()[1:]) {
+		_ = s.conn.Close(websocket.StatusInvalidFramePayloadData, "a text message that is not UTF-8")
+		return nil, errNotText
+	}
 	return buf.Bytes(), nil
 }
 
+var errNotText = errors.New("a text message that is not UTF-8")
+
+// write sends one message, on the queue's one goroutine. A client that
+// does not take it within the stall is dropped (drop, in topics.go): a
+// timer runs meanwhile, which costs a message less than a context of its
+// own would.
 func (s *socket) write(msg []byte) error {
-	ctx := s.ctx
 	if s.stall > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, s.stall)
-		defer cancel()
+		if s.watch == nil {
+			s.watch = time.AfterFunc(s.stall, s.drop)
+		} else {
+			s.watch.Reset(s.stall)
+		}
+		defer s.watch.Stop()
 	}
-	return s.conn.Write(ctx, websocket.MessageType(msg[0]), msg[1:])
+	return s.conn.Write(s.ctx, websocket.MessageType(msg[0]), msg[1:])
 }
 
 // keepAlive pings the client until the socket ends.
@@ -245,12 +266,16 @@ func WaitSocket(ctx context.Context, id int64) error {
 // CloseSocket ends socket id with a status of PHP's choosing, once what
 // PHP sent is written. It waits for the client to close in turn, a few
 // seconds at most; a client that has left already, or does not answer, is
-// no error of PHP's.
-func CloseSocket(id int64, code int, reason string) {
+// no error of PHP's. A client that does not read what was sent holds the
+// close for one write's time at most, and no longer than ctx lasts: the
+// connection is cut when it ends.
+func CloseSocket(ctx context.Context, id int64, code int, reason string) {
 	s, err := socketOf(id)
 	if err != nil {
 		return
 	}
+	stop := context.AfterFunc(ctx, s.leave)
+	defer stop()
 	if s.sends.Close() == nil {
 		_ = s.conn.Close(websocket.StatusCode(code), reason)
 	}

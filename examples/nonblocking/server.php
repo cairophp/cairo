@@ -54,15 +54,29 @@ $http->get('/exec', function (Request $req): Response {
 });
 
 // A command that nothing is read from, closed while it still runs for
-// ?secs= seconds: pclose() waits for it, for ?within= seconds at most.
+// ?secs= seconds and then ends with ?exit=: pclose() waits for it, for
+// ?within= seconds at most.
 $http->get('/pclose', function (Request $req, Context $ctx): Response {
-    $command = popen(sprintf('sleep %.2F', (float) ($req->query('secs') ?? '1')), 'w');
+    $secs = (float) ($req->query('secs') ?? '1');
+    $command = popen(sprintf('sleep %.2F; exit %d', $secs, (int) ($req->query('exit') ?? '0')), 'w');
     try {
         $exit = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run(static fn (): int => pclose($command));
     } catch (DeadlineExceeded) {
         $exit = 'deadline';
     }
     return Response::json(['exit' => $exit]);
+});
+
+// How many children this process has, the ones that have ended and that
+// nobody waited for too.
+$http->get('/children', function (): Response {
+    $mine = sprintf('/^\) \S %d /', getmypid());
+    $children = 0;
+    foreach (glob('/proc/[0-9]*/stat') ?: [] as $stat) {
+        // After the command's name: its state, then its parent.
+        $children += preg_match($mine, (string) strrchr((string) @file_get_contents($stat), ')'));
+    }
+    return Response::json(['children' => $children]);
 });
 
 // mail() waits for the mail program of php.ini's sendmail_path.

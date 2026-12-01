@@ -2,9 +2,8 @@
 //
 // Some of libc's calls wait in code of libc's own, where nothing of the
 // binary's is called: the resolver's question for a DNS record
-// (dns_get_record(), checkdnsrr(), getmxrr()), the name of an address
-// (gethostbyaddr()), and pclose(), which waits for the child (mail(), a
-// popen() that is closed). The binary defines those calls: a listed one
+// (dns_get_record(), checkdnsrr(), getmxrr()) and the name of an address
+// (gethostbyaddr()). The binary defines those calls: a listed one
 // parks its fiber while a goroutine makes libc's own call on its thread
 // (libcwait.go), with a copy of what the call reads and memory of its own
 // for what it writes, because a fiber whose context ends goes on and takes
@@ -46,10 +45,9 @@
 #define LIBC(name) (&__real_##name)
 int __real_res_search(const char *, int, int, unsigned char *, int);
 int __real_getnameinfo(const struct sockaddr *, socklen_t, char *, socklen_t, char *, socklen_t, int);
-int __real_pclose(FILE *);
 #endif
 
-enum { LC_SEARCH = 1, LC_NAMEINFO, LC_PCLOSE };
+enum { LC_SEARCH = 1, LC_NAMEINFO };
 
 // What every call starts with: which one it is, and what libc's did. The
 // memory is the fiber's while it waits. A fiber that leaves first (its
@@ -89,11 +87,6 @@ typedef struct {
 	char hostname[NI_MAXHOST], servname[NI_MAXSERV];
 } lc_nameinfo;
 
-typedef struct {
-	lc_head head;
-	FILE *file;
-} lc_pclose;
-
 static void search(lc_search *q)
 {
 #ifdef __GLIBC__
@@ -129,9 +122,6 @@ void cairo_libc_call(void *call)
 			q->serv ? q->servname : NULL, q->serv ? sizeof(q->servname) : 0, q->flags);
 		break;
 	}
-	case LC_PCLOSE:
-		head->result = LIBC(pclose)(((lc_pclose *)call)->file);
-		break;
 	}
 	head->err = errno;
 	if (!settle(head, LC_DONE)) {
@@ -251,31 +241,6 @@ int OWN(getnameinfo)(const struct sockaddr *addr, socklen_t addrlen, char *host,
 	if (r == 0 && (r = name_out(q->hostname, host, hostlen)) == 0 && q->serv) {
 		r = name_out(q->servname, serv, servlen);
 	}
-	errno = q->head.err;
-	free(q);
-	return r;
-}
-
-int OWN(pclose)(FILE *file)
-{
-	lc_pclose *q = nb_listed() != 0 ? calloc(1, sizeof(*q)) : NULL;
-	int made = LC_NOT_MADE;
-	if (q != NULL) {
-		q->head.call = LC_PCLOSE;
-		q->file = file;
-		made = handed(&q->head);
-	}
-	if (made == LC_ENDED) {
-		// The stream is closed all the same, and the child waited for: by
-		// Go's thread, whenever it ends.
-		errno = ECANCELED;
-		return -1;
-	}
-	if (made == LC_NOT_MADE) {
-		free(q);
-		return NB_WATCHED("pclose", LIBC(pclose)(file));
-	}
-	int r = q->head.result;
 	errno = q->head.err;
 	free(q);
 	return r;

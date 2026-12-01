@@ -353,8 +353,12 @@ Cairo is a server: per-request code runs millions of times.
 - **Concurrency safety.** Shared Go state is guarded (mutex, `sync.Map` or
   atomics) and tests pass under `go test -race` where the package builds.
   PHP state shared by fibers (statics, globals) is a bug in fiber mode.
-- **Dependencies.** Pin versions; check new ones with `govulncheck` (Go) and
-  `composer audit` (PHP).
+- **Dependencies.** Pin versions; check new ones with `govulncheck` (Go:
+  `make vuln`, which CI runs on every pull request and each week on `main`)
+  and `composer audit` (PHP). The C libraries of the static binary are
+  pinned in `scripts/build-static.sh`, each with the SHA-256 of its archive:
+  a new version needs its own. The weekly run fails when curl has a newer
+  release than the pin.
 
 ### Go
 

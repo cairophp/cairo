@@ -92,11 +92,7 @@ func (st *activeStream) recv() (wire.Raw, error) {
 	if err := st.ss.RecvMsg(&in); err != nil {
 		return nil, err
 	}
-	msg, err := st.method.in.ToPHP(nil, in.Data)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
-	}
-	return msg, nil
+	return st.method.in.ToPHP(nil, in.Data)
 }
 
 // StreamSend queues one reply, PHP's array for it, waiting for room in the

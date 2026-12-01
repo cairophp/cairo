@@ -239,11 +239,7 @@ var emptyList = wire.AppendList(nil, 0)
 
 // reply returns PHP's array for an encoded reply.
 func (m *grpcMethod) reply(data []byte) (wire.Raw, error) {
-	msg, err := m.out.ToPHP(make([]byte, 0, 2*len(data)+64), data)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
-	}
-	return msg, nil
+	return m.out.ToPHP(make([]byte, 0, 2*len(data)+64), data)
 }
 
 // grpcCall makes one unary call. The result has "ok"; a reply carries

@@ -14,6 +14,12 @@
 
 #define WIRE_MAX_DEPTH 64
 
+// The decoder takes this many levels more than an encoder makes. A value
+// that is as deep as an encoder allows (a gRPC message) reaches PHP inside
+// an event: under a key, in an operation's result, in a list of messages.
+// That event must still decode.
+#define WIRE_WRAP_DEPTH 8
+
 typedef struct {
 	const unsigned char *p;
 	const unsigned char *end;
@@ -52,6 +58,16 @@ static int read_bytes(wire_reader *r, const char **s, uint32_t *len)
 	*s = (const char *)r->p;
 	r->p += *len;
 	return SUCCESS;
+}
+
+// Frees what was decoded into out so far. out is null from then on: its
+// owner may free it once more, as PHP does with the result of a function
+// that throws.
+static int drop(zval *out)
+{
+	zval_ptr_dtor(out);
+	ZVAL_NULL(out);
+	return FAILURE;
 }
 
 static int decode_value(wire_reader *r, zval *out, int depth)
@@ -107,7 +123,7 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 	}
 	case TAG_LIST:
 	case TAG_MAP:
-		if (depth >= WIRE_MAX_DEPTH || read_u32(r, &n) == FAILURE) {
+		if (depth >= WIRE_MAX_DEPTH + WIRE_WRAP_DEPTH || read_u32(r, &n) == FAILURE) {
 			return FAILURE;
 		}
 		// Each entry takes at least one byte (two for a list item's tag, five
@@ -120,21 +136,15 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 			zval v;
 			if (tag == TAG_LIST) {
 				if (decode_value(r, &v, depth + 1) == FAILURE) {
-					zval_ptr_dtor(out);
-					return FAILURE;
+					return drop(out);
 				}
 				zend_hash_next_index_insert_new(Z_ARRVAL_P(out), &v);
 				continue;
 			}
 			const char *key;
 			uint32_t klen;
-			if (read_bytes(r, &key, &klen) == FAILURE) {
-				zval_ptr_dtor(out);
-				return FAILURE;
-			}
-			if (decode_value(r, &v, depth + 1) == FAILURE) {
-				zval_ptr_dtor(out);
-				return FAILURE;
+			if (read_bytes(r, &key, &klen) == FAILURE || decode_value(r, &v, depth + 1) == FAILURE) {
+				return drop(out);
 			}
 			// symtable: numeric keys become integer keys, as json_decode does.
 			zend_symtable_str_update(Z_ARRVAL_P(out), key, klen, &v);
@@ -147,14 +157,76 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 int cairo_wire_decode(const char *buf, size_t len, zval *out)
 {
 	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
+	ZVAL_NULL(out);
 	if (decode_value(&r, out, 0) == FAILURE) {
 		return FAILURE;
 	}
-	if (r.p != r.end) {
-		zval_ptr_dtor(out);
+	return r.p == r.end ? SUCCESS : drop(out);
+}
+
+// Puts the thread's memory_limit back in force. False when the thread has
+// more than that.
+static bool within_limit(void)
+{
+	if (zend_set_memory_limit((size_t)PG(memory_limit)) == SUCCESS) {
+		return true;
+	}
+	zend_mm_gc(zend_mm_get_heap());   // as the allocator does before it gives up
+	return zend_set_memory_limit((size_t)PG(memory_limit)) == SUCCESS;
+}
+
+int cairo_wire_decode_event(const char *buf, size_t len, zval *out)
+{
+	zend_set_memory_limit((size_t)-1);
+	int ok = cairo_wire_decode(buf, len, out);
+	if (within_limit()) {
+		return ok;
+	}
+	drop(out);
+	within_limit();
+	return CAIRO_WIRE_NO_ROOM;
+}
+
+int cairo_wire_find_int(const char *buf, size_t len, const char *key, int64_t *out)
+{
+	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
+	size_t want = strlen(key);
+	uint32_t n, klen, slen;
+	uint64_t u;
+	const char *k, *s;
+	if (r.p >= r.end || *r.p++ != TAG_MAP || read_u32(&r, &n) == FAILURE) {
 		return FAILURE;
 	}
-	return SUCCESS;
+	while (n-- > 0 && read_bytes(&r, &k, &klen) == SUCCESS && r.p < r.end) {
+		switch (*r.p++) {
+		case TAG_NULL:
+		case TAG_FALSE:
+		case TAG_TRUE:
+			continue;
+		case TAG_INT:
+			if (read_u64(&r, &u) == FAILURE) {
+				return FAILURE;
+			}
+			if (klen == want && memcmp(k, key, want) == 0) {
+				*out = (int64_t)u;
+				return SUCCESS;
+			}
+			continue;
+		case TAG_FLOAT:
+			if (read_u64(&r, &u) == FAILURE) {
+				return FAILURE;
+			}
+			continue;
+		case TAG_STRING:
+			if (read_bytes(&r, &s, &slen) == FAILURE) {
+				return FAILURE;
+			}
+			continue;
+		default:
+			return FAILURE;   // a list or a map: the search does not go past one
+		}
+	}
+	return FAILURE;
 }
 
 static void put_u32(smart_str *out, uint32_t v)

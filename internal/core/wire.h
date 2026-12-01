@@ -10,8 +10,22 @@ enum {
 };
 
 // Decodes one internal/wire value filling all of buf into out. Returns
-// SUCCESS, or FAILURE (out is then undefined) for a malformed buffer.
+// SUCCESS, or FAILURE (out is then null) for a malformed buffer.
 int cairo_wire_decode(const char *buf, size_t len, zval *out);
+
+// The same for an event, which is decoded where a fatal error ends more
+// than the event's own request: in the thread's loop, where it ends every
+// request the thread has, or between two PHP requests, where it ends the
+// process. So an event that takes the thread past its memory_limit is no
+// fatal error: the limit is off while it is decoded, and one that does not
+// fit is freed again, CAIRO_WIRE_NO_ROOM returned and out null.
+#define CAIRO_WIRE_NO_ROOM (-2)
+int cairo_wire_decode_event(const char *buf, size_t len, zval *out);
+
+// Finds the integer under key in an encoded map without decoding it, among
+// the entries before the map's first list or map. FAILURE when it is not
+// there. For the event that did not decode: whose it was.
+int cairo_wire_find_int(const char *buf, size_t len, const char *key, int64_t *out);
 
 // Appends the arguments of a Go operation to out as one internal/wire value,
 // which wire.Unmarshal reads in Go. Returns FAILURE, with an exception

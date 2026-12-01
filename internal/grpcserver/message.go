@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -27,23 +29,47 @@ func NewMessage(desc protoreflect.MessageDescriptor) Message {
 	return Message{desc, pbwire.Compile(desc)}
 }
 
-// ToPHP appends the array of an encoded message as a value in
-// internal/wire's form.
+// maxPHP is about how much of a PHP thread's memory the array of one
+// received message may take: 8 times the largest message gRPC receives, and
+// a quarter of PHP's default memory_limit. A message's array is much larger
+// than its bytes, because it has every field of every message in it: a
+// message with nothing set is no bytes, and an array of all its defaults.
+const maxPHP = 32 << 20
+
+// ToPHP appends the array of an encoded message that was received, as a
+// value in internal/wire's form. Its error is a gRPC status: INTERNAL for
+// bytes that are no message, as grpc-go has it, and RESOURCE_EXHAUSTED for
+// a message whose array a PHP thread should not be given, because it is
+// too large or nested deeper than PHP decodes.
 func (m Message) ToPHP(b, data []byte) ([]byte, error) {
 	if m.plan != nil {
 		if out, ok := m.plan.AppendWire(b, data); ok {
-			return out, nil
+			if len(out)-len(b) <= maxPHP/wire.Densest {
+				return out, nil // the usual message, which nobody measures
+			}
+			return fitting(b, out)
 		}
 	}
 	msg := dynamicpb.NewMessage(m.desc)
 	if err := unmarshal(data, msg); err != nil {
-		return b, err
+		return b, status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
 	}
 	text, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(msg)
 	if err != nil {
-		return b, err
+		return b, status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
 	}
-	return wire.AppendJSON(b, text), nil
+	if len(text) <= wire.JSONDepth {
+		return wire.AppendJSON(b, text), nil // too short to be deep or large
+	}
+	return fitting(b, wire.AppendJSON(b, text))
+}
+
+// fitting returns out, the value appended to b, when it may go to PHP.
+func fitting(b, out []byte) ([]byte, error) {
+	if err := wire.Fits(out[len(b):], maxPHP); err != nil {
+		return b, status.Errorf(codes.ResourceExhausted, "grpc: received message is too large or nested too deep for PHP: %v", err)
+	}
+	return out, nil
 }
 
 // unmarshal is proto.Unmarshal for bytes from the network. protobuf-go

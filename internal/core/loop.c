@@ -357,6 +357,32 @@ cairo_msg *cairo_loop_take_call(int tid)
 	return m;
 }
 
+// An event that did not decode, or that the thread's memory_limit has no
+// room for, fails what it was for and nothing else on the thread. A call is
+// answered with nothing, which its server reports to its client as an error
+// of the server's, and PHP gets no event. The fiber of an operation gets an
+// event with an error in place of the result. FAILURE for an event that is
+// nobody's.
+static int fail_alone(const cairo_msg *m, int why, zval *event)
+{
+	const char *reason = why == CAIRO_WIRE_NO_ROOM
+		? "cairo: an event does not fit in memory_limit" : "cairo: an event is malformed";
+	int64_t io;
+	if (m->kind == CAIRO_EVENT_CALL && cairo_answer(m->id, "", 0, NULL, 0) == 0) {
+		php_log_err(reason);
+		return SUCCESS;
+	}
+	if (m->kind == CAIRO_EVENT && cairo_wire_find_int(m->data, m->len, "io", &io) == SUCCESS) {
+		php_log_err(reason);
+		array_init_size(event, 3);
+		add_assoc_string(event, "type", "io");
+		add_assoc_long(event, "io", (zend_long)io);
+		add_assoc_string(event, "error", reason);
+		return SUCCESS;
+	}
+	return FAILURE;
+}
+
 // cairo_next_event(bool $idle, bool $turn = true): ?array
 // The thread comes back to its loop. Returns the next event Go has for the
 // thread (a request, a finished operation, shutdown), which Go encodes in
@@ -409,9 +435,12 @@ PHP_FUNCTION(cairo_next_event)
 	took(box, tid, m, now);
 	int ok = m->kind == CAIRO_EVENT_JOB || m->kind == CAIRO_EVENT_DONE
 		? cairo_offload_event(tid, m, return_value)
-		: cairo_wire_decode(m->data, m->len, return_value);
+		: cairo_wire_decode_event(m->data, m->len, return_value);
+	if (ok != SUCCESS) {
+		ok = fail_alone(m, ok, return_value);
+	}
 	free(m);
-	if (ok == FAILURE) {
+	if (ok != SUCCESS) {
 		zend_throw_exception(NULL, "cairo: malformed event", 0);
 		RETURN_THROWS();
 	}

@@ -98,7 +98,10 @@ static void begin(int64_t id, const char *event, size_t len)
 	serving = true;
 	call = id;
 	cairo_plain_answer_begin(id);
-	if (cairo_wire_decode(event, len, &ev) == FAILURE || Z_TYPE(ev) != IS_ARRAY) {
+	// Before the PHP request starts, where a fatal error has nowhere to
+	// return to: an event past memory_limit is refused, not fatal.
+	if (cairo_wire_decode_event(event, len, &ev) != SUCCESS || Z_TYPE(ev) != IS_ARRAY) {
+		zval_ptr_dtor(&ev);
 		ZVAL_UNDEF(&ev);
 		return;
 	}

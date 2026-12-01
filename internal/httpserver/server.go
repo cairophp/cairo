@@ -155,7 +155,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 	}
 	if decl.PublicDir != "" {
 		var err error
-		if routes, err = publicFiles(decl.PublicDir, mux); err != nil {
+		if routes, err = publicFiles(decl.PublicDir, routes); err != nil {
 			return nil, nil, err
 		}
 	}

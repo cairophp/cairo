@@ -84,3 +84,31 @@ func TestSentFilesStayInTheirDirectory(t *testing.T) {
 		}
 	}
 }
+
+// A document root next to the routes does not take X-Sendfile from them.
+func TestSentFilesBesideAPublicDir(t *testing.T) {
+	dir, public := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "report.txt"), []byte("report"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(public, "robots.txt"), []byte("robots"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	decl := Declaration{
+		Routes:    []Route{{ID: 1, Method: "GET", Path: "/report"}},
+		Sendfile:  []SentDir{{Dir: dir}},
+		PublicDir: public,
+	}
+	php := &fakePHP{header: http.Header{"X-Sendfile": {filepath.Join(dir, "report.txt")}}}
+	h, _, err := decl.handler(php, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"/report": "report", "/robots.txt": "robots"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Body.String() != want || w.Header().Get("X-Sendfile") != "" {
+			t.Errorf("%s: %q, X-Sendfile %q", path, w.Body, w.Header().Get("X-Sendfile"))
+		}
+	}
+}

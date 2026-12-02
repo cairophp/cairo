@@ -34,6 +34,12 @@ change the PHP API; patch versions do not.
   not handed on to the services that `Cairo\Grpc\Client` calls.
 - The official image is built on Alpine 3.24, the release the static binary
   is built on, with the fixes its packages have at the time of the release.
+- The redirect from HTTP to HTTPS (`redirectHttp`) answers only for a host
+  that the server has a certificate for (a name of the certificate files,
+  or a domain of `autoTls()`), and `421 Misdirected Request` for any other.
+- A child of `popen()` whose fiber left its `pclose()` at a deadline is
+  waited for through its pidfd, so the wait never takes another child that
+  has its number by then.
 
 **Upgrading.** A server behind callers it trusts (a mesh) that should
 follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example

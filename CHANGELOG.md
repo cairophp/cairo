@@ -254,6 +254,22 @@ change the PHP API; patch versions do not.
 - A command (`popen()`, `proc_open()`) whose fiber left `pclose()` or
   `proc_close()` at a deadline is waited for when it ends. It stayed a
   zombie until the next `popen()`, or for good.
+- A request's deadline (`Middleware::timeout()`, a gRPC deadline) stops
+  code that never waits also after its client has left. Leaving before the
+  deadline ended the request as cancelled, and a loop that never waited ran
+  on to its own end with its thread, however long.
+- Code in a fiber that the app or a library made itself (`new Fiber`) is
+  stopped at the deadline of the request that resumed it, in every mode, a
+  script served with no declaration too, and PHP's own `sleep()` and waits
+  on a socket end there. It counted as no request's code: a loop or a wait
+  in such a fiber held its thread past the deadline.
+- Classic mode: `Context::run()` on the script's own stack leaves the
+  request's deadline in place when it returns. PHP's waits after it held
+  the thread past the deadline.
+- A framework's streamed response (`StreamedResponse`, a file response)
+  that the deadline stopped in code that catches everything left its output
+  capture with the fiber: the streamed responses that the fiber served
+  next failed.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -280,7 +296,10 @@ stream, a socket of ext-sockets or a `Cairo\Net` connection whose read or
 write ended at the request's deadline (or a `withTimeout()`) is closed:
 code that caught the exception and went on with it opens a new one, or
 uses the connection's own timeout (`stream_set_timeout()`, `setTimeout()`).
-`Cairo\Net` reads of more than 16 MiB are made in pieces.
+`Cairo\Net` reads of more than 16 MiB are made in pieces. Code that never
+waits is stopped at its request's deadline also when the client has left,
+and in a fiber that the app made itself (`new Fiber`), where `sleep()` and
+a read from a socket now throw `Context\DeadlineExceeded` there.
 
 ## [0.10.0] - 2026-12-01
 

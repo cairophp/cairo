@@ -259,7 +259,10 @@ func TestClassicDeadlineStopsTheScript(t *testing.T) {
 	for name, start := range starts {
 		t.Run(name, func(t *testing.T) {
 			base := start()
-			for _, path := range []string{"/spin.php", "/held.php", "/held.php?read=1"} {
+			// ?fiber: in a fiber that the script made; ?run: after a derived
+			// context has come and gone on the stack.
+			for _, path := range []string{"/spin.php", "/held.php", "/held.php?read=1",
+				"/spin.php?fiber=1", "/held.php?fiber=1", "/held.php?read=1&fiber=1", "/held.php?read=1&run=1"} {
 				begin := time.Now()
 				if resp, _ := classicGet(t, http.DefaultClient, base+path); resp.StatusCode != 504 || time.Since(begin) > 2*time.Second {
 					t.Errorf("%s: %d after %v, want 504 at the deadline", path, resp.StatusCode, time.Since(begin))

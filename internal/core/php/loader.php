@@ -43,8 +43,10 @@ namespace Cairo\Internal {
         if (!class_exists(\Cairo\Context::class, false)) {
             return false;   // a classic thread's next PHP request, before it loaded the context: no request runs yet
         }
-        $context = \Cairo\Context::current();
-        return !$context->answered() && $context->err() instanceof \Cairo\Context\DeadlineExceeded;
+        // A client that left has ended the context as canceled: its code is
+        // stopped at the deadline all the same.
+        $context = \Cairo\Context::owner();
+        return !$context->answered() && $context->overdue();
     }
 
     /**

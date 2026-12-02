@@ -15,9 +15,9 @@ import (
 )
 
 // startFrameworks runs examples/frameworks, installing its Composer packages
-// first, in fiber mode or with CAIRO_CONCURRENCY=isolated. It skips when
-// Composer is not available.
-func startFrameworks(t *testing.T, mode string) string {
+// first, in fiber mode or with CAIRO_CONCURRENCY=isolated, with env added. It
+// skips when Composer is not available.
+func startFrameworks(t *testing.T, mode string, env ...string) string {
 	t.Helper()
 	dir := "../examples/frameworks"
 	if _, err := os.Stat(dir + "/vendor/autoload.php"); err != nil {
@@ -42,7 +42,7 @@ func startFrameworks(t *testing.T, mode string) string {
 	}
 	addr := freeAddr()
 	cmd := exec.Command(cairoBin, "serve", dir+"/server.php", "--threads", "1", "--offload-threads", "1")
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_CONCURRENCY="+mode)
+	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_CONCURRENCY="+mode), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

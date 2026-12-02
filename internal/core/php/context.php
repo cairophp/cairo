@@ -152,10 +152,26 @@ namespace Cairo {
             return \cairo_fiber_context() ?? (self::$background ??= new self(0, null));
         }
 
-        /** @internal $fiber (null: the thread's own stack) runs under $context from now on */
-        public static function bind(?\Fiber $fiber, self $context): void
+        /**
+         * @internal The context of the request that the running code belongs
+         * to: current(), but in a fiber that the app made (new Fiber), which
+         * has none, that of the code that resumed it. Its deadline is the
+         * one that stops the code.
+         */
+        public static function owner(): self
         {
-            \cairo_fiber_bind($fiber, $context, $context->requestId);
+            return \cairo_fiber_context(true) ?? (self::$background ??= new self(0, null));
+        }
+
+        /**
+         * @internal $fiber (null: the thread's own stack) runs under $context
+         * (null: none) from now on. What waits on the stack waits with the
+         * thread, until the context's deadline.
+         */
+        public static function bind(?\Fiber $fiber, ?self $context): void
+        {
+            $tick = $fiber === null && $context !== null ? $context->deadlineTick() : PHP_INT_MAX;
+            \cairo_fiber_bind($fiber, $context, $context === null ? 0 : $context->requestId, $tick === PHP_INT_MAX ? 0 : $tick);
         }
 
         public function deadline(): ?\DateTimeImmutable
@@ -192,6 +208,12 @@ namespace Cairo {
             }
             // Its own deadline is the earliest of those above it.
             return $this->deadline !== null && hrtime(true) >= $this->deadlineTick() ? 'deadline_exceeded' : null;
+        }
+
+        /** @internal whether the deadline has passed, however the context ended: a client that left has ended it before */
+        public function overdue(): bool
+        {
+            return $this->deadline !== null && hrtime(true) >= $this->deadlineTick();
         }
 
         /** The deadline on hrtime()'s clock, which the thread's timers run on. */
@@ -346,7 +368,7 @@ namespace Cairo {
         public function run(callable $fn): mixed
         {
             $fiber = \Fiber::getCurrent();   // null: the thread's own stack, where a classic request runs
-            $prev = self::current();
+            $prev = \cairo_fiber_context();   // null: a fiber that the app made, which is bound to none after as before
             self::bind($fiber, $this);
             try {
                 return $fn($this);

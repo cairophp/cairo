@@ -79,6 +79,22 @@ final class MiniKernel
                 echo "part 2\n";
             });
         }
+        if ($request->getPathInfo() === '/sf/stuck') {
+            // Rows that each catch what goes wrong and go on, past the
+            // deadline that CAIRO_TIMEOUT gives: stopped all the same.
+            return new StreamedResponse(static function (): void {
+                echo "row\n";
+                flush();
+                $end = microtime(true) + 4;
+                while (microtime(true) < $end) {
+                    try {
+                        for ($i = 0; $i < 1_000_000_000; $i++) {
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+            });
+        }
         if ($request->getPathInfo() === '/sf/file') {
             return new BinaryFileResponse(__DIR__ . '/composer.json', 200, ['Content-Type' => 'application/json']);
         }
@@ -118,6 +134,9 @@ if (getenv('CAIRO_CONCURRENCY') === 'isolated') {
     $app->concurrency('isolated');
 }
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+if (getenv('CAIRO_TIMEOUT')) {
+    $http->use(Cairo\Middleware::timeout((float) getenv('CAIRO_TIMEOUT')));
+}
 
 // A Cairo route next to the framework code.
 $http->get('/cairo', fn () => 'cairo route');
@@ -132,6 +151,7 @@ $http->route('POST', '/psr/{id}', new EchoHandler());
 $http->get('/sf/{id}', Adapter::symfony(new MiniKernel()));
 $http->post('/sf/{id}', Adapter::symfony(new MiniKernel()));
 $http->get('/sf/stream', Adapter::symfony(new MiniKernel()));
+$http->get('/sf/stuck', Adapter::symfony(new MiniKernel()));
 $http->get('/sf/file', Adapter::symfony(new MiniKernel()));
 $http->get('/sf/once', Adapter::symfony(new MiniKernel()));
 $http->get('/sf/terminated', Adapter::symfony(new MiniKernel()));

@@ -204,6 +204,19 @@ namespace Cairo\Internal {
             $out->stream->write($rest);
         }
 
+        /**
+         * The handler was stopped at its deadline: the stop unwinds as exit()
+         * does and runs no finally, so what send() began for the fiber is
+         * still there, and the next request of the fiber would write into it.
+         */
+        public static function abandon(): void
+        {
+            if (isset(self::$of[$key = self::key()])) {
+                unset(self::$of[$key]);
+                \cairo_http_capture(false);
+            }
+        }
+
         /** @internal for http_stream.c: flush(), or the output has grown large */
         public static function drain(): void
         {

@@ -4,11 +4,14 @@
 #   FROM ghcr.io/cairophp/cairo:0.6          (the newest PHP)
 #   FROM ghcr.io/cairophp/cairo:0.6-php8.4
 #   COPY --chown=cairo:cairo . /app
-FROM alpine:3.21
+# The Alpine the static binary is built on (Dockerfile.static); move both
+# before the one here reaches its end of life.
+FROM alpine:3.24
 # Not root: an app that is taken over cannot change the image or bind low ports.
 # /app is the user's own, so that a command run in the image (composer
 # install, artisan) can write next to the app.
-RUN adduser -D -u 1000 cairo && mkdir /app && chown cairo:cairo /app
+# The packages' fixes published since the base image was made, at each release.
+RUN apk upgrade --no-cache && adduser -D -u 1000 cairo && mkdir /app && chown cairo:cairo /app
 ARG TARGETARCH
 ARG PHP
 COPY --chmod=755 dist/cairo-php${PHP}-linux-${TARGETARCH} /usr/local/bin/cairo

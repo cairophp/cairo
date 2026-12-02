@@ -38,6 +38,20 @@ change the PHP API; patch versions do not.
   counting a transaction that was gone (Laravel then answered 500 to every
   request of that app that used the database).
 
+- A PHP thread frees what it kept in a request's memory for its fibers
+  (the values of request-local statics, the lists of fibers, the waits and
+  their timers, captured output, the places of an extension that takes
+  turns) as the request shuts down, instead of leaving it for PHP to drop
+  with the rest. A debug build of PHP no longer reports memory leaks at the
+  end of every script of `cairo php` and of every server thread, so a leak
+  of an app or an extension stands out there.
+- The marks that `nonBlocking()` gives the functions of an extension stay
+  listed for the life of the process, so a leak checker finds nothing lost
+  when the binary exits.
+- The wait for a child of `popen()` that its fiber gave up ends, with a
+  warning in the log, on a kernel that has pidfds and no wait through one
+  (Linux 5.3), where it went on for the life of the process.
+
 ### Security
 
 - A persistent PDO connection (`PDO::ATTR_PERSISTENT`) is held by one PDO at
@@ -71,22 +85,6 @@ change the PHP API; patch versions do not.
 - A child of `popen()` whose fiber left its `pclose()` at a deadline is
   waited for through its pidfd, so the wait never takes another child that
   has its number by then.
-
-### Fixed
-
-- A PHP thread frees what it kept in a request's memory for its fibers
-  (the values of request-local statics, the lists of fibers, the waits and
-  their timers, captured output, the places of an extension that takes
-  turns) as the request shuts down, instead of leaving it for PHP to drop
-  with the rest. A debug build of PHP no longer reports memory leaks at the
-  end of every script of `cairo php` and of every server thread, so a leak
-  of an app or an extension stands out there.
-- The marks that `nonBlocking()` gives the functions of an extension stay
-  listed for the life of the process, so a leak checker finds nothing lost
-  when the binary exits.
-- The wait for a child of `popen()` that its fiber gave up ends, with a
-  warning in the log, on a kernel that has pidfds and no wait through one
-  (Linux 5.3), where it went on for the life of the process.
 
 **Upgrading.** A server behind callers it trusts (a mesh) that should
 follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example

@@ -16,7 +16,9 @@
 //
 // Both are done by wrapping PHP's own functions at startup, after every
 // extension has started: PDO's constructors, Pdo\Pgsql::getNotify() and the
-// driver methods of a pgsql connection (PDO::pgsqlGetNotify()).
+// driver methods of a pgsql connection (PDO::pgsqlGetNotify()). The
+// constructors of every driver go through pdo_persistent.c, which decides
+// who gets a persistent connection.
 
 #include <pthread.h>
 #include <string.h>
@@ -25,6 +27,7 @@
 #include <ext/pdo/php_pdo_driver.h>
 
 #include "libpq_wait.h"
+#include "pdo_persistent.h"
 
 // pdo_pgsql's PDO_PGSQL_ATTR_DISABLE_PREPARES, the first attribute of a driver
 // since PHP 5.6; its header is not installed.
@@ -136,7 +139,7 @@ static zval *options_arg(zend_execute_data *execute_data)
 
 static ZEND_NAMED_FUNCTION(cairo_pdo_construct)
 {
-	orig_construct(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	cairo_pdo_open(orig_construct, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	if (EG(exception) == NULL) {
 		adopt(Z_OBJ_P(ZEND_THIS), options_arg(execute_data));
 	}
@@ -144,7 +147,7 @@ static ZEND_NAMED_FUNCTION(cairo_pdo_construct)
 
 static ZEND_NAMED_FUNCTION(cairo_pdo_connect)
 {
-	orig_connect(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	cairo_pdo_open(orig_connect, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	if (EG(exception) == NULL && Z_TYPE_P(return_value) == IS_OBJECT) {
 		adopt(Z_OBJ_P(return_value), options_arg(execute_data));
 	}

@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Security
+
+- A persistent PDO connection (`PDO::ATTR_PERSISTENT`) is held by one PDO at
+  a time where the requests of a thread, or the tasks of a request, run at
+  the same time: a PDO made while another one holds or connects the same
+  persistent connection gets a connection of its own, which closes with it,
+  and the next PDO made after it is let go gets the persistent one again.
+
 ## [0.11.0] - 2026-12-02
 
 A security release: the fixes from a review of v0.10.0, in every mode.

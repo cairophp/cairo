@@ -146,6 +146,28 @@ change the PHP API; patch versions do not.
   is PHP code: besides `.php` also `.phtml`, `.pht`, `.phar`, `.inc` and a
   `.php` with more behind it (`config.php.bak`, `index.php~`, `page.php5`),
   which is what an editor or a deploy leaves of a script.
+- Only the request headers whose names are letters, digits and `-` reach
+  PHP, as behind nginx and Apache. PHP has a header as `HTTP_` and its name
+  with every other character turned into `_`, so `X_Forwarded_For` and
+  `X.Forwarded.For` were the variable of `X-Forwarded-For` and replaced what
+  a proxy had set there, or what Cairo sets for `sendfile()`.
+- A `Proxy` header never reaches PHP. It was `HTTP_PROXY`, which much code
+  takes for the proxy of its own outgoing requests, in `$_SERVER` and, in
+  classic mode, in `getenv()`. Nor does a `Host` field that an HTTP/2
+  request has beside `:authority`: `HTTP_HOST` is the host that
+  `SERVER_NAME` and the response cache have.
+- `$_COOKIE` in isolated mode and in a classic route, and the cookies of the
+  Symfony, Laravel and PSR-7 requests in every mode, are read by PHP's own
+  rules. A cookie's name was URL-decoded, so a name that only decodes to
+  `__Host-` or `__Secure-` passed for one, and the last of two cookies with
+  one name won; PHP decodes no name and keeps the first. No more than
+  `max_input_vars` cookies are read.
+- A warning while a request's input is read (more fields than
+  `max_input_vars`) is the request's. With an error handler that throws for
+  a warning, as Laravel's does, it ended the PHP thread in isolated mode.
+- `filter_input()`, `filter_input_array()` and `filter_has_var()` find the
+  request's input in isolated mode and in a classic route, where they found
+  nothing. `INPUT_SERVER` works in every script of classic mode.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -158,7 +180,10 @@ request that uses one (or php.ini has `session.auto_start`).
 a decoded path uses `Request::path()` or `PATH_INFO`, or decodes it
 (`rawurldecode()`), as under PHP-FPM. A route that took a path in a
 one-part parameter through `%2F` declares the parameter as the rest of the
-path (`{name...}`).
+path (`{name...}`). A request header with `_` or another character that is
+no letter, digit or `-` in its name no longer reaches PHP: a client that
+sent `X_Token` sends `X-Token`. A cookie's name is not URL-decoded and a
+`+` in its value stays a plus sign, as under PHP-FPM.
 
 ## [0.10.0] - 2026-12-01
 

@@ -51,6 +51,7 @@ namespace Cairo\Internal {
             $_SERVER = $g['server'] + self::$thread;
             $_REQUEST = array_merge($g['get'], $_POST);
             $_FILES = $g['files'];
+            \cairo_input_for_filter($_GET, $_POST, $_COOKIE, $_SERVER);   // for filter_input()
         }
 
         /**
@@ -86,21 +87,19 @@ namespace Cairo\Internal {
             if (($event['host'] ?? '') !== '') {
                 $server['HTTP_HOST'] = (string) $event['host'];
             }
+            // Go lets through only the names that are letters, digits and "-",
+            // so no two of them make one key here.
             foreach ($headers as $name => $values) {
-                $value = implode(', ', (array) $values);
                 $key = strtoupper(str_replace('-', '_', (string) $name));
+                // Cookie headers are joined as one header's cookies are.
+                $value = implode($key === 'COOKIE' ? '; ' : ', ', (array) $values);
                 if ($key === 'CONTENT_TYPE' || $key === 'CONTENT_LENGTH') {
                     $server[$key] = $value;
                 } else {
                     $server['HTTP_' . $key] = $value;
                 }
                 if ($key === 'COOKIE') {
-                    foreach (explode(';', $value) as $pair) {
-                        [$k, $v] = array_pad(explode('=', trim($pair), 2), 2, '');
-                        if ($k !== '') {
-                            $cookies[urldecode($k)] = urldecode($v);
-                        }
-                    }
+                    $cookies = \cairo_cookies($value);   // by PHP's own rules
                 }
             }
             return [

@@ -30,6 +30,8 @@ final class Kept
     public static array $pdo = [];
     /** @var array<string, string> how the rollBack() of a request whose client left went, by database */
     public static array $rollback = [];
+    /** @var array<string, string> how far the hand-over of the connection has come, by database */
+    public static array $handover = [];
 }
 
 /** The kept connection for db: sqlite (in memory), or mysql or pgsql from the environment the tests use. */
@@ -106,6 +108,32 @@ $http->get('/left/rollback', fn (Request $req): Response => Response::text(Kept:
 
 $http->get('/commit', function (Request $req): Response {
     begin((string) $req->query('db'), 'committed')->commit();
+    return Response::text("committed\n");
+});
+
+// A connection that is another request's before the one that used it has
+// ended, as a pool's is once it is back: this request commits and waits on,
+// and /taken begins a transaction of its own on the connection, which the
+// end of this request must leave alone.
+$http->get('/handover', function (Request $req): Response {
+    $db = (string) $req->query('db');
+    begin($db, 'handed over')->commit();
+    Kept::$handover[$db] = 'handed over';
+    while (Kept::$handover[$db] !== 'taken') {
+        sleep(0.005);
+    }
+    return Response::text("handed over\n");
+});
+
+$http->get('/taken', function (Request $req): Response {
+    $db = (string) $req->query('db');
+    while ((Kept::$handover[$db] ?? '') !== 'handed over') {
+        sleep(0.005);
+    }
+    $pdo = begin($db, 'taken');
+    Kept::$handover[$db] = 'taken';
+    sleep(0.2);   // the request of /handover ends meanwhile
+    $pdo->commit();
     return Response::text("committed\n");
 });
 

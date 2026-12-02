@@ -48,11 +48,27 @@ func (s nonblockingServer) status(path string, patience time.Duration) int {
 	return resp.StatusCode
 }
 
+// rolledBack waits until the log tells of n transactions that a request left
+// open. The request was answered before: until its rollback is through, the
+// connection is still in its hands.
+func (s nonblockingServer) rolledBack(t *testing.T, n int) {
+	t.Helper()
+	const told = "ended with a PDO transaction open: rolled back"
+	for deadline := time.Now().Add(5 * time.Second); strings.Count(s.logs.String(), told) < n; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log tells of fewer than %d transactions that were left open:\n%s", n, s.logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // A connection that outlives its request has no transaction of that request
 // left on it, however the request ended: with an exception past the commit,
 // at its deadline, or with a client that left, whose rollBack() on the way
 // out still reaches the database and leaves the connection in use. In fiber
 // and in isolated mode: both keep a thread's connections between requests.
+// And where requests overlap, the end of one leaves alone the transaction
+// that another began on a connection it had used.
 func TestTransactionEndsWithItsRequest(t *testing.T) {
 	for _, mode := range []string{"fibers", "isolated"} {
 		for _, db := range []string{"sqlite", "mysql", "pgsql"} {
@@ -62,6 +78,9 @@ func TestTransactionEndsWithItsRequest(t *testing.T) {
 				}
 				s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=1", "CAIRO_CONCURRENCY="+mode)
 				s.leavesNoTransaction(t, db)
+				if mode == "fibers" {
+					s.leavesTheNextTransaction(t, db)
+				}
 			})
 		}
 	}
@@ -82,14 +101,13 @@ func (s nonblockingServer) leavesNoTransaction(t *testing.T, db string) {
 	if code := s.status("/forgot?db="+db, 5*time.Second); code != 500 {
 		t.Fatalf("/forgot answered %d, want 500", code)
 	}
+	s.rolledBack(t, 1)
 	clean("an exception past the commit", 0)
-	if !strings.Contains(s.logs.String(), "ended with a PDO transaction open: rolled back") {
-		t.Errorf("the log does not tell of the transaction that was left open:\n%s", s.logs.String())
-	}
 
 	if code := s.status("/overdue?db="+db, 5*time.Second); code != 504 {
 		t.Fatalf("/overdue answered %d, want 504", code)
 	}
+	s.rolledBack(t, 2)
 	clean("a deadline", 0)
 
 	if code := s.status("/left?db="+db, 100*time.Millisecond); code != 0 {
@@ -112,4 +130,23 @@ func (s nonblockingServer) leavesNoTransaction(t *testing.T, db string) {
 		t.Fatalf("/commit answered %d", code)
 	}
 	clean("a commit", 1)
+}
+
+func (s nonblockingServer) leavesTheNextTransaction(t *testing.T, db string) {
+	t.Helper()
+	before := s.kept(t, db)
+	first := make(chan error, 1)
+	go func() {
+		_, err := s.fetch("/handover?db=" + db)
+		first <- err
+	}()
+	if body, err := s.fetch("/taken?db=" + db); err != nil || body != "committed\n" {
+		t.Fatalf("the request that took the connection over: %q, %v, want its commit to work", body, err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if k := s.kept(t, db); k.InTransaction || (k.Rows != nil && *k.Rows != *before.Rows+2) {
+		t.Fatalf("after a connection was handed on the next request found %s, want no transaction and both writes", k)
+	}
 }

@@ -5,8 +5,9 @@
 // isolated mode a PDO can be kept from one request to the next, with a
 // transaction that its request began and never ended. So each
 // beginTransaction() is told to the request that runs it, which rolls back
-// what it left open when it ends, and rollBack() runs under a context that
-// the request's end does not end (php/transactions.php has both).
+// what it left open when it ends, a commit() says that nothing is left, and
+// rollBack() runs under a context that the request's end does not end
+// (php/transactions.php has them).
 //
 // Not where the PHP request is the request's own (classic mode, a script of
 // `cairo php`): PHP ends the connections there, as under PHP-FPM.
@@ -18,9 +19,9 @@
 
 #include "pdo_transactions.h"
 
-// Cairo\Internal\Transactions::began() and ::rollBack() of the thread's PHP
-// request, looked up on first use.
-static __thread zend_function *began_fn, *rollback_fn;
+// Cairo\Internal\Transactions::began(), ::ended() and ::rollBack() of the
+// thread's PHP request, looked up on first use.
+static __thread zend_function *began_fn, *ended_fn, *rollback_fn;
 
 static zend_function *method(zend_function **cached, const char *name, size_t len)
 {
@@ -40,18 +41,35 @@ static bool ends_with_php(void)
 	return cairo_request_is_php() || strcmp(sapi_module.name, "cli") == 0;
 }
 
+// Tells Transactions::<name>() of the call on this PDO that just worked.
+static void tell(zend_function **cached, const char *name, size_t len, INTERNAL_FUNCTION_PARAMETERS)
+{
+	if (EG(exception) != NULL || Z_TYPE_P(return_value) != IS_TRUE) {
+		return;
+	}
+	zend_function *fn = method(cached, name, len);
+	if (fn != NULL) {
+		zval ret;
+		ZVAL_UNDEF(&ret);
+		zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, ZEND_THIS, NULL);
+		zval_ptr_dtor(&ret);
+	}
+}
+
 void cairo_pdo_begin(zif_handler begin, INTERNAL_FUNCTION_PARAMETERS)
 {
 	begin(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	if (ends_with_php() || EG(exception) != NULL || Z_TYPE_P(return_value) != IS_TRUE) {
-		return;
+	if (!ends_with_php()) {
+		tell(&began_fn, ZEND_STRL("began"), INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	}
-	zend_function *began = method(&began_fn, ZEND_STRL("began"));
-	if (began != NULL) {
-		zval ret;
-		ZVAL_UNDEF(&ret);
-		zend_call_known_function(began, NULL, began->common.scope, &ret, 1, ZEND_THIS, NULL);
-		zval_ptr_dtor(&ret);
+}
+
+void cairo_pdo_commit(zif_handler commit, INTERNAL_FUNCTION_PARAMETERS)
+{
+	commit(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	// A thread that was told of no transaction has none to forget.
+	if (began_fn != NULL) {
+		tell(&ended_fn, ZEND_STRL("ended"), INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	}
 }
 
@@ -79,7 +97,7 @@ void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS)
 
 static void pdo_transactions_request_end(void)
 {
-	began_fn = rollback_fn = NULL;   // functions of the request's classes
+	began_fn = ended_fn = rollback_fn = NULL;   // functions of the request's classes
 }
 
 const cairo_extension cairo_pdo_transactions = {.request_end = pdo_transactions_request_end};

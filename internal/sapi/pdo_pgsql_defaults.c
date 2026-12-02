@@ -37,7 +37,7 @@
 #define CAIRO_PGSQL_DISABLE_PREPARES PDO_ATTR_DRIVER_SPECIFIC
 
 static zif_handler orig_construct, orig_connect, orig_get_notify, orig_ext_get_notify;
-static zif_handler orig_begin, orig_rollback;
+static zif_handler orig_begin, orig_commit, orig_rollback;
 static zend_result (*prev_post_startup)(void);
 
 // The fiber in getNotify(), whose poll() libpq_wait.c takes.
@@ -162,6 +162,11 @@ static ZEND_NAMED_FUNCTION(cairo_pdo_begin_transaction)
 	cairo_pdo_begin(orig_begin, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
+static ZEND_NAMED_FUNCTION(cairo_pdo_commit_transaction)
+{
+	cairo_pdo_commit(orig_commit, INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
 static ZEND_NAMED_FUNCTION(cairo_pdo_roll_back)
 {
 	cairo_pdo_rollback(orig_rollback, INTERNAL_FUNCTION_PARAM_PASSTHRU);
@@ -196,6 +201,7 @@ static zend_result wrap_pdo(void)
 	orig_construct = wrap(pdo, ZEND_STRL("__construct"), NULL, cairo_pdo_construct);
 	orig_connect = wrap(pdo, ZEND_STRL("connect"), NULL, cairo_pdo_connect);   // PHP 8.4 and later
 	orig_begin = wrap(pdo, ZEND_STRL("begintransaction"), NULL, cairo_pdo_begin_transaction);
+	orig_commit = wrap(pdo, ZEND_STRL("commit"), NULL, cairo_pdo_commit_transaction);
 	orig_rollback = wrap(pdo, ZEND_STRL("rollback"), NULL, cairo_pdo_roll_back);
 	zend_class_entry *ce;
 	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
@@ -203,6 +209,7 @@ static zend_result wrap_pdo(void)
 			wrap(ce, ZEND_STRL("__construct"), orig_construct, cairo_pdo_construct);
 			wrap(ce, ZEND_STRL("connect"), orig_connect, cairo_pdo_connect);
 			wrap(ce, ZEND_STRL("begintransaction"), orig_begin, cairo_pdo_begin_transaction);
+			wrap(ce, ZEND_STRL("commit"), orig_commit, cairo_pdo_commit_transaction);
 			wrap(ce, ZEND_STRL("rollback"), orig_rollback, cairo_pdo_roll_back);
 		}
 	} ZEND_HASH_FOREACH_END();

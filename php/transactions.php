@@ -1,8 +1,8 @@
 <?php
 /**
  * A PDO transaction ends with the request that began it
- * (internal/sapi/pdo_transactions.c calls in from PDO::beginTransaction()
- * and PDO::rollBack()).
+ * (internal/sapi/pdo_transactions.c calls in from PDO::beginTransaction(),
+ * PDO::commit() and PDO::rollBack()).
  *
  * Under PHP-FPM a request's connections close with it, and the database
  * rolls back what was left open. Here a connection can outlive its request
@@ -27,6 +27,16 @@ namespace Cairo\Internal {
         /** @var array<int, array<int, \WeakReference<\PDO>>> by request in flight, the connections it began a transaction on, by object id */
         private static array $begun = [];
 
+        /**
+         * The request whose transaction is open on a connection. A connection
+         * can be another request's before the one that used it has ended (a
+         * pool's, once it is back): the end of a request rolls back only what
+         * is still its own.
+         *
+         * @var \WeakMap<\PDO, int>|null
+         */
+        private static ?\WeakMap $owner = null;
+
         /** PDO::beginTransaction() began one on $pdo: it is the running request's to end. */
         public static function began(\PDO $pdo): void
         {
@@ -35,6 +45,8 @@ namespace Cairo\Internal {
             if ($id === 0) {
                 return;   // outside any request: the thread's boot, a script without a scheduler
             }
+            self::$owner ??= new \WeakMap();
+            self::$owner[$pdo] = $id;
             $first = !isset(self::$begun[$id]);
             self::$begun[$id][spl_object_id($pdo)] = \WeakReference::create($pdo);
             if ($first) {
@@ -57,7 +69,15 @@ namespace Cairo\Internal {
             if ($ctx->requestId === 0 || $ctx->free) {
                 return null;
             }
-            return $ctx->withoutCancel(self::ROLLBACK_SECONDS)->run(static fn (): bool => $pdo->rollBack());
+            $done = $ctx->withoutCancel(self::ROLLBACK_SECONDS)->run(static fn (): bool => $pdo->rollBack());
+            self::ended($pdo);
+            return $done;
+        }
+
+        /** The transaction on $pdo was committed or rolled back: it is nobody's any more. */
+        public static function ended(\PDO $pdo): void
+        {
+            unset(self::$owner[$pdo]);
         }
 
         /** Request $id is over: what it began and left open is rolled back. */
@@ -68,7 +88,7 @@ namespace Cairo\Internal {
             foreach ($begun as $ref) {
                 $pdo = $ref->get();
                 try {
-                    if ($pdo !== null && $pdo->inTransaction()) {
+                    if ($pdo !== null && (self::$owner[$pdo] ?? 0) === $id && $pdo->inTransaction()) {
                         $pdo->rollBack();
                         error_log('cairo: a request ended with a PDO transaction open: rolled back');
                     }

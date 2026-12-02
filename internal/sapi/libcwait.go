@@ -44,7 +44,9 @@ func goLibcDrop(id C.int) C.int {
 
 // libcCall has a goroutine make registered call id and returns when it is
 // done, or when ctx ends: libc's call cannot be ended, so it goes on alone
-// (cairo_libc_call() frees the memory of a call whose fiber has left).
+// (cairo_libc_call() frees the memory of a call whose fiber has left). A
+// call that still waits for its turn then is never made: what waits there
+// is no more than the fibers that wait for it.
 func libcCall(ctx context.Context, id int) error {
 	call, ok := libcCalls.LoadAndDelete(int32(id))
 	if !ok {
@@ -52,7 +54,10 @@ func libcCall(ctx context.Context, id int) error {
 	}
 	made := make(chan struct{})
 	go func() {
-		libcSlots <- struct{}{}
+		if !libcTurn(ctx) {
+			C.cairo_libc_unmade(call.(unsafe.Pointer))
+			return
+		}
 		C.cairo_libc_call(call.(unsafe.Pointer))
 		<-libcSlots
 		close(made)
@@ -62,5 +67,16 @@ func libcCall(ctx context.Context, id int) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// libcTurn waits for one of libcSlots and says whether it has one: not when
+// ctx ended first.
+func libcTurn(ctx context.Context) bool {
+	select {
+	case libcSlots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }

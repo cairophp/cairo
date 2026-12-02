@@ -16,7 +16,7 @@ extern const cairo_extension cairo_nonblock;
 // What an entry of the list says (NonBlocking in nonblocking.php).
 #define NB_CONCURRENT 1   // fibers of a thread are inside the extension at the same time
 #define NB_TURNS 2        // one fiber of a thread at a time: the others wait at its functions
-#define NB_RAW 4          // PHP code speaks the protocol: a wait that a context ends leaves the socket open
+#define NB_RAW 4          // PHP code speaks the protocol: nb_park() leaves the sockets as they are (a recv or a send that a context ends cuts its own)
 #define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: a socket below a stream is the entry's that connected it
 
 // The entry's flags when the call that is being made is a listed
@@ -35,8 +35,9 @@ enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };
 
 // Parks the fiber until one of fds is ready or ms (-1: none) pass. Says
 // ready, timed out, declined (block as usual) or ended: the context did, an
-// exception is thrown, and unless flags has NB_RAW the sockets are shut
-// down, so that the answer to what was asked is never read as another's.
+// exception is thrown, and unless flags has NB_RAW the sockets are cut
+// (cairo_hook_cut()), so that the answer to what was asked is never read as
+// another's.
 // Ended as well, with nothing thrown, where flags has NB_RAW: another fiber
 // closed one of fds, and waits until this one has left its call
 // (nb_closing()). errno stays as it was.
@@ -57,7 +58,7 @@ void nb_closed(long wait);
 // fiber is parked (fileWait in nonblock.go has the same numbers).
 // NB_LIBC is a call that waits inside libc (nonblock_libc.c): fd is the id
 // Go gave it.
-enum { NB_FLOCK = 1, NB_FSYNC = 2, NB_FDATASYNC = 3, NB_LIBC = 4 };
+enum { NB_FSYNC = 2, NB_FDATASYNC = 3, NB_LIBC = 4 };
 #define NB_NOT_MADE 1
 
 // Has Go make call on fd (arg: flock()'s operation). Returns what the call

@@ -123,8 +123,8 @@ namespace Cairo\Internal {
 
         /**
          * Have Go make a call that has no descriptor to wait on, for a
-         * listed extension (nb_handoff() in nonblock_wait.c): $call is 1 for
-         * flock($fd, $arg), 2 for fsync($fd), 3 for fdatasync($fd). Returns
+         * listed extension (nb_handoff() in nonblock_wait.c): $call is 2 for
+         * fsync($fd), 3 for fdatasync($fd), 4 for a call inside libc. Returns
          * the call's errno, 0 when it succeeded, or -1 to let the thread
          * make it as usual.
          */

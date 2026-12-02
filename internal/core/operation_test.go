@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,6 +117,32 @@ func TestSubmitMakesTheThreadLook(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); a.queued() < 1; runtime.Gosched() {
 		if time.Now().After(end) {
 			t.Fatal("the result was not queued for the thread")
+		}
+	}
+}
+
+// A handler that panics fails its own operation: on a goroutine of Go's the
+// panic would end the process, with the requests of every thread.
+func TestAnOperationThatPanicsFailsAlone(t *testing.T) {
+	RegisterOp("test.panic", func(context.Context, []byte) (any, error) {
+		var m map[string]int
+		m["x"] = 1
+		return nil, nil
+	})
+	RegisterFiberOp("test.fiberpanic", func(context.Context, []byte) (any, string) {
+		panic("out of range")
+	})
+	t.Cleanup(func() { delete(goOps, "test.panic"); delete(fiberOps, "test.fiberpanic") })
+	var logged strings.Builder
+	e := &Engine{log: slog.New(slog.NewTextHandler(&logged, nil))}
+	for _, name := range []string{"test.panic", "test.fiberpanic"} {
+		ev := map[string]any{"type": "io"}
+		e.perform(operation{op: op{Op: name}, ctx: context.Background()}, ev)
+		if _, ok := ev["result"]; ok || ev["error"] != "internal error in "+name {
+			t.Errorf("%s: its fiber is told %v", name, ev)
+		}
+		if !strings.Contains(logged.String(), "op="+name) || !strings.Contains(logged.String(), "operation_test.go") {
+			t.Errorf("%s: the log has no panic with its stack: %s", name, logged.String())
 		}
 	}
 }

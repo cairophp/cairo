@@ -5,7 +5,9 @@ import "C"
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
+	"runtime/debug"
 	"time"
 
 	"github.com/cairophp/cairo/internal/wire"
@@ -42,25 +44,7 @@ func (e *Engine) runOp(o operation) {
 		began = o.probe.WaitBegin()
 	}
 	ev := map[string]any{"type": "io", "io": o.ID}
-	if h, ok := fiberOps[o.Op]; ok {
-		if res, errText := h(o.ctx, []byte(o.Payload)); errText != "" {
-			ev["error"] = errText
-		} else {
-			ev["result"] = res
-		}
-	} else if h, ok := goOps[o.Op]; !ok {
-		ev["error"] = "unknown operation " + o.Op
-	} else {
-		res, err := h(o.ctx, []byte(o.Payload))
-		switch {
-		case o.ctx.Err() != nil:
-			ev["error"] = CtxError(o.ctx)
-		case err != nil:
-			ev["error"] = err.Error()
-		default:
-			ev["result"] = res
-		}
-	}
+	e.perform(o, ev)
 	if o.probe != nil {
 		o.probe.WaitEnd(o.Op, began)
 	}
@@ -70,6 +54,47 @@ func (e *Engine) runOp(o operation) {
 	if err := o.thread.send(eventOther, o.request, wire.Encode(ev)); err != nil {
 		e.log.Error("result not sent to its php thread", "thread", o.thread.id, "op", o.Op, "err", err)
 	}
+}
+
+// perform runs o's handler and puts its result or its error in ev.
+func (e *Engine) perform(o operation, ev map[string]any) {
+	defer func() {
+		if r := recover(); r != nil {
+			delete(ev, "result")
+			ev["error"] = panicked(e.log, o.Op, r)
+		}
+	}()
+	if h, ok := fiberOps[o.Op]; ok {
+		if res, errText := h(o.ctx, []byte(o.Payload)); errText != "" {
+			ev["error"] = errText
+		} else {
+			ev["result"] = res
+		}
+		return
+	}
+	h, ok := goOps[o.Op]
+	if !ok {
+		ev["error"] = "unknown operation " + o.Op
+		return
+	}
+	res, err := h(o.ctx, []byte(o.Payload))
+	switch {
+	case o.ctx.Err() != nil:
+		ev["error"] = CtxError(o.ctx)
+	case err != nil:
+		ev["error"] = err.Error()
+	default:
+		ev["result"] = res
+	}
+}
+
+// panicked is what PHP is told of an operation whose handler panicked with
+// r. A panic on a goroutine of Go's ends the process, with the requests of
+// every thread: one operation fails instead, and the log has the panic and
+// its stack.
+func panicked(log *slog.Logger, op string, r any) string {
+	log.Error("operation panicked", "op", op, "panic", r, "stack", string(debug.Stack()))
+	return "internal error in " + op
 }
 
 // CtxError is how an operation tells PHP that its context ended, which PHP

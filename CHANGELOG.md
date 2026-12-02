@@ -26,6 +26,16 @@ change the PHP API; patch versions do not.
   its globals; and a typed request-local static that a request passed by
   reference stops being that reference's type when the request's values
   are freed.
+- Tracing: a trace that a request brings along (its `traceparent`) is
+  continued, but whether it is recorded is decided here: with
+  `tracing(sample: ...)` by a draw of the server for traces that arrive (and
+  by the trace id for those that start here), and with no share every trace
+  is recorded. A client's `Baggage` header is no longer taken in, so it is
+  not handed on to the services that `Cairo\Grpc\Client` calls.
+
+**Upgrading.** A server behind callers it trusts (a mesh) that should
+follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example
+`parentbased_traceidratio`) and no `sample`.
 
 ## [0.11.0] - 2026-12-02
 

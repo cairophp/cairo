@@ -105,9 +105,8 @@ func (t *Telemetry) startTracing(ctx context.Context, decl tracing) error {
 		return err
 	}
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithBatcher(exporter), sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits())}
-	if decl.Sample != nil {
-		// A request that arrives in a trace follows that trace's decision.
-		opts = append(opts, sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(*decl.Sample))))
+	if s := sampler(decl.Sample); s != nil {
+		opts = append(opts, sdktrace.WithSampler(s))
 	}
 	tp := sdktrace.NewTracerProvider(opts...)
 	t.tracer = tp

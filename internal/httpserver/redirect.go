@@ -29,7 +29,7 @@ func newRedirect(listen string, https net.Addr, secure *servertls.TLS, errorLog 
 	}
 	return &redirect{
 		srv: &http.Server{
-			Handler: secure.HTTPHandler(toHTTPS(port)),
+			Handler: secure.HTTPHandler(toHTTPS(port, secure.Serves)),
 			// A redirect needs the request line and the headers only,
 			// and its client no connection kept for long.
 			ReadHeaderTimeout: redirectTime,
@@ -49,8 +49,11 @@ var redirectTime = 10 * time.Second
 func (r *redirect) serve() error { return r.srv.Serve(r.ln) }
 
 // toHTTPS answers with the request's own address on HTTPS, at port unless
-// that is 443. 308 keeps the method and the body.
-func toHTTPS(port string) http.Handler {
+// that is 443, for a host that the HTTPS server has a certificate for. 308
+// keeps the method and the body. Another host is the client's choice alone:
+// a redirect there would be an answer of this server's that a shared cache
+// may keep for others.
+func toHTTPS(port string, serves func(host string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		host, _, err := net.SplitHostPort(req.Host)
 		if err != nil {
@@ -58,6 +61,10 @@ func toHTTPS(port string) http.Handler {
 		}
 		if host == "" {
 			http.Error(w, "missing Host header", http.StatusBadRequest)
+			return
+		}
+		if !serves(host) {
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
 		switch {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 func TestToHTTPS(t *testing.T) {
 	for _, c := range []struct {
 		port, host, target string
-		want               string // the Location, "" for 400
+		want               string // the Location, or the status that refuses
 	}{
 		{"443", "example.com", "/", "https://example.com/"},
 		{"443", "example.com:80", "/a/b?x=1&y=%2F", "https://example.com/a/b?x=1&y=%2F"},
@@ -23,15 +24,17 @@ func TestToHTTPS(t *testing.T) {
 		{"443", "[::1]:80", "/", "https://[::1]/"},
 		{"8443", "[::1]", "/", "https://[::1]:8443/"},
 		{"443", "example.com", "//evil.test/x", "https://example.com//evil.test/x"},
-		{"443", "", "/", ""},
+		{"443", "", "/", "400"},
+		{"443", "other.test", "/", "421"},
+		{"8443", "other.test:8080", "/a", "421"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, c.target, nil)
 		req.Host = c.host
 		rec := httptest.NewRecorder()
-		toHTTPS(c.port).ServeHTTP(rec, req)
-		if c.want == "" {
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("host %q: status %d, want 400", c.host, rec.Code)
+		toHTTPS(c.port, func(host string) bool { return host != "other.test" }).ServeHTTP(rec, req)
+		if len(c.want) == 3 {
+			if got := strconv.Itoa(rec.Code); got != c.want {
+				t.Errorf("host %q: status %s, want %s", c.host, got, c.want)
 			}
 			continue
 		}
@@ -46,7 +49,11 @@ func TestToHTTPS(t *testing.T) {
 func TestRedirectKeepsNoSilentConnection(t *testing.T) {
 	defer func(d time.Duration) { redirectTime = d }(redirectTime)
 	redirectTime = 200 * time.Millisecond
-	r, err := newRedirect("127.0.0.1:0", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}, &servertls.TLS{}, nil)
+	secure, err := servertls.New(servertls.Declaration{Domains: []string{"example.test"}, CacheDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRedirect("127.0.0.1:0", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}, secure, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

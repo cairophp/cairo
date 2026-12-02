@@ -2,6 +2,7 @@ package servertls
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"os"
@@ -49,6 +50,21 @@ func (f *files) stamps() ([2]stamp, error) {
 		s[i] = stamp{info.ModTime(), info.Size()}
 	}
 	return s, nil
+}
+
+// leaf is the certificate in use, parsed; nil if it does not parse.
+func (f *files) leaf() *x509.Certificate {
+	f.mu.Lock()
+	pair := f.loaded
+	f.mu.Unlock()
+	if pair.Leaf != nil {
+		return pair.Leaf
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil
+	}
+	return leaf
 }
 
 // certificate is tls.Config.GetCertificate. A pair that does not load (one

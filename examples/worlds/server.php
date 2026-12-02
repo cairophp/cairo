@@ -121,6 +121,39 @@ $http->get('/late', fn (Request $req): Response => $apps->handle(static function
     return Response::json(['before' => $before, 'roles' => Late::$roles, 'limit' => Late::$limit, 'owner' => Late::$owner]);
 }));
 
+// A package that registers a stream wrapper, a stream filter and a class
+// alias once, behind a static: every app does so, and the thread has the
+// names from the first. A warning is an exception here, as in a framework.
+$http->get('/package', fn (): Response => $apps->handle(static function (): Response {
+    require_once __DIR__ . '/package.php';
+    set_error_handler(static fn (int $no, string $message) => throw new ErrorException($message, 0, $no));
+    try {
+        sleep(0.05);   // other apps come this far meanwhile
+        $registered = Package::boot();
+        $in = fopen('pkg://hello', 'r');
+        stream_filter_append($in, 'pkg.upper');
+        // Another class for a name the thread has is refused, as ever.
+        $refused = static function (callable $register): bool {
+            try {
+                return !$register();
+            } catch (ErrorException) {
+                return true;
+            }
+        };
+        return Response::json([
+            'app' => Container::$instance->number, 'registered' => $registered, 'again' => Package::boot(),
+            'read' => stream_get_contents($in), 'alias' => (new ReflectionClass('PkgStream'))->getName(),
+            'refused' => [
+                $refused(static fn (): bool => stream_wrapper_register('pkg', PackageOther::class)),
+                $refused(static fn (): bool => stream_filter_register('pkg.upper', PackageOther::class)),
+                $refused(static fn (): bool => class_alias(PackageOther::class, 'PkgStream')),
+            ],
+        ]);
+    } finally {
+        restore_error_handler();
+    }
+}));
+
 // A task that takes an app of its own runs in that app's world, and the
 // request that started it stays in its own.
 $http->get('/nested', fn (Request $req): Response => $apps->handle(static function () use ($req, $apps): Response {

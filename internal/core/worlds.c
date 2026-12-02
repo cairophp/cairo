@@ -27,6 +27,7 @@
 
 #include "fiber_local.h"
 #include "fibers.h"
+#include "world_repeats.h"
 #include "worlds.h"
 
 typedef struct cairo_world {
@@ -325,6 +326,11 @@ void cairo_world_bind_fiber(zend_fiber_context *ctx, bool inherit)
 	world_bind(ctx, inherit ? running() : NULL);
 }
 
+bool cairo_worlds_on(void)
+{
+	return enabled;
+}
+
 bool cairo_world_has(const zval *slot)
 {
 	for (uint32_t i = 0; i < nslots; i++) {
@@ -489,11 +495,13 @@ void cairo_worlds_shutdown(void)
 	zend_hash_destroy(&known);
 	zend_hash_destroy(&worlds);
 	zend_hash_destroy(&bound);
+	cairo_world_repeats_shutdown();
 	cairo_worlds_request_end();
 }
 
 void cairo_worlds_request_end(void)
 {
+	cairo_world_repeats_request_end();
 	enabled = false;
 	runtime_dir = NULL;
 	slots = NULL;
@@ -515,5 +523,6 @@ void cairo_worlds_startup(void)
 	zend_observer_fiber_switch_register(world_switch);
 	zend_observer_fiber_destroy_register(world_fiber_destroyed);
 	zend_observer_class_linked_register(class_linked);
+	cairo_world_repeats_startup();
 #endif
 }

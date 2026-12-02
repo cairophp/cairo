@@ -18,6 +18,13 @@ change the PHP API; patch versions do not.
   with no list of them, a class that is loaded later included, and it
   keeps what the app sets from one request to the next. `async()` tasks
   run in the world of the code that started them. Needs PHP 8.2.
+- On a thread with worlds, registering a name again for the class it
+  stands for is a success: `stream_wrapper_register()`,
+  `stream_filter_register()` and `class_alias()`. A package that registers
+  once and remembers it in a static does so again in each app's world,
+  which starts with that static as declared, and PHP refused the second
+  time with a warning (an exception in a framework) or `false`. Another
+  class for the name is refused as before.
 - `Context::withoutCancel($seconds)`: a child context that does not end
   when its request does, for the cleanup that must still reach a server
   after a request was canceled or passed its deadline (Go's

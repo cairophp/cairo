@@ -417,6 +417,26 @@ void cairo_fibers_shutdown(void)
 			fiber->context.status = ZEND_FIBER_STATUS_DEAD;
 		}
 	}
+	if (CG(unclean_shutdown)) {
+		return;  // PHP drops the request's memory as it is
+	}
+	// What the lists hold goes before PHP counts what the request left: no
+	// fiber runs any more, and a debug build reports the rest as lost.
+	while (nidle > 0) {
+		OBJ_RELEASE(&idle[--nidle]->std);
+	}
+	for (; ready_len > 0; ready_len--) {
+		OBJ_RELEASE(&ready[ready_head]->std);
+		ready_head = (ready_head + 1) & (ready_cap - 1);
+	}
+	release_orphans();
+	if (ready != NULL) {
+		efree(ready);
+	}
+	if (orphans != NULL) {
+		efree(orphans);
+	}
+	cairo_fibers_request_end();
 }
 
 void cairo_fibers_request_end(void)

@@ -180,6 +180,23 @@ static const zend_function_entry cairo_http_stream_functions[] = {
 	PHP_FE_END
 };
 
+// The request shuts down: a capture that its fiber did not end is freed
+// with what it held, and output from here on is PHP's.
+static void cairo_http_request_shutdown(void)
+{
+	if (captures == NULL || CG(unclean_shutdown)) {
+		return;
+	}
+	capture *c;
+	ZEND_HASH_FOREACH_PTR(captures, c) {
+		smart_str_free(&c->held);
+		efree(c);
+	} ZEND_HASH_FOREACH_END();
+	zend_hash_destroy(captures);
+	FREE_HASHTABLE(captures);
+	captures = NULL;
+}
+
 // The captures were the memory of the PHP request that ended.
 static void cairo_http_request_end(void)
 {
@@ -188,6 +205,7 @@ static void cairo_http_request_end(void)
 
 const cairo_extension cairo_http_stream = {
 	.request_end = cairo_http_request_end,
+	.request_shutdown = cairo_http_request_shutdown,
 	.output = cairo_http_output,
 	.flush = cairo_http_flush,
 	.functions = cairo_http_stream_functions,

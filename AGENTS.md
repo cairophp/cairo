@@ -428,6 +428,16 @@ Cairo is a server: per-request code runs millions of times.
   and isolated mode never show. Add the reset in the same change as the
   variable, and run `test/classic_test.go`, which serves several requests on
   one thread.
+- **What a thread allocates in a request's memory for its own lists and
+  tables is freed as the request shuts down**, once no fiber is left: from
+  the module's request shutdown in `cairo.c` (`cairo_fibers_shutdown()`,
+  `cairo_local_shutdown()`, `cairo_parked_shutdown()`,
+  `cairo_sockets_shutdown()`) or an extension's `request_shutdown`, and not
+  after a fatal error (`CG(unclean_shutdown)`), when PHP drops the memory as
+  it is. PHP would free it with the request anyway, but a debug build
+  reports each block as a leak, and a real leak hides among them. The state
+  is reset there as in `cairo_request_ended()`, because PHP code still runs
+  afterwards (a session's save handler) and starts from empty lists.
 - Adapted code keeps its origin comment and license in `third_party/NOTICES`.
 
 ### Shell and CI

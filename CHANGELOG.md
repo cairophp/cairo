@@ -41,6 +41,19 @@ change the PHP API; patch versions do not.
   waited for through its pidfd, so the wait never takes another child that
   has its number by then.
 
+### Fixed
+
+- A PHP thread frees what it kept in a request's memory for its fibers
+  (the values of request-local statics, the lists of fibers, the waits and
+  their timers, captured output, the places of an extension that takes
+  turns) as the request shuts down, instead of leaving it for PHP to drop
+  with the rest. A debug build of PHP no longer reports memory leaks at the
+  end of every script of `cairo php` and of every server thread, so a leak
+  of an app or an extension stands out there.
+- The marks that `nonBlocking()` gives the functions of an extension stay
+  listed for the life of the process, so a leak checker finds nothing lost
+  when the binary exits.
+
 **Upgrading.** A server behind callers it trusts (a mesh) that should
 follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example
 `parentbased_traceidratio`) and no `sample`.

@@ -237,6 +237,43 @@ PHP_FUNCTION(cairo_local_end)
 	cairo_free_dead();
 }
 
+// The stores and the lists of slots are the request's memory, which PHP
+// frees with the request: freed here first, they are not what a debug build
+// reports as lost, and a value that waited in a store is released as any
+// other. The slots keep the values that are in them, which are the
+// properties' own from now on.
+void cairo_local_shutdown(void)
+{
+	if (!cairo_requests_init || CG(unclean_shutdown)) {
+		return;  // no slot, or after a fatal error, when PHP drops the memory as it is
+	}
+	// PHP's main context is not destroyed as a fiber's is.
+	zend_fiber_context *main_ctx = EG(main_fiber_context);
+	if (main_ctx != NULL) {
+		cairo_release(main_ctx->reserved[cairo_local_slot]);
+		main_ctx->reserved[cairo_local_slot] = NULL;
+	}
+	cairo_local_store *s;
+	ZEND_HASH_FOREACH_PTR(&cairo_requests, s) {
+		cairo_release(s);  // a request that did not end
+	} ZEND_HASH_FOREACH_END();
+	zend_hash_destroy(&cairo_requests);
+	cairo_free_dead();
+	if (cairo_live != NULL && cairo_live->refs == 0) {
+		efree(cairo_live->values);  // they are in the slots
+		efree(cairo_live);
+	}
+	for (uint32_t i = 0; i < cairo_slot_count; i++) {
+		// The boot values, when a request's are in the slots.
+		cairo_leave_property(&cairo_boot.values[i], cairo_slot_infos[i]);
+		zval_ptr_dtor(&cairo_boot.values[i]);
+	}
+	efree(cairo_boot.values);
+	efree(cairo_slots);
+	efree(cairo_slot_infos);
+	cairo_local_request_end();
+}
+
 void cairo_local_request_end(void)
 {
 	cairo_slots = NULL;

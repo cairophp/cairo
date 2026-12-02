@@ -190,12 +190,18 @@ func (s *Server) GetServiceInfo() map[string]grpc.ServiceInfo {
 }
 
 // answer reads what cairo_respond_grpc() (internal/sapi/grpc_answer.c) puts
-// before PHP's answer: whether the call succeeded, and its status code.
+// before PHP's answer: whether the call succeeded, and its status code. PHP
+// can fail a call with any number: one that is no error code of gRPC's is
+// UNKNOWN, which is what a client makes of it.
 func answer(meta []byte) (ok bool, code codes.Code, err error) {
 	if len(meta) != 5 {
 		return false, 0, fmt.Errorf("an answer of %d bytes", len(meta))
 	}
-	return meta[0] != 0, codes.Code(binary.LittleEndian.Uint32(meta[1:])), nil
+	ok, code = meta[0] != 0, codes.Code(binary.LittleEndian.Uint32(meta[1:]))
+	if !ok && (code == codes.OK || code > codes.Unauthenticated) {
+		code = codes.Unknown
+	}
+	return ok, code, nil
 }
 
 // event is a call as PHP receives it.
@@ -279,7 +285,7 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 		var end context.CancelFunc
 		ctx, end = context.WithCancel(ctx)
 		defer end()
-		id := openStream(stream, m, end)
+		id := openStream(stream, m, end, s.log)
 		defer func() {
 			if closeStream(id) && err == nil {
 				err = errGaveUp
@@ -316,7 +322,7 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 	out, err := m.out.FromPHP(body)
 	if err != nil {
 		s.log.Error("php returned a message that does not match the proto", "method", full, "err", err)
-		return status.Errorf(codes.Internal, "handler returned an invalid %s: %v", m.desc.Output().FullName(), err)
+		return status.Errorf(codes.Internal, "handler returned an invalid %s", m.desc.Output().FullName())
 	}
 	return stream.SendMsg(&Frame{out})
 }

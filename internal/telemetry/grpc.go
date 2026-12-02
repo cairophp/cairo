@@ -7,6 +7,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 )
@@ -47,7 +48,12 @@ func (m *metrics) measureGRPC(known func(fullMethod string) bool) grpc.StreamSer
 		}
 		start := time.Now()
 		err := handler(srv, ss)
-		m.grpc.WithLabelValues(strings.TrimPrefix(info.FullMethod, "/"), status.Code(err).String()).Observe(time.Since(start).Seconds())
+		code := status.Code(err)
+		if code > codes.Unauthenticated {
+			// A number that is no gRPC code is anyone's choice: no label.
+			code = codes.Unknown
+		}
+		m.grpc.WithLabelValues(strings.TrimPrefix(info.FullMethod, "/"), code.String()).Observe(time.Since(start).Seconds())
 		return err
 	}
 }

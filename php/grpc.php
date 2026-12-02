@@ -132,6 +132,19 @@ namespace Cairo\Grpc {
     }
 
     /**
+     * The status of a call or a stream that Cairo\Grpc\Client made: thrown
+     * where the call was made. It is a Cairo\Grpc\Exception, but not a status
+     * for the caller of the handler that made the call: its text is the other
+     * server's, or names it (an address, a certificate's file). Left uncaught
+     * in a gRPC handler it ends the call with INTERNAL, as any exception that
+     * is not a status does, and goes to the log. To hand a status on, catch it
+     * and throw a Cairo\Grpc\Exception with what the caller may read.
+     */
+    final class ClientException extends Exception
+    {
+    }
+
+    /**
      * The stream of a streaming method being served. recv() returns the
      * client's next message (a generated object when the service implements
      * a generated interface, else a protojson array), or null once the client

@@ -54,6 +54,12 @@ func Generate(protos []string, opts Options) ([]File, error) {
 			return nil, fmt.Errorf("compile %s: %w", p, err)
 		}
 		for _, fd := range files {
+			if err := checkNamespaces(fd, map[string]bool{}); err != nil {
+				return nil, err
+			}
+			if err := checkProperties(fd.Messages()); err != nil {
+				return nil, err
+			}
 			for _, f := range generateFile(fd) {
 				if !seen[f.Path] {
 					seen[f.Path] = true
@@ -67,14 +73,23 @@ func Generate(protos []string, opts Options) ([]File, error) {
 	return out, nil
 }
 
-// Write writes files under dir, creating directories as needed.
+// Write writes files under dir, creating directories as needed. A path
+// that leads out of dir, by its name or through a symbolic link, is refused.
 func Write(dir string, files []File) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, f := range files {
-		p := filepath.Join(dir, filepath.FromSlash(f.Path))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		p := filepath.FromSlash(f.Path)
+		if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, []byte(f.Content), 0o644); err != nil {
+		if err := root.WriteFile(p, []byte(f.Content), 0o644); err != nil {
 			return err
 		}
 	}
@@ -121,84 +136,6 @@ func generateFile(fd protoreflect.FileDescriptor) []File {
 	return out
 }
 
-// ---- naming ----
-
-// phpNamespace is option php_namespace, or the package in StudlyCase
-// (foo.bar_baz -> Foo\BarBaz).
-func phpNamespace(fd protoreflect.FileDescriptor) string {
-	if o, ok := fd.Options().(*descriptorpb.FileOptions); ok && o.GetPhpNamespace() != "" {
-		return o.GetPhpNamespace()
-	}
-	var parts []string
-	for _, p := range strings.Split(string(fd.Package()), ".") {
-		if p != "" {
-			parts = append(parts, safeName(studly(p)))
-		}
-	}
-	return strings.Join(parts, `\`)
-}
-
-func studly(s string) string {
-	var b strings.Builder
-	up := true
-	for _, r := range s {
-		if r == '_' {
-			up = true
-			continue
-		}
-		if up && r >= 'a' && r <= 'z' {
-			r -= 'a' - 'A'
-		}
-		up = false
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-var reserved = map[string]bool{
-	"abstract": true, "and": true, "array": true, "as": true, "break": true, "callable": true, "case": true,
-	"catch": true, "class": true, "clone": true, "const": true, "continue": true, "declare": true, "default": true,
-	"do": true, "echo": true, "else": true, "elseif": true, "empty": true, "enddeclare": true, "endfor": true,
-	"endforeach": true, "endif": true, "endswitch": true, "endwhile": true, "enum": true, "eval": true, "exit": true,
-	"extends": true, "final": true, "finally": true, "fn": true, "for": true, "foreach": true, "function": true,
-	"global": true, "goto": true, "if": true, "implements": true, "include": true, "instanceof": true,
-	"insteadof": true, "interface": true, "isset": true, "list": true, "match": true, "namespace": true, "new": true,
-	"or": true, "print": true, "private": true, "protected": true, "public": true, "readonly": true, "require": true,
-	"return": true, "static": true, "switch": true, "throw": true, "trait": true, "try": true, "unset": true,
-	"use": true, "var": true, "while": true, "xor": true, "yield": true, "int": true, "float": true, "bool": true,
-	"string": true, "true": true, "false": true, "null": true, "void": true, "iterable": true, "object": true,
-	"mixed": true, "never": true, "self": true, "parent": true,
-}
-
-// safeName prefixes PHP reserved words, as protoc's PHP generator does.
-func safeName(s string) string {
-	if reserved[strings.ToLower(s)] {
-		return "PB" + s
-	}
-	return s
-}
-
-// className is the PHP class for a message or enum: nested types are joined
-// with an underscore (Outer_Inner).
-func className(d protoreflect.Descriptor) string {
-	var parts []string
-	for cur := d; cur != nil; cur = cur.Parent() {
-		if _, isFile := cur.(protoreflect.FileDescriptor); isFile {
-			break
-		}
-		parts = append([]string{string(cur.Name())}, parts...)
-	}
-	return safeName(strings.Join(parts, "_"))
-}
-
-func fqcn(d protoreflect.Descriptor) string {
-	ns := phpNamespace(d.ParentFile())
-	if ns == "" {
-		return `\` + className(d)
-	}
-	return `\` + ns + `\` + className(d)
-}
-
 // ---- messages ----
 
 // wellKnown messages keep protojson's own shape (a string for Timestamp and
@@ -210,6 +147,7 @@ func wellKnown(m protoreflect.MessageDescriptor) bool {
 type field struct {
 	fd       protoreflect.FieldDescriptor
 	prop     string // PHP property: the protojson (lowerCamelCase) name
+	key      string // the protojson name, as a PHP string
 	phpType  string // declared type
 	def      string // default value
 	nullable bool
@@ -220,7 +158,12 @@ func fieldsOf(m protoreflect.MessageDescriptor) []field {
 	fs := m.Fields()
 	for i := 0; i < fs.Len(); i++ {
 		fd := fs.Get(i)
-		f := field{fd: fd, prop: fd.JSONName()}
+		// json_name is a free string. The key in protojson is always it;
+		// the property is too where PHP can name one so.
+		f := field{fd: fd, prop: string(fd.Name()), key: phpString(fd.JSONName())}
+		if isName(fd.JSONName()) {
+			f.prop = fd.JSONName()
+		}
 		switch {
 		case fd.IsMap(), fd.IsList():
 			f.phpType, f.def = "array", "[]"
@@ -332,16 +275,16 @@ func messageFile(ns string, m protoreflect.MessageDescriptor) File {
 	b.WriteString("    /**\n     * Builds the message from its protojson array (what Cairo passes to handlers).\n     *\n     * @param array<string, mixed> $data\n     */\n")
 	b.WriteString("    public static function fromArray(array $data): self\n    {\n        $m = new self();\n")
 	for _, f := range fields {
-		fmt.Fprintf(&b, "        if (array_key_exists('%s', $data) && $data['%s'] !== null) {\n", f.prop, f.prop)
+		fmt.Fprintf(&b, "        if (array_key_exists(%s, $data) && $data[%s] !== null) {\n", f.key, f.key)
 		switch {
 		case f.fd.IsMap():
-			fmt.Fprintf(&b, "            foreach ((array) $data['%s'] as $k => $v) {\n                $m->%s[%s] = %s;\n            }\n",
-				f.prop, f.prop, mapKey(f.fd.MapKey(), "$k"), fromValue(f.fd.MapValue(), "$v"))
+			fmt.Fprintf(&b, "            foreach ((array) $data[%s] as $k => $v) {\n                $m->%s[%s] = %s;\n            }\n",
+				f.key, f.prop, mapKey(f.fd.MapKey(), "$k"), fromValue(f.fd.MapValue(), "$v"))
 		case f.fd.IsList():
-			fmt.Fprintf(&b, "            foreach ((array) $data['%s'] as $v) {\n                $m->%s[] = %s;\n            }\n",
-				f.prop, f.prop, fromValue(f.fd, "$v"))
+			fmt.Fprintf(&b, "            foreach ((array) $data[%s] as $v) {\n                $m->%s[] = %s;\n            }\n",
+				f.key, f.prop, fromValue(f.fd, "$v"))
 		default:
-			fmt.Fprintf(&b, "            $m->%s = %s;\n", f.prop, fromValue(f.fd, "$data['"+f.prop+"']"))
+			fmt.Fprintf(&b, "            $m->%s = %s;\n", f.prop, fromValue(f.fd, "$data["+f.key+"]"))
 		}
 		b.WriteString("        }\n")
 	}
@@ -354,13 +297,13 @@ func messageFile(ns string, m protoreflect.MessageDescriptor) File {
 		p := "$this->" + f.prop
 		switch {
 		case f.fd.IsMap():
-			fmt.Fprintf(&b, "        $out['%s'] = (object) array_map(static fn ($v) => %s, %s);\n", f.prop, toValue(f.fd.MapValue(), "$v"), p)
+			fmt.Fprintf(&b, "        $out[%s] = (object) array_map(static fn ($v) => %s, %s);\n", f.key, toValue(f.fd.MapValue(), "$v"), p)
 		case f.fd.IsList():
-			fmt.Fprintf(&b, "        $out['%s'] = array_values(array_map(static fn ($v) => %s, %s));\n", f.prop, toValue(f.fd, "$v"), p)
+			fmt.Fprintf(&b, "        $out[%s] = array_values(array_map(static fn ($v) => %s, %s));\n", f.key, toValue(f.fd, "$v"), p)
 		case f.nullable:
-			fmt.Fprintf(&b, "        if (%s !== null) {\n            $out['%s'] = %s;\n        }\n", p, f.prop, toValue(f.fd, p))
+			fmt.Fprintf(&b, "        if (%s !== null) {\n            $out[%s] = %s;\n        }\n", p, f.key, toValue(f.fd, p))
 		default:
-			fmt.Fprintf(&b, "        $out['%s'] = %s;\n", f.prop, toValue(f.fd, p))
+			fmt.Fprintf(&b, "        $out[%s] = %s;\n", f.key, toValue(f.fd, p))
 		}
 	}
 	b.WriteString("        return $out;\n    }\n}\n")
@@ -537,7 +480,7 @@ func clientFile(ns string, s protoreflect.ServiceDescriptor) File {
 		if out == "array" {
 			ret = "$this->client->call('/%s/%s', %s, $options)"
 		}
-		fmt.Fprintf(&b, "\n    /**\n     * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options\n     * @throws \\Cairo\\Grpc\\Exception with the call's status code\n     */\n")
+		fmt.Fprintf(&b, "\n    /**\n     * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options\n     * @throws \\Cairo\\Grpc\\ClientException with the call's status code\n     */\n")
 		fmt.Fprintf(&b, "    public function %s(%s $request, array $options = []): %s\n    {\n        return "+ret+";\n    }\n",
 			m.Name(), in, out, s.FullName(), m.Name(), arg)
 	}
@@ -586,20 +529,4 @@ func msgType(m protoreflect.MessageDescriptor) string {
 		return "array"
 	}
 	return fqcn(m)
-}
-
-// ---- helpers ----
-
-func header(b *bytes.Buffer, ns, source string) {
-	fmt.Fprintf(b, "<?php\n// Generated by cairo gen from %s. Do not edit.\n\ndeclare(strict_types=1);\n\n", source)
-	if ns != "" {
-		fmt.Fprintf(b, "namespace %s;\n\n", ns)
-	}
-}
-
-func filePath(ns, cls string) string {
-	if ns == "" {
-		return cls + ".php"
-	}
-	return strings.ReplaceAll(ns, `\`, "/") + "/" + cls + ".php"
 }

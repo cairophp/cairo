@@ -2010,6 +2010,19 @@ namespace Cairo\Grpc {
     }
 
     /**
+     * The status of a call or a stream that Cairo\Grpc\Client made: thrown
+     * where the call was made. It is a Cairo\Grpc\Exception, but not a status
+     * for the caller of the handler that made the call: its text is the other
+     * server's, or names it (an address, a certificate's file). Left uncaught
+     * in a gRPC handler it ends the call with INTERNAL, as any exception that
+     * is not a status does, and goes to the log. To hand a status on, catch it
+     * and throw a Cairo\Grpc\Exception with what the caller may read.
+     */
+    final class ClientException extends Exception
+    {
+    }
+
+    /**
      * The stream of a streaming method being served. recv() returns the
      * client's next message (a generated object when the service implements
      * a generated interface, else a protojson array), or null once the client
@@ -2071,7 +2084,7 @@ namespace Cairo\Grpc {
 
         /**
          * Calls a unary method and returns the reply as a protojson array.
-         * A status other than OK throws Cairo\Grpc\Exception with its code.
+         * A status other than OK throws Cairo\Grpc\ClientException with its code.
          *
          * @param array<string, mixed>|object $request an array, or a message with toArray()
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
@@ -2117,7 +2130,7 @@ namespace Cairo\Grpc {
      * A streaming call made with Client::stream() or serverStream(), or a
      * generated client's streaming method. send() and closeSend() for the
      * requests, recv() for the replies (null at the end; a failed call
-     * throws Cairo\Grpc\Exception). Iterating reads the replies. Generated
+     * throws Cairo\Grpc\ClientException). Iterating reads the replies. Generated
      * clients type it as ClientStream<Request, Reply>.
      *
      * @template TRequest of array<string, mixed>|object
@@ -2186,8 +2199,14 @@ namespace Cairo\Grpc {
     /** @internal */
     final class Stream
     {
-        /** @param array<string, mixed> $payload */
-        public static function call(string $op, array $payload): array
+        /**
+         * A Go operation of a stream. What fails on the stream of the call
+         * being served is that call's status; on a stream this side opened
+         * as a client ($client), it is the other server's.
+         *
+         * @param array<string, mixed> $payload
+         */
+        public static function call(string $op, array $payload, bool $client = false): array
         {
         }
 

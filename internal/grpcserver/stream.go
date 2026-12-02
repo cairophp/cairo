@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,7 @@ type activeStream struct {
 	sends *duplex.SendQueue
 	stall *time.Timer        // runs while the writer writes a reply
 	end   context.CancelFunc // ends the call
+	log   *slog.Logger
 }
 
 // replyStall is how long the writing of one reply may take. grpc-go's
@@ -49,9 +51,9 @@ var (
 )
 
 // openStream keeps ss for PHP's handler; end ends the handler's call.
-func openStream(ss grpc.ServerStream, m method, end context.CancelFunc) int64 {
+func openStream(ss grpc.ServerStream, m method, end context.CancelFunc, log *slog.Logger) int64 {
 	id := nextStreamID.Add(1)
-	st := &activeStream{ss: ss, method: m, end: end}
+	st := &activeStream{ss: ss, method: m, end: end, log: log}
 	st.sends = duplex.NewSendQueue(st.write, nil)
 	streams.Store(id, st)
 	return id
@@ -177,7 +179,10 @@ func sendable(id int64, msg wire.Raw) (*activeStream, []byte, error) {
 	}
 	out, err := st.method.out.FromPHP(msg)
 	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "invalid %s: %v", st.method.desc.Output().FullName(), err)
+		// The handler's exception is the caller's to read when nothing
+		// catches it: what was wrong with the message is for the log.
+		st.log.Error("php sent a message that does not match the proto", "method", string(st.method.desc.FullName()), "err", err)
+		return nil, nil, status.Errorf(codes.Internal, "invalid %s", st.method.desc.Output().FullName())
 	}
 	return st, out, nil
 }

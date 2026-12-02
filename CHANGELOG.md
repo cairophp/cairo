@@ -32,6 +32,8 @@ change the PHP API; patch versions do not.
   by the trace id for those that start here), and with no share every trace
   is recorded. A client's `Baggage` header is no longer taken in, so it is
   not handed on to the services that `Cairo\Grpc\Client` calls.
+- The official image is built on Alpine 3.24, the release the static binary
+  is built on, with the fixes its packages have at the time of the release.
 
 **Upgrading.** A server behind callers it trusts (a mesh) that should
 follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example

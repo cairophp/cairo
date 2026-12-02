@@ -337,6 +337,8 @@ namespace Cairo {
     {
         /** @internal This context or one above it came from withTimeout() and friends. */
         public readonly bool $scoped;
+        /** @internal This context or one above it came from withoutCancel(): the end of its request is not its end. */
+        public readonly bool $free;
 
         /**
          * @internal
@@ -347,6 +349,7 @@ namespace Cairo {
             private readonly ?float $deadline,
             private readonly ?self $parent = null,
             private readonly bool $derived = false,
+            private readonly bool $detached = false,
         )
         {
         }
@@ -403,6 +406,17 @@ namespace Cairo {
          * run() too: the fiber is what ends, not that context.
          */
         public static function defer(callable $fn): void
+        {
+        }
+
+        /**
+         * @internal Run $fn when this context's fiber ends, after all that
+         * defer() queues there: for what an extension ends with a request
+         * (the transactions it left open), whichever of its fibers asks. A
+         * fiber that has ended (a task asks that outlived its request) runs
+         * it now.
+         */
+        public function atEnd(callable $fn): void
         {
         }
 
@@ -479,7 +493,7 @@ namespace Cairo {
         {
         }
 
-        /** @internal whether this context is $other or derives from it */
+        /** @internal whether this context is $other or derives from it, so that it ends when $other does */
         public function within(self $other): bool
         {
         }
@@ -514,6 +528,23 @@ namespace Cairo {
 
         /** A child context that ends when cancel() is called on it, or when this one ends. */
         public function withCancel(): self
+        {
+        }
+
+        /**
+         * A child context that does not end when this one does, for the
+         * cleanup that must still reach a server after a request was
+         * canceled or passed its deadline: giving back a lock, telling a
+         * peer goodbye. It ends $seconds from now, and keeps this one's
+         * values. Go's context.WithoutCancel(), with the time the cleanup
+         * may take:
+         * `$ctx->withoutCancel(2)->run(fn () => $lock->release())`.
+         *
+         * Code that runs past its request's deadline is still stopped
+         * there; this is for what a `catch` or a `finally` does on the way
+         * out. PDO::rollBack() needs none: Cairo runs it so by itself.
+         */
+        public function withoutCancel(float $seconds): self
         {
         }
 

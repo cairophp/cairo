@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 )
 
 func getJSON(t *testing.T, path string) map[string]any {
@@ -84,6 +85,37 @@ func TestContextEndsWithRequest(t *testing.T) {
 	get(t, "/ctx/left-running")
 	if out := getJSON(t, "/ctx/left-running/ended"); out["task"] != `Cairo\Context\Canceled` {
 		t.Errorf("a 30s sleep in a task its request did not await: %v, want it canceled when the request was answered", out["task"])
+	}
+}
+
+// Cleanup after the request's context has ended, here with a client that
+// left: the request's own context refuses the operation, a context of
+// withoutCancel() runs it, ends at its own time, and keeps the values.
+func TestContextWithoutCancel(t *testing.T) {
+	client := http.Client{Timeout: 100 * time.Millisecond}
+	if resp, err := client.Get("http://" + httpAddr + "/ctx/without-cancel?addr=" + pongAfter(t)); err == nil {
+		resp.Body.Close()
+		t.Fatalf("/ctx/without-cancel answered %d to a client that left", resp.StatusCode)
+	}
+	out := getJSON(t, "/ctx/without-cancel/said")
+	for _, tc := range []struct {
+		key, how string
+		min, max float64
+	}{
+		{"ended", `Cairo\Context\Canceled`, 0, 0.05},
+		{"cleanup", "answered pong", 0.05, 0.5},
+		{"too_long", `Cairo\Context\DeadlineExceeded`, 0.1, 0.5},
+	} {
+		got, _ := out[tc.key].([]any)
+		if len(got) != 2 {
+			t.Fatalf("%s: %v", tc.key, out)
+		}
+		if took, _ := got[1].(float64); got[0] != tc.how || took < tc.min || took > tc.max {
+			t.Errorf("%s: ended as %v after %vs, want %s within %v to %vs", tc.key, got[0], got[1], tc.how, tc.min, tc.max)
+		}
+	}
+	if out["value"] != "the request" {
+		t.Errorf("a value of the request under withoutCancel(): %v", out["value"])
 	}
 }
 

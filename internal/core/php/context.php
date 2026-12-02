@@ -28,6 +28,8 @@ namespace Cairo {
         private array $deferred = [];
         /** @internal This context or one above it came from withTimeout() and friends. */
         public readonly bool $scoped;
+        /** @internal This context or one above it came from withoutCancel(): the end of its request is not its end. */
+        public readonly bool $free;
 
         /**
          * @internal
@@ -38,8 +40,10 @@ namespace Cairo {
             private readonly ?float $deadline,
             private readonly ?self $parent = null,
             private readonly bool $derived = false,
+            private readonly bool $detached = false,
         ) {
             $this->scoped = $derived || ($parent !== null && $parent->scoped);
+            $this->free = $detached || ($parent !== null && $parent->free);
         }
 
         private bool $answered = false;
@@ -135,6 +139,24 @@ namespace Cairo {
             self::own()->deferred[] = $fn;
         }
 
+        /**
+         * @internal Run $fn when this context's fiber ends, after all that
+         * defer() queues there: for what an extension ends with a request
+         * (the transactions it left open), whichever of its fibers asks. A
+         * fiber that has ended (a task asks that outlived its request) runs
+         * it now.
+         */
+        public function atEnd(callable $fn): void
+        {
+            if ($this->finished) {
+                $fn();
+                return;
+            }
+            array_unshift($this->deferred, $fn);
+        }
+
+        private bool $finished = false;
+
         /** @internal runs deferred callbacks and drops this fiber's values */
         public function finish(): void
         {
@@ -145,6 +167,7 @@ namespace Cairo {
                     error_log('cairo: deferred callback failed: ' . $e);
                 }
             }
+            $this->finished = true;
             $this->values = [];
         }
 
@@ -225,7 +248,7 @@ namespace Cairo {
         /** @internal how the context ended ('canceled' or 'deadline_exceeded'), or null while it is live */
         public function endedAs(): ?string
         {
-            for ($ctx = $this; $ctx !== null; $ctx = $ctx->parent) {
+            for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($ctx->ended !== null) {
                     return $ctx->ended;
                 }
@@ -252,10 +275,10 @@ namespace Cairo {
             return $this->tick ??= hrtime(true) + (int) (($this->deadline - microtime(true)) * 1e9);
         }
 
-        /** @internal whether this context is $other or derives from it */
+        /** @internal whether this context is $other or derives from it, so that it ends when $other does */
         public function within(self $other): bool
         {
-            for ($ctx = $this; $ctx !== null; $ctx = $ctx->parent) {
+            for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($ctx === $other) {
                     return true;
                 }
@@ -315,6 +338,24 @@ namespace Cairo {
             return $this->derive(null);
         }
 
+        /**
+         * A child context that does not end when this one does, for the
+         * cleanup that must still reach a server after a request was
+         * canceled or passed its deadline: giving back a lock, telling a
+         * peer goodbye. It ends $seconds from now, and keeps this one's
+         * values. Go's context.WithoutCancel(), with the time the cleanup
+         * may take:
+         * `$ctx->withoutCancel(2)->run(fn () => $lock->release())`.
+         *
+         * Code that runs past its request's deadline is still stopped
+         * there; this is for what a `catch` or a `finally` does on the way
+         * out. PDO::rollBack() needs none: Cairo runs it so by itself.
+         */
+        public function withoutCancel(float $seconds): self
+        {
+            return new self($this->requestId, microtime(true) + max(0.0, $seconds), $this, true, true);
+        }
+
         private function derive(?float $timeout): self
         {
             $deadline = $this->deadline;
@@ -341,7 +382,7 @@ namespace Cairo {
         /** @internal Go operation $id began under this context: cancel() ends it. */
         public function goOpBegan(int $id): void
         {
-            for ($ctx = $this; $ctx !== null && $ctx->scoped; $ctx = $ctx->parent) {
+            for ($ctx = $this; $ctx !== null && $ctx->scoped; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($ctx->derived) {
                     $ctx->goOps[$id] = true;
                 }
@@ -351,7 +392,7 @@ namespace Cairo {
         /** @internal Go operation $id, begun under this context, is over. */
         public function goOpEnded(int $id): void
         {
-            for ($ctx = $this; $ctx !== null && $ctx->scoped; $ctx = $ctx->parent) {
+            for ($ctx = $this; $ctx !== null && $ctx->scoped; $ctx = $ctx->detached ? null : $ctx->parent) {
                 unset($ctx->goOps[$id]);
             }
         }
@@ -464,7 +505,7 @@ namespace Cairo {
          */
         public function ended(string $why): void
         {
-            for ($ctx = $this; $ctx !== null; $ctx = $ctx->parent) {
+            for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($why === 'canceled' && $ctx->canceledHere) {
                     return;   // the cancel came from here: what it derives from goes on
                 }

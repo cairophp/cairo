@@ -7,6 +7,28 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `Context::withoutCancel($seconds)`: a child context that does not end
+  when its request does, for the cleanup that must still reach a server
+  after a request was canceled or passed its deadline (Go's
+  `context.WithoutCancel()`, with the time the cleanup may take).
+
+### Fixed
+
+- A PDO transaction ends with the request that began it (fiber and
+  isolated mode). A connection that outlives its request, as the one a
+  framework's booted app keeps, could keep a transaction that the request
+  left open, by code that threw past the commit or was stopped at its
+  deadline: the writes of the requests after it went into that
+  transaction, were answered 200 and never committed. Such a transaction
+  is now rolled back when its request ends, and the log says so.
+- `PDO::rollBack()` reaches the database after its request was canceled or
+  passed its deadline. It was refused there, like every wait under a
+  context that has ended, which cut the connection and left a framework
+  counting a transaction that was gone (Laravel then answered 500 to every
+  request of that app that used the database).
+
 ### Security
 
 - A persistent PDO connection (`PDO::ATTR_PERSISTENT`) is held by one PDO at

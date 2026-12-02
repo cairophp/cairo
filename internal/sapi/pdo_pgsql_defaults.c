@@ -18,7 +18,9 @@
 // extension has started: PDO's constructors, Pdo\Pgsql::getNotify() and the
 // driver methods of a pgsql connection (PDO::pgsqlGetNotify()). The
 // constructors of every driver go through pdo_persistent.c, which decides
-// who gets a persistent connection.
+// who gets a persistent connection, and beginTransaction() and rollBack() of
+// every driver through pdo_transactions.c, which ends a transaction with
+// its request.
 
 #include <pthread.h>
 #include <string.h>
@@ -28,12 +30,14 @@
 
 #include "libpq_wait.h"
 #include "pdo_persistent.h"
+#include "pdo_transactions.h"
 
 // pdo_pgsql's PDO_PGSQL_ATTR_DISABLE_PREPARES, the first attribute of a driver
 // since PHP 5.6; its header is not installed.
 #define CAIRO_PGSQL_DISABLE_PREPARES PDO_ATTR_DRIVER_SPECIFIC
 
 static zif_handler orig_construct, orig_connect, orig_get_notify, orig_ext_get_notify;
+static zif_handler orig_begin, orig_rollback;
 static zend_result (*prev_post_startup)(void);
 
 // The fiber in getNotify(), whose poll() libpq_wait.c takes.
@@ -153,6 +157,16 @@ static ZEND_NAMED_FUNCTION(cairo_pdo_connect)
 	}
 }
 
+static ZEND_NAMED_FUNCTION(cairo_pdo_begin_transaction)
+{
+	cairo_pdo_begin(orig_begin, INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static ZEND_NAMED_FUNCTION(cairo_pdo_roll_back)
+{
+	cairo_pdo_rollback(orig_rollback, INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
 // Points ce's method name at handler, when it is still orig's (a subclass
 // shares or copies its parent's). Returns the handler it replaced.
 static zif_handler wrap(zend_class_entry *ce, const char *name, size_t len, zif_handler orig, zif_handler handler)
@@ -181,11 +195,15 @@ static zend_result wrap_pdo(void)
 	}
 	orig_construct = wrap(pdo, ZEND_STRL("__construct"), NULL, cairo_pdo_construct);
 	orig_connect = wrap(pdo, ZEND_STRL("connect"), NULL, cairo_pdo_connect);   // PHP 8.4 and later
+	orig_begin = wrap(pdo, ZEND_STRL("begintransaction"), NULL, cairo_pdo_begin_transaction);
+	orig_rollback = wrap(pdo, ZEND_STRL("rollback"), NULL, cairo_pdo_roll_back);
 	zend_class_entry *ce;
 	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
 		if (ce != pdo && ce->type == ZEND_INTERNAL_CLASS && instanceof_function(ce, pdo)) {
 			wrap(ce, ZEND_STRL("__construct"), orig_construct, cairo_pdo_construct);
 			wrap(ce, ZEND_STRL("connect"), orig_connect, cairo_pdo_connect);
+			wrap(ce, ZEND_STRL("begintransaction"), orig_begin, cairo_pdo_begin_transaction);
+			wrap(ce, ZEND_STRL("rollback"), orig_rollback, cairo_pdo_roll_back);
 		}
 	} ZEND_HASH_FOREACH_END();
 	zend_class_entry *pg = zend_hash_str_find_ptr(CG(class_table), ZEND_STRL("pdo\\pgsql"));

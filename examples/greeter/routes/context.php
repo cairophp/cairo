@@ -2,7 +2,8 @@
 
 // Derived contexts: withTimeout(), withCancel() and run(), done() of a
 // derived context in select(), a Go operation that ends with its context,
-// and values from Go middleware.
+// cleanup under withoutCancel() after the request's context ended, and
+// values from Go middleware.
 
 declare(strict_types=1);
 
@@ -144,6 +145,44 @@ return function ($http): void {
     $http->get('/ctx/left-running/ended', function () use ($left): Response {
         [, $how] = select([$left], 5);
         return Response::json(['task' => $how]);
+    });
+
+    // Cleanup after the request's context has ended (its client left): the
+    // context refuses every wait from then on, and withoutCancel() gives the
+    // goodbye a time of its own. The second route tells how each went.
+    $bye = new Channel(1);
+    $http->get('/ctx/without-cancel', function (Request $req, Context $ctx) use ($bye): Response {
+        $addr = (string) $req->query('addr');
+        $ask = static function (Context $c, string $secs) use ($addr): array {
+            $start = microtime(true);
+            try {
+                $how = 'answered ' . $c->run(static function () use ($addr, $secs): string {
+                    $conn = dial('tcp', $addr);
+                    $conn->write($secs . "\n");
+                    return trim((string) $conn->readLine());
+                });
+            } catch (Context\ContextException $e) {
+                $how = $e::class;
+            }
+            return [$how, round(microtime(true) - $start, 2)];
+        };
+        Context::set('who', 'the request');
+        try {
+            sleep(30);
+        } catch (Context\Canceled $e) {
+            $bye->trySend([
+                'ended' => $ask($ctx, '0'),
+                'cleanup' => $ask($ctx->withoutCancel(2), '0.05'),
+                'too_long' => $ask($ctx->withoutCancel(0.1), '0.6'),
+                'value' => $ctx->withoutCancel(1)->run(static fn (): mixed => Context::get('who')),
+            ]);
+            throw $e;
+        }
+        return Response::text("slept\n");
+    });
+    $http->get('/ctx/without-cancel/said', function () use ($bye): Response {
+        [, $said] = select([$bye], 5);
+        return Response::json($said ?? []);
     });
 
     // A value set by Go middleware (Middleware::requestId()).

@@ -36,10 +36,12 @@ type call struct {
 	// so that the next request does not wait for this one's goroutine.
 	// Calling it again does nothing.
 	release func()
-	// In isolated mode, the call's id while its event waits in C's queue
-	// (0 once a thread takes it, or it left), and whether it has its thread.
-	queued atomic.Int64
-	placed atomic.Bool
+	// In isolated mode, the call's id while it waits in C's queue (0 once a
+	// thread takes it, or it left), its event meanwhile, and whether it has
+	// its thread.
+	queued     atomic.Int64
+	data, tail []byte
+	placed     atomic.Bool
 }
 
 // reply is PHP's answer to a call: its metadata (JSON) and, for an HTTP

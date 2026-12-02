@@ -14,6 +14,9 @@ change the PHP API; patch versions do not.
   the same time: a PDO made while another one holds or connects the same
   persistent connection gets a connection of its own, which closes with it,
   and the next PDO made after it is let go gets the persistent one again.
+- In isolated and classic mode, a request that waits for a free thread
+  keeps its body in the server's budget for request bodies, and a request
+  whose client leaves while it waits gives its body back at once.
 
 ## [0.11.0] - 2026-12-02
 

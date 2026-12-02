@@ -62,7 +62,7 @@ static int take_slot(void)
 	return s;
 }
 
-int cairo_isolated_dispatch(int64_t id, const char *data, size_t n, const char *tail, size_t tn)
+int cairo_isolated_dispatch(int64_t id)
 {
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {
@@ -71,20 +71,12 @@ int cairo_isolated_dispatch(int64_t id, const char *data, size_t n, const char *
 		return s;
 	}
 	pthread_mutex_unlock(&mu);
-	// Copied outside the lock; the thread that takes it frees it.
-	cairo_msg *m = n + tn > INT32_MAX ? NULL : malloc(sizeof(*m) + n + tn);
+	cairo_msg *m = malloc(sizeof(*m));   // the id alone: Go keeps the event
 	if (m == NULL) {
 		return -2;
 	}
-	m->next = NULL;
+	memset(m, 0, sizeof(*m));
 	m->id = id;
-	m->kind = CAIRO_EVENT_CALL;
-	m->len = (uint32_t)(n + tn);
-	m->blen = 0;
-	memcpy(m->data, data, n);
-	if (tn > 0) {
-		memcpy(m->data + n, tail, tn);
-	}
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {   // a slot came free meanwhile
 		int s = take_slot();
@@ -123,11 +115,12 @@ void cairo_isolated_release(int slot)
 		m->next = NULL;
 		// The slot stays busy while Go is asked, so nothing else takes it.
 		pthread_mutex_unlock(&mu);
-		if (goIsolatedTake(slot, m->id, m)) {
+		int64_t id = m->id;
+		free(m);
+		if (goIsolatedTake(slot, id)) {
 			return;
 		}
-		free(m);   // its request ended while it waited
-		pthread_mutex_lock(&mu);
+		pthread_mutex_lock(&mu);   // its request ended while it waited
 	}
 	pthread_mutex_unlock(&mu);
 }

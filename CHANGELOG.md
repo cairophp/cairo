@@ -17,15 +17,15 @@ change the PHP API; patch versions do not.
 - In isolated and classic mode, a request that waits for a free thread
   keeps its body in the server's budget for request bodies, and a request
   whose client leaves while it waits gives its body back at once.
-- Memory safety in the C code, found with AddressSanitizer on every PHP
-  version: a TLS client's `peer_fingerprint` written as a literal in the
-  code is read without a reference count (it is shared, and with
-  `opcache.protect_memory` read-only); the exception of a deadline names
-  its class with a string the request keeps; a request served in C forgets
-  its content type when it ends (PHP 8.3 to 8.5); a thread closes its
-  persistent streams and connections before PHP frees its globals; and a
-  typed request-local static that a request passed by reference stops
-  being that reference's type when the request's values are freed.
+- Memory safety in the C code: a TLS client's `peer_fingerprint` written
+  as a literal in the code is read without a reference count (it is
+  shared, and with `opcache.protect_memory` read-only); the exception of a
+  deadline names its class with a string the request keeps; a request
+  served in C forgets its content type when it ends (PHP 8.3 to 8.5); a
+  thread closes its persistent streams and connections before PHP frees
+  its globals; and a typed request-local static that a request passed by
+  reference stops being that reference's type when the request's values
+  are freed.
 
 ## [0.11.0] - 2026-12-02
 

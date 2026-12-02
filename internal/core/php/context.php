@@ -127,11 +127,12 @@ namespace Cairo {
 
         /**
          * Run $fn when the current fiber ends (last deferred runs first). For a
-         * request, that is after its response was sent.
+         * request, that is after its response was sent. Under a context of
+         * run() too: the fiber is what ends, not that context.
          */
         public static function defer(callable $fn): void
         {
-            self::current()->deferred[] = $fn;
+            self::own()->deferred[] = $fn;
         }
 
         /** @internal runs deferred callbacks and drops this fiber's values */
@@ -147,9 +148,13 @@ namespace Cairo {
             $this->values = [];
         }
 
+        /** The context that run() has made the current one of the fiber that this one is bound to (null: this one). */
+        private ?self $running = null;
+
         public static function current(): self
         {
-            return \cairo_fiber_context() ?? (self::$background ??= new self(0, null));
+            $own = \cairo_fiber_context();
+            return $own === null ? (self::$background ??= new self(0, null)) : ($own->running ?? $own);
         }
 
         /**
@@ -160,18 +165,37 @@ namespace Cairo {
          */
         public static function owner(): self
         {
+            $own = \cairo_fiber_context(true);
+            return $own === null ? (self::$background ??= new self(0, null)) : ($own->running ?? $own);
+        }
+
+        /**
+         * @internal The context that the running fiber started with, which
+         * ends with it: its request's, or its async() task's, whatever run()
+         * has made current since. What a fiber keeps until it ends (defer(),
+         * a pool's connection) is kept under this one. A fiber that the app
+         * made (new Fiber) keeps it with the code that resumed it.
+         */
+        public static function own(): self
+        {
             return \cairo_fiber_context(true) ?? (self::$background ??= new self(0, null));
         }
 
         /**
          * @internal $fiber (null: the thread's own stack) runs under $context
          * (null: none) from now on. What waits on the stack waits with the
-         * thread, until the context's deadline.
+         * thread, until the deadline of the context that is current there.
          */
         public static function bind(?\Fiber $fiber, ?self $context): void
         {
-            $tick = $fiber === null && $context !== null ? $context->deadlineTick() : PHP_INT_MAX;
+            $tick = $fiber === null && $context !== null ? $context->waitTick() : PHP_INT_MAX;
             \cairo_fiber_bind($fiber, $context, $context === null ? 0 : $context->requestId, $tick === PHP_INT_MAX ? 0 : $tick);
+        }
+
+        /** @internal deadlineTick() of the context that is current in the fiber that this one is bound to (cairo_stack_deadline()) */
+        public function waitTick(): int
+        {
+            return ($this->running ?? $this)->deadlineTick();
         }
 
         public function deadline(): ?\DateTimeImmutable
@@ -368,13 +392,44 @@ namespace Cairo {
         public function run(callable $fn): mixed
         {
             $fiber = \Fiber::getCurrent();   // null: the thread's own stack, where a classic request runs
-            $prev = \cairo_fiber_context();   // null: a fiber that the app made, which is bound to none after as before
-            self::bind($fiber, $this);
+            // The fiber stays bound to the context it started with, which is
+            // what ends with it (own()). Code that no request's fiber runs (a
+            // fiber that the app made, a script with no scheduler) is bound
+            // for as long as $fn runs, to a context of its own: one is bound
+            // to one fiber, or the current context of one would be the other's.
+            $own = \cairo_fiber_context();
+            $mine = $own === null ? $this->child() : null;
+            $own ??= $mine;
+            $prev = $own->running;
+            $own->running = $this;
+            if ($mine !== null || $fiber === null) {
+                self::bind($fiber, $own);   // the stack's deadline is the current context's
+            }
             try {
                 return $fn($this);
             } finally {
-                self::bind($fiber, $prev);
+                $own->cut += (int) ($this->endedAs() !== null);
+                $own->running = $prev;
+                if ($mine !== null) {
+                    $mine->finish();
+                    self::bind($fiber, null);
+                } elseif ($fiber === null) {
+                    self::bind(null, $own);
+                }
             }
+        }
+
+        /**
+         * How often a context that run() made current in this one's fiber
+         * had ended when its code came back: what that code was waiting
+         * for then was cut off (a connection in the middle of its answer).
+         */
+        private int $cut = 0;
+
+        /** @internal Changes when what the fiber of this context held may have been cut off in the middle (a pool's connection). */
+        public function cut(): int
+        {
+            return $this->cut;
         }
 
         /** @var ?string how this context ended, once that is known: 'canceled' or 'deadline_exceeded' */

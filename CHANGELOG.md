@@ -270,6 +270,23 @@ change the PHP API; patch versions do not.
   that the deadline stopped in code that catches everything left its output
   capture with the fiber: the streamed responses that the fiber served
   next failed.
+- `Cairo\Pool`: a connection taken with `get()` under a context of
+  `Context::run()` (`$ctx->withTimeout(2)->run(...)`) goes back to the pool
+  when its fiber ends. Nothing gave it back, and its place stayed taken:
+  after as many such requests as the pool has connections, every request
+  of the thread that asked the pool waited. `Context::defer()` under such
+  a context runs at the fiber's end too; it never ran.
+- `Cairo\Pool`: the place of a connection is free again however the code
+  that had it ends. A request stopped at its deadline in a `with()`
+  callback or in the pool's factory, in code that catches everything, kept
+  the place for good, and so could one stopped inside the pool's own code:
+  the stop no longer lands in a file of Cairo's that is loaded on first use
+  (`Cairo\Pool`, `Cairo\Cache`, `RequestLocal`).
+- `Cairo\Pool`: a PDO transaction left open is rolled back also when the
+  pool has a `$reset` of the app's, which runs after it. The reset ran in
+  the rollback's place, so the next request to get the connection was
+  inside the transaction. A connection that its reset leaves in a
+  transaction is dropped.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -299,7 +316,12 @@ uses the connection's own timeout (`stream_set_timeout()`, `setTimeout()`).
 `Cairo\Net` reads of more than 16 MiB are made in pieces. Code that never
 waits is stopped at its request's deadline also when the client has left,
 and in a fiber that the app made itself (`new Fiber`), where `sleep()` and
-a read from a socket now throw `Context\DeadlineExceeded` there.
+a read from a socket now throw `Context\DeadlineExceeded` there. A pool's
+connection that `get()` gave under `Context::run()` stays the fiber's after
+`run()` returns, and what `Context::defer()` registered there runs when the
+fiber ends; once such a context has ended (a `withTimeout()` that ran out)
+the fiber's next `get()` returns a new connection. A pool's `$reset` no
+longer sees an open transaction: it is rolled back first.
 
 ## [0.10.0] - 2026-12-01
 

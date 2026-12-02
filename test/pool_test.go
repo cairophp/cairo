@@ -121,6 +121,21 @@ func TestPoolResetsConnections(t *testing.T) {
 	if tx.InTransaction || tx.Rows != 0 {
 		t.Fatalf("got %+v, want the open transaction rolled back", tx)
 	}
+	// A reset of the app's own runs after the rollback, never instead of it.
+	var after struct {
+		InTransaction bool `json:"in_transaction"`
+		Opened        int
+		ResetInside   []bool `json:"reset_inside"`
+		Stats         poolStats
+	}
+	fetch("/reset-after", &after)
+	if after.InTransaction || after.Opened != 1 || len(after.ResetInside) != 2 || after.ResetInside[0] || after.Stats.Idle != 1 {
+		t.Fatalf("got %+v, want the transaction rolled back before the app's reset ran", after)
+	}
+	fetch("/reset-after?leave", &after)
+	if after.InTransaction || after.Opened != 2 || after.Stats.Open != 0 {
+		t.Fatalf("got %+v, want each connection that its reset left in a transaction dropped", after)
+	}
 	var custom struct {
 		Reused         bool
 		Resets, Opened int

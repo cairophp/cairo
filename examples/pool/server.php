@@ -100,6 +100,32 @@ $http->get('/reset-pgsql', function (): Response {
     ]));
 });
 
+// A reset of the app's own comes after that, not in its place. One that
+// leaves a transaction open itself (?leave) has its connection dropped.
+$http->get('/reset-after', function (Request $req): Response {
+    $resets = [];
+    $opened = 0;
+    $open = function () use (&$opened): PDO {
+        $opened++;
+        return new PDO('sqlite::memory:');
+    };
+    $pool = new Pool($open, max: 1, reset: function (PDO $pdo) use (&$resets, $req): void {
+        $resets[] = $pdo->inTransaction();
+        if ($req->query('leave') !== null) {
+            $pdo->beginTransaction();
+        }
+    });
+    $pool->with(function (PDO $pdo): void {
+        $pdo->beginTransaction();   // and no commit
+    });
+    return Response::json([
+        'in_transaction' => $pool->with(fn (PDO $pdo): bool => $pdo->inTransaction()),
+        'opened' => $opened,
+        'reset_inside' => $resets,
+        'stats' => $pool->stats(),
+    ]);
+});
+
 // A custom reset runs on every return; a connection whose reset throws is
 // dropped and the next fiber gets a new one.
 $http->get('/reset-custom', function (): Response {

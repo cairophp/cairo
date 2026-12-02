@@ -60,6 +60,7 @@ namespace Cairo\Internal {
                     \cairo_guard($writer);
                 }
             } catch (Context\DeadlineExceeded) {
+                HttpOutput::abandon();
                 $response = Http\Response::text("Gateway Timeout\n", 504);
             } catch (Context\Canceled) {
                 // The client went away; nobody reads this, and it is not an error.

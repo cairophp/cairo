@@ -299,6 +299,9 @@ static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 // unwound the way exit() does it (catch and finally blocks are skipped,
 // destructors run), and cairo_guard(), around the handler and each async()
 // task, turns the unwind back into Context\DeadlineExceeded for the runtime.
+// A fiber that the app made (new Fiber) is stopped as the code that resumed
+// it would be (cairo_fiber_owner()): the unwind ends it and goes on in that
+// code, up to its guard.
 
 typedef struct {
 #if PHP_VERSION_ID >= 80200
@@ -383,6 +386,19 @@ static cairo_fiber_state *cairo_current_fiber_state(void)
 	return st;
 }
 
+// The state of the fiber whose request the running code belongs to
+// (cairo_fiber_owner()): a handler's guards are counted there, also while a
+// fiber that the app made runs under it. That one has switched away, so it
+// has its state.
+static cairo_fiber_state *cairo_owner_state(void)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	if (owner == NULL || owner == EG(current_fiber_context)) {
+		return cairo_current_fiber_state();
+	}
+	return cairo_fiber_slot < 0 ? NULL : owner->reserved[cairo_fiber_slot];
+}
+
 void cairo_throw_deadline(void)
 {
 	zend_string *name = zend_string_init("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
@@ -427,7 +443,7 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	// Outside any fiber too: a classic request runs on the thread's own stack.
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
 		&& atomic_exchange(&cairo_slots[cairo_tid].poked, false)) {
-		cairo_fiber_state *st = cairo_current_fiber_state();
+		cairo_fiber_state *st = cairo_owner_state();
 		if (st != NULL && cairo_should_stop()) {
 			if (st->stopped && st->guards > 0) {
 				st->unwound = true;

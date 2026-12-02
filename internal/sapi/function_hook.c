@@ -22,8 +22,9 @@ static const char *hook_names[HOOK_COUNT] = {
 };
 static zif_handler hook_originals[HOOK_COUNT];
 
-// A sleep outside any fiber, of a classic request on its thread's own stack:
-// one that would last past the request's deadline ends there, with
+// A sleep that no fiber can be parked for: of a classic request on its
+// thread's own stack, or in a fiber that the app made (new Fiber). One that
+// would last past the request's deadline ends there, with
 // Context\DeadlineExceeded. Returns as cairo_hooked_sleep() does.
 static int sleep_on_stack(double seconds)
 {
@@ -41,7 +42,7 @@ static int sleep_on_stack(double seconds)
 // Returns 1 when the runtime slept for us (or threw), 0 to fall back.
 static int cairo_hooked_sleep(double seconds)
 {
-	if (EG(active_fiber) == NULL) {
+	if (!cairo_fiber_parks()) {
 		return sleep_on_stack(seconds);
 	}
 	zval fname, arg, retval;

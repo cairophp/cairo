@@ -78,11 +78,18 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
-// The request that runs outside any fiber (a classic request, on the thread's
-// own stack) waits with the whole thread in PHP's own functions: the tick of
-// CLOCK_MONOTONIC, in nanoseconds, at which its deadline passes, so that a
-// hook can end such a wait there. 0 when no such request runs, or it has no
-// deadline.
+// Whether the running code is in a fiber that the scheduler runs, which a
+// wait can park. Not on the thread's own stack (a classic request), and not
+// in a fiber that the app made itself (new Fiber): the scheduler would
+// resume it in the place of the code that did.
+bool cairo_fiber_parks(void);
+
+// Code that no wait can park (cairo_fiber_parks()) waits with the whole
+// thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
+// nanoseconds, at which the deadline of its request passes, so that a hook
+// can end such a wait there. The request is the one on the thread's own
+// stack, or the one whose fiber resumed the fiber that the app made. 0 when
+// there is none, or it has no deadline.
 int64_t cairo_stack_deadline(void);
 
 // Gives the request that runs outside any fiber its deadline, a tick of

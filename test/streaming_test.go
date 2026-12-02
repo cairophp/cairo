@@ -532,3 +532,29 @@ func TestFrameworkStreamedResponses(t *testing.T) {
 		t.Errorf("a large PSR-7 body: %d bytes of %d (%v)", len(body), len(want), err)
 	}
 }
+
+// A streamed response that the deadline stops in the middle, in code that
+// catches everything, is unwound as exit() unwinds: nothing of it stays
+// with its fiber, and the next streamed response of that fiber is its own.
+func TestFrameworkStreamStoppedAtItsDeadline(t *testing.T) {
+	base := startFrameworks(t, "fibers", "CAIRO_TIMEOUT=0.6")
+	start := time.Now()
+	resp, err := http.Get(base + "/sf/stuck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "row\n" || err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("/sf/stuck: %q (%v) after %v, want its first row and a stream cut at the deadline", body, err, time.Since(start))
+	}
+	resp, err = http.Get(base + "/sf/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "part 1\npart 2\n" || err != nil {
+		t.Errorf("the next streamed response: %d %q (%v)", resp.StatusCode, body, err)
+	}
+}

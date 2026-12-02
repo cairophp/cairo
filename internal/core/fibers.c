@@ -4,6 +4,7 @@
 #include <zend_exceptions.h>
 #include <zend_extensions.h>
 #include <zend_fibers.h>
+#include <zend_interfaces.h>
 #include <zend_observer.h>
 
 #include "extension.h"
@@ -173,13 +174,34 @@ bool cairo_fiber_bound(const zend_fiber_context *ctx)
 	return ctx->reserved[slot] != NULL;
 }
 
-// cairo_fiber_context(): ?object
+zend_fiber_context *cairo_fiber_owner(void)
+{
+	zend_fiber_context *ctx = EG(current_fiber_context);
+	while (ctx != NULL && ctx->reserved[slot] == NULL && ctx != EG(main_fiber_context) && ctx->kind == zend_ce_fiber) {
+		ctx = zend_fiber_from_context(ctx)->caller;
+	}
+	return ctx;
+}
+
+bool cairo_fiber_parks(void)
+{
+	return EG(active_fiber) != NULL && EG(current_fiber_context)->reserved[slot] != NULL;
+}
+
+// cairo_fiber_context(bool $owner = false): ?object
 // The context that the running fiber is bound to, or the thread's own code
-// when no fiber runs (a classic request); null when it has none.
+// when no fiber runs (a classic request); null when it has none. With
+// $owner, the context of the fiber whose request the code belongs to
+// (cairo_fiber_owner()).
 PHP_FUNCTION(cairo_fiber_context)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	zend_object *context = EG(current_fiber_context) != NULL ? EG(current_fiber_context)->reserved[slot] : NULL;
+	bool owner = false;
+	ZEND_PARSE_PARAMETERS_START(0, 1)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_BOOL(owner)
+	ZEND_PARSE_PARAMETERS_END();
+	zend_fiber_context *ctx = owner ? cairo_fiber_owner() : EG(current_fiber_context);
+	zend_object *context = ctx != NULL ? ctx->reserved[slot] : NULL;
 	if (context == NULL) {
 		RETURN_NULL();
 	}
@@ -215,7 +237,20 @@ PHP_FUNCTION(cairo_fiber_bind)
 
 int64_t cairo_stack_deadline(void)
 {
-	return EG(active_fiber) == NULL ? stack_deadline : 0;
+	zend_fiber_context *owner = cairo_fiber_owner();
+	if (owner == NULL || owner == EG(main_fiber_context)) {
+		return stack_deadline;
+	}
+	zend_object *context = owner->reserved[slot];
+	if (owner == EG(current_fiber_context) || context == NULL) {
+		return 0;   // a fiber of the scheduler's parks, and its wait ends with its context
+	}
+	// A fiber that the app made, under a request's fiber: the deadline is
+	// in that one's Cairo\Context.
+	zval tick;
+	ZVAL_UNDEF(&tick);
+	zend_call_method_with_0_params(context, context->ce, NULL, "deadlinetick", &tick);
+	return Z_TYPE(tick) == IS_LONG && Z_LVAL(tick) != ZEND_LONG_MAX ? (int64_t)Z_LVAL(tick) : 0;
 }
 
 void cairo_stack_set_deadline(int64_t tick)

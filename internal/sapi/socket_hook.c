@@ -54,8 +54,9 @@ static const php_stream_ops *find_orig_ops(const php_stream_ops *hooked)
 // request's, so its end forgets it (cairo_socket_request_end()).
 static __thread zend_function *wait_fn, *wait_pgsql_fn;
 
-// A wait outside any fiber, of a classic request on its thread's own stack:
-// the thread waits, as PHP would, but no longer than the request's deadline.
+// A wait that no fiber can be parked for: of a classic request on its
+// thread's own stack, or in a fiber that the app made (new Fiber). The
+// thread waits, as PHP would, but no longer than the request's deadline.
 // Returns as cairo_hook_wait() does.
 static int wait_on_stack(int fd, int write, double timeout)
 {
@@ -93,7 +94,7 @@ bool cairo_hook_ended(void)
 
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 {
-	if (EG(active_fiber) == NULL) {
+	if (!cairo_fiber_parks()) {
 		return wait_on_stack(fd, write, timeout);
 	}
 	zend_function **fn = pgsql ? &wait_pgsql_fn : &wait_fn;

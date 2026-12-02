@@ -414,8 +414,22 @@ namespace Cairo {
         {
         }
 
-        /** @internal $fiber (null: the thread's own stack) runs under $context from now on */
-        public static function bind(?\Fiber $fiber, self $context): void
+        /**
+         * @internal The context of the request that the running code belongs
+         * to: current(), but in a fiber that the app made (new Fiber), which
+         * has none, that of the code that resumed it. Its deadline is the
+         * one that stops the code.
+         */
+        public static function owner(): self
+        {
+        }
+
+        /**
+         * @internal $fiber (null: the thread's own stack) runs under $context
+         * (null: none) from now on. What waits on the stack waits with the
+         * thread, until the context's deadline.
+         */
+        public static function bind(?\Fiber $fiber, ?self $context): void
         {
         }
 
@@ -435,6 +449,11 @@ namespace Cairo {
 
         /** @internal how the context ended ('canceled' or 'deadline_exceeded'), or null while it is live */
         public function endedAs(): ?string
+        {
+        }
+
+        /** @internal whether the deadline has passed, however the context ended: a client that left has ended it before */
+        public function overdue(): bool
         {
         }
 

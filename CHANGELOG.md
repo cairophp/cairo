@@ -314,6 +314,27 @@ change the PHP API; patch versions do not.
 - A thread that was interrupted (a request past its deadline, the blocking
   detector) at the moment it ended could have the interrupt written into
   memory that it had freed.
+- `cairo gen` wrote three free strings of a .proto file into the PHP it
+  generates as they were: `option php_namespace` (of the file and of the
+  files it imports), a field's `json_name`, and the file's own name. A
+  .proto file from somebody else could so put code of its own into the
+  generated classes, and with `..` in the namespace have files written
+  outside `--out`. A `php_namespace` that is no PHP namespace is refused,
+  a `json_name` is written as a quoted key and names the property only
+  where PHP can have such a name (the field's own name does otherwise),
+  the file's name is cut down to letters, digits and `._-` for its comment,
+  and nothing is written outside `--out`, through a link there either.
+- gRPC: what a call that a handler made with `Cairo\Grpc\Client` ended with
+  went on to the handler's own caller when nothing caught it, with its
+  text: the other server's status, or the address that could not be
+  reached. It is a `Cairo\Grpc\ClientException` now, which is logged and
+  ends the call with INTERNAL, as any exception does that is not a status
+  the handler threw. A reply that does not match the proto is described in
+  the log only.
+- gRPC: a call that failed with a number that is none of gRPC's codes (a
+  handler can throw any, and so could the server it called) was counted in
+  the metrics under a label of its own, a new series for each number. The
+  code label is one of gRPC's seventeen, and such a call ends with UNKNOWN.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -351,6 +372,11 @@ the fiber's next `get()` returns a new connection. A pool's `$reset` no
 longer sees an open transaction: it is rolled back first. A thread past
 `maxRequests()` or `maxMemory()` serves on while as many threads as the
 pool has are still finishing the requests they held when they were replaced.
+A gRPC handler that let the status of a call it made with `Cairo\Grpc\Client`
+go on to its own caller (a gateway) catches `Cairo\Grpc\ClientException` and
+throws a `Cairo\Grpc\Exception` with the code and the text its caller may
+read; code that catches `Cairo\Grpc\Exception` catches it as before.
+`cairo gen` refuses an `option php_namespace` that is no PHP namespace.
 
 ## [0.10.0] - 2026-12-01
 

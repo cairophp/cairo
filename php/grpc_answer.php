@@ -107,13 +107,16 @@ namespace Cairo\Internal {
         }
 
         /**
-         * The status a call ends with when its method threw.
+         * The status a call ends with when its method threw. A status that
+         * the handler threw is the caller's to read. One that came back from
+         * a call the handler made as a client is not: its text is the other
+         * server's, or names it.
          *
          * @return array{false, int, string}
          */
         private function failure(\Throwable $e): array
         {
-            if ($e instanceof Grpc\Exception) {
+            if ($e instanceof Grpc\Exception && !$e instanceof Grpc\ClientException) {
                 return [false, (int) $e->getCode(), $e->getMessage()];
             }
             if ($e instanceof Context\DeadlineExceeded) {

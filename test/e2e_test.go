@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bufbuild/protocompile"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -602,14 +601,7 @@ type greeter struct {
 
 func newGreeter(t *testing.T) *greeter {
 	t.Helper()
-	c := protocompile.Compiler{Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{
-		ImportPaths: []string{"../examples/greeter/proto"},
-	})}
-	files, err := c.Compile(context.Background(), "helloworld.proto")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &greeter{conn: dial(t), svc: files[0].Services().ByName("Greeter")}
+	return &greeter{conn: dial(t), svc: greeterService(t)}
 }
 
 func (g *greeter) call(ctx context.Context, method string, fields map[string]any) (*dynamicpb.Message, error) {

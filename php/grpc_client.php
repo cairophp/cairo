@@ -33,7 +33,7 @@ namespace Cairo\Grpc {
 
         /**
          * Calls a unary method and returns the reply as a protojson array.
-         * A status other than OK throws Cairo\Grpc\Exception with its code.
+         * A status other than OK throws Cairo\Grpc\ClientException with its code.
          *
          * @param array<string, mixed>|object $request an array, or a message with toArray()
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
@@ -54,7 +54,7 @@ namespace Cairo\Grpc {
         {
             $result = \Cairo\Internal\Go::call('grpc.call', $this->payload($method, $request, $options, 30));
             if (!($result['ok'] ?? false)) {
-                throw new Exception((int) ($result['code'] ?? Code::UNKNOWN), (string) ($result['error'] ?? 'call failed'));
+                throw new ClientException((int) ($result['code'] ?? Code::UNKNOWN), (string) ($result['error'] ?? 'call failed'));
             }
             return new Reply($result['message'], $result['headers'] ?: [], $result['trailers'] ?: []);
         }
@@ -101,7 +101,7 @@ namespace Cairo\Grpc {
          */
         public function stream(string $method, array $options = [], ?string $class = null): ClientStream
         {
-            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0));
+            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0), true);
             return new ClientStream((int) $r['id'], $class);
         }
 
@@ -125,7 +125,7 @@ namespace Cairo\Grpc {
      * A streaming call made with Client::stream() or serverStream(), or a
      * generated client's streaming method. send() and closeSend() for the
      * requests, recv() for the replies (null at the end; a failed call
-     * throws Cairo\Grpc\Exception). Iterating reads the replies. Generated
+     * throws Cairo\Grpc\ClientException). Iterating reads the replies. Generated
      * clients type it as ClientStream<Request, Reply>.
      *
      * @template TRequest of array<string, mixed>|object
@@ -160,10 +160,10 @@ namespace Cairo\Grpc {
             $message = Stream::encode($message);
             $queued = \cairo_grpc_client_send($this->id, $message);
             if (is_array($queued)) {
-                throw new Exception($queued[0], $queued[1]);
+                throw new ClientException($queued[0], $queued[1]);
             }
             if (!$queued) {
-                Stream::call('grpc.stream.send', ['id' => $this->id, 'message' => $message]);
+                Stream::call('grpc.stream.send', ['id' => $this->id, 'message' => $message], true);
             }
         }
 
@@ -173,7 +173,7 @@ namespace Cairo\Grpc {
          */
         public function closeSend(): void
         {
-            Stream::call('grpc.stream.closeSend', ['id' => $this->id]);
+            Stream::call('grpc.stream.closeSend', ['id' => $this->id], true);
         }
 
         /** @return TReply|null */
@@ -181,7 +181,7 @@ namespace Cairo\Grpc {
         {
             if ($this->ahead === []) {
                 // One operation brings all that has arrived.
-                $r = Stream::call('grpc.stream.recv', ['id' => $this->id]);
+                $r = Stream::call('grpc.stream.recv', ['id' => $this->id], true);
                 if (!empty($r['eof'])) {
                     $this->headers = $r['headers'] ?: [];
                     $this->trailers = $r['trailers'] ?: [];
@@ -200,7 +200,7 @@ namespace Cairo\Grpc {
         public function closeAndRecv(): array|object
         {
             $this->closeSend();
-            $reply = $this->recv() ?? throw new Exception(Code::INTERNAL, 'the server sent no reply');
+            $reply = $this->recv() ?? throw new ClientException(Code::INTERNAL, 'the server sent no reply');
             $this->recv();   // the end of the stream, with the trailers
             return $reply;
         }
@@ -238,12 +238,19 @@ namespace Cairo\Grpc {
     /** @internal */
     final class Stream
     {
-        /** @param array<string, mixed> $payload */
-        public static function call(string $op, array $payload): array
+        /**
+         * A Go operation of a stream. What fails on the stream of the call
+         * being served is that call's status; on a stream this side opened
+         * as a client ($client), it is the other server's.
+         *
+         * @param array<string, mixed> $payload
+         */
+        public static function call(string $op, array $payload, bool $client = false): array
         {
             $r = \Cairo\Internal\Go::call($op, $payload);
             if (!is_array($r) || !($r['ok'] ?? false)) {
-                throw new Exception((int) ($r['code'] ?? Code::UNKNOWN), (string) ($r['error'] ?? 'stream failed'));
+                [$code, $text] = [(int) ($r['code'] ?? Code::UNKNOWN), (string) ($r['error'] ?? 'stream failed')];
+                throw $client ? new ClientException($code, $text) : new Exception($code, $text);
             }
             return $r;
         }

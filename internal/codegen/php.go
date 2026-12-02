@@ -54,6 +54,12 @@ func Generate(protos []string, opts Options) ([]File, error) {
 			return nil, fmt.Errorf("compile %s: %w", p, err)
 		}
 		for _, fd := range files {
+			if err := checkNamespaces(fd, map[string]bool{}); err != nil {
+				return nil, err
+			}
+			if err := checkProperties(fd.Messages()); err != nil {
+				return nil, err
+			}
 			for _, f := range generateFile(fd) {
 				if !seen[f.Path] {
 					seen[f.Path] = true
@@ -67,14 +73,23 @@ func Generate(protos []string, opts Options) ([]File, error) {
 	return out, nil
 }
 
-// Write writes files under dir, creating directories as needed.
+// Write writes files under dir, creating directories as needed. A path
+// that leads out of dir, by its name or through a symbolic link, is refused.
 func Write(dir string, files []File) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, f := range files {
-		p := filepath.Join(dir, filepath.FromSlash(f.Path))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		p := filepath.FromSlash(f.Path)
+		if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, []byte(f.Content), 0o644); err != nil {
+		if err := root.WriteFile(p, []byte(f.Content), 0o644); err != nil {
 			return err
 		}
 	}
@@ -132,6 +147,7 @@ func wellKnown(m protoreflect.MessageDescriptor) bool {
 type field struct {
 	fd       protoreflect.FieldDescriptor
 	prop     string // PHP property: the protojson (lowerCamelCase) name
+	key      string // the protojson name, as a PHP string
 	phpType  string // declared type
 	def      string // default value
 	nullable bool
@@ -142,7 +158,12 @@ func fieldsOf(m protoreflect.MessageDescriptor) []field {
 	fs := m.Fields()
 	for i := 0; i < fs.Len(); i++ {
 		fd := fs.Get(i)
-		f := field{fd: fd, prop: fd.JSONName()}
+		// json_name is a free string. The key in protojson is always it;
+		// the property is too where PHP can name one so.
+		f := field{fd: fd, prop: string(fd.Name()), key: phpString(fd.JSONName())}
+		if isName(fd.JSONName()) {
+			f.prop = fd.JSONName()
+		}
 		switch {
 		case fd.IsMap(), fd.IsList():
 			f.phpType, f.def = "array", "[]"
@@ -254,16 +275,16 @@ func messageFile(ns string, m protoreflect.MessageDescriptor) File {
 	b.WriteString("    /**\n     * Builds the message from its protojson array (what Cairo passes to handlers).\n     *\n     * @param array<string, mixed> $data\n     */\n")
 	b.WriteString("    public static function fromArray(array $data): self\n    {\n        $m = new self();\n")
 	for _, f := range fields {
-		fmt.Fprintf(&b, "        if (array_key_exists('%s', $data) && $data['%s'] !== null) {\n", f.prop, f.prop)
+		fmt.Fprintf(&b, "        if (array_key_exists(%s, $data) && $data[%s] !== null) {\n", f.key, f.key)
 		switch {
 		case f.fd.IsMap():
-			fmt.Fprintf(&b, "            foreach ((array) $data['%s'] as $k => $v) {\n                $m->%s[%s] = %s;\n            }\n",
-				f.prop, f.prop, mapKey(f.fd.MapKey(), "$k"), fromValue(f.fd.MapValue(), "$v"))
+			fmt.Fprintf(&b, "            foreach ((array) $data[%s] as $k => $v) {\n                $m->%s[%s] = %s;\n            }\n",
+				f.key, f.prop, mapKey(f.fd.MapKey(), "$k"), fromValue(f.fd.MapValue(), "$v"))
 		case f.fd.IsList():
-			fmt.Fprintf(&b, "            foreach ((array) $data['%s'] as $v) {\n                $m->%s[] = %s;\n            }\n",
-				f.prop, f.prop, fromValue(f.fd, "$v"))
+			fmt.Fprintf(&b, "            foreach ((array) $data[%s] as $v) {\n                $m->%s[] = %s;\n            }\n",
+				f.key, f.prop, fromValue(f.fd, "$v"))
 		default:
-			fmt.Fprintf(&b, "            $m->%s = %s;\n", f.prop, fromValue(f.fd, "$data['"+f.prop+"']"))
+			fmt.Fprintf(&b, "            $m->%s = %s;\n", f.prop, fromValue(f.fd, "$data["+f.key+"]"))
 		}
 		b.WriteString("        }\n")
 	}
@@ -276,13 +297,13 @@ func messageFile(ns string, m protoreflect.MessageDescriptor) File {
 		p := "$this->" + f.prop
 		switch {
 		case f.fd.IsMap():
-			fmt.Fprintf(&b, "        $out['%s'] = (object) array_map(static fn ($v) => %s, %s);\n", f.prop, toValue(f.fd.MapValue(), "$v"), p)
+			fmt.Fprintf(&b, "        $out[%s] = (object) array_map(static fn ($v) => %s, %s);\n", f.key, toValue(f.fd.MapValue(), "$v"), p)
 		case f.fd.IsList():
-			fmt.Fprintf(&b, "        $out['%s'] = array_values(array_map(static fn ($v) => %s, %s));\n", f.prop, toValue(f.fd, "$v"), p)
+			fmt.Fprintf(&b, "        $out[%s] = array_values(array_map(static fn ($v) => %s, %s));\n", f.key, toValue(f.fd, "$v"), p)
 		case f.nullable:
-			fmt.Fprintf(&b, "        if (%s !== null) {\n            $out['%s'] = %s;\n        }\n", p, f.prop, toValue(f.fd, p))
+			fmt.Fprintf(&b, "        if (%s !== null) {\n            $out[%s] = %s;\n        }\n", p, f.key, toValue(f.fd, p))
 		default:
-			fmt.Fprintf(&b, "        $out['%s'] = %s;\n", f.prop, toValue(f.fd, p))
+			fmt.Fprintf(&b, "        $out[%s] = %s;\n", f.key, toValue(f.fd, p))
 		}
 	}
 	b.WriteString("        return $out;\n    }\n}\n")
@@ -459,7 +480,7 @@ func clientFile(ns string, s protoreflect.ServiceDescriptor) File {
 		if out == "array" {
 			ret = "$this->client->call('/%s/%s', %s, $options)"
 		}
-		fmt.Fprintf(&b, "\n    /**\n     * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options\n     * @throws \\Cairo\\Grpc\\Exception with the call's status code\n     */\n")
+		fmt.Fprintf(&b, "\n    /**\n     * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options\n     * @throws \\Cairo\\Grpc\\ClientException with the call's status code\n     */\n")
 		fmt.Fprintf(&b, "    public function %s(%s $request, array $options = []): %s\n    {\n        return "+ret+";\n    }\n",
 			m.Name(), in, out, s.FullName(), m.Name(), arg)
 	}

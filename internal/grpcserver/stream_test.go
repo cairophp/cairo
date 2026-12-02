@@ -56,12 +56,18 @@ func (p *replier) Dispatch(ctx context.Context, ev wire.Event) (meta, body []byt
 // returns a client's connection to it.
 func dial(t *testing.T, php Dispatcher, reflection bool) *grpc.ClientConn {
 	t.Helper()
+	return dialLogging(t, php, reflection, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// dialLogging is dial with the server's logger.
+func dialLogging(t *testing.T, php Dispatcher, reflection bool, log *slog.Logger) *grpc.ClientConn {
+	t.Helper()
 	srv, err := New(Declaration{
 		Listen:     "127.0.0.1:0",
 		Protos:     []string{"../../examples/greeter/proto/helloworld.proto"},
 		Services:   []Service{{ID: 1, Name: "helloworld.Greeter"}},
 		Reflection: reflection,
-	}, php, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	}, php, log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

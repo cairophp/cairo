@@ -36,7 +36,7 @@ final class GreeterClient
 
     /**
      * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
-     * @throws \Cairo\Grpc\Exception with the call's status code
+     * @throws \Cairo\Grpc\ClientException with the call's status code
      */
     public function SayHello(\Helloworld\HelloRequest $request, array $options = []): \Helloworld\HelloReply
     {
@@ -45,7 +45,7 @@ final class GreeterClient
 
     /**
      * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
-     * @throws \Cairo\Grpc\Exception with the call's status code
+     * @throws \Cairo\Grpc\ClientException with the call's status code
      */
     public function SlowHello(\Helloworld\SlowHelloRequest $request, array $options = []): \Helloworld\HelloReply
     {

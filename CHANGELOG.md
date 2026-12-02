@@ -9,6 +9,15 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- `Cairo\World`: a booted app's own values for the static properties of
+  the app's classes, for a framework that keeps an app's state in statics
+  (its container, its facades, what its packages remember). A thread that
+  runs several booted apps side by side, one for each request in flight,
+  gives each a world and runs each request with `$world->run()`: inside,
+  every static of every class of the app and its packages is that app's,
+  with no list of them, a class that is loaded later included, and it
+  keeps what the app sets from one request to the next. `async()` tasks
+  run in the world of the code that started them. Needs PHP 8.2.
 - `Context::withoutCancel($seconds)`: a child context that does not end
   when its request does, for the cleanup that must still reach a server
   after a request was canceled or passed its deadline (Go's

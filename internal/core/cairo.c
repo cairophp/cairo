@@ -44,6 +44,7 @@
 #include "offload.h"
 #include "waitops.h"
 #include "fiber_local.h"
+#include "worlds.h"
 #include "fiber_output.h"
 #include "fibers.h"
 #include "hardlimit.h"
@@ -239,6 +240,9 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_parked, arginfo_cairo_parked)
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
 	PHP_FE(cairo_local_end, arginfo_cairo_local_end)
+	PHP_FE(cairo_world_new, arginfo_cairo_world_new)
+	PHP_FE(cairo_world_free, arginfo_cairo_world)
+	PHP_FE(cairo_world_enter, arginfo_cairo_world)
 	PHP_FE_END
 };
 
@@ -543,6 +547,7 @@ static PHP_MINIT_FUNCTION(cairo)
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
+	cairo_worlds_startup();
 	cairo_fiber_output_startup();
 	if (cairo_fibers_startup() == FAILURE) {
 		return FAILURE;

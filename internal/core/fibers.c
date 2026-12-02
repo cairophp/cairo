@@ -12,6 +12,7 @@
 #include "fiber_output.h"
 #include "fibers.h"
 #include "loop.h"
+#include "worlds.h"
 
 // How many fibers wait for their next job: a new one costs a stack mmap
 // and, when it is freed, a TLB shootdown on every CPU.
@@ -210,7 +211,8 @@ PHP_FUNCTION(cairo_fiber_context)
 
 // cairo_fiber_bind(?Fiber $fiber, ?object $context, int $request, int $deadline = 0): void
 // $fiber runs under $context from now on, for request $request (0: none),
-// whose request-local statics it sees (fiber_local.h). A null $fiber is the
+// whose request-local statics it sees (fiber_local.h), in the world of the
+// code that binds it (worlds.h). A null $fiber is the
 // thread's own code, outside any fiber (a classic request), whose deadline
 // is the hrtime() tick $deadline (0: none; cairo_stack_deadline()); its
 // binding must be undone before the PHP request ends.
@@ -233,6 +235,9 @@ PHP_FUNCTION(cairo_fiber_bind)
 	}
 	set_context(ctx, context);
 	cairo_local_bind_fiber(ctx, request);
+	if (fiber != NULL) {
+		cairo_world_bind_fiber(ctx, context != NULL);
+	}
 }
 
 int64_t cairo_stack_deadline(void)
@@ -282,6 +287,7 @@ PHP_FUNCTION(cairo_fiber_reuse)
 			zval ret;
 			set_context(&fiber->context, context);
 			cairo_local_bind_fiber(&fiber->context, request);
+			cairo_world_bind_fiber(&fiber->context, true);
 			cairo_fiber_resume(fiber, job, &ret);
 			zval_ptr_dtor(&ret);
 			OBJ_RELEASE(&fiber->std);
@@ -309,6 +315,7 @@ PHP_FUNCTION(cairo_fiber_idle)
 	cairo_fiber_output_idle();
 	set_context(&fiber->context, NULL);
 	cairo_local_bind_fiber(&fiber->context, 0);
+	cairo_world_bind_fiber(&fiber->context, false);
 	if (EG(exception) != NULL || nidle >= CAIRO_IDLE_FIBERS || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED)) {
 		return;
 	}

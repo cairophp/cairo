@@ -143,6 +143,8 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	var out struct {
 		TLS           string `json:"tls"`
 		TLSUnverified string `json:"tls_unverified"`
+		TLSPinned     string `json:"tls_pinned"`
+		TLSUnknown    string `json:"tls_unknown"`
 		UDP           struct {
 			Data  string `json:"data"`
 			FromA bool   `json:"from_a"`
@@ -162,6 +164,9 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	fail := func(why string) { t.Helper(); t.Fatalf("%s: got %s", why, strings.TrimSpace(raw)) }
 	if out.TLS != "tls ping\n" || out.TLSUnverified != "tls" {
 		fail("tls")
+	}
+	if !strings.Contains(out.TLSPinned, "peer_fingerprint") || !strings.Contains(out.TLSUnknown, "verify_peers") {
+		fail("tls options")
 	}
 	if out.UDP.Data != "datagram" || !out.UDP.FromA {
 		fail("udp")

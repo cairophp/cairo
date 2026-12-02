@@ -200,6 +200,25 @@ change the PHP API; patch versions do not.
   for 10 seconds. It kept one for as long as its client liked.
 - A Mercure hub takes 10,000 subscribers at once unless `limits()` says
   otherwise. It had no limit.
+- The TLS that Go does for PHP's streams (`tls://`, `ssl://`, `https://`,
+  `stream_socket_enable_crypto()`) follows the context's `ssl` options as
+  ext/openssl does. `peer_fingerprint` pins the server's certificate,
+  whatever `verify_peer` says: it was dropped without a word, and a pinned
+  connection took any certificate. `verify_peer_name` is a check of its
+  own, so the name is verified when only `verify_peer` is off. Also
+  followed now: `verify_depth`, `SNI_enabled`, `alpn_protocols`,
+  `crypto_method`, `min_proto_version`, `max_proto_version`, and
+  `capture_peer_cert` and `capture_peer_cert_chain` where PHP has
+  ext/openssl. An option that Go's TLS cannot follow (`psk_client_cb`, a
+  `security_level` above 1, a name PHP does not know) fails the connection
+  with its name instead of being ignored. `Cairo\Net\dial('tls', ...)`
+  takes `peer_fingerprint` and the others too, and throws for an option it
+  does not have.
+- A TLS server that PHP opens in a fiber (`stream_socket_server('tls://...')`,
+  also in a script of `cairo php`) speaks TLS: it is ext/openssl's, and its
+  waits suspend the fiber. It listened in clear text, with `local_cert` and
+  the checks of client certificates dropped. A PHP without ext/openssl
+  refuses to open one.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -218,7 +237,10 @@ sent `X_Token` sends `X-Token`. A cookie's name is not URL-decoded and a
 `+` in its value stays a plus sign, as under PHP-FPM. A gRPC server
 answers reflection (grpcurl, Postman) only with `$grpc->reflection()` in its
 declaration. A WebSocket handler that asked for messages of more than 1 GiB
-(`maxMessage:`) throws.
+(`maxMessage:`) throws. A TLS stream whose context has `verify_peer` off
+still verifies the server's name, as under PHP: turn `verify_peer_name` off
+as well where that is meant. A context with an `ssl` option that Cairo's
+TLS cannot follow no longer connects, and the error names the option.
 
 ## [0.10.0] - 2026-12-01
 

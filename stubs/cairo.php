@@ -2183,9 +2183,11 @@ namespace Cairo\Net {
      * handler or async() task only the fiber waits.
      *
      * Options: timeout (seconds for the connect, default 30), and for tls
-     * the same "ssl" options as PHP stream contexts: verify_peer,
-     * verify_peer_name, allow_self_signed, peer_name, cafile, capath,
-     * local_cert, local_pk, passphrase, SNI_server_name.
+     * these "ssl" options of PHP's stream contexts, with PHP's meaning:
+     * verify_peer, verify_peer_name, allow_self_signed, verify_depth,
+     * peer_name, peer_fingerprint, cafile, capath, local_cert, local_pk,
+     * passphrase, SNI_enabled, SNI_server_name, min_proto_version,
+     * max_proto_version, alpn_protocols. Any other option throws.
      *
      * @param array<string, mixed> $options
      */

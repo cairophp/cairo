@@ -84,6 +84,16 @@ return function ($http): void {
         } catch (NetException $e) {
             $out['tls_unverified'] = $e->kind;
         }
+        // A pinned certificate that is another's, and an option that dial() does not have.
+        $pin = ['cafile' => (string) $req->query('cafile'), 'peer_fingerprint' => str_repeat('0', 40)];
+        foreach (['tls_pinned' => $pin, 'tls_unknown' => ['verify_peers' => false]] as $case => $options) {
+            try {
+                Net\dial('tls', (string) $req->query('addr'), $options);
+                $out[$case] = 'no exception';
+            } catch (NetException $e) {
+                $out[$case] = $e->getMessage();
+            }
+        }
 
         $a = Net\listenPacket('udp', '127.0.0.1:0');
         $b = Net\listenPacket('udp', '127.0.0.1:0');

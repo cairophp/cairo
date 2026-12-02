@@ -44,7 +44,8 @@ uint32_t cairo_fibers_queued(void);
 zend_result cairo_fibers_startup(void);
 
 // At request shutdown, after the destructors: frees the stacks of the
-// fibers that a fatal error left suspended.
+// fibers that a fatal error left suspended, and otherwise what the lists
+// of the thread's fibers hold.
 void cairo_fibers_shutdown(void);
 
 // After request shutdown: the lists of the thread's fibers were the

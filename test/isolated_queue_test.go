@@ -106,6 +106,7 @@ func TestIsolatedRecyclingWhileRequestsQueue(t *testing.T) {
 // for it. The one it ran gets a 500, and the others are served by the thread
 // that takes its place.
 func TestIsolatedCrashWhileRequestsQueue(t *testing.T) {
+	needsMemoryLimit(t)
 	fetch := startSupervise(t, "CAIRO_CONCURRENCY=isolated")
 	_, first := fetch("/boot")
 	crashed := make(chan int, 1)

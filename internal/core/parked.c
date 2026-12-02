@@ -134,6 +134,21 @@ static void unlist(parked *p)
 	p->listed = false;
 }
 
+void cairo_parked_shutdown(void)
+{
+	if (CG(unclean_shutdown)) {
+		return;
+	}
+	if (tables) {
+		zend_hash_destroy(&waits);
+		zend_hash_destroy(&requests);
+	}
+	if (timers != NULL) {
+		efree(timers);
+	}
+	cairo_parked_request_end();
+}
+
 void cairo_parked_request_end(void)
 {
 	tables = false;

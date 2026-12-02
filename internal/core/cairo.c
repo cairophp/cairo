@@ -571,6 +571,11 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	cairo_fibers_shutdown();
 	cairo_sockets_forget_waits();
 	cairo_extensions_request_shutdown();
+	// No fiber is left: what the thread kept for them in the request's
+	// memory is freed, not left for PHP to find when it frees the rest.
+	cairo_local_shutdown();
+	cairo_parked_shutdown();
+	cairo_sockets_shutdown();
 	return SUCCESS;
 }
 

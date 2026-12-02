@@ -32,7 +32,7 @@ namespace Cairo\Internal {
             // Cairo's files are removed once the script begins (goCLILoaded),
             // so what a first use would load is loaded now.
             foreach (array_unique($onUse) as $file) {
-                require_once __DIR__ . '/' . $file;
+                Runtime::loadOnUse($file);
             }
             cli($info);
             return;

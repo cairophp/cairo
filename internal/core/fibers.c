@@ -249,7 +249,7 @@ int64_t cairo_stack_deadline(void)
 	// in that one's Cairo\Context.
 	zval tick;
 	ZVAL_UNDEF(&tick);
-	zend_call_method_with_0_params(context, context->ce, NULL, "deadlinetick", &tick);
+	zend_call_method_with_0_params(context, context->ce, NULL, "waittick", &tick);
 	return Z_TYPE(tick) == IS_LONG && Z_LVAL(tick) != ZEND_LONG_MAX ? (int64_t)Z_LVAL(tick) : 0;
 }
 

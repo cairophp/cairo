@@ -399,7 +399,8 @@ namespace Cairo {
 
         /**
          * Run $fn when the current fiber ends (last deferred runs first). For a
-         * request, that is after its response was sent.
+         * request, that is after its response was sent. Under a context of
+         * run() too: the fiber is what ends, not that context.
          */
         public static function defer(callable $fn): void
         {
@@ -425,11 +426,27 @@ namespace Cairo {
         }
 
         /**
+         * @internal The context that the running fiber started with, which
+         * ends with it: its request's, or its async() task's, whatever run()
+         * has made current since. What a fiber keeps until it ends (defer(),
+         * a pool's connection) is kept under this one. A fiber that the app
+         * made (new Fiber) keeps it with the code that resumed it.
+         */
+        public static function own(): self
+        {
+        }
+
+        /**
          * @internal $fiber (null: the thread's own stack) runs under $context
          * (null: none) from now on. What waits on the stack waits with the
-         * thread, until the context's deadline.
+         * thread, until the deadline of the context that is current there.
          */
         public static function bind(?\Fiber $fiber, ?self $context): void
+        {
+        }
+
+        /** @internal deadlineTick() of the context that is current in the fiber that this one is bound to (cairo_stack_deadline()) */
+        public function waitTick(): int
         {
         }
 
@@ -536,6 +553,11 @@ namespace Cairo {
          * returns what $fn returns. `$ctx->withTimeout(0.5)->run(fn () => $client->get($url))`.
          */
         public function run(callable $fn): mixed
+        {
+        }
+
+        /** @internal Changes when what the fiber of this context held may have been cut off in the middle (a pool's connection). */
+        public function cut(): int
         {
         }
 
@@ -2467,11 +2489,12 @@ namespace Cairo {
      * PoolTimeout) and the moment the request is cancelled; that wait goes
      * through Go, which costs a little on a pool that is always full.
      *
-     * A connection is reset before the next fiber gets it: by default a PDO
+     * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
      * `fn (PDO $pdo) => $pdo->exec('DISCARD ALL')`. A connection whose reset
-     * throws is dropped. $maxLifetime and $maxIdleTime (seconds, 0: no limit)
-     * retire connections before the server or a firewall cuts them.
+     * throws, or leaves a transaction open, is dropped. $maxLifetime and
+     * $maxIdleTime (seconds, 0: no limit) retire connections before the
+     * server or a firewall cuts them.
      */
     final class Pool
     {
@@ -2491,7 +2514,11 @@ namespace Cairo {
          * The current fiber's connection: the same one on every call in this
          * fiber, returned to the pool when the fiber ends (dropped if the
          * request was cancelled; call discard() after a connection error). A
-         * child task from async() gets its own.
+         * child task from async() gets its own. Under Context::run() it is
+         * the fiber's as well, and stays so after: but once a context that
+         * was current there has ended (a withTimeout() that ran out), what
+         * the connection was in the middle of is unknown, so it is dropped
+         * and the next get() opens another.
          */
         public function get(): mixed
         {
@@ -2518,6 +2545,15 @@ namespace Cairo {
 
         /** @return array{open: int, idle: int, waiting: int, max: int} */
         public function stats(): array
+        {
+        }
+
+        /**
+         * @internal A connection that was out is gone (PoolEntry's
+         * destructor, for one that nothing gave back): let the longest
+         * waiting fiber open a new one.
+         */
+        public function lost(): void
         {
         }
     }

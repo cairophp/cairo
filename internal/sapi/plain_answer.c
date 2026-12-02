@@ -25,6 +25,7 @@ static __thread smart_str out;     // the body that has not gone
 static __thread smart_str head;    // the status and headers, as decodeAnswer reads them
 static __thread int64_t stream;    // the answer's body goes on this stream (goPlainOpen)
 static __thread bool answered;     // fastcgi_finish_request(): what comes now is dropped
+static __thread bool sent;         // the call has its answer
 static __thread bool failed;       // the client or the call is gone
 
 // Cairo's PHP answers where no script runs in C: callable("Class::method").
@@ -144,11 +145,15 @@ int cairo_plain_send_headers(void *headers)
 		? SAPI_HEADER_SENT_SUCCESSFULLY : SAPI_HEADER_SEND_FAILED;
 }
 
+// A 500 with no headers, as cairo_encode_http_answer() writes it: the
+// answer that needs no memory of PHP's.
+static const char none[] = {0x03, (char)0xf4, 0x01, 0, 0, 0, 0, 0, 0, 0x07, 0, 0, 0, 0};
+
 // Answers the call: status and headers as encoded in meta, and the body.
 static void answer_with(const char *meta, size_t n, const char *body, size_t bn)
 {
+	sent = true;
 	if (cairo_answer(call, meta, n, body, bn) != 0) {
-		static const char none[] = {0x03, (char)0xf4, 0x01, 0, 0, 0, 0, 0, 0, 0x07, 0, 0, 0, 0};   // 500, no headers
 		cairo_answer(call, none, sizeof(none), "", 0);
 	}
 }
@@ -228,8 +233,14 @@ void cairo_plain_answer(void)
 	answer_now(fatal() ? 500 : 200);
 }
 
-void cairo_plain_answer_free(void)
+void cairo_plain_answer_closed(void)
 {
+	// Go waits for an answer to every call, and the thread gets no other
+	// request before this one has its own: a request whose PHP bailed out
+	// on its way to the answer (a header callback that throws) has none.
+	if (call != 0 && !sent) {
+		answer_with(none, sizeof(none), "", 0);
+	}
 	smart_str_free(&out);
 	smart_str_free(&head);
 }
@@ -237,7 +248,7 @@ void cairo_plain_answer_free(void)
 void cairo_plain_answer_end(void)
 {
 	call = stream = 0;
-	answered = failed = false;
+	answered = failed = sent = false;
 	out = (smart_str){0};
 	head = (smart_str){0};
 }

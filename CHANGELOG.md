@@ -287,6 +287,33 @@ change the PHP API; patch versions do not.
   the rollback's place, so the next request to get the connection was
   inside the transaction. A connection that its reset leaves in a
   transaction is dropped.
+- PHP 8.6: an allocation past PHP's hard memory limit (twice
+  `memory_limit` by default) ended the whole server, with every request of
+  every thread: PHP exits its process there, which under PHP-FPM is one
+  request's. It is a fatal error of the PHP thread now, as passing
+  `memory_limit` is: the requests of that thread get a 500 and the thread
+  starts anew, and in classic mode it is that request's alone.
+- `maxRequests()` and `maxMemory()`: only as many replaced threads as the
+  pool has threads live on with the requests they still hold. Each of them
+  has the app's memory once more, for as long as a client keeps a request
+  open on it, and nothing bounded how many there were. A thread that
+  reaches its limit beyond that serves on, and is replaced when one of
+  them has ended; the log says `php thread not recycled yet`.
+- A script served in C (`cairo serve` on a folder or a plain script, or an
+  app whose every route is `scripts()`) whose PHP failed after its last
+  line (the callback of a buffer that throws, memory that runs out again as
+  the page is flushed) was never answered, and its thread took no request
+  after it. It is answered with a 500.
+- The same scripts: PHP code that runs as the request shuts down (a session
+  handler that writes then, a stream wrapper's close) and is the first to
+  mention `$_SERVER` built it from the request's data after that was freed,
+  where opcache is off.
+- `putenv()` in an `offload()` job stayed for every later job of its offload
+  thread, whichever request's. A job starts from what the thread set before
+  its first one, as a request does.
+- A thread that was interrupted (a request past its deadline, the blocking
+  detector) at the moment it ended could have the interrupt written into
+  memory that it had freed.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -321,7 +348,9 @@ connection that `get()` gave under `Context::run()` stays the fiber's after
 `run()` returns, and what `Context::defer()` registered there runs when the
 fiber ends; once such a context has ended (a `withTimeout()` that ran out)
 the fiber's next `get()` returns a new connection. A pool's `$reset` no
-longer sees an open transaction: it is rolled back first.
+longer sees an open transaction: it is rolled back first. A thread past
+`maxRequests()` or `maxMemory()` serves on while as many threads as the
+pool has are still finishing the requests they held when they were replaced.
 
 ## [0.10.0] - 2026-12-01
 

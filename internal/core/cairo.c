@@ -6,6 +6,7 @@
 // cairo_next_event() and runs every request in its own Fiber.
 
 #include <pthread.h>
+#include <sched.h>
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -45,6 +46,7 @@
 #include "fiber_local.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "hardlimit.h"
 #include "parked.h"
 #include "opcache_times.h"
 #include "startgate.h"
@@ -310,6 +312,7 @@ typedef struct {
 	_Atomic(volatile zend_bool *) vm_interrupt;
 #endif
 	atomic_bool poked;   // by cairo_interrupt(): a deadline has passed
+	atomic_bool busy;    // held by whoever writes through vm_interrupt, and by the thread while it takes the pointer away
 } cairo_thread_slot;
 
 static cairo_thread_slot cairo_slots[CAIRO_MAX_THREADS];
@@ -323,10 +326,22 @@ static void cairo_interrupt_register(void)
 	}
 }
 
+// The flag is in the thread's own globals, which the thread frees when it
+// ends: another thread that has read the pointer must have written through
+// it before the thread goes on to that. Held for two instructions.
+static void cairo_slot_lock(cairo_thread_slot *slot)
+{
+	while (atomic_exchange(&slot->busy, true)) {
+		sched_yield();
+	}
+}
+
 static void cairo_interrupt_unregister(void)
 {
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS) {
+		cairo_slot_lock(&cairo_slots[cairo_tid]);
 		atomic_store(&cairo_slots[cairo_tid].vm_interrupt, NULL);
+		atomic_store(&cairo_slots[cairo_tid].busy, false);
 	}
 }
 
@@ -336,6 +351,11 @@ void cairo_thread_adopt(int tid)
 	cairo_interrupt_register();
 }
 
+void cairo_thread_leave(void)
+{
+	cairo_interrupt_unregister();
+}
+
 // Has thread tid run cairo_on_interrupt at its next safe point. Called from
 // any thread.
 void cairo_vm_interrupt(int tid)
@@ -343,6 +363,7 @@ void cairo_vm_interrupt(int tid)
 	if (tid < 0 || tid >= CAIRO_MAX_THREADS) {
 		return;
 	}
+	cairo_slot_lock(&cairo_slots[tid]);
 #if PHP_VERSION_ID >= 80200
 	zend_atomic_bool *flag = atomic_load(&cairo_slots[tid].vm_interrupt);
 	if (flag != NULL) {
@@ -354,6 +375,7 @@ void cairo_vm_interrupt(int tid)
 		*flag = 1;
 	}
 #endif
+	atomic_store(&cairo_slots[tid].busy, false);
 }
 
 // Called from any goroutine.
@@ -646,6 +668,15 @@ static void cairo_flush(void *server_context)
 	cairo_extensions_flush();
 }
 
+static int cairo_deactivate(void)
+{
+	const cairo_cserver *cs = cairo_cserving();
+	if (cs != NULL) {
+		cs->closed();
+	}
+	return SUCCESS;
+}
+
 static int cairo_send_headers(sapi_headers_struct *headers)
 {
 	const cairo_cserver *cs = cairo_cserving();
@@ -773,7 +804,7 @@ static sapi_module_struct cairo_sapi_module = {
 	php_module_shutdown_wrapper,  /* shutdown */
 
 	NULL,                         /* activate */
-	NULL,                         /* deactivate */
+	cairo_deactivate,             /* deactivate */
 
 	cairo_ub_write,               /* unbuffered write */
 	cairo_flush,                  /* flush */
@@ -910,6 +941,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	cairo_cserve_forget();
 	int status;
 	for (;;) {
+		cairo_hardlimit_request(true);
 		bool in_c = cairo_cserve_take(tid);
 		status = cairo_startgate_startup();
 		if (status != 0) {
@@ -933,6 +965,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			break;
 		}
 	}
+	cairo_hardlimit_request(false);
 	ts_free_thread();
 	return status;
 }

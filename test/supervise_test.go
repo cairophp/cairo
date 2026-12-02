@@ -212,6 +212,20 @@ func testRecycledThreadCrashesWhileTheNewOneBoots(t *testing.T, concurrency stri
 	}
 }
 
+// An allocation past PHP's hard memory limit, where PHP 8.6 ends its
+// process, ends the thread that made it and no other: the server answers
+// on, from a fresh thread.
+func TestHardMemoryLimitEndsTheThreadOnly(t *testing.T) {
+	fetch := startSupervise(t)
+	_, first := fetch("/boot")
+	if code, body := fetch("/hard"); code != 500 {
+		t.Fatalf("/hard: %d (%q), want 500", code, body)
+	}
+	if code, second := fetch("/boot"); code != 200 || second == first {
+		t.Fatalf("/boot after /hard: %d %q (before: %q), want 200 from a new thread", code, second, first)
+	}
+}
+
 // maxMemory: a thread whose PHP memory grows past the limit is replaced.
 func TestMaxMemoryRecyclesThread(t *testing.T) {
 	fetch := startSupervise(t, "CAIRO_MAX_MEMORY=24M")

@@ -13,7 +13,7 @@ use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\RequestLocal;
 
-use function Cairo\{async, await, sleep};
+use function Cairo\{async, await, offload, sleep};
 
 final class Tenant
 {
@@ -29,6 +29,20 @@ final class Tenant
         self::$seen[] = $name;
         return self::$seen;
     }
+}
+
+/**
+ * For offload(): what the job started with, after which it sets TENANT and
+ * unsets BOOTED on its offload thread.
+ *
+ * @return array{tenant: string|false, booted: string|false}
+ */
+function tenant_job(string $name): array
+{
+    $before = ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')];
+    putenv('TENANT=' . $name);
+    putenv('BOOTED');
+    return $before;
 }
 
 Tenant::$current = 'boot';   // what each request starts with
@@ -65,6 +79,10 @@ $http->get('/env', function (Request $req): Response {
     $after = await(async(fn (): array => ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')]));
     return Response::json(['before' => $before, 'after' => $after, 'listed' => getenv()['TENANT'] ?? null]);
 });
+
+// The same in a job on an offload thread, whose next job is another
+// request's: it starts from what server.php set there.
+$http->get('/env/offloaded', fn (Request $req): Response => Response::json(offload('tenant_job', (string) $req->query('name'))));
 
 // Adds a feature to the tenant's list, waits while other requests run, and
 // answers the list: the boot list and its own.

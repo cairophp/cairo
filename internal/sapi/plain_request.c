@@ -205,6 +205,9 @@ static void put_joined(zval *arr, const char *key, const char *a, size_t an, con
 // REQUEST_TIME_FLOAT, and PHP_AUTH_USER and PHP_AUTH_PW as PHP-FPM does.
 static void server_vars(zval *arr)
 {
+	if (Z_TYPE(ev) != IS_ARRAY) {
+		return;   // begin() refused the event
+	}
 	HashTable *e = Z_ARRVAL(ev);
 	size_t n, pn, qn, nn, pin;
 	const char *path = str(e, "path", &pn), *query = str(e, "query", &qn);
@@ -349,8 +352,15 @@ static void serve(void)
 	clear_exit();
 	zend_call_destructors();
 	clear_exit();
-	php_output_end_all();
-	cairo_plain_answer();
+	// Each in a try, as PHP's own shutdown has them: a buffer's callback
+	// that throws, or memory that runs out again for a page that reached
+	// its limit, ends that step and not the answer.
+	zend_try {
+		php_output_end_all();
+	} zend_end_try();
+	zend_try {
+		cairo_plain_answer();
+	} zend_end_try();
 	cairo_plain_runtime_call("end");
 }
 
@@ -362,11 +372,20 @@ static void request_shutdown(void)
 		return;
 	}
 	SG(post_read) = 1;
-	cairo_plain_answer_free();
+}
+
+// The event goes after the last PHP code of the request, not as the module
+// shuts down: a session's save handler runs after that, and the first
+// mention of $_SERVER there builds it from the event (server_vars).
+static void closed(void)
+{
+	cairo_plain_answer_closed();
 	if (Z_TYPE(ev) != IS_UNDEF) {
 		zval_ptr_dtor(&ev);
 		ZVAL_UNDEF(&ev);
 	}
+	script = NULL;
+	cookie = NULL;
 }
 
 // The PHP request has ended: nothing here points into its memory any more.
@@ -454,6 +473,7 @@ static const zend_function_entry functions[] = {
 static const cairo_cserver server = {
 	.begin = begin,
 	.serve = serve,
+	.closed = closed,
 	.end = end,
 	.read_cookies = read_cookies,
 	.register_variables = server_vars,

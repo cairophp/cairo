@@ -43,6 +43,10 @@ if (($version = (int) getenv('MERCURE_COMPATIBILITY')) !== 0) {
 if (getenv('MERCURE_SUBSCRIPTIONS') === '1') {
     $hub->subscriptions();
 }
+// A hub takes 10,000 subscribers at once unless limits() says otherwise.
+if (($limit = (int) getenv('MERCURE_LIMIT')) > 0) {
+    $hub->limits(total: $limit);
+}
 
 // The hub's own metrics (mercure_*) join Cairo's where a server has them.
 if (($ops = (string) getenv('CAIRO_OPS')) !== '') {

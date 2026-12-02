@@ -1390,9 +1390,10 @@ namespace Cairo\Http {
          * of $origins (a host, with * for any run of characters:
          * 'app.example.com', '*.example.com'). $protocols are the
          * subprotocols the client may choose from, in your order of
-         * preference. A message of the client over $maxMessage bytes closes
-         * the socket. Go pings the client every $ping seconds and drops one
-         * that does not answer (0 for no pings).
+         * preference. A message of the client over $maxMessage bytes (1 GiB
+         * at most) closes the socket, and so does a text message that is not
+         * UTF-8. Go pings the client every $ping seconds and drops one that
+         * does not answer (0 for no pings).
          *
          * Give the route noTimeout() when the server has a timeout.
          *
@@ -1804,11 +1805,17 @@ namespace Cairo\Http {
         {
         }
 
+        /** How many subscriptions a hub holds at once unless limits() says otherwise. */
+        public const SUBSCRIPTIONS = 10000;
+
         /**
          * How many subscriptions may be open at once: in all, with one
-         * token, and from one client address. 0 is no limit.
+         * token, and from one client address. 0 is no limit. A hub has a
+         * limit in all from the start, because a subscription costs its
+         * client nothing and the server memory. It has none for a client's
+         * address: behind a proxy every client has the proxy's.
          */
-        public function limits(int $total = 0, int $perToken = 0, int $perClient = 0): static
+        public function limits(int $total = self::SUBSCRIPTIONS, int $perToken = 0, int $perClient = 0): static
         {
         }
 
@@ -1903,6 +1910,16 @@ namespace Cairo\Grpc {
 
         /** Upper bound in seconds for any call, applied when the client sets a later or no deadline. */
         public function maxDuration(float $seconds): static
+        {
+        }
+
+        /**
+         * Answer server reflection (grpc.reflection.v1 and v1alpha), which
+         * tools like grpcurl use to call a server without its .proto files.
+         * It tells every client that reaches the port the services and
+         * messages of the app, so it is off unless asked for.
+         */
+        public function reflection(bool $on = true): static
         {
         }
 

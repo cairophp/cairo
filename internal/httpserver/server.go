@@ -112,7 +112,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, served{stall: seconds(decl.WriteTimeout), intake: in})
+		var h http.Handler = routeHandler(r, php, cache, log, served{stall: stallOf(decl.WriteTimeout), paced: decl.WriteTimeout <= 0, intake: in})
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -220,7 +220,7 @@ type event struct {
 	ended  bool          // the handler is returning: w is not to be used
 	began  began         // what PHP made of the client instead of answering: a stream, a WebSocket
 	req    *http.Request // what a WebSocket's handshake reads (websocket.go)
-	stall  time.Duration // the server's write timeout, which a stream gives each write
+	stall  time.Duration // how long one write may take: the server's write timeout, or defaultStall
 	upload *bodyStream   // the request's body, when PHP reads it in pieces (bodystream.go)
 
 	route   int
@@ -245,7 +245,8 @@ type event struct {
 
 // release gives back what the request's body held: its bytes of the
 // server's budget, and the files of its form, which stand in for the body
-// they came in and count until they are removed.
+// they came in and count until they are removed. A body that PHP read in
+// pieces ends here: PHP has answered, and the handler in Go still runs.
 func (ev *event) release() {
 	if ev.held > 0 {
 		ev.holds.give(ev.held)
@@ -253,6 +254,9 @@ func (ev *event) release() {
 	}
 	if ev.form != nil {
 		ev.form.cleanup()
+	}
+	if ev.upload != nil {
+		ev.upload.end()
 	}
 }
 
@@ -334,7 +338,8 @@ func (ev *event) Tail() []byte { return ev.body }
 
 // served is what the routes of one server have in common.
 type served struct {
-	stall  time.Duration // the server's write timeout (event.stall)
+	stall  time.Duration // how long one write to a client may take (event.stall)
+	paced  bool          // no write timeout: a large answer is written piece by piece, each in stall
 	intake *intake
 }
 
@@ -350,6 +355,10 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		}
 	}
 	name := r.Method + " " + r.Path
+	var pace time.Duration // of a large answer's pieces; 0 where the server's write timeout bounds the answer
+	if srv.paced {
+		pace = srv.stall
+	}
 	var policy *cachePolicy
 	if r.Cache != nil {
 		policy = newCachePolicy(r.ID, *r.Cache)
@@ -369,7 +378,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		if cached {
 			resp, refresh := cache.lookup(key, policy, req.Method == http.MethodGet)
 			if resp != nil && !refresh {
-				resp.write(w)
+				resp.write(w, pace)
 				return
 			}
 			stale = resp
@@ -398,7 +407,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 				return
 			}
 			defer resp.free()
-			resp.write(w)
+			resp.write(w, pace)
 			return
 		}
 		call := func(ctx context.Context) (*response, error) {
@@ -408,7 +417,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		}
 		if stale != nil {
 			cache.refresh(req.Context(), key, policy, call)
-			stale.write(w)
+			stale.write(w, pace)
 			return
 		}
 		resp, err := cache.fetch(req.Context(), key, policy, call)
@@ -416,7 +425,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 			writeError(w, req, err, log)
 			return
 		}
-		resp.write(w)
+		resp.write(w, pace)
 	})
 }
 
@@ -545,8 +554,10 @@ func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.L
 
 // write sends the response. Its header may be the cache's, so the map is
 // never handed over; a value slice is, because decodeAnswer left it no room
-// to be appended to in place.
-func (r *response) write(w http.ResponseWriter) {
+// to be appended to in place. With pace, a body of more than a piece is
+// written piece by piece, each within pace: the client that stops reading
+// is cut, and what it held (a goroutine, a body that PHP lent) is free.
+func (r *response) write(w http.ResponseWriter, pace time.Duration) {
 	h := w.Header()
 	for k, vs := range r.header {
 		if old, ok := h[k]; ok {
@@ -556,7 +567,19 @@ func (r *response) write(w http.ResponseWriter) {
 		h[k] = vs
 	}
 	w.WriteHeader(r.status)
-	_, _ = w.Write(r.body)
+	if pace <= 0 || len(r.body) <= stallPiece {
+		_, _ = w.Write(r.body)
+		return
+	}
+	rc := http.NewResponseController(w)
+	for b := r.body; len(b) > 0; {
+		n := min(len(b), stallPiece)
+		_ = rc.SetWriteDeadline(time.Now().Add(pace)) // a writer without deadlines had none to pass
+		if _, err := w.Write(b[:n]); err != nil {
+			return
+		}
+		b = b[n:]
+	}
 }
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }

@@ -168,6 +168,38 @@ change the PHP API; patch versions do not.
 - `filter_input()`, `filter_input_array()` and `filter_has_var()` find the
   request's input in isolated mode and in a classic route, where they found
   nothing. `INPUT_SERVER` works in every script of classic mode.
+- A write to a client has 60 seconds on a server with no write timeout: a
+  piece of a streamed answer, a WebSocket's message, an event of a topic, a
+  piece (64 KiB) of a large answer. A client that stopped reading held what
+  was written to it for good: the answer's memory, and in isolated and
+  classic mode the PHP thread that streamed. `timeouts(write:)` sets
+  another time, as before.
+- A gRPC stream's reply has 60 seconds to be written. A client that took no
+  replies held the handler's send, and after it the call, without end, past
+  `maxDuration()` too: the call now ends with `CANCELLED`.
+- One gRPC connection has 250 calls open at most, as an HTTP/2 connection
+  of Go's own server; the next ones wait in the client. There was no limit.
+- gRPC reflection is the app's choice: `$grpc->reflection()`. Every server
+  described its services and messages to whoever reached its port.
+- A listener of topics (`Response::eventsFrom()`) that is dropped for
+  reading too slowly ends cleanly. Its handler returned while its events
+  were still being written to the connection, which could crash the
+  process.
+- A WebSocket client that does not read can no longer stop the topics of
+  the process, nor hold `$ws->close()`: a send that waits for room holds no
+  lock, and a close waits no longer than its request lasts.
+- A WebSocket's text message that is not UTF-8 closes the socket with
+  status 1007, as the protocol asks, and never reaches PHP.
+- `Response::websocket(maxMessage:)` takes 1 GiB at most. A message of
+  2 GiB or more was handed to PHP with a wrong length.
+- A route with `streamBody()` whose handler answers before it read the body
+  keeps its connection only if the rest arrives within a second, and a
+  client that resets such a request can no longer crash the process: the
+  body is not read once the request has ended.
+- The listener of `redirectHttp()` closes a connection that says nothing
+  for 10 seconds. It kept one for as long as its client liked.
+- A Mercure hub takes 10,000 subscribers at once unless `limits()` says
+  otherwise. It had no limit.
 
 **Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
@@ -183,7 +215,10 @@ one-part parameter through `%2F` declares the parameter as the rest of the
 path (`{name...}`). A request header with `_` or another character that is
 no letter, digit or `-` in its name no longer reaches PHP: a client that
 sent `X_Token` sends `X-Token`. A cookie's name is not URL-decoded and a
-`+` in its value stays a plus sign, as under PHP-FPM.
+`+` in its value stays a plus sign, as under PHP-FPM. A gRPC server
+answers reflection (grpcurl, Postman) only with `$grpc->reflection()` in its
+declaration. A WebSocket handler that asked for messages of more than 1 GiB
+(`maxMessage:`) throws.
 
 ## [0.10.0] - 2026-12-01
 

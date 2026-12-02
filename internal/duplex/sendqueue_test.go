@@ -160,3 +160,102 @@ func TestSendQueueTellsWhenIdle(t *testing.T) {
 		t.Fatalf("idle was called %d times for 10 messages queued behind a held writer", n)
 	}
 }
+
+// fill queues messages behind a held writer until there is no room.
+func fill(t *testing.T, q *SendQueue) (queued int) {
+	t.Helper()
+	for i := 0; i < 3*sendQueue; i++ {
+		ok, err := q.TryPut([]byte{1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			queued++
+		}
+	}
+	return queued
+}
+
+// A client that does not read holds back what is written to it and nothing
+// else: a put that waits for room leaves when the queue is closed, the
+// close waits for the writer alone, and a put meanwhile does not wait.
+func TestSendQueueWaitsHoldNoLock(t *testing.T) {
+	var s sink
+	s.hold.Lock()
+	q := NewSendQueue(s.write, nil)
+	queued := fill(t, q)
+	put := make(chan error, 1)
+	var more atomic.Int32 // the writer may take one message after fill
+	go func() {
+		for {
+			if err := q.Put(context.Background(), []byte{1}); err != nil {
+				put <- err
+				return
+			}
+			more.Add(1)
+		}
+	}()
+	closed := make(chan error, 1)
+	go func() { closed <- q.Close() }()
+	// Whether the put found the queue full or already closed.
+	if err := <-put; !errors.Is(err, ErrClosed) {
+		t.Fatalf("the put that waited when the queue was closed: %v", err)
+	}
+	if _, err := q.TryPut([]byte{1}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a put while the close waits for the writer: %v", err)
+	}
+	select {
+	case err := <-closed:
+		t.Fatalf("the close returned before the writer had written: %v", err)
+	default:
+	}
+	s.hold.Unlock()
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if got, want := len(s.all()), queued+int(more.Load()); got != want {
+		t.Fatalf("%d of the %d queued messages were written", got, want)
+	}
+}
+
+// Stop gives up a client whose write cannot be ended: the close and the
+// puts return at once, and nothing more is written.
+func TestSendQueueStop(t *testing.T) {
+	var s sink
+	s.hold.Lock()
+	q := NewSendQueue(s.write, nil)
+	fill(t, q)
+	put := make(chan error, 1)
+	go func() {
+		for {
+			if err := q.Put(context.Background(), []byte{1}); err != nil {
+				put <- err
+				return
+			}
+		}
+	}()
+	closed := make(chan error, 1)
+	go func() { closed <- q.Close() }()
+	q.Stop()
+	q.Stop()
+	for _, got := range []chan error{put, closed} {
+		if err := <-got; !errors.Is(err, ErrStopped) && !errors.Is(err, ErrClosed) {
+			t.Fatalf("after Stop: %v", err)
+		}
+	}
+	if err := q.Close(); !errors.Is(err, ErrStopped) {
+		t.Fatalf("a close after Stop: %v", err)
+	}
+	s.hold.Unlock()
+	until(t, "the writer has ended", func() bool {
+		select {
+		case <-q.done:
+			return true
+		default:
+			return false
+		}
+	})
+	if got := len(s.all()); got > 1 {
+		t.Fatalf("%d messages were written after Stop, at most the one in the writer's hand may be", got)
+	}
+}

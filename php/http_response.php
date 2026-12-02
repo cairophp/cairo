@@ -135,9 +135,10 @@ namespace Cairo\Http {
          * of $origins (a host, with * for any run of characters:
          * 'app.example.com', '*.example.com'). $protocols are the
          * subprotocols the client may choose from, in your order of
-         * preference. A message of the client over $maxMessage bytes closes
-         * the socket. Go pings the client every $ping seconds and drops one
-         * that does not answer (0 for no pings).
+         * preference. A message of the client over $maxMessage bytes (1 GiB
+         * at most) closes the socket, and so does a text message that is not
+         * UTF-8. Go pings the client every $ping seconds and drops one that
+         * does not answer (0 for no pings).
          *
          * Give the route noTimeout() when the server has a timeout.
          *
@@ -152,6 +153,9 @@ namespace Cairo\Http {
             int $maxMessage = 65536,
             float $ping = 30.0,
         ): self {
+            if ($maxMessage > 1 << 30) {
+                throw new \InvalidArgumentException('A WebSocket message has 1 GiB at most, not ' . $maxMessage . ' bytes');
+            }
             $options = ['origins' => array_values($origins), 'protocols' => array_values($protocols),
                 'max_message' => $maxMessage, 'ping' => $ping];
             $response = new self();

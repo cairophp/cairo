@@ -16,6 +16,7 @@ import (
 // the thread, and where a script is served in C, between two PHP requests,
 // it ended the process.
 func TestRequestPastMemoryLimitFailsAlone(t *testing.T) {
+	needsMemoryLimit(t)
 	ini := filepath.Join(t.TempDir(), "php.ini")
 	if err := os.WriteFile(ini, []byte("memory_limit = 8M\npost_max_size = 64M\n"), 0o644); err != nil {
 		t.Fatal(err)

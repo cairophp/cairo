@@ -54,11 +54,12 @@ typedef struct {
 // A function is under the entry that names it when the thread has that
 // one on its list, and else under its extension's: which of the two an app
 // listed first makes no difference, and each thread goes by its own list.
-typedef struct {
+typedef struct nb_fn {
 	zif_handler orig;   // the function's own handler once nb_turn stands in for it
 	uint16_t own;       // the entry that names the function
 	uint16_t module;    // the entry of its whole extension
 	bool pdo;           // one of PDO's: the entry of its connection's driver comes first
+	struct nb_fn *next; // in marks
 } nb_fn;
 
 // What an entry is of the functions it marks.
@@ -68,6 +69,10 @@ static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn
 static pthread_mutex_t nb_mu = PTHREAD_MUTEX_INITIALIZER;   // the entries, and the marking of functions
 static nb_entry nb_entries[NB_MAX];
 static int nb_entry_count;
+// Every mark, for the life of the process (under nb_mu). PHP frees its
+// function tables when it shuts down, and a mark that only a function
+// pointed to would be memory that nothing knows of any more.
+static nb_fn *marks;
 static bool nb_methods;   // a marked function is a method: classes of an app may have copies of it
 
 // ---- the calling thread ----
@@ -377,6 +382,8 @@ static void mark(zend_function *fn, int entry, nb_kind kind, bool wrap)
 	if (is_new) {
 		f = pecalloc(1, sizeof(*f), 1);
 		f->own = f->module = NB_NONE;
+		f->next = marks;
+		marks = f;
 	}
 	if (kind == NB_DRIVER) {
 		__atomic_store_n(&f->pdo, true, __ATOMIC_RELAXED);
@@ -691,6 +698,18 @@ static void nb_startup(void)
 	nb_free_startup();
 }
 
+// The request shuts down and no fiber is left to take turns: the gates'
+// places are freed, and a listed call from here on passes none.
+static void nb_request_shutdown(void)
+{
+	if (CG(unclean_shutdown)) {
+		return;
+	}
+	for (int e = 0; e < NB_MAX; e++) {
+		gate(e, 0);
+	}
+}
+
 // The request's memory goes with it: its fibers, and Turns' methods. What
 // the thread calls from here on (its shutdown) is never listed.
 static void nb_request_end(void)
@@ -708,5 +727,6 @@ static void nb_request_end(void)
 const cairo_extension cairo_nonblock = {
 	.startup = nb_startup,
 	.request_end = nb_request_end,
+	.request_shutdown = nb_request_shutdown,
 	.functions = nb_functions,
 };

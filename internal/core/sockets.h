@@ -35,6 +35,10 @@ int cairo_sockets_wait(int64_t ns);
 // Wakes the thread whose mailbox holds waker from cairo_sockets_wait().
 void cairo_sockets_wake(int32_t waker);
 
+// At request shutdown, once no fiber is left: closes the epoll and frees its
+// table. A wait after that opens another.
+void cairo_sockets_shutdown(void);
+
 // The PHP request of the calling thread has ended: its epoll is closed.
 void cairo_sockets_request_end(void);
 

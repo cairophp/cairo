@@ -29,6 +29,10 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request);
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_local_startup(void);
 
+// At request shutdown, once no fiber is left: frees the stores and the lists
+// of slots.
+void cairo_local_shutdown(void);
+
 // After request shutdown: the slots and stores were the request's memory.
 void cairo_local_request_end(void);
 

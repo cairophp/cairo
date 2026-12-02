@@ -91,12 +91,15 @@ func TestClassicRequestsStartFresh(t *testing.T) {
 				t.Fatalf("request %d: %q, want a fresh PHP request", i, body)
 			}
 		}
-		// A fatal error ends its PHP request only.
-		if resp, body := classicGet(t, http.DefaultClient, base+"/fatal.php"); resp.StatusCode != 500 || !strings.HasPrefix(body, "partial") {
-			t.Fatalf("fatal.php: %d %q", resp.StatusCode, body)
-		}
-		if _, body := classicGet(t, http.DefaultClient, base+"/state.php"); !strings.Contains(body, `"hits":1`) {
-			t.Fatalf("after a fatal error: %q", body)
+		// A fatal error ends its PHP request only: an allocation past
+		// PHP's hard memory limit too, where PHP 8.6 ends its process.
+		for _, script := range []string{"/fatal.php", "/hard.php"} {
+			if resp, body := classicGet(t, http.DefaultClient, base+script); resp.StatusCode != 500 || !strings.HasPrefix(body, "partial") {
+				t.Fatalf("%s: %d %q", script, resp.StatusCode, body)
+			}
+			if _, body := classicGet(t, http.DefaultClient, base+"/state.php"); !strings.Contains(body, `"hits":1`) {
+				t.Fatalf("after %s: %q", script, body)
+			}
 		}
 	})
 }

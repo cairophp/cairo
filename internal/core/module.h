@@ -13,6 +13,10 @@ void cairo_signals_onstack(void);
 // thread of the command line, which cairo_thread_run() did not start.
 void cairo_thread_adopt(int tid);
 
+// The calling thread's PHP is about to shut down: no other thread
+// interrupts it from now on (cairo_vm_interrupt()).
+void cairo_thread_leave(void);
+
 // Puts the defaults that both SAPIs share into configuration_hash, below
 // what a php.ini sets.
 void cairo_shared_ini_defaults(HashTable *configuration_hash);

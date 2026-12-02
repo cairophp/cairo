@@ -79,6 +79,8 @@ type Engine struct {
 	workers []atomic.Pointer[thread]           // run requests as fibers; a slot's thread is replaced on recycle
 	offload []atomic.Pointer[thread]           // run Cairo\offload() jobs, one at a time each
 
+	drainMu  sync.Mutex
+	draining int // request threads replaced at a limit that have not ended (drain.go)
 	tidMu    sync.Mutex
 	freeTids []int // thread ids of recycled threads, for reuse
 	nextTid  int
@@ -159,6 +161,8 @@ type thread struct {
 	ready    chan struct{} // closed when the thread first came to its loop, or ended before
 	up       bool          // ready is closed; collect's goroutine alone reads and sets it
 	left     chan struct{} // closed when the thread ended after it asked for a replacement
+	drains   bool          // replaced at a limit, it has one of the places of drain.go; under drainMu, as overdue
+	overdue  string        // the limit it reached while all those places were taken, or ""
 
 	// Reloads (see reload.go).
 	swapped  chan struct{} // closed when its replacement has its pool slot

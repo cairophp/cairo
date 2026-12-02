@@ -22,6 +22,10 @@ typedef struct cairo_cserver {
 	// freed as the request ends, with the request's own.
 	void (*begin)(int64_t id, const char *event, size_t len);
 	void (*serve)(void);   // runs the request and answers its call
+	// The request has run its last PHP code and its memory is still there
+	// (the SAPI's deactivate): PHP code runs until then, a session's save
+	// handler and a stream wrapper's close after the modules shut down.
+	void (*closed)(void);
 	void (*end)(void);     // the PHP request has ended: forget what pointed into it
 	char *(*read_cookies)(void);
 	void (*register_variables)(struct _zval_struct *track_vars);   // $_SERVER

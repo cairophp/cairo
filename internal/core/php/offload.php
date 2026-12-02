@@ -140,8 +140,40 @@ namespace Cairo\Internal {
     /** Runs Cairo\offload() jobs, one at a time, on an offload thread. */
     final class OffloadWorker
     {
+        /** @var list<\Closure(self): void> what onStart() was given */
+        private static array $starters = [];
+        /** @var list<\Closure(): void> what afterJob() was given */
+        private array $afterJob = [];
+
+        /**
+         * @internal Calls $start with the worker of each offload thread
+         * that starts, once the thread has run server.php and before its
+         * first job (as Scheduler::onStart() does on a request thread).
+         *
+         * @param \Closure(self): void $start
+         */
+        public static function onStart(\Closure $start): void
+        {
+            self::$starters[] = $start;
+        }
+
+        /**
+         * @internal Calls $after when each job of this thread has ended:
+         * the thread's one PHP request runs the jobs of every request, and
+         * what one of them left on the thread is not for the next.
+         *
+         * @param \Closure(): void $after
+         */
+        public function afterJob(\Closure $after): void
+        {
+            $this->afterJob[] = $after;
+        }
+
         public function run(): void
         {
+            foreach (self::$starters as $start) {
+                $start($this);
+            }
             while (true) {
                 $event = \cairo_next_event(true);   // null: woken for nothing
                 $type = $event['type'] ?? null;
@@ -158,6 +190,9 @@ namespace Cairo\Internal {
                     $out = serialize(['ok' => false, 'class' => $e::class, 'message' => $e->getMessage()]);
                 }
                 \cairo_offload_done($out);
+                foreach ($this->afterJob as $after) {
+                    $after();
+                }
             }
         }
     }

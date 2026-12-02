@@ -32,7 +32,8 @@ import (
 // requests to the old thread and sends it a "retire" event. The old thread
 // serves until then, so no request waits behind the boot of the new one,
 // finishes the requests it holds, then exits. A reload replaces every thread
-// that way (reload.go).
+// that way (reload.go). How many such threads may still hold requests at a
+// time has a bound (drain.go).
 //
 // A replacement that ends before its loop takes no slot: the code on disk
 // does not start (a parse error, an exception, another declaration), and the
@@ -119,6 +120,7 @@ func (e *Engine) threadExited(t *thread, status int) {
 	if t.pool == poolOffload {
 		e.jobLost(t)
 	}
+	e.drained(t)
 	// No call is between the thread's tables and its inbox while this is
 	// held, and with retiring, nothing is queued here from now on (a crash
 	// can come before retire() got as far as retired). keep reads gone
@@ -246,6 +248,10 @@ func (e *Engine) retire(old *thread, reason string) {
 	if old.pool != poolWorker || old.retiring.Swap(true) {
 		return
 	}
+	if reason != reasonReload && !e.mayDrain(old, reason) {
+		old.retiring.Store(false)
+		return
+	}
 	e.replace(old, reason)
 }
 
@@ -254,6 +260,7 @@ func (e *Engine) replace(old *thread, reason string) {
 	nt, err := e.spare(old.slot)
 	if err != nil {
 		old.retiring.Store(false)
+		e.drained(old)
 		e.log.Error("php thread not replaced", "thread", old.id, "reason", reason, "err", err)
 		return
 	}
@@ -297,6 +304,7 @@ func (e *Engine) keep(old, nt *thread, reason string) {
 		e.replace(old, reason)
 		return
 	}
+	e.drained(old)
 	err := errors.New("the code on disk did not start (see the PHP errors above); the thread serves on with the code it has")
 	if nt.differs.Load() {
 		err = ErrDeclarationChanged

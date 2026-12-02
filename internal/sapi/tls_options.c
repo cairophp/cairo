@@ -118,7 +118,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 			case OPT_PIN:
 				// A digest, or digests by their algorithm; Go refuses the rest.
 				if (Z_TYPE_P(val) == IS_STRING || Z_TYPE_P(val) == IS_ARRAY) {
-					Z_ADDREF_P(val);
+					Z_TRY_ADDREF_P(val);   // a literal of the script is not refcounted
 					add_assoc_zval_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), val);
 				} else {
 					add_assoc_bool_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), 0);

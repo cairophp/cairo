@@ -28,6 +28,7 @@ typedef struct cairo_local_store {
 // All per thread, in the memory of its PHP request: each PHP request registers
 // its slots when it runs server.php (cairo_local_request_end() forgets them).
 static __thread zval **cairo_slots;  // the static properties
+static __thread zend_property_info **cairo_slot_infos;  // their declarations, for their types
 static __thread uint32_t cairo_slot_count;
 static __thread HashTable cairo_requests;  // request id -> its store, until cairo_local_end()
 static __thread bool cairo_requests_init;
@@ -43,6 +44,24 @@ static cairo_local_store *cairo_running(void)
 	return cairo_live != NULL ? cairo_live : &cairo_boot;
 }
 
+// A value that the request passed by reference is a reference that the
+// typed property is a source of, as long as it is the property's value. It
+// stops being so when its store is freed: whoever else holds it may assign
+// it any type from then on.
+static void cairo_leave_property(zval *value, const zend_property_info *info)
+{
+	if (!Z_ISREF_P(value) || !ZEND_REF_HAS_TYPE_SOURCES(Z_REF_P(value))) {
+		return;
+	}
+	const zend_property_info *source;
+	ZEND_REF_FOREACH_TYPE_SOURCES(Z_REF_P(value), source) {
+		if (source == info) {
+			ZEND_REF_DEL_TYPE_SOURCE(Z_REF_P(value), info);
+			return;
+		}
+	} ZEND_REF_FOREACH_TYPE_SOURCES_END();
+}
+
 // Values are freed only from PHP functions, never inside a fiber switch,
 // where a destructor running PHP code could switch fibers itself.
 static void cairo_free_dead(void)
@@ -51,6 +70,7 @@ static void cairo_free_dead(void)
 		cairo_local_store *s = cairo_dead;
 		cairo_dead = s->next_dead;
 		for (uint32_t i = 0; i < cairo_slot_count; i++) {
+			cairo_leave_property(&s->values[i], cairo_slot_infos[i]);
 			zval_ptr_dtor(&s->values[i]);
 		}
 		efree(s->values);
@@ -163,6 +183,8 @@ PHP_FUNCTION(cairo_local_register)
 	}
 	cairo_slots = safe_erealloc(cairo_slots, cairo_slot_count + 1, sizeof(zval *), 0);
 	cairo_slots[cairo_slot_count] = slot;
+	cairo_slot_infos = safe_erealloc(cairo_slot_infos, cairo_slot_count + 1, sizeof(zend_property_info *), 0);
+	cairo_slot_infos[cairo_slot_count] = info;
 	cairo_boot.values = safe_erealloc(cairo_boot.values, cairo_slot_count + 1, sizeof(zval), 0);
 	ZVAL_UNDEF(&cairo_boot.values[cairo_slot_count]);
 	cairo_slot_count++;
@@ -218,6 +240,7 @@ PHP_FUNCTION(cairo_local_end)
 void cairo_local_request_end(void)
 {
 	cairo_slots = NULL;
+	cairo_slot_infos = NULL;
 	cairo_slot_count = 0;
 	cairo_requests_init = false;
 	cairo_boot = (cairo_local_store){0};

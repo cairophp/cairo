@@ -141,6 +141,14 @@ func TestTLSOptionsAreFollowed(t *testing.T) {
 		<-states
 	}
 
+	// A pin written in the code is a value that PHP shares and does not
+	// count: it is read as it is, and checked.
+	for _, form := range []string{"pin-string", "pin-array"} {
+		if got := tlsWith(t, addr, off(nil), form); got.Echo != "" || !strings.Contains(got.Error, "peer_fingerprint") {
+			t.Errorf("%s: %+v, want an error that names peer_fingerprint", form, got)
+		}
+	}
+
 	// Outside a fiber the thread waits for Go, with the same options.
 	at, _ := startTLSServer(t, cert, 0)
 	if got := tlsWith(t, at, off(map[string]any{"peer_fingerprint": wrong}), "starttls", "offload"); got.Echo != "" || !strings.Contains(got.Error, "peer_fingerprint") {

@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
+A security release: the fixes from a review of v0.10.0, in every mode.
+Request bodies, uploads, paths, headers and cookies reach PHP by PHP's rules
+and within php.ini's limits. What one request leaves on its PHP thread (a
+session, a time limit, output buffers, a connection with an answer still on
+its way, a pool's place, the environment) no longer reaches the next. Every
+write to a client and every request has a bound in time, the TLS of PHP's
+client streams follows the context's `ssl` options as ext/openssl does, and
+`cairo gen` writes no text of a .proto file as code. Upgrade from 0.10 and
+older; a few behaviours change, see "Upgrading from 0.10" below.
+
 ### Security
 
 - A file field's name in a multipart form could add entries of its own to
@@ -336,7 +348,7 @@ change the PHP API; patch versions do not.
   the metrics under a label of its own, a new series for each number. The
   code label is one of gRPC's seventeen, and such a call ends with UNKNOWN.
 
-**Upgrading.** Bodies and uploads follow php.ini now, and PHP's defaults
+**Upgrading from 0.10.** Bodies and uploads follow php.ini now, and PHP's defaults
 are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
 (`upload_max_filesize`). Raise them in php.ini (`cairo serve --php-ini`) for
 an app that takes more. `set_time_limit()` no longer changes anything in
@@ -377,6 +389,7 @@ go on to its own caller (a gateway) catches `Cairo\Grpc\ClientException` and
 throws a `Cairo\Grpc\Exception` with the code and the text its caller may
 read; code that catches `Cairo\Grpc\Exception` catches it as before.
 `cairo gen` refuses an `option php_namespace` that is no PHP namespace.
+Update the stubs package to `^0.11`, and the image tag to `0.11`.
 
 ## [0.10.0] - 2026-12-01
 
@@ -1472,7 +1485,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/cairophp/cairo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/cairophp/cairo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/cairophp/cairo/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/cairophp/cairo/compare/v0.8.0...v0.8.1

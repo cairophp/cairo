@@ -423,9 +423,10 @@ static cairo_fiber_state *cairo_owner_state(void)
 
 void cairo_throw_deadline(void)
 {
-	zend_string *name = zend_string_init("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
+	// Interned for the request: an autoloader that loads the class may keep
+	// the name (a frame of the exception's trace), which lives on after it.
+	zend_string *name = zend_string_init_interned("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
 	zend_class_entry *ce = zend_lookup_class(name);
-	zend_string_release(name);
 	zend_throw_exception(ce != NULL ? ce : zend_ce_exception, "context deadline exceeded", 0);
 }
 
@@ -924,6 +925,21 @@ void cairo_shutdown(void)
 #endif
 }
 
+static int close_entry(zval *entry)
+{
+	(void)entry;
+	return ZEND_HASH_APPLY_REMOVE;
+}
+
+// Closes what the thread keeps from one PHP request to the next (a
+// persistent stream, a persistent connection), last opened first, as PHP
+// does when its module shuts down. Left to ts_free_thread(), a destructor
+// runs after the globals it writes are freed.
+static void cairo_persistent_close(void)
+{
+	zend_hash_reverse_apply(&EG(persistent_list), close_entry);
+}
+
 // A request thread runs one PHP request for its whole life, or in classic
 // mode one for each request it takes (classic.h), which an extension may
 // serve in C (cserve.h).
@@ -957,6 +973,9 @@ int cairo_thread_run(int tid, const char *runtime_file)
 		}
 		cairo_interrupt_unregister();
 		php_request_shutdown(NULL);
+		// Freed with the request's memory; PHP before 8.6 keeps the pointer,
+		// and a next request that reads no body would free it again.
+		SG(request_info).content_type_dup = NULL;
 		cairo_cserve_done();
 		cairo_request_ended();   // after the request closed what it held
 		// A request served in C may have loaded the runtime, which asks for
@@ -966,6 +985,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 		}
 	}
 	cairo_hardlimit_request(false);
+	cairo_persistent_close();
 	ts_free_thread();
 	return status;
 }

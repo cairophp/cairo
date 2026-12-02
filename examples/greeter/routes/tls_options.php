@@ -50,8 +50,16 @@ if (!function_exists('cairo_example_tls')) {
 
 return function ($http): void {
     // GET /tls-options?addr=host:port&ssl={"peer_fingerprint":"..."}[&starttls=1][&offload=1]
+    // [&pin-string=1][&pin-array=1]: also a pin written in the code, which
+    // PHP does not count references of.
     $http->get('/tls-options', function (Request $req): Response {
         $ssl = json_decode($req->query('ssl') ?? '{}', true, 8, JSON_THROW_ON_ERROR);
+        if ($req->query('pin-string') !== null) {
+            $ssl['peer_fingerprint'] = '0000000000000000000000000000000000000000';
+        }
+        if ($req->query('pin-array') !== null) {
+            $ssl['peer_fingerprint'] = ['sha1' => '0000000000000000000000000000000000000000'];
+        }
         $args = [(string) $req->query('addr'), $ssl, $req->query('starttls') !== null];
         if ($req->query('offload') !== null) {
             return Response::json(Cairo\offload('cairo_example_tls', ...$args));

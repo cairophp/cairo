@@ -48,7 +48,9 @@ func TestReapChildTakesItsOwnChild(t *testing.T) {
 	if !waitable(t, other) {
 		t.Fatal("the other child did not end")
 	}
-	reapChild(pidfd, pid)
+	if err := reapChild(pidfd); err != nil {
+		t.Error(err)
+	}
 	if waitable(t, pid) {
 		t.Error("the child is still there to be waited for")
 	}
@@ -70,9 +72,35 @@ func TestReapChildLeavesAChildThatTookItsNumber(t *testing.T) {
 	if !waitable(t, other) {
 		t.Fatal("the other child did not end")
 	}
-	reapChild(pidfd, other) // as if other had taken pid's number
+	if err := reapChild(pidfd); err != nil { // other may have taken pid's number
+		t.Error(err)
+	}
 	if !waitable(t, other) {
 		t.Error("a child that was not the given-up one was reaped")
 	}
 	_, _ = syscall.Wait4(other, nil, 0, nil)
+}
+
+// A kernel that refuses the wait through the descriptor (Linux 5.3 has no
+// such wait; here the descriptor is no pidfd) ends the reaper: it does not
+// wait for a child it can never take.
+func TestReapChildEndsWhenTheKernelRefusesTheWait(t *testing.T) {
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(p[1]) })
+	if _, err := unix.Write(p[1], []byte{1}); err != nil { // readable, as the pidfd of a child that ended
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- reapChild(p[0]) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("no error for a wait that the kernel refused")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reaper still waits")
+	}
 }

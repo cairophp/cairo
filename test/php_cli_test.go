@@ -153,6 +153,9 @@ func TestPHPCommandLineOptions(t *testing.T) {
 		"another loop's suspension": {cliRun{args: []string{"php", "-r", `echo "a"; Fiber::suspend(); echo "b";`}}, 255, `^a$`},
 		"outside the scheduler":     {cliRun{args: []string{"php", "-r", `echo Fiber::getCurrent() === null ? "main" : "fiber", Cairo\await(Cairo\async(fn () => 1));`}, env: []string{"CAIRO_SCHEDULER=off"}}, 0, `^main1$`},
 	}
+	if noMemoryLimit() {
+		delete(cases, "a fatal error in a task")
+	}
 	for name, c := range cases {
 		got := runCLI(t, c.run)
 		if got.status != c.status || !regexp.MustCompile(c.stdout).MatchString(got.stdout) {

@@ -183,6 +183,10 @@ What the test environment variables do:
 | `CAIRO_TEST_PGSQL`, `_USER`, `_PASSWORD` | PDO DSN for the PostgreSQL tests; skipped when unset |
 | `PHP_BIN` | A PHP CLI for the tests that need one (stubs, codegen) |
 
+On a sanitizer build of PHP run with `USE_ZEND_ALLOC=0`, PHP has no
+`memory_limit`: the tests that count on it skip themselves
+(`needsMemoryLimit` in `test/zend_alloc_test.go`).
+
 Skipped tests are not passing tests: say which ones skipped when you report
 results. The frameworks tests run `composer install` and need the network.
 

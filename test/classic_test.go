@@ -94,6 +94,9 @@ func TestClassicRequestsStartFresh(t *testing.T) {
 		// A fatal error ends its PHP request only: an allocation past
 		// PHP's hard memory limit too, where PHP 8.6 ends its process.
 		for _, script := range []string{"/fatal.php", "/hard.php"} {
+			if script == "/hard.php" && noMemoryLimit() {
+				continue
+			}
 			if resp, body := classicGet(t, http.DefaultClient, base+script); resp.StatusCode != 500 || !strings.HasPrefix(body, "partial") {
 				t.Fatalf("%s: %d %q", script, resp.StatusCode, body)
 			}

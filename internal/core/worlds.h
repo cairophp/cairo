@@ -32,6 +32,10 @@ bool cairo_world_has(const zval *slot);
 // Registers the observers, at module startup.
 void cairo_worlds_startup(void);
 
+// At request shutdown, once no fiber is left: frees the worlds and the
+// thread's tables of them, which are the request's memory.
+void cairo_worlds_shutdown(void);
+
 // After request shutdown: the worlds were the request's memory.
 void cairo_worlds_request_end(void);
 

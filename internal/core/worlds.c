@@ -203,6 +203,18 @@ static void settle(void)
 	}
 }
 
+// The values a world holds while it does not run, with its array.
+static void free_values(cairo_world *w)
+{
+	for (uint32_t i = 0; i < w->count; i++) {
+		cairo_leave_property(&w->values[i], infos[i]);
+		zval_ptr_dtor(&w->values[i]);
+	}
+	if (w->values != NULL) {
+		efree(w->values);
+	}
+}
+
 // Values are freed only from PHP functions, never inside a fiber switch,
 // where a destructor running PHP code could switch fibers itself.
 static void free_dead(void)
@@ -210,13 +222,7 @@ static void free_dead(void)
 	while (dead != NULL) {
 		cairo_world *w = dead;
 		dead = w->next_dead;
-		for (uint32_t i = 0; i < w->count; i++) {
-			cairo_leave_property(&w->values[i], infos[i]);
-			zval_ptr_dtor(&w->values[i]);
-		}
-		if (w->values != NULL) {
-			efree(w->values);
-		}
+		free_values(w);
 		efree(w);
 	}
 }
@@ -435,6 +441,55 @@ PHP_FUNCTION(cairo_world_enter)
 	zend_long was_id = was != NULL ? was->id : 0;
 	world_bind(EG(current_fiber_context), id != 0 ? zend_hash_index_find_ptr(&worlds, (zend_ulong)id) : NULL);
 	RETURN_LONG(was_id);
+}
+
+void cairo_worlds_shutdown(void)
+{
+	if (!enabled || CG(unclean_shutdown)) {
+		return;
+	}
+	// Every world but the live one is dead once nothing refers to it: its
+	// Cairo\World is PHP's to free after this, and no fiber is left.
+	cairo_world *w;
+	ZEND_HASH_FOREACH_PTR(&bound, w) {
+		release(w);
+	} ZEND_HASH_FOREACH_END();
+	ZEND_HASH_FOREACH_PTR(&worlds, w) {
+		release(w);
+	} ZEND_HASH_FOREACH_END();
+	free_dead();
+	// The values of the world that runs are in the statics, PHP's to free
+	// with them: its array is only memory.
+	cairo_world *runs = live != NULL ? live : &base;
+	if (runs->values != NULL) {
+		efree(runs->values);
+	}
+	if (live != NULL) {
+		efree(live);
+		free_values(&base);
+	}
+	for (uint32_t i = 0; i < nslots; i++) {
+		zval_ptr_dtor_nogc(&declared[i]);
+	}
+	for (uint32_t i = 0; i < nlinked; i++) {
+		zend_string_release(linked[i]);
+	}
+	if (slots != NULL) {
+		efree(slots);
+		efree(infos);
+		efree(declared);
+	}
+	if (unevaluated != NULL) {
+		efree(unevaluated);
+	}
+	if (linked != NULL) {
+		efree(linked);
+	}
+	zend_string_release(runtime_dir);
+	zend_hash_destroy(&known);
+	zend_hash_destroy(&worlds);
+	zend_hash_destroy(&bound);
+	cairo_worlds_request_end();
 }
 
 void cairo_worlds_request_end(void)

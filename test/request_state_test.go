@@ -125,9 +125,11 @@ func TestSessionStartThrowsInFiberMode(t *testing.T) {
 	if resp.StatusCode != 500 || resp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("status %d with cookie %q, want 500 and none", resp.StatusCode, resp.Header.Get("Set-Cookie"))
 	}
-	if logs := s.logs.String(); !strings.Contains(logs, "concurrency('isolated')") {
-		t.Fatalf("the log does not name isolated mode:\n%s", logs)
-	}
+	// The line is written before the answer, but it reaches the test through
+	// a pipe: the answer can be here first.
+	waitUntil(t, "the log names isolated mode", func() bool {
+		return strings.Contains(s.logs.String(), "concurrency('isolated')")
+	})
 }
 
 // A seed that a request gives mt_rand() is gone for the next request of an

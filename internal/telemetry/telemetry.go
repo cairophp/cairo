@@ -50,8 +50,9 @@ type Telemetry struct {
 var current atomic.Pointer[Telemetry]
 
 // propagator reads and writes the trace of a request in its headers: W3C
-// Trace Context and Baggage.
-var propagator = propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
+// Trace Context. Not Baggage: what a client puts there would be handed on,
+// as this service's own, to every service a gRPC client of PHP calls.
+var propagator = propagation.TraceContext{}
 
 // Start sets up what was declared. Call Shutdown when the servers have
 // stopped, so the last spans are sent.

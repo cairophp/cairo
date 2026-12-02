@@ -53,6 +53,9 @@ change the PHP API; patch versions do not.
 - The marks that `nonBlocking()` gives the functions of an extension stay
   listed for the life of the process, so a leak checker finds nothing lost
   when the binary exits.
+- The wait for a child of `popen()` that its fiber gave up ends, with a
+  warning in the log, on a kernel that has pidfds and no wait through one
+  (Linux 5.3), where it went on for the life of the process.
 
 **Upgrading.** A server behind callers it trusts (a mesh) that should
 follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example

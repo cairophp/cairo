@@ -28,7 +28,7 @@ namespace Cairo\Internal {
          */
         public static function entry(array $info): ?App
         {
-            /** @var array{path: string, listen: string, timeout: float} $args */
+            /** @var array{path: string, listen: string, timeout: float, compress: bool} $args */
             $args = $info['args'];
             if ($info['mode'] !== 'serve') {
                 // The threads that send the declaration build it alike. A
@@ -60,7 +60,7 @@ namespace Cairo\Internal {
         /**
          * The App that serves the scripts.
          *
-         * @param array{path: string, listen: string, timeout: float} $args
+         * @param array{path: string, listen: string, timeout: float, compress: bool} $args
          */
         private static function app(array $args): App
         {
@@ -69,6 +69,9 @@ namespace Cairo\Internal {
             $http = $app->http($args['listen'])->scripts($root, $front);
             if ($args['timeout'] > 0) {
                 $http->use(Middleware::timeout($args['timeout']));
+            }
+            if ($args['compress']) {
+                $http->compress();
             }
             return $app;
         }

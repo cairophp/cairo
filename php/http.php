@@ -1,7 +1,7 @@
 <?php
 /**
  * The HTTP server on the PHP side: Cairo\Http\Server declares it, and a
- * handler gets a Request and returns a Response.
+ * handler gets a Request (http_request.php) and returns a Response.
  */
 
 declare(strict_types=1);
@@ -36,6 +36,8 @@ namespace Cairo\Http {
         private bool $h2c = false;
         private string $redirectHttp = '';
         private ?Mercure $mercure = null;
+        /** @var ?array<string, mixed> */
+        private ?array $compress = null;
 
         /** @internal */
         public function __construct(private readonly App $app, private readonly string $listen)
@@ -241,6 +243,43 @@ namespace Cairo\Http {
                 throw new \InvalidArgumentException("sendfile: {$dir} is not a directory");
             }
             $this->sendfile[] = ['dir' => $dir, 'prefix' => $prefix];
+            return $this;
+        }
+
+        /**
+         * Compress the answers for the clients that accept it
+         * (Accept-Encoding). Go does it, for everything this server
+         * answers: the routes, the files of static(), publicDir() and
+         * sendfile(), and a stream piece by piece, each flush() ending one.
+         *
+         * $encodings are what an answer made for one request may be encoded
+         * with, in the server's order of preference: 'zstd', 'gzip', 'br'.
+         * Empty is zstd, then gzip, and Brotli where an answer is compressed
+         * once and sent many times (a route with cache()): Brotli makes the
+         * smallest answer and costs several times the CPU of the other two.
+         * A body shorter than $minBytes leaves as it is: it fits one packet
+         * already, and compressing costs CPU whatever the size. So does a
+         * body whose Content-Type is not in $types: media types, with one *
+         * for any run of characters ('text/*', 'application/*+json'). Empty
+         * is the text-like types (HTML, CSS, JavaScript, JSON, XML, SVG,
+         * fonts); a list replaces them.
+         * $levels by encoding: zstd 1 to 22 (1), br 0 to 11 (5), gzip 1 to 9
+         * (1). The fastest levels are the default for what is compressed at
+         * every request: a higher one costs much more CPU for a few percent.
+         *
+         * Never compressed: server-sent events, a part of a body (a Range
+         * request), an answer with a Content-Encoding of its own, and one
+         * with `Cache-Control: no-transform`. Send that header with a page
+         * that holds a secret next to text its client chose: the size of a
+         * compressed answer tells about both (BREACH).
+         *
+         * @param list<string> $encodings
+         * @param list<string> $types
+         * @param array<string, int> $levels
+         */
+        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
+        {
+            $this->compress = ['encodings' => array_values($encodings), 'min_bytes' => $minBytes, 'types' => array_values($types), 'levels' => (object) $levels];
             return $this;
         }
 
@@ -451,199 +490,8 @@ namespace Cairo\Http {
                 'live' => $this->live,
                 'ready' => $this->ready,
                 'mercure' => $this->mercure?->spec(),
+                'compress' => $this->compress,
             ];
-        }
-    }
-
-    final class Request
-    {
-        /** @internal */
-        private ?array $form = null;
-
-        /** @var ?array<int|string, mixed> the query string, parsed at its first use */
-        private ?array $query = null;
-
-        public function __construct(private readonly array $event)
-        {
-        }
-
-        /** @internal the request as Go sent it */
-        public function event(): array
-        {
-            return $this->event;
-        }
-
-        public function method(): string
-        {
-            return $this->event['method'];
-        }
-
-        /** The path, decoded ("/a b" for /a%20b). REQUEST_URI has it as the client wrote it. */
-        public function path(): string
-        {
-            return $this->event['path'];
-        }
-
-        /** A route parameter, decoded. A path that puts a slash into one of a single part, or ".." into any, is a 404. */
-        public function param(string $name): ?string
-        {
-            return $this->event['params'][$name] ?? null;
-        }
-
-        public function query(string $name): ?string
-        {
-            if ($this->query === null) {
-                parse_str($this->event['query'] ?? '', $query);
-                $this->query = $query;
-            }
-            $value = $this->query[$name] ?? null;
-            return is_string($value) ? $value : null;
-        }
-
-        public function header(string $name): ?string
-        {
-            $headers = $this->event['headers'] ?? [];
-            // Go sends the names in their canonical form ("Content-Type"),
-            // which is how most code asks for them.
-            if (isset($headers[$name])) {
-                return $headers[$name][0] ?? null;
-            }
-            foreach ($headers as $key => $values) {
-                if (strcasecmp((string) $key, $name) === 0) {
-                    return $values[0] ?? null;
-                }
-            }
-            return null;
-        }
-
-        /** The request's protocol: "HTTP/1.1" or "HTTP/2.0". */
-        public function protocol(): string
-        {
-            return (string) ($this->event['proto'] ?? 'HTTP/1.1');
-        }
-
-        /**
-         * Whether the request came to Cairo over TLS. Behind a proxy that
-         * ends TLS itself this is false: read the header the proxy sets.
-         */
-        public function secure(): bool
-        {
-            return !empty($this->event['tls']);
-        }
-
-        public function body(): string
-        {
-            return (string) ($this->event['body'] ?? '');
-        }
-
-        /**
-         * The next piece of the body, of $max bytes at most (1 MiB at most),
-         * on a route with streamBody(); null once the client has sent
-         * it all. Waits, its fiber only, for the client to send.
-         *
-         *     while (($piece = $req->read()) !== null) {
-         *         fwrite($file, $piece);
-         *     }
-         *
-         * @throws \Cairo\Context\Canceled the client has gone
-         * @throws \RuntimeException the body cannot be read: its route has no streamBody()
-         */
-        public function read(int $max = 65536): ?string
-        {
-            return \Cairo\Internal\Go::call('http.body.read', ['max' => $max]);
-        }
-
-        /**
-         * Sends 103 Early Hints ahead of the response, so that the browser
-         * can start on what the page needs while the handler makes it:
-         *
-         *     $req->earlyHints(['Link' => '</app.css>; rel=preload; as=style']);
-         *
-         * @param array<string, string|list<string>> $headers
-         */
-        public function earlyHints(array $headers): void
-        {
-            $lists = [];
-            foreach ($headers as $name => $value) {
-                $lists[(string) $name] = array_map('strval', (array) $value);
-            }
-            \Cairo\Internal\Go::call('http.hints', ['status' => 103, 'headers' => $lists]);
-        }
-
-        public function json(): mixed
-        {
-            return json_decode($this->body(), true, 512, JSON_THROW_ON_ERROR);
-        }
-
-        /**
-         * The form fields of a urlencoded or multipart/form-data body, nested
-         * by PHP's bracket rules ("tags[]", "a[b]"), like $_POST.
-         */
-        public function form(): array
-        {
-            return $this->form ??= \Cairo\Internal\Form::fields($this->event);
-        }
-
-        /** The first uploaded file sent as $field (or "$field[]"), if any. */
-        public function file(string $field): ?UploadedFile
-        {
-            foreach ($this->files() as $file) {
-                if ($file->field === $field || $file->field === $field . '[]') {
-                    return $file;
-                }
-            }
-            return null;
-        }
-
-        /** @return list<UploadedFile> every file part, in request order */
-        public function files(): array
-        {
-            return array_map(static fn (array $f): UploadedFile => new UploadedFile($f), $this->event['files'] ?? []);
-        }
-    }
-
-    /**
-     * A file from a multipart/form-data request. Its temporary file is removed
-     * after the request unless moved with moveTo() (or move_uploaded_file()).
-     */
-    final class UploadedFile
-    {
-        public readonly string $field;
-        /** The client's file name, without directories. */
-        public readonly string $name;
-        public readonly string $type;
-        public readonly int $size;
-        public readonly string $path;
-        /** One of PHP's UPLOAD_ERR_* codes. */
-        public readonly int $error;
-
-        /** @internal */
-        public function __construct(array $f)
-        {
-            $this->field = (string) $f['field'];
-            $this->name = (string) $f['name'];
-            $this->type = (string) $f['type'];
-            $this->size = (int) $f['size'];
-            $this->path = (string) $f['tmp_name'];
-            $this->error = (int) $f['error'];
-        }
-
-        public function ok(): bool
-        {
-            return $this->error === UPLOAD_ERR_OK;
-        }
-
-        public function contents(): string
-        {
-            return $this->ok() ? (string) file_get_contents($this->path) : '';
-        }
-
-        /** Moves the file to $target; throws when it cannot. */
-        public function moveTo(string $target): void
-        {
-            if (!$this->ok() || !\Cairo\Internal\Form::move($this->path, $target)) {
-                throw new \RuntimeException("cannot move upload {$this->name} to {$target}");
-            }
         }
     }
 }

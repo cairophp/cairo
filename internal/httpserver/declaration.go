@@ -56,6 +56,9 @@ type Declaration struct {
 	// Mercure is $http->mercure(): the Mercure hub, which answers at
 	// mercurehub.Path before any route. Nil: no hub.
 	Mercure *mercurehub.Declaration `json:"mercure"`
+	// Compress is $http->compress(): answers leave compressed for the
+	// clients that accept it. Nil: as they are.
+	Compress *Compression `json:"compress"`
 }
 
 // Route maps an HTTP method and path pattern to a PHP handler id.
@@ -144,6 +147,9 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		if err := d.validateMercure(); err != nil {
 			return err
 		}
+	}
+	if err := d.Compress.validate(); err != nil {
+		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
 	return d.validateOps(seen)
 }

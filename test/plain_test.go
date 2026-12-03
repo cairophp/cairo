@@ -94,7 +94,7 @@ func declares(t *testing.T, files []string) []string {
 // its own.
 func TestPlainListenIsRefusedForADeclaration(t *testing.T) {
 	out, err := exec.Command(cairoBin, "serve", "../examples/classic/server.php", "--listen", freeAddr()).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "--listen and --timeout are for a folder or a plain script") {
+	if err == nil || !strings.Contains(string(out), "--listen, --timeout and --compress are for a folder or a plain script") {
 		t.Fatalf("%v: %s", err, out)
 	}
 }

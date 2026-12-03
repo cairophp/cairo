@@ -105,6 +105,12 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		return nil, nil, err
 	}
 	cache := newResponseCache(cacheMaxBytes)
+	srv := served{stall: stallOf(decl.WriteTimeout), paced: decl.WriteTimeout <= 0, intake: in}
+	comp, err := newCompressor(decl.Compress, srv.pace())
+	if err != nil {
+		return nil, nil, err
+	}
+	srv.comp = comp
 	var untimed func(*http.Request) bool
 	noTimeout := map[string]bool{}
 	for _, r := range decl.Routes {
@@ -112,7 +118,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, served{stall: stallOf(decl.WriteTimeout), paced: decl.WriteTimeout <= 0, intake: in})
+		var h http.Handler = routeHandler(r, php, cache, log, srv)
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -157,7 +163,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 			return nil, nil, err
 		}
 	}
-	routes = tel.HTTP(routes, decl.isOps)
+	routes = tel.HTTP(comp.handler(routes), decl.isOps)
 	var hub *mercurehub.Hub
 	if decl.Mercure != nil {
 		var err error
@@ -341,6 +347,16 @@ type served struct {
 	stall  time.Duration // how long one write to a client may take (event.stall)
 	paced  bool          // no write timeout: a large answer is written piece by piece, each in stall
 	intake *intake
+	comp   *compressor // nil unless the server compresses its answers
+}
+
+// pace is the time each piece of a large answer has; 0 where the server's
+// write timeout bounds the answer.
+func (s served) pace() time.Duration {
+	if s.paced {
+		return s.stall
+	}
+	return 0
 }
 
 func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
@@ -355,10 +371,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		}
 	}
 	name := r.Method + " " + r.Path
-	var pace time.Duration // of a large answer's pieces; 0 where the server's write timeout bounds the answer
-	if srv.paced {
-		pace = srv.stall
-	}
+	pace := srv.pace()
 	var policy *cachePolicy
 	if r.Cache != nil {
 		policy = newCachePolicy(r.ID, *r.Cache)
@@ -378,7 +391,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		if cached {
 			resp, refresh := cache.lookup(key, policy, req.Method == http.MethodGet)
 			if resp != nil && !refresh {
-				resp.write(w, pace)
+				srv.comp.writeKept(w, req, resp, cache, key, pace)
 				return
 			}
 			stale = resp
@@ -407,17 +420,18 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 				return
 			}
 			defer resp.free()
-			resp.write(w, pace)
+			srv.comp.write(w, req, &resp, pace)
 			return
 		}
 		call := func(ctx context.Context) (*response, error) {
 			r, err := callPHP(ctx, php, ev)
 			r.own() // the cache and the requests that share the answer keep it
+			srv.comp.keep(&r)
 			return &r, err
 		}
 		if stale != nil {
 			cache.refresh(req.Context(), key, policy, call)
-			stale.write(w, pace)
+			srv.comp.writeKept(w, req, stale, cache, key, pace)
 			return
 		}
 		resp, err := cache.fetch(req.Context(), key, policy, call)
@@ -425,7 +439,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 			writeError(w, req, err, log)
 			return
 		}
-		resp.write(w, pace)
+		srv.comp.writeKept(w, req, resp, cache, key, pace)
 	})
 }
 
@@ -497,6 +511,7 @@ type response struct {
 	header  http.Header
 	body    []byte
 	release func()
+	packed  *packed // the body compressed, for a response that is kept (compress_cache.go)
 }
 
 // free ends the use of a lent body.
@@ -554,31 +569,20 @@ func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.L
 
 // write sends the response. Its header may be the cache's, so the map is
 // never handed over; a value slice is, because decodeAnswer left it no room
-// to be appended to in place. With pace, a body of more than a piece is
-// written piece by piece, each within pace: the client that stops reading
-// is cut, and what it held (a goroutine, a body that PHP lent) is free.
+// to be appended to in place.
 func (r *response) write(w http.ResponseWriter, pace time.Duration) {
-	h := w.Header()
+	r.head(w.Header())
+	w.WriteHeader(r.status)
+	_, _ = writePaced(w, w, r.body, pace)
+}
+
+func (r *response) head(h http.Header) {
 	for k, vs := range r.header {
 		if old, ok := h[k]; ok {
 			h[k] = append(old, vs...)
 			continue
 		}
 		h[k] = vs
-	}
-	w.WriteHeader(r.status)
-	if pace <= 0 || len(r.body) <= stallPiece {
-		_, _ = w.Write(r.body)
-		return
-	}
-	rc := http.NewResponseController(w)
-	for b := r.body; len(b) > 0; {
-		n := min(len(b), stallPiece)
-		_ = rc.SetWriteDeadline(time.Now().Add(pace)) // a writer without deadlines had none to pass
-		if _, err := w.Write(b[:n]); err != nil {
-			return
-		}
-		b = b[n:]
 	}
 }
 

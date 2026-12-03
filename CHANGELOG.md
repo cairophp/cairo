@@ -40,6 +40,21 @@ change the PHP API; patch versions do not.
   after a request was canceled or passed its deadline (Go's
   `context.WithoutCancel()`, with the time the cleanup may take). That
   time is all that bounds the code under it, so it must be finite.
+- `$http->compress()`: Go compresses what the server answers for the
+  clients that accept it. An answer made for one request leaves as zstd or
+  gzip, by the client's Accept-Encoding; the answer of a route with
+  `cache()` is compressed once for each encoding and kept, with Brotli for
+  the clients that take it. It covers the routes, the files of `static()`,
+  `publicDir()` and `sendfile()`, and a stream piece by piece. A body under
+  1024 bytes, a type that is not text-like (an image, an archive),
+  server-sent events, a Range request and an answer with
+  `Cache-Control: no-transform` leave as they are. `encodings`, `minBytes`,
+  `types` and `levels` change the defaults; `encodings: ['zstd', 'br',
+  'gzip']` has Brotli for every answer. A strong ETag gets the encoding's
+  name, which is taken off `If-None-Match` and `If-Match` before PHP sees
+  them. Nothing is compressed unless the server declares it.
+- `cairo serve <dir | script.php> --compress`: the same for a folder or a
+  plain script.
 
 ### Fixed
 
@@ -82,6 +97,8 @@ change the PHP API; patch versions do not.
 - The wait for a child of `popen()` that its fiber gave up ends, with a
   warning in the log, on a kernel that has pidfds and no wait through one
   (Linux 5.3), where it went on for the life of the process.
+- A server with both `sendfile()` and `publicDir()` sends the file an
+  answer names.
 
 ### Security
 

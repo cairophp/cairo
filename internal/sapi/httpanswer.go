@@ -12,6 +12,8 @@ import "C"
 // response to Go and read a Cookie header as PHP does.
 func init() {
 	registerPHP("http.php")
+	registerPHP("http_request.php")
+	registerPHP("uploaded_file.php", `Cairo\Http\UploadedFile`)
 	registerPHP("http_response.php")
 	registerPHP("form.php")
 	registerPHP("superglobals.php")

@@ -130,6 +130,34 @@ $http->get('/fiber', function (Request $req): Response {
     return Response::text("the fiber ran to its end\n");
 });
 
+// Cleanup on the way out has its time, however the code learned of the
+// deadline: ?in=wait in a sleep that throws at the deadline, ?in=spin in a
+// loop that is stopped there. The cleanup takes ?ms= of calls, and what goes
+// on for longer is unwound.
+$http->get('/cleanup', function (Request $req): Response {
+    $in = (string) $req->query('in');
+    $ms = (float) $req->query('ms');
+    try {
+        if ($in === 'wait') {
+            \Cairo\sleep(4);
+        }
+        while (true) {
+        }
+    } catch (Context\DeadlineExceeded $e) {
+        $caught = hrtime(true);
+        $key = "cleanup_{$in}_" . (int) $ms;
+        try {
+            while (($for = (hrtime(true) - $caught) / 1e6) < $ms) {
+                Seen::$log[$key] = round($for);   // how far it came, should it be unwound
+            }
+            Seen::$log[$key] = 'done';
+        } catch (\Throwable $again) {
+            Seen::$log[$key] = get_class($again) . ' during the cleanup';
+        }
+        throw $e;
+    }
+});
+
 // Fast requests are not touched.
 $http->get('/ok', fn (): Response => Response::text("ok\n"));
 

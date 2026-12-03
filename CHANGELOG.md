@@ -43,6 +43,15 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Code that catches `Context\DeadlineExceeded` from a wait that ended at
+  its request's deadline has its 50 ms to clean up, as code that was
+  stopped in a loop has. The interrupt that Go sends at the deadline threw
+  the exception a second time at once, into the `catch` or the `finally`
+  that had just begun, and the unwind followed 50 ms after that: a
+  cleanup was cut after a few microseconds, and code that went on was
+  unwound after 50 ms only by luck. A fiber now notes when the exception
+  was thrown in it, whatever threw it, is told of its deadline once, and
+  is unwound 50 ms after that.
 - A PDO transaction ends with the request that began it (fiber and
   isolated mode). A connection that outlives its request, as the one a
   framework's booted app keeps, could keep a transaction that the request

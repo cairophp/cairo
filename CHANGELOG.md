@@ -18,6 +18,16 @@ change the PHP API; patch versions do not.
   with no list of them, a class that is loaded later included, and it
   keeps what the app sets from one request to the next. `async()` tasks
   run in the world of the code that started them. Needs PHP 8.2.
+- `Cairo\World::keep($objects)`: one booted app for all the requests of a
+  thread, each in a world, instead of a booted app for each request in
+  flight. The thread boots its app once, outside every world, and keeps the
+  app's objects: from then on a world has its own values for their
+  declared properties too, and starts with what they held, so a request
+  finds the app as it was booted (or as the last request of its world left
+  it) and sees nothing of the requests beside it. The thread has the app's
+  memory once. What every world shares is what is no declared property:
+  dynamic properties, what PHP's own collections hold, a function's static
+  variables, globals.
 - On a thread with worlds, registering a name again for the class it
   stands for is a success: `stream_wrapper_register()`,
   `stream_filter_register()` and `class_alias()`. A package that registers

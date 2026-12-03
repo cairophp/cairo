@@ -149,6 +149,22 @@ func TestAKeptAnswerIsCompressedOnce(t *testing.T) {
 	}
 }
 
+// An answer that the cache does not keep is compressed for its one request,
+// as the answer of any route is: Brotli is for what is compressed once.
+func TestAnAnswerThatIsNotKeptIsCompressedForItsRequest(t *testing.T) {
+	php := &pagePHP{header: http.Header{"Content-Type": {"text/html"}, "Set-Cookie": {"session=1"}}}
+	h := compressedServer(t, t.TempDir(), php)
+	for range 2 {
+		res := serve(h, get("/kept", "Accept-Encoding", "zstd, br, gzip"))
+		if got := res.Header.Get("Content-Encoding"); got != "zstd" || plain(t, res) != page {
+			t.Errorf("Content-Encoding %q, want zstd", got)
+		}
+	}
+	if n := php.calls.Load(); n != 2 {
+		t.Errorf("PHP ran %d times for 2 requests", n)
+	}
+}
+
 // What is kept of an answer counts against the cache's size.
 func TestKeptEncodingsAreCounted(t *testing.T) {
 	c, err := newCompressor(&Compression{}, 0)

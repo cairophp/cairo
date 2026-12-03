@@ -15,9 +15,11 @@ type packed struct {
 	body [numEncodings][]byte // nil where the encoding made it no shorter
 }
 
-// keep prepares r, which outlives its request, for writeKept.
+// keep prepares r, which outlives its request, for writeKept. Not an answer
+// that the cache will not keep: it is compressed for its one request, with
+// what an answer of one request is compressed with.
 func (c *compressor) keep(r *response) {
-	if c != nil {
+	if c != nil && cacheable(r) {
 		r.packed = new(packed)
 	}
 }

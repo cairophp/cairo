@@ -106,7 +106,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 	}
 	cache := newResponseCache(cacheMaxBytes)
 	srv := served{stall: stallOf(decl.WriteTimeout), paced: decl.WriteTimeout <= 0, intake: in}
-	comp, err := newCompressor(decl.Compress)
+	comp, err := newCompressor(decl.Compress, srv.pace())
 	if err != nil {
 		return nil, nil, err
 	}

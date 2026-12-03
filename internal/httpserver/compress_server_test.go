@@ -106,7 +106,7 @@ func TestPHPsAnswerLeavesCompressed(t *testing.T) {
 // The route's name is set on the request by the router, below the
 // compression, and read above it (the metrics, the traces).
 func TestTheRouteIsStillNamed(t *testing.T) {
-	c, err := newCompressor(&Compression{})
+	c, err := newCompressor(&Compression{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestAKeptAnswerIsCompressedOnce(t *testing.T) {
 
 // What is kept of an answer counts against the cache's size.
 func TestKeptEncodingsAreCounted(t *testing.T) {
-	c, err := newCompressor(&Compression{})
+	c, err := newCompressor(&Compression{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

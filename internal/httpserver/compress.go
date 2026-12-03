@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Compression is $http->compress(): the answers that leave compressed for
@@ -98,14 +99,16 @@ type compressor struct {
 	minBytes int
 	types    []mediaPattern
 	enc      *encoders
+	pace     time.Duration // how long a piece of a file has to leave through an encoder; 0 for no limit
 }
 
-// newCompressor is nil for a server that does not compress.
-func newCompressor(c *Compression) (*compressor, error) {
+// newCompressor is nil for a server that does not compress. pace is the
+// server's (served.pace).
+func newCompressor(c *Compression, pace time.Duration) (*compressor, error) {
 	if c == nil {
 		return nil, nil
 	}
-	cp := &compressor{each: []encoding{encZstd, encGzip}, once: onceOrder, minBytes: c.MinBytes}
+	cp := &compressor{each: []encoding{encZstd, encGzip}, once: onceOrder, minBytes: c.MinBytes, pace: pace}
 	if len(c.Encodings) > 0 {
 		cp.each, cp.once = nil, nil
 		for _, name := range c.Encodings {

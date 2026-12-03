@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // wholeMax is the largest body that is compressed in one piece, into a
@@ -149,7 +150,11 @@ func (w *compressWriter) writeWhole(p []byte) (int, error) {
 }
 
 // ReadFrom keeps a file that is sent as it is on the kernel's way to the
-// socket (http.ServeContent), which only the server's own writer knows.
+// socket (http.ServeContent), which only the server's own writer knows. A
+// file that leaves compressed holds an open encoder until it has left, so
+// on a server with no write timeout each of its pieces has the time of one
+// write, as a piece of a large answer has (writeBody): a client that stops
+// reading is cut, and does not hold the encoder for good.
 func (w *compressWriter) ReadFrom(r io.Reader) (int64, error) {
 	if !w.begun {
 		w.begin(nil)
@@ -157,7 +162,21 @@ func (w *compressWriter) ReadFrom(r io.Reader) (int64, error) {
 	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok && w.stream == nil {
 		return rf.ReadFrom(r)
 	}
-	return io.Copy(struct{ io.Writer }{w}, r)
+	if w.stream == nil || w.c.pace <= 0 {
+		return io.Copy(struct{ io.Writer }{w}, r)
+	}
+	return io.Copy(&pacedPieces{w: w, rc: http.NewResponseController(w.ResponseWriter)}, r)
+}
+
+// pacedPieces is the writer of a file's pieces: io.Copy's, 32 KiB each.
+type pacedPieces struct {
+	w  *compressWriter
+	rc *http.ResponseController
+}
+
+func (p *pacedPieces) Write(b []byte) (int, error) {
+	_ = p.rc.SetWriteDeadline(time.Now().Add(p.w.c.pace)) // a writer without deadlines had none to pass
+	return p.w.Write(b)
 }
 
 // FlushError is http.Flusher for http.ResponseController. A flush before

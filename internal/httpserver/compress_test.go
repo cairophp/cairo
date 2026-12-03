@@ -24,7 +24,7 @@ func compressing(t *testing.T, c Compression, next http.HandlerFunc) http.Handle
 	if err := c.validate(); err != nil {
 		t.Fatal(err)
 	}
-	comp, err := newCompressor(&c)
+	comp, err := newCompressor(&c, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestCompressDeclarations(t *testing.T) {
 	if err := ok.validate(); err != nil {
 		t.Fatal(err)
 	}
-	comp, err := newCompressor(&ok)
+	comp, err := newCompressor(&ok, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

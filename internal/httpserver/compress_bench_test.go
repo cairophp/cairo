@@ -31,7 +31,7 @@ func BenchmarkCompress(b *testing.B) {
 			w.WriteHeader(200)
 			_, _ = w.Write([]byte(body))
 		})
-		c, err := newCompressor(&Compression{Encodings: []string{"zstd", "br", "gzip"}})
+		c, err := newCompressor(&Compression{Encodings: []string{"zstd", "br", "gzip"}}, 0)
 		if err != nil {
 			b.Fatal(err)
 		}

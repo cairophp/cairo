@@ -234,17 +234,18 @@ func TestHardMemoryLimitEndsTheThreadOnly(t *testing.T) {
 func TestMaxMemoryRecyclesThread(t *testing.T) {
 	needsMemoryLimit(t)
 	fetch := startSupervise(t, "CAIRO_MAX_MEMORY=24M")
-	seen := map[string]bool{}
+	_, first := fetch("/boot")
 	for i := 0; i < 12; i++ { // 4 MiB more per request
-		code, id := fetch("/grow")
-		if code != 200 {
+		if code, id := fetch("/grow"); code != 200 {
 			t.Fatalf("/grow #%d: %d (%q)", i+1, code, id)
 		}
-		seen[id] = true
 	}
-	if len(seen) < 2 {
-		t.Fatalf("memory grew by 48 MiB with maxMemory('24M') and the thread was never replaced")
-	}
+	// A thread past its limit serves on until its replacement has come to
+	// its loop, and twelve requests can be over before that.
+	waitUntil(t, "another thread serves after memory grew by 48 MiB with maxMemory('24M')", func() bool {
+		_, id := fetch("/boot")
+		return id != first
+	})
 }
 
 // maxInFlight(5) on one thread: 10 requests that each wait 1s run five at a

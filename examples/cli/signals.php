@@ -9,6 +9,7 @@
  *   cairo php examples/cli/signals.php tasks 50    (a handler runs while 50 fibers wait)
  *   cairo php examples/cli/signals.php limit       (pcntl_alarm() ends a job that takes too long)
  *   cairo php examples/cli/signals.php wait        (the script waits for a signal on a channel)
+ *   cairo php examples/cli/signals.php throws 100  (a handler leaves a loop with an exception, 100 times)
  *
  * Each prints "ready" once its handlers are in place.
  */
@@ -122,6 +123,43 @@ function wait(): int
     return 0;
 }
 
+/**
+ * A handler that throws is a command's way out of a loop that never waits.
+ * The exception arrives wherever the code is: here before the next part of
+ * a string, then before the next argument of a call, in turns.
+ */
+function throws(int $times): int
+{
+    $caught = 0;
+    pcntl_signal(SIGUSR1, static function () use (&$caught, $times): void {
+        if (++$caught === $times) {
+            pcntl_signal(SIGUSR1, SIG_IGN);
+        }
+        throw new RuntimeException('signalled');
+    });
+    $length = static fn (string $s): int => strlen($s);
+    $name = 'handler';
+    $n = 1000;
+    echo "ready\n";
+    while ($caught < $times) {
+        try {
+            if ($caught % 2 === 0) {
+                while (true) {
+                    $s = "{$n} of {$name}";
+                    $n++;
+                }
+            }
+            while (true) {
+                $n += $length(str_repeat('b', 50) . $n);
+                $n += $length($name ?? 'none');
+            }
+        } catch (RuntimeException) {
+        }
+    }
+    echo "left its loops $caught times\n";
+    return 0;
+}
+
 /** What a script has of pcntl, as JSON. */
 function about(): int
 {
@@ -143,6 +181,7 @@ exit(match ($argv[1] ?? '') {
     'tasks' => tasks((int) ($argv[2] ?? 50)),
     'limit' => limit(),
     'wait' => wait(),
+    'throws' => throws((int) ($argv[2] ?? 100)),
     'about' => about(),
     default => 2,
 });

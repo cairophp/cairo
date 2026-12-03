@@ -48,6 +48,7 @@
 #include "fiber_output.h"
 #include "fibers.h"
 #include "hardlimit.h"
+#include "interrupt_throw.h"
 #include "parked.h"
 #include "opcache_times.h"
 #include "startgate.h"
@@ -537,6 +538,9 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	}
 	if (cairo_prev_interrupt != NULL) {
 		cairo_prev_interrupt(execute_data);
+	}
+	if (EG(exception) != NULL) {
+		cairo_thrown_at_interrupt();
 	}
 }
 

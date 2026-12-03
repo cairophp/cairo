@@ -158,6 +158,36 @@ $http->get('/cleanup', function (Request $req): Response {
     }
 });
 
+// The deadline stops code between any two opcodes, and so before the one that
+// stores the next part of an interpolated string (?at=part: the loop's jump
+// lands on it) or the next argument of a call (?at=argument: the jump that
+// `??` takes does). The route goes on after Context\DeadlineExceeded, so that
+// the unwind lands there as well.
+$http->get('/between', function (Request $req): Response {
+    $at = (string) $req->query('at');
+    $given = $req->query('given');
+    $length = static fn (string $s): int => strlen($s);
+    $n = 1000;
+    while (true) {
+        try {
+            if ($at === 'part') {
+                while (true) {
+                    $s = "{$n} of {$at}";
+                    $n++;
+                }
+            }
+            while (true) {
+                // The argument of the first call leaves its pointer where the
+                // second call's goes.
+                $n += $length(str_repeat('b', 50) . $n);
+                $n += $length($given ?? 'none');
+            }
+        } catch (Context\DeadlineExceeded $e) {
+            Seen::$log["between_{$at}"] = (Seen::$log["between_{$at}"] ?? 0) + 1;
+        }
+    }
+});
+
 // Fast requests are not touched.
 $http->get('/ok', fn (): Response => Response::text("ok\n"));
 

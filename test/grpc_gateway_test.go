@@ -95,6 +95,11 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("the server's log:\n%s", log.String())
+		}
+	}()
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	t.Cleanup(func() {
@@ -149,11 +154,10 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 	_, err = g.call(ctx, "SayHello", map[string]any{"name": "Cairo"})
 	internal("a backend that is down", err)
 
-	// The log has what the callers did not get.
+	// The log has what the callers did not get. A call is answered before
+	// its line is written, so the last one may still be on its way.
 	for _, want := range []string{"cannot ask " + backendSecret, "the stream of " + backendSecret + " broke", lis.Addr().String()} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("the log has no %q", want)
-		}
+		waitUntil(t, "the log has "+want, func() bool { return strings.Contains(log.String(), want) })
 	}
 	resp, err := http.Get("http://" + ops + "/metrics")
 	if err != nil {
@@ -175,8 +179,5 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 	}
 	if strings.Join(series, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the gRPC calls are counted as\n%s\nwant\n%s", strings.Join(series, "\n"), strings.Join(want, "\n"))
-	}
-	if t.Failed() {
-		t.Logf("the server's log:\n%s", log.String())
 	}
 }

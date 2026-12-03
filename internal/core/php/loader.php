@@ -43,21 +43,22 @@ namespace Cairo\Internal {
 
     /**
      * Called inside the running fiber when Go interrupts the thread because a
-     * request's deadline passed (see cairo_on_interrupt in cairo.c): whether
-     * the fiber's code, in $file, is to be stopped.
+     * request's deadline passed (see cairo_on_interrupt in cairo.c): the
+     * deadline that the fiber's code, in $file, is to be stopped for, on
+     * hrtime()'s clock, or 0 when it is not to be stopped.
      */
-    function interrupt(?string $file): bool
+    function interrupt(?string $file): int
     {
         if ($file !== null && isset(Runtime::$files[$file])) {
-            return false;   // never inside Cairo's runtime (it answers the request); Go pokes again
+            return 0;   // never inside Cairo's runtime (it answers the request); Go pokes again
         }
         if (!class_exists(\Cairo\Context::class, false)) {
-            return false;   // a classic thread's next PHP request, before it loaded the context: no request runs yet
+            return 0;   // a classic thread's next PHP request, before it loaded the context: no request runs yet
         }
         // A client that left has ended the context as canceled: its code is
         // stopped at the deadline all the same.
         $context = \Cairo\Context::owner();
-        return !$context->answered() && $context->overdue();
+        return !$context->answered() && $context->overdue() ? $context->deadlineTick() : 0;
     }
 
     /**

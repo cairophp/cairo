@@ -258,9 +258,10 @@ static const zend_function_entry cairo_functions[] = {
 typedef struct {
 	zend_error_handling_t error_handling;
 	zend_class_entry *exception_class;
-	int guards;    // cairo_guard() calls running in this fiber
-	bool stopped;  // Context\DeadlineExceeded was thrown here at the deadline
-	bool unwound;  // then an unwind (exit) that cairo_guard() turns back into it
+	int guards;       // cairo_guard() calls running in this fiber
+	int64_t told;     // when Context\DeadlineExceeded was last thrown here, on hrtime()'s clock
+	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
+	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
 } cairo_fiber_state;
 
 static int cairo_fiber_slot = -1;
@@ -301,8 +302,10 @@ static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 // a call) the engine runs cairo_on_interrupt in whatever fiber is running.
 // Cairo\Internal\interrupt() says whether that fiber's request is past its
 // deadline, not yet answered, and running user code (not Cairo's runtime).
-// If so, the first time Context\DeadlineExceeded is thrown, so the code can
-// clean up. If the code catches it and carries on, the next time the fiber is
+// If so, the code is told once, with Context\DeadlineExceeded, so it can
+// clean up: here, unless a wait of its own has thrown the exception since the
+// deadline passed (cairo_on_throw()), which is the same news. If the code
+// catches it and carries on, CAIRO_STOP_GRACE after it was told the fiber is
 // unwound the way exit() does it (catch and finally blocks are skipped,
 // destructors run), and cairo_guard(), around the handler and each async()
 // task, turns the unwind back into Context\DeadlineExceeded for the runtime.
@@ -322,6 +325,22 @@ typedef struct {
 
 static cairo_thread_slot cairo_slots[CAIRO_MAX_THREADS];
 static void (*cairo_prev_interrupt)(zend_execute_data *execute_data);
+static void (*cairo_prev_throw)(zend_object *exception);
+
+// The time code has to clean up once it was told. Go interrupts every 50 ms
+// (interruptEvery in dispatch.go): the interrupt after the one that told the
+// code, or that found it told, is the one that unwinds.
+#define CAIRO_STOP_GRACE 40000000
+// A wait can end a moment before the deadline as this thread has it: its
+// timer is Go's, or it is a shorter one of the code's own that ended just then.
+#define CAIRO_TOLD_SLACK 1000000
+
+static int64_t cairo_monotonic(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
 
 static void cairo_interrupt_register(void)
 {
@@ -435,16 +454,15 @@ void cairo_throw_deadline(void)
 	zend_throw_exception(ce != NULL ? ce : zend_ce_exception, "context deadline exceeded", 0);
 }
 
-// Whether the running fiber should stop: Cairo\Internal\interrupt($file).
-// Without the runtime (a request served in C), the request on the thread's
-// own stack stops once its deadline has passed.
-static bool cairo_should_stop(void)
+// The deadline that the running fiber should stop for, on hrtime()'s clock,
+// or 0: Cairo\Internal\interrupt($file). Without the runtime (a request
+// served in C), the request on the thread's own stack stops once its deadline
+// has passed.
+static int64_t cairo_should_stop(void)
 {
 	if (zend_hash_str_find_ptr(EG(function_table), "cairo\\internal\\interrupt", sizeof("cairo\\internal\\interrupt") - 1) == NULL) {
 		int64_t at = cairo_stack_deadline();
-		struct timespec now;
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		return at != 0 && (int64_t)now.tv_sec * 1000000000 + now.tv_nsec >= at;
+		return at != 0 && cairo_monotonic() >= at ? at : 0;
 	}
 	zend_string *file = zend_get_executed_filename_ex();
 	zval fn, ret, arg;
@@ -455,12 +473,52 @@ static bool cairo_should_stop(void)
 		ZVAL_NULL(&arg);
 	}
 	ZVAL_UNDEF(&ret);
-	bool stop = call_user_function(NULL, NULL, &fn, &ret, 1, &arg) == SUCCESS
-		&& EG(exception) == NULL && Z_TYPE(ret) == IS_TRUE;
+	int64_t deadline = call_user_function(NULL, NULL, &fn, &ret, 1, &arg) == SUCCESS
+		&& EG(exception) == NULL && Z_TYPE(ret) == IS_LONG ? Z_LVAL(ret) : 0;
 	zval_ptr_dtor(&fn);
 	zval_ptr_dtor(&arg);
 	zval_ptr_dtor(&ret);
-	return stop;
+	return deadline;
+}
+
+// PHP calls this for every exception that is thrown. The fiber notes when
+// Context\DeadlineExceeded was: whatever threw it (a wait that the deadline
+// ended, a call that waits after it, the interrupt), the code has been told.
+static void cairo_on_throw(zend_object *exception)
+{
+	if (exception != NULL && zend_string_equals_literal(exception->ce->name, "Cairo\\Context\\DeadlineExceeded")) {
+		cairo_fiber_state *st = cairo_owner_state();
+		if (st != NULL) {
+			st->told = cairo_monotonic();
+		}
+	}
+	if (cairo_prev_throw != NULL) {
+		cairo_prev_throw(exception);
+	}
+}
+
+// The code of st is past its request's deadline: tells it, once, and unwinds
+// it when it has gone on for CAIRO_STOP_GRACE since.
+static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
+{
+	int64_t now = cairo_monotonic();
+	if (st->stopped < deadline && st->told < deadline - CAIRO_TOLD_SLACK) {
+		st->stopped = now;
+		cairo_throw_deadline();
+		return;
+	}
+	if (st->stopped < deadline) {
+		st->stopped = st->told;   // a wait has told it since the deadline passed
+	}
+	if (now - st->stopped < CAIRO_STOP_GRACE) {
+		return;   // Go interrupts again
+	}
+	if (st->guards > 0) {
+		st->unwound = true;
+		zend_throw_unwind_exit();
+	} else {
+		cairo_throw_deadline();   // no guard would end an unwind here
+	}
 }
 
 static void cairo_on_interrupt(zend_execute_data *execute_data)
@@ -472,14 +530,9 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
 		&& atomic_exchange(&cairo_slots[cairo_tid].poked, false)) {
 		cairo_fiber_state *st = cairo_owner_state();
-		if (st != NULL && cairo_should_stop()) {
-			if (st->stopped && st->guards > 0) {
-				st->unwound = true;
-				zend_throw_unwind_exit();
-			} else {
-				st->stopped = true;
-				cairo_throw_deadline();
-			}
+		int64_t deadline = st != NULL ? cairo_should_stop() : 0;
+		if (deadline != 0) {
+			cairo_stop(st, deadline);
 		}
 	}
 	if (cairo_prev_interrupt != NULL) {
@@ -514,7 +567,7 @@ PHP_FUNCTION(cairo_guard)
 		if (st->guards == 0) {
 			// The guarded handler is over; the runtime may run the next
 			// request in this same fiber, which starts unstopped.
-			st->stopped = false;
+			st->stopped = 0;
 			st->unwound = false;
 		}
 	}
@@ -533,7 +586,8 @@ static void cairo_serve_in_c(const cairo_cserver *server)
 	} zend_end_try();
 	if (st != NULL) {
 		st->guards--;
-		st->stopped = st->unwound = false;
+		st->stopped = 0;
+		st->unwound = false;
 	}
 }
 
@@ -559,6 +613,8 @@ static PHP_MINIT_FUNCTION(cairo)
 	}
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
+	cairo_prev_throw = zend_throw_exception_hook;
+	zend_throw_exception_hook = cairo_on_throw;
 	return SUCCESS;
 }
 

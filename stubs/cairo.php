@@ -2689,6 +2689,40 @@ namespace Cairo {
         {
         }
 
+        /**
+         * One booted app for all the requests of a thread. From now on each
+         * world has its own values for the declared properties of $objects
+         * too, and starts with what they hold now, as it starts with what
+         * the statics held when the first World was made. A thread boots
+         * its app once, outside every world, keeps the app's objects, and
+         * runs each request in a world on that one app:
+         *
+         *     $app = bootTheApp();                 // once, outside every world
+         *     World::keep($theObjectsOfTheApp);
+         *
+         *     $response = $world->run(fn () => $app->handle($request));   // each request
+         *
+         * Hand it every object that the app leads to, through properties,
+         * arrays and statics: one that is left out is one object for all
+         * requests, with what the last of them set. So is what is no
+         * declared property: a dynamic property, what PHP's own collections
+         * hold (ArrayObject, SplObjectStorage, a WeakMap), a static variable
+         * of a function, a global. What must be the thread's (a pool, a
+         * cache) belongs there, or in an object that is not kept. Objects of
+         * PHP's own classes, enum cases and lazy objects are left as they
+         * are, and an object that is kept already is not kept again. A kept
+         * object lives as long as its thread.
+         *
+         * Call it outside every world: inside one it throws an Error.
+         * Returns how many values a world has now, the static properties
+         * and these: what moves when the thread goes on with another world.
+         *
+         * @param array<array-key, object> $objects
+         */
+        public static function keep(array $objects): int
+        {
+        }
+
         public function __destruct()
         {
         }

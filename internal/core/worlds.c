@@ -14,6 +14,11 @@
 // thread's own: what the statics held when the first world was made, and
 // where the code outside every world runs.
 //
+// The declared properties of the objects that the thread keeps
+// (cairo_world_keep()) are slots as well, with what they held then as the
+// value every world starts with: one booted app for all the requests of a
+// thread, each in a world, instead of a booted app for each.
+//
 // A fiber runs in the world it was bound to, a task in that of the code
 // that started it. At a switch to a fiber of another world the values move,
 // zval by zval. The scheduler's loop, on PHP's main context, runs no code
@@ -50,7 +55,9 @@ static __thread uint32_t *unevaluated;  // slots whose declared value is a const
 static __thread uint32_t nunevaluated, unevaluated_cap;
 static __thread zend_string **linked;  // names of the classes PHP linked since look()
 static __thread uint32_t nlinked, linked_cap;
-static __thread HashTable known;  // the classes that look() has seen
+static __thread HashTable known;  // the classes that look() has seen, and the objects kept
+static __thread zend_object **kept;  // objects whose properties are slots too: referenced, so the slots stay
+static __thread uint32_t nkept, kept_cap;
 static __thread HashTable worlds;  // id -> world, until cairo_world_free()
 static __thread HashTable bound;  // fiber context -> the world it runs in; not there: the base
 static __thread zend_long last_id;
@@ -94,6 +101,9 @@ static void add_slot(zval *slot, zend_property_info *info, const zval *declarati
 	} else {
 		ZVAL_COPY_OR_DUP(&declared[nslots], declaration);
 	}
+	// An object's property has flags beside its value (uninitialized or
+	// unset), which move with the value.
+	Z_EXTRA(declared[nslots]) = Z_EXTRA_P(slot);
 	if (Z_TYPE(declared[nslots]) == IS_CONSTANT_AST) {
 		if (nunevaluated == unevaluated_cap) {
 			unevaluated_cap = unevaluated_cap == 0 ? 32 : unevaluated_cap * 2;
@@ -263,8 +273,8 @@ static void world_move(cairo_world *next)
 	}
 	uint32_t i = 0;
 	for (; i < had; i++) {
-		ZVAL_COPY_VALUE(&out->values[i], slots[i]);
-		ZVAL_COPY_VALUE(slots[i], &in->values[i]);
+		out->values[i] = *slots[i];  // with the flags of an object's property
+		*slots[i] = in->values[i];
 		// It left with the expression, and PHP has evaluated it since, for
 		// another world: PHP evaluates a class once.
 		if (UNEXPECTED(Z_TYPE_P(slots[i]) == IS_CONSTANT_AST) && Z_TYPE(declared[i]) != IS_CONSTANT_AST) {
@@ -273,8 +283,9 @@ static void world_move(cairo_world *next)
 		}
 	}
 	for (; i < nslots; i++) {
-		ZVAL_COPY_VALUE(&out->values[i], slots[i]);
+		out->values[i] = *slots[i];
 		ZVAL_COPY(slots[i], &declared[i]);
+		Z_EXTRA_P(slots[i]) = Z_EXTRA(declared[i]);
 	}
 	live = next;
 	if (out != &base && out->refs == 0) {
@@ -411,6 +422,75 @@ PHP_FUNCTION(cairo_world_new)
 #endif
 }
 
+// An object's declared properties become slots, with what they hold now as
+// the value every world starts with. The thread keeps a reference, so the
+// slots point into an object that is there. Not an object of PHP's own
+// classes or an enum case (their state is not in properties, or is nobody's
+// to change), not one of Cairo's, and not a lazy one, whose properties are
+// its initializer's to fill. Dynamic properties are a table of the object,
+// which every world shares.
+static void keep(zend_object *obj)
+{
+	zend_class_entry *ce = obj->ce;
+	if (ce->type != ZEND_USER_CLASS || ce->default_properties_count == 0
+			|| (ce->ce_flags & ZEND_ACC_ENUM) || cairo_own_class(ce)
+#if PHP_VERSION_ID >= 80400
+			|| zend_object_is_lazy(obj)
+#endif
+			|| zend_hash_index_add_empty_element(&known, key_of(obj)) == NULL) {
+		return;
+	}
+	if (nkept == kept_cap) {
+		kept_cap = kept_cap == 0 ? 256 : kept_cap * 2;
+		kept = safe_erealloc(kept, kept_cap, sizeof(*kept), 0);
+	}
+	GC_ADDREF(obj);
+	kept[nkept++] = obj;
+	for (int i = 0; i < ce->default_properties_count; i++) {
+		zend_property_info *info = ce->properties_info_table[i];
+		if (info != NULL) {
+			add_slot(OBJ_PROP_NUM(obj, i), info, NULL, true);
+		}
+	}
+}
+
+// cairo_world_keep(string $runtime, array $objects): int
+// One booted app for all the requests of a thread: from now on each world
+// has its own values for the declared properties of $objects, and starts
+// with what they hold now, as it starts with what the statics held when the
+// first world was made. Only outside every world, where the app was booted:
+// there the slots hold the base world's values, which are the ones to start
+// from. Returns how many slots the thread has.
+PHP_FUNCTION(cairo_world_keep)
+{
+	zend_string *runtime;
+	HashTable *objects;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_STR(runtime)
+		Z_PARAM_ARRAY_HT(objects)
+	ZEND_PARSE_PARAMETERS_END();
+#if PHP_VERSION_ID < 80200
+	zend_throw_error(NULL, "Cairo\\World needs PHP 8.2 or later");
+	RETURN_THROWS();
+#else
+	if (!enabled) {
+		enable(runtime);
+	}
+	if (live != NULL || running() != NULL) {
+		zend_throw_error(NULL, "Cairo\\World::keep() is for the code outside every world");
+		RETURN_THROWS();
+	}
+	zval *object;
+	ZEND_HASH_FOREACH_VAL(objects, object) {
+		ZVAL_DEREF(object);
+		if (Z_TYPE_P(object) == IS_OBJECT) {
+			keep(Z_OBJ_P(object));
+		}
+	} ZEND_HASH_FOREACH_END();
+	RETURN_LONG((zend_long)nslots);
+#endif
+}
+
 // cairo_world_free(int $world): void. Its Cairo\World is gone: its values
 // are freed once no fiber runs in it any more.
 PHP_FUNCTION(cairo_world_free)
@@ -480,6 +560,12 @@ void cairo_worlds_shutdown(void)
 	for (uint32_t i = 0; i < nlinked; i++) {
 		zend_string_release(linked[i]);
 	}
+	for (uint32_t i = 0; i < nkept; i++) {
+		OBJ_RELEASE(kept[i]);
+	}
+	if (kept != NULL) {
+		efree(kept);
+	}
 	if (slots != NULL) {
 		efree(slots);
 		efree(infos);
@@ -508,6 +594,8 @@ void cairo_worlds_request_end(void)
 	infos = NULL;
 	declared = NULL;
 	nslots = slots_cap = 0;
+	kept = NULL;
+	nkept = kept_cap = 0;
 	unevaluated = NULL;
 	nunevaluated = unevaluated_cap = 0;
 	linked = NULL;

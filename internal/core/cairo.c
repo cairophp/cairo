@@ -241,6 +241,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
 	PHP_FE(cairo_local_end, arginfo_cairo_local_end)
 	PHP_FE(cairo_world_new, arginfo_cairo_world_new)
+	PHP_FE(cairo_world_keep, arginfo_cairo_world_keep)
 	PHP_FE(cairo_world_free, arginfo_cairo_world)
 	PHP_FE(cairo_world_enter, arginfo_cairo_world)
 	PHP_FE_END

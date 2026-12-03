@@ -7,6 +7,29 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-03
+
+A framework's booted app in fiber mode, and compressed answers. `Cairo\World`
+gives each request in flight its own values for the statics and the objects
+of an app that keeps its state there, so a thread boots a Laravel app once
+and serves its requests side by side. `$http->compress()` has Go compress
+what a server answers (zstd, gzip, Brotli). A PDO transaction ends with the
+request, the job or the task that began it, and `Context::withoutCancel()` is
+for the cleanup that must still reach a server after its request ended. The
+fixes of a second review of the C code, of tracing and of the image are in.
+
+**Upgrading from 0.11.** A trace that a request brings is still continued,
+but its caller no longer decides whether it is recorded: a server behind
+callers it trusts (a mesh) that should follow their sampling decisions sets
+`OTEL_TRACES_SAMPLER` (for example `parentbased_traceidratio`) and no
+`sample`. A client's `Baggage` header is not taken in. The redirect from
+HTTP to HTTPS answers `421 Misdirected Request` for a host that the server
+has no certificate for. A transaction that a request leaves open is rolled
+back when the request ends, with a line in the log: one that must outlive
+its request belongs to a task under `Context::withoutCancel()`. A second PDO
+on a persistent connection that another PDO holds gets a connection of its
+own. Update the stubs package to `^0.12`, and the image tag to `0.12`.
+
 ### Added
 
 - `Cairo\World`: a booted app's own values for the static properties of
@@ -83,7 +106,6 @@ change the PHP API; patch versions do not.
   context that has ended, which cut the connection and left a framework
   counting a transaction that was gone (Laravel then answered 500 to every
   request of that app that used the database).
-
 - A PHP thread frees what it kept in a request's memory for its fibers
   (the values of request-local statics, the lists of fibers, the waits and
   their timers, captured output, the places of an extension that takes
@@ -133,10 +155,6 @@ change the PHP API; patch versions do not.
 - A child of `popen()` whose fiber left its `pclose()` at a deadline is
   waited for through its pidfd, so the wait never takes another child that
   has its number by then.
-
-**Upgrading.** A server behind callers it trusts (a mesh) that should
-follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example
-`parentbased_traceidratio`) and no `sample`.
 
 ## [0.11.0] - 2026-12-02
 
@@ -1616,7 +1634,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/cairophp/cairo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/cairophp/cairo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/cairophp/cairo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/cairophp/cairo/compare/v0.8.1...v0.9.0

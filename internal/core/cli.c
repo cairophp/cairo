@@ -333,6 +333,7 @@ static int cli_run(cairo_cli_options *o)
 			cairo_thread_adopt(0);
 		}
 		status = cli_request(o, o->mode == CAIRO_CLI_FILE ? o->argv[0] : NULL, o->argc, o->argv);
+		cairo_thread_leave();   // a signal that Go brings now finds no thread to interrupt
 	} else if (o->argc == 0) {
 		status = cli_request(o, NULL, 0, NULL);
 	}

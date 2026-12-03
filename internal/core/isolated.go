@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 )
 
 // In isolated mode a request thread runs one request at a time, so requests
@@ -25,7 +24,10 @@ import (
 // answer went to the collector, which freed the slot for a goroutine that
 // waited for one and then woke the thread, and the thread had gone to sleep
 // meanwhile. That trip was 13% of a real request's CPU time. Free slots are
-// taken first in, first out, as requests are.
+// taken first in, first out, as requests are. The queue in C holds the ids
+// of the requests: each event stays with its call in Go, which a request
+// whose client leaves takes along, and is copied for the thread that takes
+// it.
 //
 // A slot is a place in the pool, not a thread: recycling and reloads give it
 // to the replacement (swap), and a request taken for a slot goes to the
@@ -56,15 +58,16 @@ func placeIsolated(t *thread) {
 // free request thread, or else queues it until one is free. c.thread is set
 // once a thread has it (c.placed).
 func (e *Engine) queueIsolated(c *call, data, tail []byte) error {
+	c.data, c.tail = data, tail
 	c.queued.Store(c.id)
 	queuedCalls.Store(c.id, c)
-	s := C.cairo_isolated_dispatch(C.int64_t(c.id), (*C.char)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)),
-		(*C.char)(unsafe.Pointer(unsafe.SliceData(tail))), C.size_t(len(tail)))
+	s := C.cairo_isolated_dispatch(C.int64_t(c.id))
 	if s == -1 {
 		return nil // a thread that answers takes it (goIsolatedTake)
 	}
 	queuedCalls.Delete(c.id)
 	c.queued.Store(0)
+	c.data, c.tail = nil, nil
 	if s < -1 {
 		return errNoMemory
 	}
@@ -85,7 +88,7 @@ func (e *Engine) queueIsolated(c *call, data, tail []byte) error {
 func unqueue(c *call) bool {
 	if c.queued.CompareAndSwap(c.id, 0) {
 		queuedCalls.Delete(c.id)
-		return true // its event is left in C's queue, which drops it
+		return true // C's queue holds only its id, which the next take skips
 	}
 	for !c.placed.Load() {
 		runtime.Gosched() // a thread is taking it just now
@@ -99,12 +102,14 @@ func releaseSlot(slot int) {
 	C.cairo_isolated_release(C.int(slot))
 }
 
-// goIsolatedTake gives the call of event m, which waited in C's queue, to the
-// thread in slot, and reports whether it did: 0 for a call whose context
-// ended meanwhile.
+// goIsolatedTake gives call id, which waited in C's queue, to the thread in
+// slot, and reports whether it did: 0 for a call whose context ended
+// meanwhile, or whose event found no memory (its caller gets
+// ErrThreadStopped). The event is copied for the thread only now: what
+// waits in the queue is Go's, and a request that leaves takes it along.
 //
 //export goIsolatedTake
-func goIsolatedTake(slot C.int, id C.int64_t, m *C.cairo_msg) C.int {
+func goIsolatedTake(slot C.int, id C.int64_t) C.int {
 	v, ok := queuedCalls.Load(int64(id))
 	if !ok {
 		return 0
@@ -115,14 +120,17 @@ func goIsolatedTake(slot C.int, id C.int64_t, m *C.cairo_msg) C.int {
 		return 0
 	}
 	queuedCalls.Delete(int64(id))
+	data, tail := c.data, c.tail
+	c.data, c.tail = nil, nil
 	t := acquireSlot(engine.workers, int(slot))
 	c.thread = t
 	t.inflight.Add(1)
-	t.mu.Lock()
-	t.calls[c.id] = c
-	t.mu.Unlock()
-	C.cairo_inbox_queue(C.int(t.id), m)
-	t.sendMu.RUnlock()
+	if err := t.begin(c, data, tail); err != nil {
+		t.inflight.Add(-1)
+		c.placed.Store(true)
+		c.resp <- nil
+		return 0
+	}
 	c.placed.Store(true)
 	return 1
 }

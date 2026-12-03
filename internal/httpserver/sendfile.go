@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -154,9 +155,14 @@ func (s *sentFiles) serve(w http.ResponseWriter, req *http.Request, name string,
 // find returns the directory that name is in and its path there, or nil.
 func (s *sentFiles) find(name string, accel bool) (*os.Root, string) {
 	if accel {
-		// nginx reads the value as a URL.
+		// nginx reads the value as a URL, and refuses one that goes up: a
+		// name that PHP put together from a client's words stays below the
+		// directory PHP named, not only inside the declared ones.
 		if decoded, err := url.PathUnescape(name); err == nil {
 			name = decoded
+		}
+		if slices.Contains(strings.Split(name, "/"), "..") || strings.ContainsRune(name, 0) {
+			return nil, ""
 		}
 		name = path.Clean("/" + name)
 		for _, d := range s.dirs {

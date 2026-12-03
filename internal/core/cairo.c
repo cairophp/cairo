@@ -6,6 +6,7 @@
 // cairo_next_event() and runs every request in its own Fiber.
 
 #include <pthread.h>
+#include <sched.h>
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -43,7 +44,10 @@
 #include "offload.h"
 #include "waitops.h"
 #include "fiber_local.h"
+#include "worlds.h"
+#include "fiber_output.h"
 #include "fibers.h"
+#include "hardlimit.h"
 #include "parked.h"
 #include "opcache_times.h"
 #include "startgate.h"
@@ -228,6 +232,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_reuse, arginfo_cairo_fiber_reuse)
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
+	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
@@ -235,6 +240,10 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_parked, arginfo_cairo_parked)
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
 	PHP_FE(cairo_local_end, arginfo_cairo_local_end)
+	PHP_FE(cairo_world_new, arginfo_cairo_world_new)
+	PHP_FE(cairo_world_keep, arginfo_cairo_world_keep)
+	PHP_FE(cairo_world_free, arginfo_cairo_world)
+	PHP_FE(cairo_world_enter, arginfo_cairo_world)
 	PHP_FE_END
 };
 
@@ -297,6 +306,9 @@ static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 // unwound the way exit() does it (catch and finally blocks are skipped,
 // destructors run), and cairo_guard(), around the handler and each async()
 // task, turns the unwind back into Context\DeadlineExceeded for the runtime.
+// A fiber that the app made (new Fiber) is stopped as the code that resumed
+// it would be (cairo_fiber_owner()): the unwind ends it and goes on in that
+// code, up to its guard.
 
 typedef struct {
 #if PHP_VERSION_ID >= 80200
@@ -305,6 +317,7 @@ typedef struct {
 	_Atomic(volatile zend_bool *) vm_interrupt;
 #endif
 	atomic_bool poked;   // by cairo_interrupt(): a deadline has passed
+	atomic_bool busy;    // held by whoever writes through vm_interrupt, and by the thread while it takes the pointer away
 } cairo_thread_slot;
 
 static cairo_thread_slot cairo_slots[CAIRO_MAX_THREADS];
@@ -318,10 +331,22 @@ static void cairo_interrupt_register(void)
 	}
 }
 
+// The flag is in the thread's own globals, which the thread frees when it
+// ends: another thread that has read the pointer must have written through
+// it before the thread goes on to that. Held for two instructions.
+static void cairo_slot_lock(cairo_thread_slot *slot)
+{
+	while (atomic_exchange(&slot->busy, true)) {
+		sched_yield();
+	}
+}
+
 static void cairo_interrupt_unregister(void)
 {
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS) {
+		cairo_slot_lock(&cairo_slots[cairo_tid]);
 		atomic_store(&cairo_slots[cairo_tid].vm_interrupt, NULL);
+		atomic_store(&cairo_slots[cairo_tid].busy, false);
 	}
 }
 
@@ -331,6 +356,11 @@ void cairo_thread_adopt(int tid)
 	cairo_interrupt_register();
 }
 
+void cairo_thread_leave(void)
+{
+	cairo_interrupt_unregister();
+}
+
 // Has thread tid run cairo_on_interrupt at its next safe point. Called from
 // any thread.
 void cairo_vm_interrupt(int tid)
@@ -338,6 +368,7 @@ void cairo_vm_interrupt(int tid)
 	if (tid < 0 || tid >= CAIRO_MAX_THREADS) {
 		return;
 	}
+	cairo_slot_lock(&cairo_slots[tid]);
 #if PHP_VERSION_ID >= 80200
 	zend_atomic_bool *flag = atomic_load(&cairo_slots[tid].vm_interrupt);
 	if (flag != NULL) {
@@ -349,6 +380,7 @@ void cairo_vm_interrupt(int tid)
 		*flag = 1;
 	}
 #endif
+	atomic_store(&cairo_slots[tid].busy, false);
 }
 
 // Called from any goroutine.
@@ -381,11 +413,25 @@ static cairo_fiber_state *cairo_current_fiber_state(void)
 	return st;
 }
 
+// The state of the fiber whose request the running code belongs to
+// (cairo_fiber_owner()): a handler's guards are counted there, also while a
+// fiber that the app made runs under it. That one has switched away, so it
+// has its state.
+static cairo_fiber_state *cairo_owner_state(void)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	if (owner == NULL || owner == EG(current_fiber_context)) {
+		return cairo_current_fiber_state();
+	}
+	return cairo_fiber_slot < 0 ? NULL : owner->reserved[cairo_fiber_slot];
+}
+
 void cairo_throw_deadline(void)
 {
-	zend_string *name = zend_string_init("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
+	// Interned for the request: an autoloader that loads the class may keep
+	// the name (a frame of the exception's trace), which lives on after it.
+	zend_string *name = zend_string_init_interned("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
 	zend_class_entry *ce = zend_lookup_class(name);
-	zend_string_release(name);
 	zend_throw_exception(ce != NULL ? ce : zend_ce_exception, "context deadline exceeded", 0);
 }
 
@@ -425,7 +471,7 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	// Outside any fiber too: a classic request runs on the thread's own stack.
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
 		&& atomic_exchange(&cairo_slots[cairo_tid].poked, false)) {
-		cairo_fiber_state *st = cairo_current_fiber_state();
+		cairo_fiber_state *st = cairo_owner_state();
 		if (st != NULL && cairo_should_stop()) {
 			if (st->stopped && st->guards > 0) {
 				st->unwound = true;
@@ -502,6 +548,8 @@ static PHP_MINIT_FUNCTION(cairo)
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
+	cairo_worlds_startup();
+	cairo_fiber_output_startup();
 	if (cairo_fibers_startup() == FAILURE) {
 		return FAILURE;
 	}
@@ -524,6 +572,12 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	cairo_fibers_shutdown();
 	cairo_sockets_forget_waits();
 	cairo_extensions_request_shutdown();
+	// No fiber is left: what the thread kept for them in the request's
+	// memory is freed, not left for PHP to find when it frees the rest.
+	cairo_local_shutdown();
+	cairo_worlds_shutdown();
+	cairo_parked_shutdown();
+	cairo_sockets_shutdown();
 	return SUCCESS;
 }
 
@@ -625,6 +679,15 @@ static void cairo_flush(void *server_context)
 		return;
 	}
 	cairo_extensions_flush();
+}
+
+static int cairo_deactivate(void)
+{
+	const cairo_cserver *cs = cairo_cserving();
+	if (cs != NULL) {
+		cs->closed();
+	}
+	return SUCCESS;
 }
 
 static int cairo_send_headers(sapi_headers_struct *headers)
@@ -754,7 +817,7 @@ static sapi_module_struct cairo_sapi_module = {
 	php_module_shutdown_wrapper,  /* shutdown */
 
 	NULL,                         /* activate */
-	NULL,                         /* deactivate */
+	cairo_deactivate,             /* deactivate */
 
 	cairo_ub_write,               /* unbuffered write */
 	cairo_flush,                  /* flush */
@@ -874,6 +937,21 @@ void cairo_shutdown(void)
 #endif
 }
 
+static int close_entry(zval *entry)
+{
+	(void)entry;
+	return ZEND_HASH_APPLY_REMOVE;
+}
+
+// Closes what the thread keeps from one PHP request to the next (a
+// persistent stream, a persistent connection), last opened first, as PHP
+// does when its module shuts down. Left to ts_free_thread(), a destructor
+// runs after the globals it writes are freed.
+static void cairo_persistent_close(void)
+{
+	zend_hash_reverse_apply(&EG(persistent_list), close_entry);
+}
+
 // A request thread runs one PHP request for its whole life, or in classic
 // mode one for each request it takes (classic.h), which an extension may
 // serve in C (cserve.h).
@@ -881,11 +959,17 @@ int cairo_thread_run(int tid, const char *runtime_file)
 {
 	cairo_tid = tid;
 	(void)ts_resource(0);
+	// PHP sets what it knows of the locale (whether it is ASCII's, whether a
+	// character has one byte) for the thread that starts it. A new thread
+	// has whatever was in the memory, so basename() and the case functions
+	// would take one path on this thread and another on the next.
+	zend_update_current_locale();
 	cairo_opcache_thread();
 	cairo_classic_forget();
 	cairo_cserve_forget();
 	int status;
 	for (;;) {
+		cairo_hardlimit_request(true);
 		bool in_c = cairo_cserve_take(tid);
 		status = cairo_startgate_startup();
 		if (status != 0) {
@@ -901,6 +985,9 @@ int cairo_thread_run(int tid, const char *runtime_file)
 		}
 		cairo_interrupt_unregister();
 		php_request_shutdown(NULL);
+		// Freed with the request's memory; PHP before 8.6 keeps the pointer,
+		// and a next request that reads no body would free it again.
+		SG(request_info).content_type_dup = NULL;
 		cairo_cserve_done();
 		cairo_request_ended();   // after the request closed what it held
 		// A request served in C may have loaded the runtime, which asks for
@@ -909,6 +996,8 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			break;
 		}
 	}
+	cairo_hardlimit_request(false);
+	cairo_persistent_close();
 	ts_free_thread();
 	return status;
 }

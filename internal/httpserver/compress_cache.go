@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // packed is the body of a kept response in each encoding a client has
@@ -23,24 +24,24 @@ func (c *compressor) keep(r *response) {
 
 // write sends r, the answer to one request. The body is whole, and its
 // length says so to the writer that compresses (compressWriter.begin).
-func (c *compressor) write(w http.ResponseWriter, r *response) {
+func (c *compressor) write(w http.ResponseWriter, r *response, pace time.Duration) {
 	if c != nil && len(r.body) > 0 && len(r.header["Content-Length"]) == 0 {
 		w.Header()["Content-Length"] = []string{strconv.Itoa(len(r.body))}
 	}
-	r.write(w)
+	r.write(w, pace)
 }
 
 // writeKept sends r, the cache's entry for key, in the smallest encoding
 // the client takes: made at its first request and kept with the entry.
 // What it cannot send so goes the way of any answer.
-func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *response, cache *responseCache, key string) {
+func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *response, cache *responseCache, key string, pace time.Duration) {
 	if c == nil || r.packed == nil || len(r.body) < c.minBytes || !transformable(req) || !c.encodable(r.status, r.header) {
-		c.write(w, r)
+		c.write(w, r, pace)
 		return
 	}
 	enc := parseAccept(req.Header["Accept-Encoding"]).pick(c.once)
 	if enc == encNone {
-		c.write(w, r)
+		c.write(w, r, pace)
 		return
 	}
 	p := r.packed
@@ -51,7 +52,7 @@ func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *resp
 		}
 	})
 	if p.body[enc] == nil {
-		c.write(w, r)
+		c.write(w, r, pace)
 		return
 	}
 	h := w.Header()
@@ -59,7 +60,7 @@ func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *resp
 	vary(h)
 	encode(h, enc, len(p.body[enc]))
 	w.WriteHeader(r.status)
-	_, _ = w.Write(p.body[enc])
+	writeBody(w, p.body[enc], pace)
 }
 
 // grow counts n more bytes for the entry of key, while it still holds r,

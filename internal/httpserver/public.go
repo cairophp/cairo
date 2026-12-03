@@ -82,7 +82,7 @@ func staticFiles(prefix, dir string) (http.Handler, error) {
 // ACME challenges, app links).
 func publicName(urlPath string) (string, bool) {
 	name := strings.TrimPrefix(path.Clean("/"+urlPath), "/")
-	if name == "" || strings.EqualFold(path.Ext(name), ".php") {
+	if name == "" || phpSource(path.Base(name)) {
 		return "", false
 	}
 	for i, part := range strings.Split(name, "/") {
@@ -91,4 +91,19 @@ func publicName(urlPath string) (string, bool) {
 		}
 	}
 	return name, true
+}
+
+// phpSource reports whether a file's name says it holds PHP code: one of
+// PHP's endings (.php, .phtml, .phar, .inc), or .php with more behind it,
+// which is what an editor or a deploy leaves of a script (config.php.bak,
+// index.php~, page.php5).
+func phpSource(base string) bool {
+	parts := strings.Split(strings.ToLower(base), ".")
+	for i, ext := range parts[1:] {
+		last := i == len(parts)-2
+		if strings.HasPrefix(ext, "php") || ext == "phtml" || ext == "pht" || ext == "phar" || last && ext == "inc" {
+			return true
+		}
+	}
+	return false
 }

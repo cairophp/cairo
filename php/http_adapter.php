@@ -104,9 +104,9 @@ namespace Cairo\Http {
             $files = [];
             foreach ($req->files() as $file) {
                 $stream = $file->ok() ? $factory->createStreamFromFile($file->path) : $factory->createStream('');
-                self::put($files, $file->field, $factory->createUploadedFile($stream, $file->size, $file->error, $file->name, $file->type));
+                $files[] = [$file->field, $factory->createUploadedFile($stream, $file->size, $file->error, $file->name, $file->type)];
             }
-            $r = $r->withUploadedFiles($files);
+            $r = $r->withUploadedFiles(\Cairo\Internal\Form::tree($files));
             foreach ($event['params'] ?? [] as $name => $value) {
                 $r = $r->withAttribute((string) $name, $value);
             }
@@ -183,33 +183,7 @@ namespace Cairo\Http {
         {
             $host = (string) ($event['host'] ?? '') ?: 'localhost';
             $query = (string) ($event['query'] ?? '');
-            return (!empty($event['tls']) ? 'https' : 'http') . '://' . $host . $event['path'] . ($query !== '' ? '?' . $query : '');
-        }
-
-        /** Stores $value at form field $field ("doc", "docs[]", "a[b]") in $tree. */
-        private static function put(array &$tree, string $field, mixed $value): void
-        {
-            $keys = [strtok($field, '[') ?: $field];
-            if (preg_match_all('/\[([^\]]*)\]/', $field, $m)) {
-                $keys = array_merge($keys, $m[1]);
-            }
-            $node = &$tree;
-            foreach ($keys as $i => $key) {
-                if ($i === count($keys) - 1) {
-                    if ($key === '') {
-                        $node[] = $value;
-                    } else {
-                        $node[$key] = $value;
-                    }
-                    return;
-                }
-                if ($key === '') {
-                    $node[] = [];
-                    $key = array_key_last($node);
-                }
-                $node[$key] ??= [];
-                $node = &$node[$key];
-            }
+            return (!empty($event['tls']) ? 'https' : 'http') . '://' . $host . ($event['raw_path'] ?? $event['path']) . ($query !== '' ? '?' . $query : '');
         }
     }
 }

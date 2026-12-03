@@ -5,13 +5,16 @@
 // says whether an array is the one json_decode() makes of protojson's text.
 // With CAIRO_KINDS_UPSTREAM it passes each message on to the same service
 // there and returns what comes back, so the messages also cross Cairo's
-// gRPC client both ways.
+// gRPC client both ways. The code its call there ends with is the code of
+// the call here, which the tests read: a handler says so itself.
 
 declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Context;
 use Cairo\Grpc\Client;
+use Cairo\Grpc\ClientException;
+use Cairo\Grpc\Exception as GrpcException;
 use Cairo\Grpc\ServerStream;
 
 const KINDS_PROTO = __DIR__ . '/../../../internal/pbwire/testdata/kinds.proto';
@@ -25,24 +28,32 @@ final class Kinds
     public function Echo(array $request, Context $ctx): array
     {
         $upstream = self::upstream();
-        if ($upstream !== null) {
-            return self::set($upstream->call('/kinds.Kinds/Echo', self::set($request)));
+        if ($upstream === null) {
+            return self::reply($request);
         }
-        return self::reply($request);
+        try {
+            return self::set($upstream->call('/kinds.Kinds/Echo', self::set($request)));
+        } catch (ClientException $e) {
+            throw new GrpcException($e->getCode(), 'the upstream refused');
+        }
     }
 
     /** @param ServerStream<array<string, mixed>, array<string, mixed>> $stream */
     public function EchoEach(ServerStream $stream, Context $ctx): void
     {
-        $upstream = self::upstream()?->stream('/kinds.Kinds/EchoEach');
-        foreach ($stream as $message) {
-            if ($upstream !== null) {
-                $upstream->send(self::set($message));
-                $message = $upstream->recv() ?? throw new RuntimeException('the upstream ended its stream');
+        try {
+            $upstream = self::upstream()?->stream('/kinds.Kinds/EchoEach');
+            foreach ($stream as $message) {
+                if ($upstream !== null) {
+                    $upstream->send(self::set($message));
+                    $message = $upstream->recv() ?? throw new RuntimeException('the upstream ended its stream');
+                }
+                $stream->send(self::reply($message));
             }
-            $stream->send(self::reply($message));
+            $upstream?->closeSend();
+        } catch (ClientException $e) {
+            throw new GrpcException($e->getCode(), 'the upstream refused');
         }
-        $upstream?->closeSend();
     }
 
     private static function upstream(): ?Client
@@ -107,6 +118,7 @@ final class Kinds
 $app = new App();
 $app->grpc(getenv('CAIRO_GRPC') ?: ':9000')
     ->proto(KINDS_PROTO)
+    ->reflection() // a tool may ask this server what it serves
     ->service('kinds.Kinds', Kinds::class);
 
 return $app;

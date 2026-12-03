@@ -22,6 +22,10 @@ typedef struct cairo_cserver {
 	// freed as the request ends, with the request's own.
 	void (*begin)(int64_t id, const char *event, size_t len);
 	void (*serve)(void);   // runs the request and answers its call
+	// The request has run its last PHP code and its memory is still there
+	// (the SAPI's deactivate): PHP code runs until then, a session's save
+	// handler and a stream wrapper's close after the modules shut down.
+	void (*closed)(void);
 	void (*end)(void);     // the PHP request has ended: forget what pointed into it
 	char *(*read_cookies)(void);
 	void (*register_variables)(struct _zval_struct *track_vars);   // $_SERVER
@@ -78,11 +82,18 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
-// The request that runs outside any fiber (a classic request, on the thread's
-// own stack) waits with the whole thread in PHP's own functions: the tick of
-// CLOCK_MONOTONIC, in nanoseconds, at which its deadline passes, so that a
-// hook can end such a wait there. 0 when no such request runs, or it has no
-// deadline.
+// Whether the running code is in a fiber that the scheduler runs, which a
+// wait can park. Not on the thread's own stack (a classic request), and not
+// in a fiber that the app made itself (new Fiber): the scheduler would
+// resume it in the place of the code that did.
+bool cairo_fiber_parks(void);
+
+// Code that no wait can park (cairo_fiber_parks()) waits with the whole
+// thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
+// nanoseconds, at which the deadline of its request passes, so that a hook
+// can end such a wait there. The request is the one on the thread's own
+// stack, or the one whose fiber resumed the fiber that the app made. 0 when
+// there is none, or it has no deadline.
 int64_t cairo_stack_deadline(void);
 
 // Gives the request that runs outside any fiber its deadline, a tick of
@@ -90,6 +101,12 @@ int64_t cairo_stack_deadline(void);
 // hooks end its waits there, and the hard stop stops it there. Reset as
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
+
+// Whether the PHP request of the calling thread is the request's own, and
+// ends with it (classic mode): what PHP keeps for a PHP request is then
+// that request's, as under PHP-FPM. Everywhere else the PHP request is the
+// thread's, and serves requests for as long as the thread lives.
+bool cairo_request_is_php(void);
 
 // Throws Cairo\Context\DeadlineExceeded, as the hard stop at the deadline
 // does.

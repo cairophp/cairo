@@ -143,6 +143,8 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	var out struct {
 		TLS           string `json:"tls"`
 		TLSUnverified string `json:"tls_unverified"`
+		TLSPinned     string `json:"tls_pinned"`
+		TLSUnknown    string `json:"tls_unknown"`
 		UDP           struct {
 			Data  string `json:"data"`
 			FromA bool   `json:"from_a"`
@@ -163,6 +165,9 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	if out.TLS != "tls ping\n" || out.TLSUnverified != "tls" {
 		fail("tls")
 	}
+	if !strings.Contains(out.TLSPinned, "peer_fingerprint") || !strings.Contains(out.TLSUnknown, "verify_peers") {
+		fail("tls options")
+	}
 	if out.UDP.Data != "datagram" || !out.UDP.FromA {
 		fail("udp")
 	}
@@ -175,6 +180,47 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	}
 	if out.Offload != "hello\n" {
 		fail("outside a fiber")
+	}
+}
+
+// A read asks Go for memory that PHP's memory_limit does not count, so it
+// has a limit, and a datagram from a unix socket with no name has no sender.
+func TestNetReadLimitsAndANamelessSender(t *testing.T) {
+	raw := get(t, "/net/limits")
+	var out struct {
+		Long     int    `json:"long"`
+		Exactly  string `json:"exactly"`
+		Some     string `json:"some"`
+		Nameless struct {
+			Data string `json:"data"`
+			From string `json:"from"`
+		} `json:"nameless"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if out.Long != 200000 {
+		t.Fatalf("a read of 200000 bytes returned %d", out.Long)
+	}
+	const limit = "a read takes 16777216 bytes at most"
+	if out.Exactly != limit || out.Some != limit {
+		t.Fatalf("reads past the limit: got %s", strings.TrimSpace(raw))
+	}
+	if out.Nameless.Data != "hello" || out.Nameless.From != "" {
+		t.Fatalf("a datagram with no sender: got %s", strings.TrimSpace(raw))
+	}
+}
+
+// A read that the request's deadline ends leaves its question open, so the
+// connection is closed: the next read on it would take the late answer.
+func TestNetReadCutAtADeadlineClosesTheConn(t *testing.T) {
+	raw := get(t, "/net/cut?addr="+url.QueryEscape(linesAfter(t, 300*time.Millisecond)))
+	var out struct{ First, Second string }
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if out.First != "deadline" || out.Second != "closed" {
+		t.Fatalf("got %s", strings.TrimSpace(raw))
 	}
 }
 

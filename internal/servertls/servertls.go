@@ -4,6 +4,7 @@
 package servertls
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -86,6 +87,7 @@ type TLS struct {
 	// it accepts.
 	Config  *tls.Config
 	manager *autocert.Manager
+	files   *files
 }
 
 // New reads the certificate files, or prepares the certificate manager. No
@@ -97,7 +99,7 @@ func New(d Declaration, log *slog.Logger) (*TLS, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &TLS{Config: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: files.certificate}}, nil
+		return &TLS{Config: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: files.certificate}, files: files}, nil
 	}
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
@@ -111,6 +113,20 @@ func New(d Declaration, log *slog.Logger) (*TLS, error) {
 	cfg := m.TLSConfig()
 	cfg.MinVersion = tls.VersionTLS12
 	return &TLS{Config: cfg, manager: m}, nil
+}
+
+// Serves reports whether the server has a certificate for host: a declared
+// domain, or a name of the certificate in use (a wildcard covers one label).
+func (t *TLS) Serves(host string) bool {
+	if t.manager != nil {
+		// The policy has its names in lower case, as autocert has the name of a handshake.
+		return t.manager.HostPolicy(context.Background(), strings.ToLower(host)) == nil
+	}
+	if t.files == nil {
+		return false
+	}
+	leaf := t.files.leaf()
+	return leaf != nil && leaf.VerifyHostname(host) == nil
 }
 
 // HTTPHandler is for a plain HTTP listener beside the TLS one: with

@@ -90,4 +90,15 @@ $http->post('/upload', function (): void {
     ]);
 });
 
+// How long a field of a form arrived, for the memory a large one takes.
+$http->post('/field-length', function (): void {
+    echo strlen($_POST['big'] ?? '');
+});
+
+// $_FILES as it is, for what a client can make of a field's name.
+$http->post('/files', function (): void {
+    header('Content-Type: application/json');
+    echo json_encode($_FILES);
+});
+
 return $app;

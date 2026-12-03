@@ -98,7 +98,10 @@ static void begin(int64_t id, const char *event, size_t len)
 	serving = true;
 	call = id;
 	cairo_plain_answer_begin(id);
-	if (cairo_wire_decode(event, len, &ev) == FAILURE || Z_TYPE(ev) != IS_ARRAY) {
+	// Before the PHP request starts, where a fatal error has nowhere to
+	// return to: an event past memory_limit is refused, not fatal.
+	if (cairo_wire_decode_event(event, len, &ev) != SUCCESS || Z_TYPE(ev) != IS_ARRAY) {
+		zval_ptr_dtor(&ev);
 		ZVAL_UNDEF(&ev);
 		return;
 	}
@@ -202,13 +205,20 @@ static void put_joined(zval *arr, const char *key, const char *a, size_t an, con
 // REQUEST_TIME_FLOAT, and PHP_AUTH_USER and PHP_AUTH_PW as PHP-FPM does.
 static void server_vars(zval *arr)
 {
+	if (Z_TYPE(ev) != IS_ARRAY) {
+		return;   // begin() refused the event
+	}
 	HashTable *e = Z_ARRVAL(ev);
 	size_t n, pn, qn, nn, pin;
 	const char *path = str(e, "path", &pn), *query = str(e, "query", &qn);
 	const char *name = str(script, "name", &nn), *info = str(script, "path_info", &pin);
 	const char *v = str(e, "method", &n);
 	put(arr, "REQUEST_METHOD", v, n);
-	put_joined(arr, "REQUEST_URI", path, pn, "?", query, qn);
+	// As the client wrote it, which Go sends when it is not the decoded
+	// path: a script prints REQUEST_URI, and decodes it once itself.
+	size_t rn;
+	const char *raw = str(e, "raw_path", &rn);
+	put_joined(arr, "REQUEST_URI", rn > 0 ? raw : path, rn > 0 ? rn : pn, "?", query, qn);
 	put(arr, "SCRIPT_NAME", name, nn);
 	if (pin > 0) {
 		put(arr, "PATH_INFO", info, pin);
@@ -342,8 +352,15 @@ static void serve(void)
 	clear_exit();
 	zend_call_destructors();
 	clear_exit();
-	php_output_end_all();
-	cairo_plain_answer();
+	// Each in a try, as PHP's own shutdown has them: a buffer's callback
+	// that throws, or memory that runs out again for a page that reached
+	// its limit, ends that step and not the answer.
+	zend_try {
+		php_output_end_all();
+	} zend_end_try();
+	zend_try {
+		cairo_plain_answer();
+	} zend_end_try();
 	cairo_plain_runtime_call("end");
 }
 
@@ -355,11 +372,20 @@ static void request_shutdown(void)
 		return;
 	}
 	SG(post_read) = 1;
-	cairo_plain_answer_free();
+}
+
+// The event goes after the last PHP code of the request, not as the module
+// shuts down: a session's save handler runs after that, and the first
+// mention of $_SERVER there builds it from the event (server_vars).
+static void closed(void)
+{
+	cairo_plain_answer_closed();
 	if (Z_TYPE(ev) != IS_UNDEF) {
 		zval_ptr_dtor(&ev);
 		ZVAL_UNDEF(&ev);
 	}
+	script = NULL;
+	cookie = NULL;
 }
 
 // The PHP request has ended: nothing here points into its memory any more.
@@ -447,6 +473,7 @@ static const zend_function_entry functions[] = {
 static const cairo_cserver server = {
 	.begin = begin,
 	.serve = serve,
+	.closed = closed,
 	.end = end,
 	.read_cookies = read_cookies,
 	.register_variables = server_vars,

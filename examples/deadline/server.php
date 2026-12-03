@@ -81,6 +81,55 @@ $http->get('/late', function (): Response {
     return Response::text(str_repeat('late ', 200_000));
 });
 
+// A client that leaves before the deadline ends the request's context as
+// canceled. The loop is stopped at the deadline all the same (it gives up
+// by itself after ?for= seconds).
+$http->get('/spin-left', function (Request $req): Response {
+    $end = microtime(true) + (float) $req->query('for');
+    try {
+        while (microtime(true) < $end) {
+        }
+        Seen::$log['left'] = 'ran to its end';
+    } catch (\Throwable $e) {
+        Seen::$log['left'] = get_class($e);
+        throw $e;
+    }
+    return Response::text("done\n");
+});
+
+// Code in a fiber that the app made itself is stopped as the handler that
+// resumed it would be: ?in= a loop, a loop that catches everything, a
+// sleep() or a read from ?peer=, which never writes.
+$http->get('/fiber', function (Request $req): Response {
+    $in = (string) $req->query('in');
+    $peer = (string) $req->query('peer');
+    $fiber = new \Fiber(static function () use ($in, $peer): void {
+        $end = microtime(true) + 4;
+        try {
+            match ($in) {
+                'sleep' => sleep(4),
+                'read' => fread(stream_socket_client('tcp://' . $peer), 1),
+                default => null,
+            };
+            while ($in === 'loop' && microtime(true) < $end) {
+            }
+            while ($in === 'catch' && microtime(true) < $end) {
+                try {
+                    for ($i = 0; $i < 1_000_000_000; $i++) {
+                    }
+                } catch (\Throwable $e) {
+                    Seen::$log['fiber_catch'] = get_class($e);
+                }
+            }
+        } catch (\Throwable $e) {
+            Seen::$log['fiber_' . $in] = get_class($e);
+            throw $e;
+        }
+    });
+    $fiber->start();
+    return Response::text("the fiber ran to its end\n");
+});
+
 // Fast requests are not touched.
 $http->get('/ok', fn (): Response => Response::text("ok\n"));
 

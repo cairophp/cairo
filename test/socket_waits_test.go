@@ -73,8 +73,9 @@ func TestSocketWaitEndsAtTheStreamTimeout(t *testing.T) {
 	}
 }
 
-// A read of a socket ends with the context it runs under, does not start
-// under one that has ended, and leaves the socket usable.
+// A read of a socket ends with the context it runs under and does not start
+// under one that has ended. Its question is still open then, so the socket
+// is cut: the next read finds the end, not the answer that came late.
 func TestSocketWaitEndsWithItsContext(t *testing.T) {
 	out := getJSON(t, "/sockets/context?addr="+pongAfter(t))
 	for _, tc := range []struct {
@@ -93,8 +94,8 @@ func TestSocketWaitEndsWithItsContext(t *testing.T) {
 		if took, _ := got[1].(float64); got[0] != tc.how || took < tc.min || took > tc.max {
 			t.Errorf("%s: a read of an answer that takes 0.4s ended as %v after %vs, want %s within %v to %vs", tc.key, got[0], got[1], tc.how, tc.min, tc.max)
 		}
-		if tc.key != "live" && got[2] != "pong" {
-			t.Errorf("%s: the next read of the socket got %q, want the answer", tc.key, got[2])
+		if tc.key != "live" && got[2] != "" {
+			t.Errorf("%s: the next read of the socket got %q, want its end", tc.key, got[2])
 		}
 	}
 }

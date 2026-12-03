@@ -3,6 +3,26 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Each Monday on main: the vulnerability database and the releases of the
+  # libraries change while the code stands still.
+  schedule:
+    - cron: "23 5 * * 1"
+
+# A push to a pull request ends the run of the push before it, which nobody
+# reads any more and which held the runners that the new run waited for.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+# The caches (PHP for the native build, the image layers with the libraries
+# and PHP for the others) are written by main alone, and a pull request
+# reads them. A cache that a pull request writes can only be read by that
+# pull request, and every push wrote all of them again: the repository's
+# 10 GB were full of copies, and GitHub removed the ones of main that every
+# run needs, so a run built PHP again that the run before it had found
+# cached. A pull request that changes how PHP is built builds it each time.
+env:
+  WRITE_CACHE: ${{ github.event_name != 'pull_request' }}
 
 jobs:
   # The suite on a native ZTS build (scripts/build-php.sh, opcache shared)
@@ -47,7 +67,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxml2-dev libsqlite3-dev libcurl4-openssl-dev libssl-dev libonig-dev libicu-dev libsodium-dev libzip-dev zlib1g-dev libbz2-dev libgmp-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libpq-dev
       - name: Cache PHP (ZTS, embed)
         id: php-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/php-zts
           key: php-zts-${{ matrix.php }}-${{ hashFiles('scripts/build-php.sh') }}
@@ -57,6 +77,12 @@ jobs:
           sudo apt-get install -y build-essential autoconf bison re2c pkg-config
           sudo mkdir -p /opt/php-zts && sudo chown "$USER" /opt/php-zts
           scripts/build-php.sh "${{ matrix.php }}" /opt/php-zts
+      - name: Keep PHP for the next runs
+        if: steps.php-cache.outputs.cache-hit != 'true' && env.WRITE_CACHE == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/php-zts
+          key: ${{ steps.php-cache.outputs.cache-primary-key }}
       - name: Test
         env:
           CAIRO_TEST_MYSQL: "mysql:host=127.0.0.1;port=3306"
@@ -66,15 +92,42 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: make test
+      # Once: the Go modules are the same for every PHP.
+      - name: Check the Go modules for known vulnerabilities
+        if: matrix.php == needs.versions.outputs.newest
+        run: make vuln
+
+  # curl is the pinned library whose releases most often fix a flaw: the
+  # weekly run fails once the pin of the static binary is not the newest.
+  curl:
+    name: curl is the newest
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(sed -n 's/^CURL_VERSION="${CURL_VERSION:-\(.*\)}"$/\1/p' scripts/build-static.sh)"
+          tag="$(gh api repos/curl/curl/releases/latest --jq .tag_name)"
+          newest="${tag#curl-}"
+          newest="${newest//_/.}"
+          echo "pinned $pinned, newest $newest"
+          [ -n "$pinned" ] && [ "$pinned" = "$newest" ]
 
   versions:
     runs-on: ubuntu-24.04
     outputs:
       php: ${{ steps.list.outputs.php }}
+      newest: ${{ steps.list.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
       - id: list
-        run: echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+          echo "newest=$(jq -r '.[-1]' .github/php-versions.json)" >> "$GITHUB_OUTPUT"
 
   # The native image (Dockerfile.native) of each PHP, on the official php
   # image: an app's image adds an extension with docker-php-ext-install, and
@@ -100,7 +153,7 @@ jobs:
           load: true
           tags: cairo-native
           cache-from: type=gha,scope=native-php${{ matrix.php }}
-          cache-to: type=gha,scope=native-php${{ matrix.php }},mode=max
+          cache-to: ${{ env.WRITE_CACHE == 'true' && format('type=gha,scope=native-php{0},mode=max', matrix.php) || '' }}
       - name: Add an extension to it and use it
         run: |
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
@@ -133,7 +186,7 @@ jobs:
             EXTRA_EXTENSIONS=--enable-apcu --enable-shmop
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-extensions
-          cache-to: type=gha,scope=static-extensions,mode=max
+          cache-to: ${{ env.WRITE_CACHE == 'true' && 'type=gha,scope=static-extensions,mode=max' || '' }}
       - name: Use them
         run: |
           file dist/cairo
@@ -191,7 +244,7 @@ jobs:
           build-args: PHP_VERSION=${{ matrix.php }}
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
-          cache-to: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }},mode=max
+          cache-to: ${{ env.WRITE_CACHE == 'true' && format('type=gha,scope=static-{0}-{1}-php{2},mode=max', matrix.libc, matrix.arch, matrix.php) || '' }}
       - name: Inspect it
         run: |
           file dist/cairo

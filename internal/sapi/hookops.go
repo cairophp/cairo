@@ -6,8 +6,10 @@ package sapi
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"time"
 	"unsafe"
 
@@ -188,4 +190,25 @@ func goStopTLS(fd C.int, timeoutSec C.double, errOut **C.char) C.int {
 		return -1
 	}
 	return C.int(nfd)
+}
+
+// goTLSPeerCerts returns the certificates that the peer of the TLS stream
+// whose descriptor is fd presented, its own first, as PEM (the caller frees
+// it), or nil when fd is no such stream.
+//
+//export goTLSPeerCerts
+func goTLSPeerCerts(fd C.int) *C.char {
+	key, err := tlsKeyOf(int(fd))
+	if err != nil {
+		return nil
+	}
+	v, ok := tlsSessions.Load(key)
+	if !ok {
+		return nil
+	}
+	var out bytes.Buffer
+	for _, c := range v.(*tlsSession).conn.ConnectionState().PeerCertificates {
+		_ = pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
+	}
+	return C.CString(out.String())
 }

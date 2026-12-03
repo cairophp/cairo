@@ -27,7 +27,8 @@ namespace Cairo\Http {
         /** @var list<array{identifier: string, publisher: string, subscriber: string, algorithm: string}> */
         private array $issuers = [];
         /** @var array<string, mixed> */
-        private array $spec = ['heartbeat' => 40.0, 'write_timeout' => 600.0, 'dispatch_timeout' => 5.0];
+        private array $spec = ['heartbeat' => 40.0, 'write_timeout' => 600.0, 'dispatch_timeout' => 5.0,
+            'max_subscriptions' => self::SUBSCRIPTIONS];
 
         /**
          * Trust the tokens of one issuer: $identifier is their `iss` claim.
@@ -138,11 +139,17 @@ namespace Cairo\Http {
             return $this->with('heartbeat', $heartbeat)->with('write_timeout', $write)->with('dispatch_timeout', $dispatch);
         }
 
+        /** How many subscriptions a hub holds at once unless limits() says otherwise. */
+        public const SUBSCRIPTIONS = 10000;
+
         /**
          * How many subscriptions may be open at once: in all, with one
-         * token, and from one client address. 0 is no limit.
+         * token, and from one client address. 0 is no limit. A hub has a
+         * limit in all from the start, because a subscription costs its
+         * client nothing and the server memory. It has none for a client's
+         * address: behind a proxy every client has the proxy's.
          */
-        public function limits(int $total = 0, int $perToken = 0, int $perClient = 0): static
+        public function limits(int $total = self::SUBSCRIPTIONS, int $perToken = 0, int $perClient = 0): static
         {
             return $this->with('max_subscriptions', $total)
                 ->with('max_subscriptions_per_token', $perToken)

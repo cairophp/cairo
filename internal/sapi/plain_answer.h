@@ -22,9 +22,10 @@ void cairo_plain_answer(void);
 // wrote.
 void cairo_plain_answer_text(int status, const char *text);
 
-// As the PHP request shuts down, while its memory is there; and once it
-// has ended.
-void cairo_plain_answer_free(void);
+// After the last PHP code of the request, while its memory is there: a
+// call that has no answer yet (its PHP bailed out on the way) gets a 500.
+// And once the request has ended.
+void cairo_plain_answer_closed(void);
 void cairo_plain_answer_end(void);
 
 // Calls Cairo\Internal\PlainRequest::$method() once the script has

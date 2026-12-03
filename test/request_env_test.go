@@ -42,7 +42,7 @@ func checkEnv(t *testing.T, name string, a envAnswer) {
 func startRequestLocal(t *testing.T, mode string) string {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/request-local/server.php", "--threads", "1")
+	cmd := exec.Command(cairoBin, "serve", "../examples/request-local/server.php", "--threads", "1", "--offload-threads", "1")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_MODE="+mode)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -99,5 +99,23 @@ func TestPutenvIsTheRequestsInIsolatedMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkEnv(t, name, a)
+	}
+}
+
+// A job of offload() runs on a thread whose one PHP request runs the jobs
+// of every request: what a job set with putenv() is not the next job's.
+func TestPutenvIsTheJobsOnAnOffloadThread(t *testing.T) {
+	addr := startRequestLocal(t, "fibers")
+	for i := range 3 {
+		resp, err := http.Get(fmt.Sprintf("http://%s/env/offloaded?name=j%d", addr, i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var before map[string]any
+		err = json.NewDecoder(resp.Body).Decode(&before)
+		resp.Body.Close()
+		if err != nil || before["tenant"] != false || before["booted"] != "yes" {
+			t.Errorf("job %d started with %v (%v), want no TENANT and BOOTED=yes", i, before, err)
+		}
 	}
 }

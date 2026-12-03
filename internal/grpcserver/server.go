@@ -4,7 +4,7 @@
 // generated Go code is needed. For each call, Go converts the request with
 // the method's descriptor into the array protojson has for it, hands PHP that
 // array, and converts PHP's reply the same way (message.go). Health checking
-// and server reflection are built in.
+// is built in, and server reflection where the declaration asks for it.
 package grpcserver
 
 import (
@@ -68,6 +68,10 @@ type Server struct {
 // call in flight, as an HTTP server's idle timeout.
 const idleConnection = 2 * time.Minute
 
+// maxStreams is how many calls one connection may have open at once: what
+// Go's HTTP/2 server allows a connection.
+const maxStreams = 250
+
 // New compiles the declared protos, registers the services and opens the listener.
 // With tel, the calls of its services are traced and measured, as declared.
 func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (*Server, error) {
@@ -116,7 +120,10 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 		// A connection with no call in flight for this long gets a GOAWAY,
 		// which a client takes as a cue to dial again on its next call: no
 		// client holds a connection forever with nothing to ask.
-		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: idleConnection})}
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: idleConnection}),
+		// grpc-go has no limit of its own. A client with more calls at once
+		// waits with the next one, as its library does on any server.
+		grpc.MaxConcurrentStreams(maxStreams)}
 	if decl.TLS != nil {
 		secure, err := servertls.New(*decl.TLS, log)
 		if err != nil {
@@ -126,9 +133,13 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	}
 	s.grpc = grpc.NewServer(append(opts, tel.GRPCServer(s.serves)...)...)
 	healthpb.RegisterHealthServer(s.grpc, hs)
-	reflect := reflection.ServerOptions{Services: s, DescriptorResolver: resolver{files}}
-	reflectionv1.RegisterServerReflectionServer(s.grpc, reflection.NewServerV1(reflect))
-	reflectionv1alpha.RegisterServerReflectionServer(s.grpc, reflection.NewServer(reflect))
+	if decl.Reflection {
+		// Reflection tells whoever reaches the port every service and
+		// message of the app: the app's choice.
+		reflect := reflection.ServerOptions{Services: s, DescriptorResolver: resolver{files}}
+		reflectionv1.RegisterServerReflectionServer(s.grpc, reflection.NewServerV1(reflect))
+		reflectionv1alpha.RegisterServerReflectionServer(s.grpc, reflection.NewServer(reflect))
+	}
 
 	s.ln, err = net.Listen("tcp", decl.Listen)
 	if err != nil {
@@ -179,12 +190,18 @@ func (s *Server) GetServiceInfo() map[string]grpc.ServiceInfo {
 }
 
 // answer reads what cairo_respond_grpc() (internal/sapi/grpc_answer.c) puts
-// before PHP's answer: whether the call succeeded, and its status code.
+// before PHP's answer: whether the call succeeded, and its status code. PHP
+// can fail a call with any number: one that is no error code of gRPC's is
+// UNKNOWN, which is what a client makes of it.
 func answer(meta []byte) (ok bool, code codes.Code, err error) {
 	if len(meta) != 5 {
 		return false, 0, fmt.Errorf("an answer of %d bytes", len(meta))
 	}
-	return meta[0] != 0, codes.Code(binary.LittleEndian.Uint32(meta[1:])), nil
+	ok, code = meta[0] != 0, codes.Code(binary.LittleEndian.Uint32(meta[1:]))
+	if !ok && (code == codes.OK || code > codes.Unauthenticated) {
+		code = codes.Unknown
+	}
+	return ok, code, nil
 }
 
 // event is a call as PHP receives it.
@@ -234,7 +251,7 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	return b
 }
 
-func (s *Server) handle(_ any, stream grpc.ServerStream) error {
+func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 	full, ok := grpc.MethodFromServerStream(stream)
 	if !ok {
 		return status.Error(codes.Internal, "no method in stream")
@@ -260,14 +277,20 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) error {
 		if err := stream.RecvMsg(&in); err != nil {
 			return err
 		}
-		var err error
 		if ev.Message, err = m.in.ToPHP(make([]byte, 0, 2*len(in.Data)+64), in.Data); err != nil {
-			return status.Errorf(codes.Internal, "grpc: failed to unmarshal the received message: %v", err)
+			return err
 		}
 	}
 	if m.desc.IsStreamingClient() || m.desc.IsStreamingServer() {
-		id := openStream(stream, m)
-		defer closeStream(id)
+		var end context.CancelFunc
+		ctx, end = context.WithCancel(ctx)
+		defer end()
+		id := openStream(stream, m, end, s.log)
+		defer func() {
+			if closeStream(id) && err == nil {
+				err = errGaveUp
+			}
+		}()
 		ev.Stream = id
 		ev.ClientStreaming = m.desc.IsStreamingClient()
 		ev.ServerStreaming = m.desc.IsStreamingServer()
@@ -299,7 +322,7 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) error {
 	out, err := m.out.FromPHP(body)
 	if err != nil {
 		s.log.Error("php returned a message that does not match the proto", "method", full, "err", err)
-		return status.Errorf(codes.Internal, "handler returned an invalid %s: %v", m.desc.Output().FullName(), err)
+		return status.Errorf(codes.Internal, "handler returned an invalid %s", m.desc.Output().FullName())
 	}
 	return stream.SendMsg(&Frame{out})
 }

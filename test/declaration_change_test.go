@@ -40,6 +40,7 @@ return $app;
 // cannot serve the routes the servers were made with. It ends quietly and
 // the process starts anew in place, with the new declaration.
 func TestThreadThatFindsANewDeclarationRestartsTheProcess(t *testing.T) {
+	needsMemoryLimit(t)
 	app := startReload(t, "--threads", "1")
 	app.answers("/", "hello")
 	app.declare("/added", "added")

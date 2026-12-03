@@ -13,13 +13,15 @@ use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\RequestLocal;
 
-use function Cairo\{async, await, sleep};
+use function Cairo\{async, await, offload, sleep};
 
 final class Tenant
 {
     public static string $current = 'none';
     /** @var list<string> */
     private static array $seen = [];
+    /** @var list<string> */
+    public static array $features = ['search', 'billing'];
 
     /** @return list<string> */
     public static function seen(string $name): array
@@ -29,8 +31,23 @@ final class Tenant
     }
 }
 
+/**
+ * For offload(): what the job started with, after which it sets TENANT and
+ * unsets BOOTED on its offload thread.
+ *
+ * @return array{tenant: string|false, booted: string|false}
+ */
+function tenant_job(string $name): array
+{
+    $before = ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')];
+    putenv('TENANT=' . $name);
+    putenv('BOOTED');
+    return $before;
+}
+
 Tenant::$current = 'boot';   // what each request starts with
-RequestLocal::register(Tenant::class, 'current', 'seen');
+sort(Tenant::$features);     // passed by reference: still each request's own
+RequestLocal::register(Tenant::class, 'current', 'seen', 'features');
 
 // putenv() is request-local too: each request starts from what server.php
 // set, and what a request sets ends with it.
@@ -61,6 +78,32 @@ $http->get('/env', function (Request $req): Response {
     sleep(0.2);
     $after = await(async(fn (): array => ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')]));
     return Response::json(['before' => $before, 'after' => $after, 'listed' => getenv()['TENANT'] ?? null]);
+});
+
+// The same in a job on an offload thread, whose next job is another
+// request's: it starts from what server.php set there.
+$http->get('/env/offloaded', fn (Request $req): Response => Response::json(offload('tenant_job', (string) $req->query('name'))));
+
+// Adds a feature to the tenant's list, waits while other requests run, and
+// answers the list: the boot list and its own.
+$http->get('/features', function (Request $req): Response {
+    Tenant::$features[] = (string) $req->query('add');
+    sleep(0.2);
+    return Response::json(Tenant::$features);
+});
+
+// A fiber the app makes itself runs with the request's values, as a function
+// it called would: what it sets is the request's, and ends with it.
+$http->get('/fiber', function (Request $req): Response {
+    $name = (string) $req->query('name');
+    $fiber = new Fiber(static function () use ($name): void {
+        Tenant::$current = $name;
+        Fiber::suspend();
+        putenv('TENANT=' . $name);
+    });
+    $fiber->start();
+    $fiber->resume();
+    return Response::json(['tenant' => Tenant::$current, 'env' => getenv('TENANT')]);
 });
 
 return $app;

@@ -11,30 +11,41 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 )
 
-// tlsOptions are the stream context's "ssl" options that Cairo honours.
+// tlsOptions are the "ssl" options of a stream's context that Go follows, as
+// cairo_tls_options() hands them over (tls_options.c): every other option
+// of PHP's list has no effect on a client's handshake here, or is refused.
 type tlsOptions struct {
-	Version         int    `json:"version"` // 10..13 for tlsv1.x://, 0 for any
+	Method          int    `json:"method"` // STREAM_CRYPTO_METHOD_*: the TLS versions; 0 for any
 	VerifyPeer      bool   `json:"verify_peer"`
 	VerifyPeerName  bool   `json:"verify_peer_name"`
 	AllowSelfSigned bool   `json:"allow_self_signed"`
+	VerifyDepth     *int   `json:"verify_depth"`
 	PeerName        string `json:"peer_name"`
+	PeerFingerprint any    `json:"peer_fingerprint"` // a digest in hex, or digests by their algorithm
 	CAFile          string `json:"cafile"`
 	CAPath          string `json:"capath"`
 	LocalCert       string `json:"local_cert"` // PEM: certificate, and the key unless LocalPK is set
 	LocalPK         string `json:"local_pk"`
 	Passphrase      string `json:"passphrase"`
+	SNIEnabled      *bool  `json:"SNI_enabled"`
 	SNIServerName   string `json:"SNI_server_name"`
+	MinProto        int    `json:"min_proto_version"` // STREAM_CRYPTO_PROTO_*
+	MaxProto        int    `json:"max_proto_version"`
+	ALPN            string `json:"alpn_protocols"` // comma-separated
+	Unsupported     string `json:"unsupported"`    // an option that Go cannot follow: no handshake
 }
 
-var tlsVersions = map[int]uint16{10: tls.VersionTLS10, 11: tls.VersionTLS11, 12: tls.VersionTLS12, 13: tls.VersionTLS13}
-
 func (o tlsOptions) config(host string) (*tls.Config, error) {
+	if o.Unsupported != "" {
+		return nil, fmt.Errorf("the ssl option %q is not supported by Cairo's TLS", o.Unsupported)
+	}
 	name := o.PeerName
 	if name == "" {
 		name = host
@@ -43,42 +54,18 @@ func (o tlsOptions) config(host string) (*tls.Config, error) {
 	if o.SNIServerName != "" {
 		cfg.ServerName = o.SNIServerName
 	}
-	if v, ok := tlsVersions[o.Version]; ok {
-		cfg.MinVersion, cfg.MaxVersion = v, v
+	if o.SNIEnabled != nil && !*o.SNIEnabled {
+		cfg.ServerName = ""
 	}
-	if o.CAFile != "" || o.CAPath != "" {
-		cfg.RootCAs = x509.NewCertPool()
-		var files []string
-		if o.CAFile != "" {
-			files = append(files, o.CAFile)
-		}
-		if o.CAPath != "" {
-			entries, err := os.ReadDir(o.CAPath)
-			if err != nil {
-				return nil, fmt.Errorf("capath: %w", err)
-			}
-			for _, e := range entries {
-				if !e.IsDir() {
-					files = append(files, filepath.Join(o.CAPath, e.Name()))
-				}
-			}
-		}
-		found := false
-		for _, f := range files {
-			pem, err := os.ReadFile(f)
-			if err != nil {
-				if f == o.CAFile {
-					return nil, fmt.Errorf("cafile: %w", err)
-				}
-				continue
-			}
-			if cfg.RootCAs.AppendCertsFromPEM(pem) {
-				found = true
-			}
-		}
-		if !found {
-			return nil, errors.New("cafile/capath hold no PEM certificates")
-		}
+	var err error
+	if cfg.MinVersion, cfg.MaxVersion, err = o.versions(); err != nil {
+		return nil, err
+	}
+	if o.ALPN != "" {
+		cfg.NextProtos = strings.Split(o.ALPN, ",")
+	}
+	if cfg.RootCAs, err = o.roots(); err != nil {
+		return nil, err
 	}
 	if o.LocalCert != "" {
 		cert, err := loadClientCert(o.LocalCert, o.LocalPK, o.Passphrase)
@@ -87,38 +74,53 @@ func (o tlsOptions) config(host string) (*tls.Config, error) {
 		}
 		cfg.Certificates = []tls.Certificate{cert}
 	}
-	if !o.VerifyPeer {
+	// Go's own verification is the chain and the name it asked the server
+	// for. Whatever else the options ask for is verified by hand (check).
+	if !o.VerifyPeer || !o.VerifyPeerName || o.AllowSelfSigned || name == "" || cfg.ServerName != name {
 		cfg.InsecureSkipVerify = true
-		return cfg, nil
 	}
-	if o.VerifyPeerName && !o.AllowSelfSigned {
-		return cfg, nil // Go's default verification: chain and name
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error { return o.check(cs, name, cfg.RootCAs) }
+	return cfg, nil
+}
+
+// roots are the authorities of cafile and capath, nil for the system's.
+func (o tlsOptions) roots() (*x509.CertPool, error) {
+	if o.CAFile == "" && o.CAPath == "" {
+		return nil, nil
 	}
-	// Verify by hand: the chain (unless the peer is self-signed and that is
-	// allowed), and the name only when asked to.
-	cfg.InsecureSkipVerify = true
-	roots := cfg.RootCAs
-	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 {
-			return errors.New("peer sent no certificate")
+	pool := x509.NewCertPool()
+	var files []string
+	if o.CAFile != "" {
+		files = append(files, o.CAFile)
+	}
+	if o.CAPath != "" {
+		entries, err := os.ReadDir(o.CAPath)
+		if err != nil {
+			return nil, fmt.Errorf("capath: %w", err)
 		}
-		leaf := cs.PeerCertificates[0]
-		if o.VerifyPeerName {
-			if err := leaf.VerifyHostname(name); err != nil {
-				return err
+		for _, e := range entries {
+			if !e.IsDir() {
+				files = append(files, filepath.Join(o.CAPath, e.Name()))
 			}
 		}
-		if o.AllowSelfSigned && len(cs.PeerCertificates) == 1 && leaf.CheckSignatureFrom(leaf) == nil {
-			return nil
-		}
-		inter := x509.NewCertPool()
-		for _, c := range cs.PeerCertificates[1:] {
-			inter.AddCert(c)
-		}
-		_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter})
-		return err
 	}
-	return cfg, nil
+	found := false
+	for _, f := range files {
+		pem, err := os.ReadFile(f)
+		if err != nil {
+			if f == o.CAFile {
+				return nil, fmt.Errorf("cafile: %w", err)
+			}
+			continue
+		}
+		if pool.AppendCertsFromPEM(pem) {
+			found = true
+		}
+	}
+	if !found {
+		return nil, errors.New("cafile/capath hold no PEM certificates")
+	}
+	return pool, nil
 }
 
 // loadClientCert reads local_cert (and local_pk, or the key from the same

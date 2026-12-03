@@ -84,6 +84,17 @@ void cairo_sockets_wake(int32_t w)
 	}
 }
 
+void cairo_sockets_shutdown(void)
+{
+	if (CG(unclean_shutdown)) {
+		return;
+	}
+	if (epfd >= 0) {
+		zend_hash_destroy(&watched);
+	}
+	cairo_sockets_request_end();
+}
+
 void cairo_sockets_request_end(void)
 {
 	if (epfd >= 0) {

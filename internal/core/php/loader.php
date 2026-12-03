@@ -21,12 +21,23 @@ namespace Cairo\Internal {
 
         /**
          * What this directory has loaded by now is the runtime; the server
-         * file and what loads after it, Cairo's files included, counts as
-         * the app.
+         * file and what loads after it counts as the app.
          */
         public static function mark(): void
         {
             self::$files = array_fill_keys(array_filter(get_included_files(), static fn (string $file): bool => dirname($file) === __DIR__), true);
+        }
+
+        /**
+         * Loads $file of this directory, on the first use of a class of
+         * its own: the runtime's as the files before it are, so the hard
+         * stop does not land in the middle of what it keeps (a pool's
+         * count of connections).
+         */
+        public static function loadOnUse(string $file): void
+        {
+            self::$files[__DIR__ . '/' . $file] = true;
+            require_once __DIR__ . '/' . $file;
         }
     }
 
@@ -43,8 +54,10 @@ namespace Cairo\Internal {
         if (!class_exists(\Cairo\Context::class, false)) {
             return false;   // a classic thread's next PHP request, before it loaded the context: no request runs yet
         }
-        $context = \Cairo\Context::current();
-        return !$context->answered() && $context->err() instanceof \Cairo\Context\DeadlineExceeded;
+        // A client that left has ended the context as canceled: its code is
+        // stopped at the deadline all the same.
+        $context = \Cairo\Context::owner();
+        return !$context->answered() && $context->overdue();
     }
 
     /**
@@ -74,10 +87,10 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php'];
+        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {
-                require_once __DIR__ . '/' . $onUse[$class];
+                Runtime::loadOnUse($onUse[$class]);
             }
         });
         return $onUse;

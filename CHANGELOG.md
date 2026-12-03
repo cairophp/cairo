@@ -9,6 +9,37 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- `Cairo\World`: a booted app's own values for the static properties of
+  the app's classes, for a framework that keeps an app's state in statics
+  (its container, its facades, what its packages remember). A thread that
+  runs several booted apps side by side, one for each request in flight,
+  gives each a world and runs each request with `$world->run()`: inside,
+  every static of every class of the app and its packages is that app's,
+  with no list of them, a class that is loaded later included, and it
+  keeps what the app sets from one request to the next. `async()` tasks
+  run in the world of the code that started them. Needs PHP 8.2.
+- `Cairo\World::keep($objects)`: one booted app for all the requests of a
+  thread, each in a world, instead of a booted app for each request in
+  flight. The thread boots its app once, outside every world, and keeps the
+  app's objects: from then on a world has its own values for their
+  declared properties too, and starts with what they held, so a request
+  finds the app as it was booted (or as the last request of its world left
+  it) and sees nothing of the requests beside it. The thread has the app's
+  memory once. What every world shares is what is no declared property:
+  dynamic properties, what PHP's own collections hold, a function's static
+  variables, globals.
+- On a thread with worlds, registering a name again for the class it
+  stands for is a success: `stream_wrapper_register()`,
+  `stream_filter_register()` and `class_alias()`. A package that registers
+  once and remembers it in a static does so again in each app's world,
+  which starts with that static as declared, and PHP refused the second
+  time with a warning (an exception in a framework) or `false`. Another
+  class for the name is refused as before.
+- `Context::withoutCancel($seconds)`: a child context that does not end
+  when its request does, for the cleanup that must still reach a server
+  after a request was canceled or passed its deadline (Go's
+  `context.WithoutCancel()`, with the time the cleanup may take). That
+  time is all that bounds the code under it, so it must be finite.
 - `$http->compress()`: Go compresses what the server answers for the
   clients that accept it. An answer made for one request leaves as zstd or
   gzip, by the client's Accept-Encoding; the answer of a route with
@@ -27,9 +58,461 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A PDO transaction ends with the request that began it (fiber and
+  isolated mode). A connection that outlives its request, as the one a
+  framework's booted app keeps, could keep a transaction that the request
+  left open, by code that threw past the commit or was stopped at its
+  deadline: the writes of the requests after it went into that
+  transaction, were answered 200 and never committed. Such a transaction
+  is now rolled back when its request ends, and the log says so. What
+  ends a transaction is what ends the code that began it: for an
+  `offload()` job the job, on a thread that runs the jobs of every
+  request, and for a task that outlives its request (one under
+  `withoutCancel()`) the task. A connection that is back in its
+  `Cairo\Pool` is no longer its last request's to roll back.
+- `PDO::rollBack()` reaches the database after its request was canceled or
+  passed its deadline. It was refused there, like every wait under a
+  context that has ended, which cut the connection and left a framework
+  counting a transaction that was gone (Laravel then answered 500 to every
+  request of that app that used the database).
+
+- A PHP thread frees what it kept in a request's memory for its fibers
+  (the values of request-local statics, the lists of fibers, the waits and
+  their timers, captured output, the places of an extension that takes
+  turns) as the request shuts down, instead of leaving it for PHP to drop
+  with the rest. A debug build of PHP no longer reports memory leaks at the
+  end of every script of `cairo php` and of every server thread, so a leak
+  of an app or an extension stands out there.
+- The marks that `nonBlocking()` gives the functions of an extension stay
+  listed for the life of the process, so a leak checker finds nothing lost
+  when the binary exits.
+- The wait for a child of `popen()` that its fiber gave up ends, with a
+  warning in the log, on a kernel that has pidfds and no wait through one
+  (Linux 5.3), where it went on for the life of the process.
 - A server with both `sendfile()` and `publicDir()` sends the file an
-  answer names. Before, the answer left as PHP made it, with its
-  `X-Sendfile` header and no file.
+  answer names.
+
+### Security
+
+- A persistent PDO connection (`PDO::ATTR_PERSISTENT`) is held by one PDO at
+  a time where the requests of a thread, or the tasks of a request, run at
+  the same time: a PDO made while another one holds or connects the same
+  persistent connection gets a connection of its own, which closes with it,
+  and the next PDO made after it is let go gets the persistent one again.
+- In isolated and classic mode, a request that waits for a free thread
+  keeps its body in the server's budget for request bodies, and a request
+  whose client leaves while it waits gives its body back at once.
+- Memory safety in the C code: a TLS client's `peer_fingerprint` written
+  as a literal in the code is read without a reference count (it is
+  shared, and with `opcache.protect_memory` read-only); the exception of a
+  deadline names its class with a string the request keeps; a request
+  served in C forgets its content type when it ends (PHP 8.3 to 8.5); a
+  thread closes its persistent streams and connections before PHP frees
+  its globals; and a typed request-local static that a request passed by
+  reference stops being that reference's type when the request's values
+  are freed.
+- Tracing: a trace that a request brings along (its `traceparent`) is
+  continued, but whether it is recorded is decided here: with
+  `tracing(sample: ...)` by a draw of the server for traces that arrive (and
+  by the trace id for those that start here), and with no share every trace
+  is recorded. A client's `Baggage` header is no longer taken in, so it is
+  not handed on to the services that `Cairo\Grpc\Client` calls.
+- The official image is built on Alpine 3.24, the release the static binary
+  is built on, with the fixes its packages have at the time of the release.
+- The redirect from HTTP to HTTPS (`redirectHttp`) answers only for a host
+  that the server has a certificate for (a name of the certificate files,
+  or a domain of `autoTls()`), and `421 Misdirected Request` for any other.
+- A child of `popen()` whose fiber left its `pclose()` at a deadline is
+  waited for through its pidfd, so the wait never takes another child that
+  has its number by then.
+
+**Upgrading.** A server behind callers it trusts (a mesh) that should
+follow their sampling decisions sets `OTEL_TRACES_SAMPLER` (for example
+`parentbased_traceidratio`) and no `sample`.
+
+## [0.11.0] - 2026-12-02
+
+A security release: the fixes from a review of v0.10.0, in every mode.
+Request bodies, uploads, paths, headers and cookies reach PHP by PHP's rules
+and within php.ini's limits. What one request leaves on its PHP thread (a
+session, a time limit, output buffers, a connection with an answer still on
+its way, a pool's place, the environment) no longer reaches the next. Every
+write to a client and every request has a bound in time, the TLS of PHP's
+client streams follows the context's `ssl` options as ext/openssl does, and
+`cairo gen` writes no text of a .proto file as code. Upgrade from 0.10 and
+older; a few behaviours change, see "Upgrading from 0.10" below.
+
+### Security
+
+- A file field's name in a multipart form could add entries of its own to
+  `$_FILES`, with a `tmp_name` the client chose, in isolated and declared
+  classic mode and for the Symfony, Laravel and PSR-7 adapters. `$_FILES` and
+  a PSR-7 request's files are built by PHP's own rules now, every byte of a
+  name encoded, and a name PHP's own handler skips (unpaired brackets, text
+  after a closing one) is no upload.
+- A PSR-7 request's uploaded files nest as deep as PHP nests a form (64) and
+  no deeper: a field name of many thousands of brackets built a tree that
+  crashed the process when it was freed.
+- A multipart field's value reaches `$_POST` as it came. It was encoded and
+  decoded again, which took seven times its size: one large field ended the
+  PHP thread with every request it held.
+- php.ini's limits on a request hold wherever Go reads the body:
+  `post_max_size` (the largest body; it was 32 MiB whatever php.ini said),
+  `upload_max_filesize`, `max_file_uploads`, `file_uploads`,
+  `max_input_vars`, `max_multipart_body_parts` and `upload_tmp_dir`. A form
+  could bring any number of fields, each of which cost the PHP thread
+  memory.
+- `$http->maxBodies()`: the bytes of request bodies a server holds at once,
+  in memory and as uploaded files, 256 MiB by default. Past it a request is
+  answered 503. Nothing bounded what clients sent in parallel: 60
+  connections took the process from 119 MB to 2.9 GB, and uploads could fill
+  the disk. A request gives back what it held once PHP has answered, not
+  once its client has read the answer.
+- A request body has 60 seconds to arrive on a server with no read timeout.
+  A client that sent a head and then nothing held its connection for good.
+- Uploaded files are kept in a directory of the server's own (mode 0700),
+  not in the shared temporary directory.
+- In fiber mode `is_uploaded_file()` and `move_uploaded_file()` take a file
+  for an upload only in the request it came with, not in every request of
+  the thread.
+- A request with a body is neither answered from the response cache nor
+  stored there: PHP reads the body, which is no part of the key. `$_POST` is
+  filled for POST alone, as PHP fills it.
+- A gRPC message nested about as deep as the binary form goes (60 to 63
+  messages inside one another) no longer ends the PHP thread that takes it,
+  with every request the thread has. What Go wraps a message in on its way
+  to PHP counted toward the decoder's limit of 64 levels; the decoder now
+  takes those levels on top. The same held for the replies that
+  `Cairo\Grpc\Client` receives.
+- A gRPC message whose array would take more than about 32 MiB of a PHP
+  thread's memory, or whose JSON form nests deeper than PHP decodes (512
+  levels), is refused with `RESOURCE_EXHAUSTED` before a thread sees it. A
+  message's array has every field of every message in it, so a few hundred
+  kilobytes of empty messages could be more than `memory_limit`. The
+  replies that `Cairo\Grpc\Client` receives are measured the same way.
+- A request that the thread's `memory_limit` has no room for gets a 500 and
+  nothing else happens. Decoding it was a fatal error in the thread's loop,
+  which ended every request on the thread; on PHP 8.6, past twice the limit,
+  and for a script served in C on older versions, it ended the process.
+- An event that a PHP thread cannot decode fails what it was for and nothing
+  else: its call is answered with an error, or the fiber of its operation
+  gets an exception. And a value that failed to decode is no longer freed
+  twice.
+- Isolated mode ends PHP's session with each request and starts it for the
+  next, as PHP-FPM does between requests. PHP has one session for a thread,
+  and it stayed open after the request that started it: the next visitor on
+  that thread was given the session of the one before. `session.auto_start`
+  works, and a save handler stays the thread's, whether server.php sets it
+  or the first request that needs it does.
+- `session_start()` in fiber mode throws an `Error` that names
+  `concurrency('isolated')`. The requests a thread runs side by side there
+  would share PHP's one session.
+- A seed that an isolated request gives `mt_srand()` ends with it. The next
+  requests of the thread drew the rest of its sequence.
+- `set_time_limit()` and `ini_set('max_execution_time')` are refused (they
+  return false) in fiber and isolated mode. PHP's timer is the thread's: it
+  went off during a later request and ended the thread with every request it
+  had. A request's time is `Middleware::timeout()` there; classic mode, where PHP
+  has one request at a time, keeps PHP's limit.
+- In fiber mode an output buffer (`ob_start()`) is its fiber's. PHP has one
+  stack of buffers for a thread, so a request that waited with a buffer open
+  got the output of the requests that ran meanwhile, and they got none. A
+  buffer that a request leaves open ends with the request.
+- A fiber that the app makes itself (`new Fiber`) runs with the
+  request-local statics and the environment of the request that resumed it.
+  It ran with the thread's boot values, and what it wrote there, a
+  `putenv()` included, was where every later request started.
+- A request-local static that server.php passed by reference before
+  registering it (`sort()`, `&$var`) is each request's own: every request
+  wrote through the one reference.
+- An isolated thread takes its next request once the work a request
+  deferred (`Context::defer()`) and the scheduler's own clean-up are done.
+  It took one while they ran, with the globals of the request before.
+- grpc-go 1.85.0 (from 1.79.1), which has the fixes for the ways a client
+  could slow down or stop a gRPC server (GO-2026-6443, GO-2026-6348,
+  GO-2026-6441, GO-2026-6061), the OpenTelemetry OTLP exporter 1.47.0
+  (GO-2026-6505, GO-2026-4985) and golang.org/x/crypto 0.59.0
+  (GO-2026-5932). CI now checks the Go modules against the vulnerability
+  database on every pull request and each week (`make vuln`).
+- The static binaries and the image have curl 8.23.0 (from 8.11.1, which
+  has known flaws, CVE-2025-0665 and CVE-2025-9086 among them). The build
+  checks the archives of curl, libzip, ICU, Oniguruma and PostgreSQL
+  against their SHA-256, and CI says each week when curl has a newer
+  release.
+- A PHP thread knows the locale as PHP's first thread does. PHP notes for
+  each thread whether the locale is ASCII's and whether a character has one
+  byte, and Cairo's threads never set that: `basename()`, `pathinfo()`,
+  `tempnam()` and the case functions took one code path or the other by
+  what happened to be in memory.
+- A classic request whose CGI variables hold a string that every thread
+  shares (an empty or one-character value, as a header `X-Flag: 1` gives)
+  no longer counts a reference in it. With `opcache.protect_memory=1` that
+  write ended the process.
+- `$_SERVER['REQUEST_URI']` is the path as the client wrote it, as under
+  PHP-FPM, in every mode and in the requests of the Symfony, Laravel and
+  PSR-7 adapters. It was the decoded path: an app that printed it got the
+  `"` and `<` a browser had encoded, a `%3F` moved where the query began,
+  and a framework decoded the path a second time. `Request::path()`,
+  `PATH_INFO` and the parameters of a route stay decoded.
+- A path with a control character in it (`%00`, `%0D%0A`) is answered with
+  400 before any route, file or script sees it.
+- A route parameter of one part (`{name}`) never holds a slash, and no
+  parameter a part that is `.` or `..`: `/files/..%2Fsecret` reached the
+  handler of `/files/{name}` with `../secret`, and a handler that joined the
+  parameter to a directory left it. Such a path matches no route now (404),
+  as in the routers of the frameworks.
+- The redirect of `scripts()` from a directory to its path with a slash
+  goes to the directory that was found. A path could spell another host
+  before it (`/%2Fother.example%2F..%2Fblog`), and the redirect went there.
+- The lookup of `scripts()` reads a path once and asks the disk as deep as
+  the directories go. One request with a path of very many parts kept a
+  core busy for minutes.
+- A cached route's key has the path as the client wrote it. Two spellings
+  of a path could give PHP other parameters and still share one cached
+  answer.
+- `sendfile()` keeps working beside `publicDir()` and `scripts()`: there an
+  answer's `X-Sendfile` went to the client as a header, with the file's
+  path on the server and no body, and a client's `X-Sendfile-Type` reached
+  PHP.
+- `X-Accel-Redirect` refuses a name with a `..` part, as nginx does. It was
+  resolved, so a name that PHP built below one folder could reach a file of
+  another folder of the `sendfile()` directories.
+- `static()`, `publicDir()` and `scripts()` send no file whose name says it
+  is PHP code: besides `.php` also `.phtml`, `.pht`, `.phar`, `.inc` and a
+  `.php` with more behind it (`config.php.bak`, `index.php~`, `page.php5`),
+  which is what an editor or a deploy leaves of a script.
+- Only the request headers whose names are letters, digits and `-` reach
+  PHP, as behind nginx and Apache. PHP has a header as `HTTP_` and its name
+  with every other character turned into `_`, so `X_Forwarded_For` and
+  `X.Forwarded.For` were the variable of `X-Forwarded-For` and replaced what
+  a proxy had set there, or what Cairo sets for `sendfile()`.
+- A `Proxy` header never reaches PHP. It was `HTTP_PROXY`, which much code
+  takes for the proxy of its own outgoing requests, in `$_SERVER` and, in
+  classic mode, in `getenv()`. Nor does a `Host` field that an HTTP/2
+  request has beside `:authority`: `HTTP_HOST` is the host that
+  `SERVER_NAME` and the response cache have.
+- `$_COOKIE` in isolated mode and in a classic route, and the cookies of the
+  Symfony, Laravel and PSR-7 requests in every mode, are read by PHP's own
+  rules. A cookie's name was URL-decoded, so a name that only decodes to
+  `__Host-` or `__Secure-` passed for one, and the last of two cookies with
+  one name won; PHP decodes no name and keeps the first. No more than
+  `max_input_vars` cookies are read.
+- A warning while a request's input is read (more fields than
+  `max_input_vars`) is the request's. With an error handler that throws for
+  a warning, as Laravel's does, it ended the PHP thread in isolated mode.
+- `filter_input()`, `filter_input_array()` and `filter_has_var()` find the
+  request's input in isolated mode and in a classic route, where they found
+  nothing. `INPUT_SERVER` works in every script of classic mode.
+- A write to a client has 60 seconds on a server with no write timeout: a
+  piece of a streamed answer, a WebSocket's message, an event of a topic, a
+  piece (64 KiB) of a large answer. A client that stopped reading held what
+  was written to it for good: the answer's memory, and in isolated and
+  classic mode the PHP thread that streamed. `timeouts(write:)` sets
+  another time, as before.
+- A gRPC stream's reply has 60 seconds to be written. A client that took no
+  replies held the handler's send, and after it the call, without end, past
+  `maxDuration()` too: the call now ends with `CANCELLED`.
+- One gRPC connection has 250 calls open at most, as an HTTP/2 connection
+  of Go's own server; the next ones wait in the client. There was no limit.
+- gRPC reflection is the app's choice: `$grpc->reflection()`. Every server
+  described its services and messages to whoever reached its port.
+- A listener of topics (`Response::eventsFrom()`) that is dropped for
+  reading too slowly ends cleanly. Its handler returned while its events
+  were still being written to the connection, which could crash the
+  process.
+- A WebSocket client that does not read can no longer stop the topics of
+  the process, nor hold `$ws->close()`: a send that waits for room holds no
+  lock, and a close waits no longer than its request lasts.
+- A WebSocket's text message that is not UTF-8 closes the socket with
+  status 1007, as the protocol asks, and never reaches PHP.
+- `Response::websocket(maxMessage:)` takes 1 GiB at most. A message of
+  2 GiB or more was handed to PHP with a wrong length.
+- A route with `streamBody()` whose handler answers before it read the body
+  keeps its connection only if the rest arrives within a second, and a
+  client that resets such a request can no longer crash the process: the
+  body is not read once the request has ended.
+- The listener of `redirectHttp()` closes a connection that says nothing
+  for 10 seconds. It kept one for as long as its client liked.
+- A Mercure hub takes 10,000 subscribers at once unless `limits()` says
+  otherwise. It had no limit.
+- The TLS that Go does for PHP's streams (`tls://`, `ssl://`, `https://`,
+  `stream_socket_enable_crypto()`) follows the context's `ssl` options as
+  ext/openssl does. `peer_fingerprint` pins the server's certificate,
+  whatever `verify_peer` says: it was dropped without a word, and a pinned
+  connection took any certificate. `verify_peer_name` is a check of its
+  own, so the name is verified when only `verify_peer` is off. Also
+  followed now: `verify_depth`, `SNI_enabled`, `alpn_protocols`,
+  `crypto_method`, `min_proto_version`, `max_proto_version`, and
+  `capture_peer_cert` and `capture_peer_cert_chain` where PHP has
+  ext/openssl. An option that Go's TLS cannot follow (`psk_client_cb`, a
+  `security_level` above 1, a name PHP does not know) fails the connection
+  with its name instead of being ignored. `Cairo\Net\dial('tls', ...)`
+  takes `peer_fingerprint` and the others too, and throws for an option it
+  does not have.
+- A TLS server that PHP opens in a fiber (`stream_socket_server('tls://...')`,
+  also in a script of `cairo php`) speaks TLS: it is ext/openssl's, and its
+  waits suspend the fiber. It listened in clear text, with `local_cert` and
+  the checks of client certificates dropped. A PHP without ext/openssl
+  refuses to open one.
+- A connection whose wait ended with its request (a deadline, a context
+  that was cancelled) answers nobody else. A stream of PHP's
+  (`fsockopen()`, `stream_socket_client()`, a persistent one too, and so a
+  connection of mysqlnd or Predis), a socket of ext-sockets where the app
+  lists it, and a `Cairo\Net` connection are closed, and their next use
+  fails: the answer came late, and whoever used the connection next read it
+  as the answer to their own question. A connection of PDO pgsql and of a
+  listed extension's library, which was shut already, also drops what had
+  arrived by then, which the next query could still read as its answer.
+- A persistent stream (`pfsockopen()`, `STREAM_CLIENT_PERSISTENT`) is one
+  for all requests of a thread, as under PHP. While a fiber waits in a read
+  or a write of it, another fiber's read or write throws a
+  `RuntimeException` instead of taking the first one's answer. Two requests
+  that open the same one at the same moment each connect first, and the
+  thread keeps the first that is ready: PHP freed the stream that was not
+  connected yet under the fiber that waited for its connection, which
+  could crash the process.
+- An operation in Go that panics fails alone, with an error in PHP and the
+  panic and its stack in the log. It ended the process.
+- `Cairo\Net`: a read takes 16 MiB at most (`read()`, `readExactly()`,
+  `readLine()`, `readFrom()`), and `readExactly()` takes memory as the bytes
+  arrive. A length that the peer had announced was allocated at once, in
+  memory that `memory_limit` does not count. A datagram from a unix socket
+  with no name has `''` for its sender: reading one ended the process.
+- A lookup that waits inside the C library (a DNS record,
+  `getnameinfo()`) is not made once its request has ended while it waited
+  for one of the 32 places: it stayed in line, with its memory, behind
+  calls that nothing can end.
+- `flock()` in a fiber asks again until the lock is free (after 1 ms, then
+  2, 4, 8, and every 16 ms) instead of waiting for it on a thread of Go's.
+  A wait that its request had given up held that thread and a descriptor of
+  the file until the lock came, however long after.
+- A command (`popen()`, `proc_open()`) whose fiber left `pclose()` or
+  `proc_close()` at a deadline is waited for when it ends. It stayed a
+  zombie until the next `popen()`, or for good.
+- A request's deadline (`Middleware::timeout()`, a gRPC deadline) stops
+  code that never waits also after its client has left. Leaving before the
+  deadline ended the request as cancelled, and a loop that never waited ran
+  on to its own end with its thread, however long.
+- Code in a fiber that the app or a library made itself (`new Fiber`) is
+  stopped at the deadline of the request that resumed it, in every mode, a
+  script served with no declaration too, and PHP's own `sleep()` and waits
+  on a socket end there. It counted as no request's code: a loop or a wait
+  in such a fiber held its thread past the deadline.
+- Classic mode: `Context::run()` on the script's own stack leaves the
+  request's deadline in place when it returns. PHP's waits after it held
+  the thread past the deadline.
+- A framework's streamed response (`StreamedResponse`, a file response)
+  that the deadline stopped in code that catches everything left its output
+  capture with the fiber: the streamed responses that the fiber served
+  next failed.
+- `Cairo\Pool`: a connection taken with `get()` under a context of
+  `Context::run()` (`$ctx->withTimeout(2)->run(...)`) goes back to the pool
+  when its fiber ends. Nothing gave it back, and its place stayed taken:
+  after as many such requests as the pool has connections, every request
+  of the thread that asked the pool waited. `Context::defer()` under such
+  a context runs at the fiber's end too; it never ran.
+- `Cairo\Pool`: the place of a connection is free again however the code
+  that had it ends. A request stopped at its deadline in a `with()`
+  callback or in the pool's factory, in code that catches everything, kept
+  the place for good, and so could one stopped inside the pool's own code:
+  the stop no longer lands in a file of Cairo's that is loaded on first use
+  (`Cairo\Pool`, `Cairo\Cache`, `RequestLocal`).
+- `Cairo\Pool`: a PDO transaction left open is rolled back also when the
+  pool has a `$reset` of the app's, which runs after it. The reset ran in
+  the rollback's place, so the next request to get the connection was
+  inside the transaction. A connection that its reset leaves in a
+  transaction is dropped.
+- PHP 8.6: an allocation past PHP's hard memory limit (twice
+  `memory_limit` by default) ended the whole server, with every request of
+  every thread: PHP exits its process there, which under PHP-FPM is one
+  request's. It is a fatal error of the PHP thread now, as passing
+  `memory_limit` is: the requests of that thread get a 500 and the thread
+  starts anew, and in classic mode it is that request's alone.
+- `maxRequests()` and `maxMemory()`: only as many replaced threads as the
+  pool has threads live on with the requests they still hold. Each of them
+  has the app's memory once more, for as long as a client keeps a request
+  open on it, and nothing bounded how many there were. A thread that
+  reaches its limit beyond that serves on, and is replaced when one of
+  them has ended; the log says `php thread not recycled yet`.
+- A script served in C (`cairo serve` on a folder or a plain script, or an
+  app whose every route is `scripts()`) whose PHP failed after its last
+  line (the callback of a buffer that throws, memory that runs out again as
+  the page is flushed) was never answered, and its thread took no request
+  after it. It is answered with a 500.
+- The same scripts: PHP code that runs as the request shuts down (a session
+  handler that writes then, a stream wrapper's close) and is the first to
+  mention `$_SERVER` built it from the request's data after that was freed,
+  where opcache is off.
+- `putenv()` in an `offload()` job stayed for every later job of its offload
+  thread, whichever request's. A job starts from what the thread set before
+  its first one, as a request does.
+- A thread that was interrupted (a request past its deadline, the blocking
+  detector) at the moment it ended could have the interrupt written into
+  memory that it had freed.
+- `cairo gen` wrote three free strings of a .proto file into the PHP it
+  generates as they were: `option php_namespace` (of the file and of the
+  files it imports), a field's `json_name`, and the file's own name. A
+  .proto file from somebody else could so put code of its own into the
+  generated classes, and with `..` in the namespace have files written
+  outside `--out`. A `php_namespace` that is no PHP namespace is refused,
+  a `json_name` is written as a quoted key and names the property only
+  where PHP can have such a name (the field's own name does otherwise),
+  the file's name is cut down to letters, digits and `._-` for its comment,
+  and nothing is written outside `--out`, through a link there either.
+- gRPC: what a call that a handler made with `Cairo\Grpc\Client` ended with
+  went on to the handler's own caller when nothing caught it, with its
+  text: the other server's status, or the address that could not be
+  reached. It is a `Cairo\Grpc\ClientException` now, which is logged and
+  ends the call with INTERNAL, as any exception does that is not a status
+  the handler threw. A reply that does not match the proto is described in
+  the log only.
+- gRPC: a call that failed with a number that is none of gRPC's codes (a
+  handler can throw any, and so could the server it called) was counted in
+  the metrics under a label of its own, a new series for each number. The
+  code label is one of gRPC's seventeen, and such a call ends with UNKNOWN.
+
+**Upgrading from 0.10.** Bodies and uploads follow php.ini now, and PHP's defaults
+are lower than Cairo's were: 8 MiB a body (`post_max_size`) and 2 MiB a file
+(`upload_max_filesize`). Raise them in php.ini (`cairo serve --php-ini`) for
+an app that takes more. `set_time_limit()` no longer changes anything in
+fiber and isolated mode: use `Middleware::timeout()`. In isolated mode a
+session ends with its request, so a handler calls `session_start()` in each
+request that uses one (or php.ini has `session.auto_start`).
+`$_SERVER['REQUEST_URI']` is no longer decoded: code that compared it with
+a decoded path uses `Request::path()` or `PATH_INFO`, or decodes it
+(`rawurldecode()`), as under PHP-FPM. A route that took a path in a
+one-part parameter through `%2F` declares the parameter as the rest of the
+path (`{name...}`). A request header with `_` or another character that is
+no letter, digit or `-` in its name no longer reaches PHP: a client that
+sent `X_Token` sends `X-Token`. A cookie's name is not URL-decoded and a
+`+` in its value stays a plus sign, as under PHP-FPM. A gRPC server
+answers reflection (grpcurl, Postman) only with `$grpc->reflection()` in its
+declaration. A WebSocket handler that asked for messages of more than 1 GiB
+(`maxMessage:`) throws. A TLS stream whose context has `verify_peer` off
+still verifies the server's name, as under PHP: turn `verify_peer_name` off
+as well where that is meant. A context with an `ssl` option that Cairo's
+TLS cannot follow no longer connects, and the error names the option. A
+stream, a socket of ext-sockets or a `Cairo\Net` connection whose read or
+write ended at the request's deadline (or a `withTimeout()`) is closed:
+code that caught the exception and went on with it opens a new one, or
+uses the connection's own timeout (`stream_set_timeout()`, `setTimeout()`).
+`Cairo\Net` reads of more than 16 MiB are made in pieces. Code that never
+waits is stopped at its request's deadline also when the client has left,
+and in a fiber that the app made itself (`new Fiber`), where `sleep()` and
+a read from a socket now throw `Context\DeadlineExceeded` there. A pool's
+connection that `get()` gave under `Context::run()` stays the fiber's after
+`run()` returns, and what `Context::defer()` registered there runs when the
+fiber ends; once such a context has ended (a `withTimeout()` that ran out)
+the fiber's next `get()` returns a new connection. A pool's `$reset` no
+longer sees an open transaction: it is rolled back first. A thread past
+`maxRequests()` or `maxMemory()` serves on while as many threads as the
+pool has are still finishing the requests they held when they were replaced.
+A gRPC handler that let the status of a call it made with `Cairo\Grpc\Client`
+go on to its own caller (a gateway) catches `Cairo\Grpc\ClientException` and
+throws a `Cairo\Grpc\Exception` with the code and the text its caller may
+read; code that catches `Cairo\Grpc\Exception` catches it as before.
+`cairo gen` refuses an `option php_namespace` that is no PHP namespace.
+Update the stubs package to `^0.11`, and the image tag to `0.11`.
 
 ## [0.10.0] - 2026-12-01
 
@@ -1125,7 +1608,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/cairophp/cairo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/cairophp/cairo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/cairophp/cairo/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/cairophp/cairo/compare/v0.8.0...v0.8.1

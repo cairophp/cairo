@@ -118,12 +118,16 @@ namespace Cairo\Internal {
             $this->pending = new \SplQueue();
             $this->isolated = $app->isolated();
             $this->classic = $app->classic();
+            if (!$this->isolated) {
+                // Requests run side by side here: an output buffer is its fiber's.
+                \cairo_fiber_buffers();
+            }
             // A classic thread is fresh at each request: nothing to recycle.
             [$this->maxRequests, $this->maxMemory] = $this->classic ? [0, 0] : $app->recycleLimits();
             self::$instance = $this;
             foreach (self::$makers as $type => $make) {
                 $answer = $make($this);
-                $this->answers[$type] = $this->isolated ? $this->alone($answer->answer(...)) : $answer->answer(...);
+                $this->answers[$type] = $answer->answer(...);
                 $this->routes[$type] = $answer->route(...);
             }
             foreach (self::$starters as $start) {
@@ -227,8 +231,9 @@ namespace Cairo\Internal {
         {
             $ctx = Context::current();
             // Go has no context left for a request that was answered: what
-            // runs on after it (defer()) says so with the sign.
-            $request = $ctx->answered() ? -$ctx->requestId : $ctx->requestId;
+            // runs on after it (defer()) says so with the sign. So does what
+            // runs under withoutCancel(), which Go's context must not end.
+            $request = $ctx->free || $ctx->answered() ? -$ctx->requestId : $ctx->requestId;
             return $this->waitIO($ctx, \cairo_fiber_call($request, $ctx->scoped ? $ctx->goScope() : 0.0, $op, $payload));
         }
 
@@ -486,22 +491,15 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Isolated mode: $answer for a thread that serves one request at a
-         * time, and leaves nothing of it for the next.
+         * Isolated mode: the request is over, and what it deferred with it.
+         * It leaves nothing for the next one, which the thread now takes.
          */
-        private function alone(\Closure $answer): \Closure
+        private function endAlone(): void
         {
-            return function (array $event) use ($answer): void {
-                try {
-                    $answer($event);
-                } finally {
-                    // The next request must not find this one's superglobals.
-                    $_GET = $_POST = $_COOKIE = $_REQUEST = $_FILES = [];
-                    $_SERVER = [];
-                    $this->app->runResets();
-                    $this->busy = false;
-                }
-            };
+            $_GET = $_POST = $_COOKIE = $_REQUEST = $_FILES = [];
+            $_SERVER = [];
+            $this->app->runResets();
+            $this->busy = false;
         }
 
         /**
@@ -568,6 +566,9 @@ namespace Cairo\Internal {
                     foreach ($this->afterRequest as $after) {
                         $after($id, $route);
                     }
+                }
+                if ($this->isolated && !$this->script) {
+                    $this->endAlone();
                 }
                 $this->active--;
                 $this->served++;

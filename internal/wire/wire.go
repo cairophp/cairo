@@ -12,8 +12,7 @@
 //	TagMap    uint32 count, (uint32 key length, key bytes, value) pairs
 //	TagJSON   uint32 length, JSON text (decoded by PHP's json extension)
 //
-// The C decoder checks every length against the buffer and limits nesting
-// to MaxDepth.
+// The C decoder checks every length against the buffer and limits nesting.
 //
 // The arguments of a Go operation come the other way in the same form: C
 // encodes the PHP array (wire.c), and Unmarshal reads it into the
@@ -42,7 +41,9 @@ const (
 	TagJSON   = 8
 )
 
-// MaxDepth is how deep lists and maps may nest.
+// MaxDepth is how deep lists and maps may nest in a value. The C decoder
+// takes a few levels more (WIRE_WRAP_DEPTH), so that a value of this depth
+// still decodes inside the event that brings it to PHP.
 const MaxDepth = 64
 
 // Raw is one encoded value as it is. Unmarshal gives a Raw the bytes of its

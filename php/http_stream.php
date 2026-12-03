@@ -170,6 +170,9 @@ namespace Cairo\Internal {
             $out = new self(self::CLASSIC_HOLD);
             header_remove();
             http_response_code(200);
+            // After the headers of the request before are gone: the cookie
+            // of a session that session.auto_start begins is this answer's.
+            \cairo_session_begin();
             ob_start();
             $out->level = ob_get_level();
             return $out;
@@ -199,6 +202,19 @@ namespace Cairo\Internal {
                 $rest = $out->end();
             }
             $out->stream->write($rest);
+        }
+
+        /**
+         * The handler was stopped at its deadline: the stop unwinds as exit()
+         * does and runs no finally, so what send() began for the fiber is
+         * still there, and the next request of the fiber would write into it.
+         */
+        public static function abandon(): void
+        {
+            if (isset(self::$of[$key = self::key()])) {
+                unset(self::$of[$key]);
+                \cairo_http_capture(false);
+            }
         }
 
         /** @internal for http_stream.c: flush(), or the output has grown large */

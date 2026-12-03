@@ -24,6 +24,7 @@ namespace Cairo\Http {
         private string $metrics = '';
         private string $live = '';
         private string $ready = '';
+        private int $maxBodies = 0;
         private float $readTimeout = 0;
         private float $writeTimeout = 0;
         private float $headerTimeout = 10;
@@ -135,8 +136,8 @@ namespace Cairo\Http {
          * the request's body in pieces, with Request::read(), while the
          * client sends it: an upload that is larger than memory, or a client
          * that goes on speaking while it is answered. body() is empty then,
-         * a form is not parsed, and neither the 32 MiB limit nor the
-         * server's read timeout applies: the handler says when it has
+         * a form is not parsed, and neither php.ini's post_max_size nor
+         * the server's read timeout applies: the handler says when it has
          * read enough.
          */
         public function streamBody(): static
@@ -282,6 +283,27 @@ namespace Cairo\Http {
             return $this;
         }
 
+        /**
+         * How many bytes of request bodies the server holds at once for
+         * PHP, in memory and as uploaded files: 256 MiB unless this says
+         * otherwise. A request that would pass it is answered 503 with
+         * Retry-After, so what clients send in parallel cannot grow the
+         * process or fill the disk without bound. One request's body is
+         * limited by php.ini's post_max_size, and a form by
+         * upload_max_filesize, max_file_uploads, max_input_vars,
+         * max_multipart_body_parts and file_uploads, as under PHP-FPM; its
+         * files are kept under upload_tmp_dir, in a directory that only the
+         * server can read.
+         */
+        public function maxBodies(int $bytes): static
+        {
+            if ($bytes <= 0) {
+                throw new \InvalidArgumentException('maxBodies: give a number of bytes above 0');
+            }
+            $this->maxBodies = $bytes;
+            return $this;
+        }
+
         /** Add Go-side middleware; see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
@@ -338,7 +360,8 @@ namespace Cairo\Http {
          * long a client takes to send a request's head and $idle how long a
          * kept-alive connection waits for its next request: they have
          * defaults, so a client that sends nothing cannot hold a connection
-         * forever.
+         * forever. With no $read, a body still has 60 seconds to arrive,
+         * unless its route reads it itself (streamBody()).
          */
         public function timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static
         {
@@ -412,6 +435,36 @@ namespace Cairo\Http {
             return $this;
         }
 
+        /**
+         * php.ini's limits on a request's body and form, which Go applies:
+         * it reads both before PHP runs.
+         * @return array<string, bool|int|string>
+         */
+        private static function inputs(): array
+        {
+            $parts = ini_get('max_multipart_body_parts');   // PHP 8.3
+            return [
+                'post_max_size' => self::bytes('post_max_size'),
+                'file_uploads' => (bool) ini_get('file_uploads'),
+                'upload_max_filesize' => self::bytes('upload_max_filesize'),
+                'max_file_uploads' => (int) ini_get('max_file_uploads'),
+                'max_input_vars' => (int) ini_get('max_input_vars'),
+                'max_multipart_body_parts' => $parts === false ? -1 : (int) $parts,
+                'upload_tmp_dir' => (string) ini_get('upload_tmp_dir'),
+            ];
+        }
+
+        /** A php.ini size ("8M") in bytes. */
+        private static function bytes(string $setting): int
+        {
+            $value = trim((string) ini_get($setting));
+            if (\function_exists('ini_parse_quantity')) {
+                return ini_parse_quantity($value);
+            }
+            $units = ['k' => 1 << 10, 'm' => 1 << 20, 'g' => 1 << 30];   // PHP 8.1
+            return (int) $value * ($units[strtolower(substr($value, -1))] ?? 1);
+        }
+
         /** @internal */
         public function spec(): array
         {
@@ -422,6 +475,8 @@ namespace Cairo\Http {
                 'header_timeout' => $this->headerTimeout,
                 'idle_timeout' => $this->idleTimeout,
                 'routes' => $this->routes,
+                'inputs' => self::inputs(),
+                'max_bodies' => $this->maxBodies,
                 'static' => $this->static,
                 'public_dir' => $this->publicDir,
                 'scripts' => $this->scripts,
@@ -463,11 +518,13 @@ namespace Cairo\Http {
             return $this->event['method'];
         }
 
+        /** The path, decoded ("/a b" for /a%20b). REQUEST_URI has it as the client wrote it. */
         public function path(): string
         {
             return $this->event['path'];
         }
 
+        /** A route parameter, decoded. A path that puts a slash into one of a single part, or ".." into any, is a 404. */
         public function param(string $name): ?string
         {
             return $this->event['params'][$name] ?? null;

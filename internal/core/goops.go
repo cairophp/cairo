@@ -52,13 +52,29 @@ func RegisterFiberOp(name string, fn FiberOp) {
 //export goCall
 func goCall(name *C.char, data *C.char, dn C.int, n *C.int) unsafe.Pointer {
 	b := wire.AppendMap(nil, 1)
-	if h, ok := goOps[C.GoString(name)]; !ok {
-		b = wire.AppendString(wire.AppendKey(b, "error"), "unknown operation "+C.GoString(name))
-	} else if res, err := h(context.Background(), C.GoBytes(unsafe.Pointer(data), dn)); err != nil {
-		b = wire.AppendString(wire.AppendKey(b, "error"), err.Error())
+	if res, errText := callOp(C.GoString(name), C.GoBytes(unsafe.Pointer(data), dn)); errText != "" {
+		b = wire.AppendString(wire.AppendKey(b, "error"), errText)
 	} else {
 		b = wire.AppendValue(wire.AppendKey(b, "result"), res)
 	}
 	*n = C.int(len(b))
 	return C.CBytes(b)
+}
+
+// callOp runs operation name for goCall: its result, or the text of its error.
+func callOp(name string, payload []byte) (res any, errText string) {
+	defer func() {
+		if r := recover(); r != nil {
+			res, errText = nil, panicked(Logger(), name, r)
+		}
+	}()
+	h, ok := goOps[name]
+	if !ok {
+		return nil, "unknown operation " + name
+	}
+	res, err := h(context.Background(), payload)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return res, ""
 }

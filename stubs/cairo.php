@@ -337,6 +337,8 @@ namespace Cairo {
     {
         /** @internal This context or one above it came from withTimeout() and friends. */
         public readonly bool $scoped;
+        /** @internal This context or one above it came from withoutCancel(): the end of its request is not its end. */
+        public readonly bool $free;
 
         /**
          * @internal
@@ -347,6 +349,7 @@ namespace Cairo {
             private readonly ?float $deadline,
             private readonly ?self $parent = null,
             private readonly bool $derived = false,
+            private readonly bool $detached = false,
         )
         {
         }
@@ -399,9 +402,26 @@ namespace Cairo {
 
         /**
          * Run $fn when the current fiber ends (last deferred runs first). For a
-         * request, that is after its response was sent.
+         * request, that is after its response was sent. Under a context of
+         * run() too: the fiber is what ends, not that context.
          */
         public static function defer(callable $fn): void
+        {
+        }
+
+        /**
+         * @internal Run $fn when this context's fiber ends, after all that
+         * defer() queues there: for what an extension ends with a request
+         * (the transactions it left open), whichever of its fibers asks. A
+         * fiber that has ended (a task asks that outlived its request) runs
+         * it now.
+         */
+        public function atEnd(callable $fn): void
+        {
+        }
+
+        /** @internal whether finish() has run: the fiber of this context has ended */
+        public function finished(): bool
         {
         }
 
@@ -414,8 +434,38 @@ namespace Cairo {
         {
         }
 
-        /** @internal $fiber (null: the thread's own stack) runs under $context from now on */
-        public static function bind(?\Fiber $fiber, self $context): void
+        /**
+         * @internal The context of the request that the running code belongs
+         * to: current(), but in a fiber that the app made (new Fiber), which
+         * has none, that of the code that resumed it. Its deadline is the
+         * one that stops the code.
+         */
+        public static function owner(): self
+        {
+        }
+
+        /**
+         * @internal The context that the running fiber started with, which
+         * ends with it: its request's, or its async() task's, whatever run()
+         * has made current since. What a fiber keeps until it ends (defer(),
+         * a pool's connection) is kept under this one. A fiber that the app
+         * made (new Fiber) keeps it with the code that resumed it.
+         */
+        public static function own(): self
+        {
+        }
+
+        /**
+         * @internal $fiber (null: the thread's own stack) runs under $context
+         * (null: none) from now on. What waits on the stack waits with the
+         * thread, until the deadline of the context that is current there.
+         */
+        public static function bind(?\Fiber $fiber, ?self $context): void
+        {
+        }
+
+        /** @internal deadlineTick() of the context that is current in the fiber that this one is bound to (cairo_stack_deadline()) */
+        public function waitTick(): int
         {
         }
 
@@ -438,12 +488,17 @@ namespace Cairo {
         {
         }
 
+        /** @internal whether the deadline has passed, however the context ended: a client that left has ended it before */
+        public function overdue(): bool
+        {
+        }
+
         /** @internal the deadline in hrtime() nanoseconds; PHP_INT_MAX when there is none */
         public function deadlineTick(): int
         {
         }
 
-        /** @internal whether this context is $other or derives from it */
+        /** @internal whether this context is $other or derives from it, so that it ends when $other does */
         public function within(self $other): bool
         {
         }
@@ -478,6 +533,26 @@ namespace Cairo {
 
         /** A child context that ends when cancel() is called on it, or when this one ends. */
         public function withCancel(): self
+        {
+        }
+
+        /**
+         * A child context that does not end when this one does, for the
+         * cleanup that must still reach a server after a request was
+         * canceled or passed its deadline: giving back a lock, telling a
+         * peer goodbye. It ends $seconds from now, and keeps this one's
+         * values. Go's context.WithoutCancel(), with the time the cleanup
+         * may take:
+         * `$ctx->withoutCancel(2)->run(fn () => $lock->release())`.
+         *
+         * $seconds is the whole bound of what runs under it: the deadline
+         * of the request stops no code there, so keep it as short as the
+         * cleanup needs. A time that is not finite is refused. This is for
+         * what a `catch` or a `finally` does on the way out; the rest of
+         * the request's code is stopped at the request's deadline as
+         * before. PDO::rollBack() needs none: Cairo runs it so by itself.
+         */
+        public function withoutCancel(float $seconds): self
         {
         }
 
@@ -517,6 +592,11 @@ namespace Cairo {
          * returns what $fn returns. `$ctx->withTimeout(0.5)->run(fn () => $client->get($url))`.
          */
         public function run(callable $fn): mixed
+        {
+        }
+
+        /** @internal Changes when what the fiber of this context held may have been cut off in the middle (a pool's connection). */
+        public function cut(): int
         {
         }
 
@@ -946,8 +1026,8 @@ namespace Cairo\Http {
          * the request's body in pieces, with Request::read(), while the
          * client sends it: an upload that is larger than memory, or a client
          * that goes on speaking while it is answered. body() is empty then,
-         * a form is not parsed, and neither the 32 MiB limit nor the
-         * server's read timeout applies: the handler says when it has
+         * a form is not parsed, and neither php.ini's post_max_size nor
+         * the server's read timeout applies: the handler says when it has
          * read enough.
          */
         public function streamBody(): static
@@ -1057,6 +1137,22 @@ namespace Cairo\Http {
         {
         }
 
+        /**
+         * How many bytes of request bodies the server holds at once for
+         * PHP, in memory and as uploaded files: 256 MiB unless this says
+         * otherwise. A request that would pass it is answered 503 with
+         * Retry-After, so what clients send in parallel cannot grow the
+         * process or fill the disk without bound. One request's body is
+         * limited by php.ini's post_max_size, and a form by
+         * upload_max_filesize, max_file_uploads, max_input_vars,
+         * max_multipart_body_parts and file_uploads, as under PHP-FPM; its
+         * files are kept under upload_tmp_dir, in a directory that only the
+         * server can read.
+         */
+        public function maxBodies(int $bytes): static
+        {
+        }
+
         /** Add Go-side middleware; see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
@@ -1105,7 +1201,8 @@ namespace Cairo\Http {
          * long a client takes to send a request's head and $idle how long a
          * kept-alive connection waits for its next request: they have
          * defaults, so a client that sends nothing cannot hold a connection
-         * forever.
+         * forever. With no $read, a body still has 60 seconds to arrive,
+         * unless its route reads it itself (streamBody()).
          */
         public function timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static
         {
@@ -1181,10 +1278,12 @@ namespace Cairo\Http {
         {
         }
 
+        /** The path, decoded ("/a b" for /a%20b). REQUEST_URI has it as the client wrote it. */
         public function path(): string
         {
         }
 
+        /** A route parameter, decoded. A path that puts a slash into one of a single part, or ".." into any, is a 404. */
         public function param(string $name): ?string
         {
         }
@@ -1408,9 +1507,10 @@ namespace Cairo\Http {
          * of $origins (a host, with * for any run of characters:
          * 'app.example.com', '*.example.com'). $protocols are the
          * subprotocols the client may choose from, in your order of
-         * preference. A message of the client over $maxMessage bytes closes
-         * the socket. Go pings the client every $ping seconds and drops one
-         * that does not answer (0 for no pings).
+         * preference. A message of the client over $maxMessage bytes (1 GiB
+         * at most) closes the socket, and so does a text message that is not
+         * UTF-8. Go pings the client every $ping seconds and drops one that
+         * does not answer (0 for no pings).
          *
          * Give the route noTimeout() when the server has a timeout.
          *
@@ -1822,11 +1922,17 @@ namespace Cairo\Http {
         {
         }
 
+        /** How many subscriptions a hub holds at once unless limits() says otherwise. */
+        public const SUBSCRIPTIONS = 10000;
+
         /**
          * How many subscriptions may be open at once: in all, with one
-         * token, and from one client address. 0 is no limit.
+         * token, and from one client address. 0 is no limit. A hub has a
+         * limit in all from the start, because a subscription costs its
+         * client nothing and the server memory. It has none for a client's
+         * address: behind a proxy every client has the proxy's.
          */
-        public function limits(int $total = 0, int $perToken = 0, int $perClient = 0): static
+        public function limits(int $total = self::SUBSCRIPTIONS, int $perToken = 0, int $perClient = 0): static
         {
         }
 
@@ -1925,6 +2031,16 @@ namespace Cairo\Grpc {
         }
 
         /**
+         * Answer server reflection (grpc.reflection.v1 and v1alpha), which
+         * tools like grpcurl use to call a server without its .proto files.
+         * It tells every client that reaches the port the services and
+         * messages of the app, so it is off unless asked for.
+         */
+        public function reflection(bool $on = true): static
+        {
+        }
+
+        /**
          * Serve gRPC over TLS with the certificate in $certFile (PEM: the
          * certificate, then its chain) and the private key in $keyFile. The
          * files are read again when they change.
@@ -1967,6 +2083,19 @@ namespace Cairo\Grpc {
         public function __construct(int $code, string $message = '', ?\Throwable $previous = null)
         {
         }
+    }
+
+    /**
+     * The status of a call or a stream that Cairo\Grpc\Client made: thrown
+     * where the call was made. It is a Cairo\Grpc\Exception, but not a status
+     * for the caller of the handler that made the call: its text is the other
+     * server's, or names it (an address, a certificate's file). Left uncaught
+     * in a gRPC handler it ends the call with INTERNAL, as any exception that
+     * is not a status does, and goes to the log. To hand a status on, catch it
+     * and throw a Cairo\Grpc\Exception with what the caller may read.
+     */
+    final class ClientException extends Exception
+    {
     }
 
     /**
@@ -2031,7 +2160,7 @@ namespace Cairo\Grpc {
 
         /**
          * Calls a unary method and returns the reply as a protojson array.
-         * A status other than OK throws Cairo\Grpc\Exception with its code.
+         * A status other than OK throws Cairo\Grpc\ClientException with its code.
          *
          * @param array<string, mixed>|object $request an array, or a message with toArray()
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
@@ -2077,7 +2206,7 @@ namespace Cairo\Grpc {
      * A streaming call made with Client::stream() or serverStream(), or a
      * generated client's streaming method. send() and closeSend() for the
      * requests, recv() for the replies (null at the end; a failed call
-     * throws Cairo\Grpc\Exception). Iterating reads the replies. Generated
+     * throws Cairo\Grpc\ClientException). Iterating reads the replies. Generated
      * clients type it as ClientStream<Request, Reply>.
      *
      * @template TRequest of array<string, mixed>|object
@@ -2146,8 +2275,14 @@ namespace Cairo\Grpc {
     /** @internal */
     final class Stream
     {
-        /** @param array<string, mixed> $payload */
-        public static function call(string $op, array $payload): array
+        /**
+         * A Go operation of a stream. What fails on the stream of the call
+         * being served is that call's status; on a stream this side opened
+         * as a client ($client), it is the other server's.
+         *
+         * @param array<string, mixed> $payload
+         */
+        public static function call(string $op, array $payload, bool $client = false): array
         {
         }
 
@@ -2184,9 +2319,11 @@ namespace Cairo\Net {
      * handler or async() task only the fiber waits.
      *
      * Options: timeout (seconds for the connect, default 30), and for tls
-     * the same "ssl" options as PHP stream contexts: verify_peer,
-     * verify_peer_name, allow_self_signed, peer_name, cafile, capath,
-     * local_cert, local_pk, passphrase, SNI_server_name.
+     * these "ssl" options of PHP's stream contexts, with PHP's meaning:
+     * verify_peer, verify_peer_name, allow_self_signed, verify_depth,
+     * peer_name, peer_fingerprint, cafile, capath, local_cert, local_pk,
+     * passphrase, SNI_enabled, SNI_server_name, min_proto_version,
+     * max_proto_version, alpn_protocols. Any other option throws.
      *
      * @param array<string, mixed> $options
      */
@@ -2247,12 +2384,12 @@ namespace Cairo\Net {
         {
         }
 
-        /** Up to $max bytes, as soon as any arrive; '' at end of stream. */
+        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream. */
         public function read(int $max = 65536): string
         {
         }
 
-        /** Exactly $length bytes; throws NetException (kind "eof") if the peer closes first. */
+        /** Exactly $length bytes (16 MiB at most); throws NetException (kind "eof") if the peer closes first. */
         public function readExactly(int $length): string
         {
         }
@@ -2312,7 +2449,7 @@ namespace Cairo\Net {
         {
         }
 
-        /** @return array{0: string, 1: string} the datagram and the sender's address */
+        /** @return array{0: string, 1: string} the datagram and the sender's address ('' for a unix socket with no name) */
         public function readFrom(int $max = 65536, ?float $timeout = null): array
         {
         }
@@ -2447,11 +2584,12 @@ namespace Cairo {
      * PoolTimeout) and the moment the request is cancelled; that wait goes
      * through Go, which costs a little on a pool that is always full.
      *
-     * A connection is reset before the next fiber gets it: by default a PDO
+     * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
      * `fn (PDO $pdo) => $pdo->exec('DISCARD ALL')`. A connection whose reset
-     * throws is dropped. $maxLifetime and $maxIdleTime (seconds, 0: no limit)
-     * retire connections before the server or a firewall cuts them.
+     * throws, or leaves a transaction open, is dropped. $maxLifetime and
+     * $maxIdleTime (seconds, 0: no limit) retire connections before the
+     * server or a firewall cuts them.
      */
     final class Pool
     {
@@ -2471,7 +2609,11 @@ namespace Cairo {
          * The current fiber's connection: the same one on every call in this
          * fiber, returned to the pool when the fiber ends (dropped if the
          * request was cancelled; call discard() after a connection error). A
-         * child task from async() gets its own.
+         * child task from async() gets its own. Under Context::run() it is
+         * the fiber's as well, and stays so after: but once a context that
+         * was current there has ended (a withTimeout() that ran out), what
+         * the connection was in the middle of is unknown, so it is dropped
+         * and the next get() opens another.
          */
         public function get(): mixed
         {
@@ -2498,6 +2640,15 @@ namespace Cairo {
 
         /** @return array{open: int, idle: int, waiting: int, max: int} */
         public function stats(): array
+        {
+        }
+
+        /**
+         * @internal A connection that was out is gone (PoolEntry's
+         * destructor, for one that nothing gave back): let the longest
+         * waiting fiber open a new one.
+         */
+        public function lost(): void
         {
         }
     }
@@ -2534,6 +2685,99 @@ namespace Cairo {
          * @return array<string, true>
          */
         public static function registered(): array
+        {
+        }
+    }
+}
+
+namespace Cairo {
+    /**
+     * Its own values for the static properties of the app's classes, for
+     * code that was written for one app per process. A framework's booted
+     * app keeps state in statics: its container, its facades, what its
+     * packages remember. A thread that runs several booted apps side by
+     * side, one for each request in flight, gives each app a world, and
+     * runs each request in the world of its app:
+     *
+     *     $world = new World();
+     *     $app = $world->run(fn () => bootTheApp());          // once
+     *
+     *     $response = $world->run(fn () => $app->handle($request));   // each request
+     *
+     * Inside run() every static property of every class of the app and its
+     * packages holds this world's value, with no list of them: a class that
+     * is loaded later is included. A world starts with each static as its
+     * class declares it (as it was when the first World was made, for a
+     * class that was loaded by then), and keeps what its code sets from one
+     * run() to the next, as a worker process keeps it between requests. The
+     * async() tasks that the code starts run in its world too.
+     *
+     * Outside every world the statics hold the thread's own values: what
+     * they held when the first World was made, and what code outside every
+     * world has set since. Cairo's own classes and the statics of
+     * RequestLocal::register() are not part of a world; register those
+     * before the first World is made. A static variable of a function
+     * (static $x in its body) is not a static property: every world shares
+     * it. Needs PHP 8.2.
+     */
+    final class World
+    {
+        public function __construct()
+        {
+        }
+
+        /**
+         * One booted app for all the requests of a thread. From now on each
+         * world has its own values for the declared properties of $objects
+         * too, and starts with what they hold now, as it starts with what
+         * the statics held when the first World was made. A thread boots
+         * its app once, outside every world, keeps the app's objects, and
+         * runs each request in a world on that one app:
+         *
+         *     $app = bootTheApp();                 // once, outside every world
+         *     World::keep($theObjectsOfTheApp);
+         *
+         *     $response = $world->run(fn () => $app->handle($request));   // each request
+         *
+         * Hand it every object that the app leads to, through properties,
+         * arrays and statics: one that is left out is one object for all
+         * requests, with what the last of them set. So is what is no
+         * declared property: a dynamic property, what PHP's own collections
+         * hold (ArrayObject, SplObjectStorage, a WeakMap), a static variable
+         * of a function, a global. What must be the thread's (a pool, a
+         * cache) belongs there, or in an object that is not kept. Objects of
+         * PHP's own classes, enum cases and lazy objects are left as they
+         * are, and an object that is kept already is not kept again. A kept
+         * object lives as long as its thread.
+         *
+         * Call it outside every world: inside one it throws an Error.
+         * Returns how many values a world has now, the static properties
+         * and these: what moves when the thread goes on with another world.
+         *
+         * @param array<array-key, object> $objects
+         */
+        public static function keep(array $objects): int
+        {
+        }
+
+        public function __destruct()
+        {
+        }
+
+        /**
+         * Run $fn in this world and return what it returns. The code that
+         * called run() is back in its own world afterwards.
+         *
+         * @template T
+         * @param callable(): T $fn
+         * @return T
+         */
+        public function run(callable $fn): mixed
+        {
+        }
+
+        /** @return never */
+        public function __serialize(): array
         {
         }
     }

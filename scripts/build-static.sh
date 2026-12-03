@@ -12,6 +12,8 @@
 #
 # Usage: scripts/build-static.sh [php-version] [output]
 #   PHP_SRC, CURL_SRC, LIBZIP_SRC, ICU_SRC, ONIG_SRC, PG_SRC   unpacked sources to use instead of downloading
+#   CURL_VERSION, CURL_SHA256   a library's release to build in, and the SHA-256 of its archive
+#                       (the same for LIBZIP, ICU, ONIG and PG)
 #   PHP_EXTENSIONS      configure flags for the extensions (default below)
 #   EXTRA_EXTENSIONS    configure flags added to those, for PHP's own extensions
 #                       left out by default and for the PECL ones below
@@ -35,11 +37,18 @@ set -euo pipefail
 
 PHP_VERSION="${1:-8.6.0}"
 OUT="${2:-dist/cairo}"
-CURL_VERSION="${CURL_VERSION:-8.11.1}"
+# Each library with the SHA-256 of the archive that is downloaded for it:
+# another version needs its own.
+CURL_VERSION="${CURL_VERSION:-8.23.0}"
+CURL_SHA256="${CURL_SHA256:-8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5}"
 LIBZIP_VERSION="${LIBZIP_VERSION:-1.11.2}"
+LIBZIP_SHA256="${LIBZIP_SHA256:-5d471308cef4c4752bbcf973d9cd37ba4cb53739116c30349d4764ba1410dfc1}"
 ICU_VERSION="${ICU_VERSION:-74.2}"
+ICU_SHA256="${ICU_SHA256:-68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c}"
 ONIG_VERSION="${ONIG_VERSION:-6.9.10}"
+ONIG_SHA256="${ONIG_SHA256:-2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05}"
 PG_VERSION="${PG_VERSION:-18.7}"
+PG_SHA256="${PG_SHA256:-441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
 WORK="${WORK:-$(mktemp -d)}"
@@ -65,13 +74,19 @@ export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 built() { [ -e "$WORK/.built-$1" ]; }
 mark() { touch "$WORK/.built-$1"; }
 
-# Downloads the archive at $1 and unpacks it into $WORK. A server that
-# answers with an error once is asked again (GitHub's release downloads did,
-# and failed the build): into a file, because a retry into a pipe would send
-# tar the first bytes twice.
+# Downloads the archive at $1 and unpacks it into $WORK, after checking it
+# against the SHA-256 in $2 when there is one. A server that answers with an
+# error once is asked again (GitHub's release downloads did, and failed the
+# build): into a file, because a retry into a pipe would send tar the first
+# bytes twice.
 fetch() {
   local archive="$WORK/${1##*/}"
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$1"
+  if [ -n "${2:-}" ]; then
+    local sum
+    sum="$(sha256sum "$archive" | cut -d' ' -f1)"
+    [ "$sum" = "$2" ] || { echo "$1 has SHA-256 $sum, expected $2" >&2; exit 1; }
+  fi
   tar -xf "$archive" -C "$WORK"
   rm -f "$archive"
 }
@@ -81,7 +96,7 @@ fetch() {
 # ship only as shared objects. Cairo's curl hook and ext/curl both use it.
 if ! built curl; then
 if [ -z "${CURL_SRC:-}" ]; then
-  fetch "https://curl.se/download/curl-${CURL_VERSION}.tar.xz"
+  fetch "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" "$CURL_SHA256"
   CURL_SRC="$WORK/curl-${CURL_VERSION}"
 fi
 (
@@ -89,7 +104,7 @@ fi
   ./configure --prefix="$DEPS" --disable-shared --enable-static --with-pic \
     --with-openssl --with-zlib \
     --without-libpsl --without-libidn2 --without-nghttp2 --without-nghttp3 --without-ngtcp2 \
-    --without-brotli --without-zstd --without-libssh2 --without-libssh --without-librtmp \
+    --without-brotli --without-zstd --without-libssh2 --without-libssh \
     --without-gssapi --disable-ldap --disable-ldaps --disable-manual --disable-docs
   make -j"$JOBS"
   make install
@@ -101,7 +116,7 @@ fi
 # library. Deflate through zlib only (no bzip2, xz, zstd or encryption).
 if ! built libzip; then
 if [ -z "${LIBZIP_SRC:-}" ]; then
-  fetch "https://github.com/nih-at/libzip/releases/download/v${LIBZIP_VERSION}/libzip-${LIBZIP_VERSION}.tar.xz"
+  fetch "https://github.com/nih-at/libzip/releases/download/v${LIBZIP_VERSION}/libzip-${LIBZIP_VERSION}.tar.xz" "$LIBZIP_SHA256"
   LIBZIP_SRC="$WORK/libzip-${LIBZIP_VERSION}"
 fi
 cmake -S "$LIBZIP_SRC" -B "$WORK/libzip-build" -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -120,7 +135,7 @@ fi
 # names the plain ones: those are replaced by them.
 if ! built libpq; then
 if [ -z "${PG_SRC:-}" ]; then
-  fetch "https://ftp.postgresql.org/pub/source/v${PG_VERSION}/postgresql-${PG_VERSION}.tar.bz2"
+  fetch "https://ftp.postgresql.org/pub/source/v${PG_VERSION}/postgresql-${PG_VERSION}.tar.bz2" "$PG_SHA256"
   PG_SRC="$WORK/postgresql-${PG_VERSION}"
 fi
 (
@@ -150,7 +165,7 @@ fi
 # Oniguruma for mbstring. Debian ships it only as a shared library.
 if [ -n "$GLIBC" ] && ! built onig; then
 if [ -z "${ONIG_SRC:-}" ]; then
-  fetch "https://github.com/kkos/oniguruma/releases/download/v${ONIG_VERSION}/onig-${ONIG_VERSION}.tar.gz"
+  fetch "https://github.com/kkos/oniguruma/releases/download/v${ONIG_VERSION}/onig-${ONIG_VERSION}.tar.gz" "$ONIG_SHA256"
   ONIG_SRC="$WORK/onig-${ONIG_VERSION}"
 fi
 cmake -S "$ONIG_SRC" -B "$WORK/onig-build" -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -166,7 +181,7 @@ fi
 # libicudata.a has its data, and its libxml2.a needs that ICU.
 if [ -z "$GLIBC" ] && ! built icu; then
 if [ -z "${ICU_SRC:-}" ]; then
-  fetch "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION//./-}/icu4c-${ICU_VERSION//./_}-src.tgz"
+  fetch "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION//./-}/icu4c-${ICU_VERSION//./_}-src.tgz" "$ICU_SHA256"
   ICU_SRC="$WORK/icu/source"
 fi
 (

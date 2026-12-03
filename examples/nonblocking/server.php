@@ -100,15 +100,65 @@ $http->get('/pipe', function (): Response {
     return Response::json(['written' => $written, 'counted' => $counted, 'exit' => proc_close($child)]);
 });
 
-// An exclusive lock on ?file=, which someone else may hold.
-$http->get('/lock', function (Request $req): Response {
+// A child that runs for ?secs= seconds, closed while it runs: proc_close()
+// waits for it, for ?within= seconds at most.
+$http->get('/proc-close', function (Request $req, Context $ctx): Response {
+    $child = proc_open(['sleep', (string) (float) ($req->query('secs') ?? '1')], [], $pipes);
+    try {
+        $exit = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run(static fn (): int => proc_close($child));
+    } catch (DeadlineExceeded) {
+        $exit = 'deadline';
+    }
+    return Response::json(['exit' => $exit]);
+});
+
+// An exclusive lock on ?file=, which someone else may hold, waited for
+// ?within= seconds at most and held for ?hold= seconds.
+$http->get('/lock', function (Request $req, Context $ctx): Response {
     $file = fopen((string) $req->query('file'), 'c');
     $start = microtime(true);
-    $locked = flock($file, LOCK_EX);
+    try {
+        $locked = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run(static fn (): bool => flock($file, LOCK_EX));
+    } catch (DeadlineExceeded) {
+        $locked = 'deadline';
+    }
     $waited = microtime(true) - $start;
+    Cairo\sleep((float) ($req->query('hold') ?? '0'));
     flock($file, LOCK_UN);
     fclose($file);
     return Response::json(['locked' => $locked, 'waited' => $waited]);
+});
+
+// How many descriptors of this process are open on ?file=.
+$http->get('/open', function (Request $req): Response {
+    $file = (string) $req->query('file');
+    $open = array_filter(glob('/proc/self/fd/*') ?: [], static fn (string $fd): bool => @readlink($fd) === $file);
+    return Response::json(['open' => count($open)]);
+});
+
+// ---- a connection that outlives its request ----
+
+// One line to the persistent connection to ?addr= and the line that
+// answers it, waited for ?within= seconds at most. PHP has one such
+// connection for all requests of a thread, and hands it to each that opens
+// it. With ?hold=, the request first sleeps ?after= seconds and then holds
+// the thread for that long: what another request waits for on the
+// connection has arrived by the time this one uses it.
+$http->get('/persistent', function (Request $req, Context $ctx): Response {
+    Cairo\sleep((float) ($req->query('after') ?? '0'));
+    for ($until = microtime(true) + (float) ($req->query('hold') ?? '0'); microtime(true) < $until;) {
+    }
+    [$host, $port] = explode(':', (string) $req->query('addr'));
+    $conn = pfsockopen($host, (int) $port);
+    try {
+        fwrite($conn, $req->query('say') . "\n");
+        $heard = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run(static fn (): string|false => fgets($conn));
+    } catch (DeadlineExceeded) {
+        $heard = 'deadline';
+    } catch (RuntimeException $e) {
+        $heard = $e->getMessage();
+    }
+    return Response::json(['said' => $req->query('say'), 'heard' => is_string($heard) ? trim($heard) : $heard]);
 });
 
 // ---- ext-sockets, listed above ----
@@ -158,6 +208,28 @@ $http->get('/sockets/shared', function (Request $req) use ($connect): Response {
     };
     $tasks = array_map(static fn (string $who) => async(static fn (): string => $ask($who)), ['a', 'b', 'c']);
     return Response::json(await(all($tasks)));
+});
+
+// A connection that outlives its request, as a client kept in a static
+// does: one line to ?addr= and the line that answers it, waited for
+// ?within= seconds at most. A socket that has failed is replaced.
+$http->get('/sockets/kept', function (Request $req, Context $ctx) use ($connect): Response {
+    static $socket = null;
+    $socket ??= $connect((string) $req->query('addr'));
+    $say = (string) $req->query('say');
+    $ask = static fn (): string|false => @socket_write($socket, $say . "\n") === false
+        ? false
+        : @socket_read($socket, 100, PHP_NORMAL_READ);
+    try {
+        $heard = $ctx->withTimeout((float) ($req->query('within') ?? '5'))->run($ask);
+    } catch (DeadlineExceeded) {
+        return Response::json(['said' => $say, 'heard' => 'deadline']);
+    }
+    if ($heard === false || $heard === '') {
+        $socket = null;
+        $heard = 'closed';
+    }
+    return Response::json(['said' => $say, 'heard' => trim($heard)]);
 });
 
 // ---- a descriptor that one task closes while another waits on it ----

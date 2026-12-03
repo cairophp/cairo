@@ -23,10 +23,10 @@ void cairo_isolated_place(int tid, int slot);
 
 // A request for a free thread: returns the slot that is now the request's,
 // for the caller to queue it to that slot's thread; or -1 when no slot is
-// free and the request (n bytes and then tn more, copied) waits in the
-// queue, until a thread takes it (goIsolatedTake); or -2 when there is no
+// free and the request's id waits in the queue until a thread takes it
+// (goIsolatedTake, which copies its event then); or -2 when there is no
 // memory for it.
-int cairo_isolated_dispatch(int64_t id, const char *data, size_t n, const char *tail, size_t tn);
+int cairo_isolated_dispatch(int64_t id);
 
 // The request that held slot is over: the slot takes the next request that
 // waits, or else is free. The calling thread answered it, or Go knows that

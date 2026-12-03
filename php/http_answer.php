@@ -40,14 +40,16 @@ namespace Cairo\Internal {
         public function answer(array $event): void
         {
             $isolated = $this->app->isolated();
-            if ($isolated) {
-                Superglobals::fill($event);
-            }
-            if (isset($event['files'])) {
-                Form::track($event['files']);
-            }
             $id = (int) $event['id'];
             try {
+                // Inside the try: parsing a request's input can warn (past
+                // max_input_vars), and an app's error handler may throw.
+                if ($isolated) {
+                    Superglobals::fill($event);
+                }
+                if (isset($event['files'])) {
+                    Form::track($event['files'], $id);
+                }
                 $handler = $this->handler((int) $event['route']);
                 $run = static fn () => $handler(new Http\Request($event), Context::current());
                 $response = $isolated ? self::classic($run) : \cairo_guard($run);
@@ -58,6 +60,7 @@ namespace Cairo\Internal {
                     \cairo_guard($writer);
                 }
             } catch (Context\DeadlineExceeded) {
+                HttpOutput::abandon();
                 $response = Http\Response::text("Gateway Timeout\n", 504);
             } catch (Context\Canceled) {
                 // The client went away; nobody reads this, and it is not an error.

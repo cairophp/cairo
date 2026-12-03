@@ -9,7 +9,6 @@ import "C"
 import (
 	"bytes"
 	"context"
-	"errors"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -37,10 +36,12 @@ type call struct {
 	// so that the next request does not wait for this one's goroutine.
 	// Calling it again does nothing.
 	release func()
-	// In isolated mode, the call's id while its event waits in C's queue
-	// (0 once a thread takes it, or it left), and whether it has its thread.
-	queued atomic.Int64
-	placed atomic.Bool
+	// In isolated mode, the call's id while it waits in C's queue (0 once a
+	// thread takes it, or it left), its event meanwhile, and whether it has
+	// its thread.
+	queued     atomic.Int64
+	data, tail []byte
+	placed     atomic.Bool
 }
 
 // reply is PHP's answer to a call: its metadata (JSON) and, for an HTTP
@@ -240,18 +241,20 @@ func (e *Engine) place(ctx context.Context, c *call, data, tail []byte) error {
 // end with ctx by themselves; the fibers that wait on the thread itself (a
 // sleep, a channel) have no goroutine that sees it end, so PHP ends them.
 // Past the deadline it also interrupts the thread until PHP answers: PHP
-// code that never waits is stopped where it runs.
+// code that never waits is stopped where it runs. A context that was
+// cancelled first (its client left) still has its deadline, and the code
+// is stopped there all the same.
 func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
 	c := &r.call
 	t := c.thread
 	e.post(t, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
-	var tick <-chan time.Time
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		C.cairo_interrupt(C.int(t.id))
-		ticker := time.NewTicker(interruptEvery)
-		defer ticker.Stop()
-		tick = ticker.C
+	var late <-chan time.Time
+	if at, ok := ctx.Deadline(); ok {
+		timer := time.NewTimer(time.Until(at))
+		defer timer.Stop()
+		late = timer.C
 	}
+	var tick <-chan time.Time
 	for {
 		select {
 		case a := <-c.resp:
@@ -261,6 +264,12 @@ func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
 			release() // the slot is free once PHP is done with the request
 			r.free()
 			return
+		case <-late:
+			late = nil
+			C.cairo_interrupt(C.int(t.id))
+			ticker := time.NewTicker(interruptEvery)
+			defer ticker.Stop()
+			tick = ticker.C
 		case <-tick:
 			C.cairo_interrupt(C.int(t.id))
 		}

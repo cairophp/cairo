@@ -20,9 +20,23 @@ static inline int64_t cairo_mono_ns(void)
 // only the fiber waits (Cairo\Internal\Hooks::wait); outside one, a
 // classic request's wait ends at its deadline. Returns 1 when the socket is
 // ready, 0 when the runtime declined (block as usual), -1 at the timeout,
-// -2 with an exception thrown (the context ended, the deadline). pgsql: the
-// wait is libpq's, under Hook::PGSQL instead of Hook::SOCKETS.
+// -2 with an exception thrown (the context ended, the deadline), -3 when
+// the socket was closed meanwhile, -4 with an exception thrown for a wait
+// that did not begin (another fiber waits on the socket). pgsql: the wait
+// is libpq's, under Hook::PGSQL instead of Hook::SOCKETS.
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql);
+
+// Whether the exception on its way says that a context ended. A wait that
+// one ends had begun, and what it waited for still comes; a wait that was
+// refused (a socket that another fiber waits on) throws something else.
+bool cairo_hook_ended(void);
+
+// A wait on connection fd ended with its question open (the context ended,
+// the deadline): the answer still comes, and whoever uses the connection
+// next would take it for an answer of their own. Shuts the connection and
+// drops what has arrived, so its next use fails: what arrives after the
+// shutdown resets it (TCP) or is refused (a unix socket). Keeps errno.
+void cairo_hook_cut(int fd);
 
 // The runtime hooks; hookops.go adds them to the SAPI module.
 extern const cairo_extension cairo_function_hooks;   // function_hook.c

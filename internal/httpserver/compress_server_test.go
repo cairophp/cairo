@@ -41,7 +41,7 @@ func compressedServer(t *testing.T, dir string, php Dispatcher) http.Handler {
 	if err := decl.Compress.validate(); err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := decl.handler(php, slog.New(slog.DiscardHandler), nil)
+	h, _, err := decl.handler(php, slog.New(slog.DiscardHandler), nil, newIntake(defaultInputs, 0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestKeptEncodingsAreCounted(t *testing.T) {
 	}
 	cache := newResponseCache(cacheMaxBytes)
 	php := &pagePHP{header: http.Header{"Content-Type": {"text/html"}}}
-	h := routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: &RouteCache{TTL: 60}}, php, cache, c, slog.Default(), 0)
+	h := routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: &RouteCache{TTL: 60}}, php, cache, slog.Default(), served{comp: c})
 	serve(h, get("/"))
 	before := cache.bytes
 	sent := 0
@@ -171,7 +171,7 @@ func TestKeptEncodingsAreCounted(t *testing.T) {
 		t.Errorf("the cache grew by %d bytes for %d kept", got, sent)
 	}
 	small := newResponseCache(before + 10)
-	h = routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: &RouteCache{TTL: 60}}, php, small, c, slog.Default(), 0)
+	h = routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: &RouteCache{TTL: 60}}, php, small, slog.Default(), served{comp: c})
 	serve(h, get("/"))
 	if res := serve(h, get("/", "Accept-Encoding", "gzip")); res.Header.Get("Content-Encoding") != "gzip" || plain(t, res) != page {
 		t.Errorf("the answer that no longer fits: head %v", res.Header)

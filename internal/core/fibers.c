@@ -4,12 +4,15 @@
 #include <zend_exceptions.h>
 #include <zend_extensions.h>
 #include <zend_fibers.h>
+#include <zend_interfaces.h>
 #include <zend_observer.h>
 
 #include "extension.h"
 #include "fiber_local.h"
+#include "fiber_output.h"
 #include "fibers.h"
 #include "loop.h"
+#include "worlds.h"
 
 // How many fibers wait for their next job: a new one costs a stack mmap
 // and, when it is freed, a TLB shootdown on every CPU.
@@ -149,6 +152,7 @@ static void fiber_destroyed(zend_fiber_context *ctx)
 
 static void release_orphans(void)
 {
+	cairo_fiber_output_release();
 	while (norphans > 0) {
 		OBJ_RELEASE(orphans[--norphans]);
 	}
@@ -166,13 +170,39 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 	}
 }
 
-// cairo_fiber_context(): ?object
+bool cairo_fiber_bound(const zend_fiber_context *ctx)
+{
+	return ctx->reserved[slot] != NULL;
+}
+
+zend_fiber_context *cairo_fiber_owner(void)
+{
+	zend_fiber_context *ctx = EG(current_fiber_context);
+	while (ctx != NULL && ctx->reserved[slot] == NULL && ctx != EG(main_fiber_context) && ctx->kind == zend_ce_fiber) {
+		ctx = zend_fiber_from_context(ctx)->caller;
+	}
+	return ctx;
+}
+
+bool cairo_fiber_parks(void)
+{
+	return EG(active_fiber) != NULL && EG(current_fiber_context)->reserved[slot] != NULL;
+}
+
+// cairo_fiber_context(bool $owner = false): ?object
 // The context that the running fiber is bound to, or the thread's own code
-// when no fiber runs (a classic request); null when it has none.
+// when no fiber runs (a classic request); null when it has none. With
+// $owner, the context of the fiber whose request the code belongs to
+// (cairo_fiber_owner()).
 PHP_FUNCTION(cairo_fiber_context)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	zend_object *context = EG(current_fiber_context) != NULL ? EG(current_fiber_context)->reserved[slot] : NULL;
+	bool owner = false;
+	ZEND_PARSE_PARAMETERS_START(0, 1)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_BOOL(owner)
+	ZEND_PARSE_PARAMETERS_END();
+	zend_fiber_context *ctx = owner ? cairo_fiber_owner() : EG(current_fiber_context);
+	zend_object *context = ctx != NULL ? ctx->reserved[slot] : NULL;
 	if (context == NULL) {
 		RETURN_NULL();
 	}
@@ -181,7 +211,8 @@ PHP_FUNCTION(cairo_fiber_context)
 
 // cairo_fiber_bind(?Fiber $fiber, ?object $context, int $request, int $deadline = 0): void
 // $fiber runs under $context from now on, for request $request (0: none),
-// whose request-local statics it sees (fiber_local.h). A null $fiber is the
+// whose request-local statics it sees (fiber_local.h), in the world of the
+// code that binds it (worlds.h). A null $fiber is the
 // thread's own code, outside any fiber (a classic request), whose deadline
 // is the hrtime() tick $deadline (0: none; cairo_stack_deadline()); its
 // binding must be undone before the PHP request ends.
@@ -204,11 +235,27 @@ PHP_FUNCTION(cairo_fiber_bind)
 	}
 	set_context(ctx, context);
 	cairo_local_bind_fiber(ctx, request);
+	if (fiber != NULL) {
+		cairo_world_bind_fiber(ctx, context != NULL);
+	}
 }
 
 int64_t cairo_stack_deadline(void)
 {
-	return EG(active_fiber) == NULL ? stack_deadline : 0;
+	zend_fiber_context *owner = cairo_fiber_owner();
+	if (owner == NULL || owner == EG(main_fiber_context)) {
+		return stack_deadline;
+	}
+	zend_object *context = owner->reserved[slot];
+	if (owner == EG(current_fiber_context) || context == NULL) {
+		return 0;   // a fiber of the scheduler's parks, and its wait ends with its context
+	}
+	// A fiber that the app made, under a request's fiber: the deadline is
+	// in that one's Cairo\Context.
+	zval tick;
+	ZVAL_UNDEF(&tick);
+	zend_call_method_with_0_params(context, context->ce, NULL, "waittick", &tick);
+	return Z_TYPE(tick) == IS_LONG && Z_LVAL(tick) != ZEND_LONG_MAX ? (int64_t)Z_LVAL(tick) : 0;
 }
 
 void cairo_stack_set_deadline(int64_t tick)
@@ -240,6 +287,7 @@ PHP_FUNCTION(cairo_fiber_reuse)
 			zval ret;
 			set_context(&fiber->context, context);
 			cairo_local_bind_fiber(&fiber->context, request);
+			cairo_world_bind_fiber(&fiber->context, true);
 			cairo_fiber_resume(fiber, job, &ret);
 			zval_ptr_dtor(&ret);
 			OBJ_RELEASE(&fiber->std);
@@ -264,8 +312,10 @@ PHP_FUNCTION(cairo_fiber_idle)
 		RETURN_THROWS();
 	}
 	release_orphans();
+	cairo_fiber_output_idle();
 	set_context(&fiber->context, NULL);
 	cairo_local_bind_fiber(&fiber->context, 0);
+	cairo_world_bind_fiber(&fiber->context, false);
 	if (EG(exception) != NULL || nidle >= CAIRO_IDLE_FIBERS || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED)) {
 		return;
 	}
@@ -374,6 +424,26 @@ void cairo_fibers_shutdown(void)
 			fiber->context.status = ZEND_FIBER_STATUS_DEAD;
 		}
 	}
+	if (CG(unclean_shutdown)) {
+		return;  // PHP drops the request's memory as it is
+	}
+	// What the lists hold goes before PHP counts what the request left: no
+	// fiber runs any more, and a debug build reports the rest as lost.
+	while (nidle > 0) {
+		OBJ_RELEASE(&idle[--nidle]->std);
+	}
+	for (; ready_len > 0; ready_len--) {
+		OBJ_RELEASE(&ready[ready_head]->std);
+		ready_head = (ready_head + 1) & (ready_cap - 1);
+	}
+	release_orphans();
+	if (ready != NULL) {
+		efree(ready);
+	}
+	if (orphans != NULL) {
+		efree(orphans);
+	}
+	cairo_fibers_request_end();
 }
 
 void cairo_fibers_request_end(void)

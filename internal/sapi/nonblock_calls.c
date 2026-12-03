@@ -27,6 +27,7 @@
 
 #include <php.h>
 
+#include "_cgo_export.h"
 #include "hooks.h"
 #include "nonblock_fd.h"
 
@@ -539,12 +540,16 @@ pid_t wait4(pid_t pid, int *status, int options, struct rusage *ru)
 	int pfd = (int)syscall(SYS_pidfd_open, pid, 0);
 	if (pfd >= 0) {
 		struct pollfd p = {.fd = pfd, .events = POLLIN};
-		int w = nb_park(&p, 1, -1, NB_RAW);
-		close(pfd);
-		if (w == NB_ENDED) {
+		if (nb_park(&p, 1, -1, NB_RAW) == NB_ENDED) {
+			// The fiber's context ended, and whoever waited has given the
+			// child up (proc_close(), pclose()): Go waits for it on the
+			// pidfd, which it takes, or the child would stay in the
+			// process table for as long as the server runs.
+			goReapChild(pfd, pid);
 			errno = ECANCELED;
 			return -1;
 		}
+		close(pfd);
 	}
 	return real_wait4(pid, status, options, ru);
 }
@@ -609,20 +614,6 @@ static int handed_off(int call, int fd, int arg, long nr)
 	return r != NB_NOT_MADE ? r : (int)syscall(nr, fd, arg);
 }
 
-int flock(int fd, int op)
-{
-	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed();
-	if (fl == 0) {
-		return NB_WATCHED("flock", (int)syscall(SYS_flock, fd, op));
-	}
-	// A lock that is free is taken here: only one that is held waits.
-	int r = (int)syscall(SYS_flock, fd, op | LOCK_NB);
-	if (r == 0 || errno != EWOULDBLOCK) {
-		return r;
-	}
-	return handed_off(NB_FLOCK, fd, op, SYS_flock);
-}
-
 int fsync(int fd)
 {
 	if (nb_listed() == 0) {
@@ -639,26 +630,61 @@ int fdatasync(int fd)
 	return handed_off(NB_FDATASYNC, fd, 0, SYS_fdatasync);
 }
 
-// ---- record locks ----
+// ---- locks ----
 
-// A lock of fcntl() that waits (F_SETLKW, F_OFD_SETLKW). Go cannot wait in
-// the fiber's place as for flock(): a lock of the process is dropped when
-// any descriptor of its file is closed, a duplicate too, and a wait that
-// was given up cannot hand back what came later without dropping a lock
-// the process had there before. So the fiber asks again, without waiting,
-// until the lock is free: at once, then after 1 ms, 2, 4, 8, and every
-// 16 ms from then on. The kernel looks for no deadlock on that path, so two
-// processes that wait for each other end at the request's deadline instead
-// of with EDEADLK.
+// A lock that is held is asked for again from the fiber, without waiting,
+// until it is free: at once, then after 1 ms, 2, 4, 8, and every 16 ms from
+// then on. Waits out the time before the next try and says what nb_park()
+// did; *ms is the time after that one.
+static int lock_pause(int *ms)
+{
+	int w = nb_park(NULL, 0, *ms, NB_RAW);
+	*ms = *ms < 16 ? *ms * 2 : 16;
+	return w;
+}
+
+// The kernel has no way to end a wait for a lock, so nothing waits in it: a
+// thread of Go's that did would be held, with a duplicate of the
+// descriptor, until the lock is free, long after its request, and there is
+// one for each waiting fiber. The fiber asks again instead (lock_pause()).
+int flock(int fd, int op)
+{
+	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("flock", (int)syscall(SYS_flock, fd, op));
+	}
+	for (int ms = 1;;) {
+		int r = (int)syscall(SYS_flock, fd, op | LOCK_NB);
+		if (r == 0 || errno != EWOULDBLOCK) {
+			return r;
+		}
+		int w = lock_pause(&ms);
+		if (w == NB_DECLINED) {
+			return (int)syscall(SYS_flock, fd, op);
+		}
+		if (w == NB_ENDED) {
+			errno = ECANCELED;
+			return -1;
+		}
+	}
+}
+
+// A lock of fcntl() that waits (F_SETLKW, F_OFD_SETLKW) is asked for again
+// in the same way, and could not be Go's to wait for in any case: a lock of
+// the process is dropped when any descriptor of its file is closed, a
+// duplicate too, and a wait that was given up cannot hand back what came
+// later without dropping a lock the process had there before. The kernel
+// looks for no deadlock on that path, so two processes that wait for each
+// other end at the request's deadline instead of with EDEADLK.
 static int lock_on_fiber(int fd, int cmd, struct flock *lk)
 {
 	int asking = cmd == F_SETLKW ? F_SETLK : F_OFD_SETLK;
-	for (int ms = 1;; ms = ms < 16 ? ms * 2 : 16) {
+	for (int ms = 1;;) {
 		int r = (int)syscall(SYS_fcntl, fd, asking, lk);
 		if (r == 0 || (errno != EAGAIN && errno != EACCES)) {
 			return r;
 		}
-		int w = nb_park(NULL, 0, ms, NB_RAW);
+		int w = lock_pause(&ms);
 		if (w == NB_DECLINED) {
 			return (int)syscall(SYS_fcntl, fd, cmd, lk);
 		}

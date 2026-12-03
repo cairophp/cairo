@@ -18,6 +18,7 @@ namespace Cairo\Grpc {
         /** @var list<array{id:int,name:string}> */
         private array $services = [];
         private float $maxDuration = 0;
+        private bool $reflection = false;
         /** @var list<\Cairo\Middleware> */
         private array $middleware = [];
         /** @var ?array{cert:string,key:string} */
@@ -62,6 +63,18 @@ namespace Cairo\Grpc {
         }
 
         /**
+         * Answer server reflection (grpc.reflection.v1 and v1alpha), which
+         * tools like grpcurl use to call a server without its .proto files.
+         * It tells every client that reaches the port the services and
+         * messages of the app, so it is off unless asked for.
+         */
+        public function reflection(bool $on = true): static
+        {
+            $this->reflection = $on;
+            return $this;
+        }
+
+        /**
          * Serve gRPC over TLS with the certificate in $certFile (PEM: the
          * certificate, then its chain) and the private key in $keyFile. The
          * files are read again when they change.
@@ -79,6 +92,7 @@ namespace Cairo\Grpc {
                 'listen' => $this->listen,
                 'protos' => $this->protos,
                 'max_duration' => $this->maxDuration,
+                'reflection' => $this->reflection,
                 'services' => $this->services,
                 'middleware' => array_map(static fn ($m) => $m->spec(), $this->middleware),
                 'tls' => $this->tls,
@@ -115,6 +129,19 @@ namespace Cairo\Grpc {
         {
             parent::__construct($message, $code, $previous);
         }
+    }
+
+    /**
+     * The status of a call or a stream that Cairo\Grpc\Client made: thrown
+     * where the call was made. It is a Cairo\Grpc\Exception, but not a status
+     * for the caller of the handler that made the call: its text is the other
+     * server's, or names it (an address, a certificate's file). Left uncaught
+     * in a gRPC handler it ends the call with INTERNAL, as any exception that
+     * is not a status does, and goes to the log. To hand a status on, catch it
+     * and throw a Cairo\Grpc\Exception with what the caller may read.
+     */
+    final class ClientException extends Exception
+    {
     }
 
     /**

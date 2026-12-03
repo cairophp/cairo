@@ -3,8 +3,11 @@ package test
 import (
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptrace"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,4 +52,51 @@ func TestClassicEarlyHintsAndAuth(t *testing.T) {
 			t.Errorf("hints.php: hint %q, then %d %q", hint, resp.StatusCode, body)
 		}
 	})
+}
+
+// A page whose PHP fails after its last line (the callback of its buffer
+// throws) is answered with a 500, as under PHP-FPM, and its thread takes
+// the next request.
+func TestClassicAnswersAPageThatFailsLate(t *testing.T) {
+	eachClassic(t, 1, func(t *testing.T, base string) {
+		client := &http.Client{Timeout: 5 * time.Second}
+		for i := range 3 {
+			resp, err := client.Get(base + "/late.php")
+			if err != nil {
+				t.Fatalf("request %d: %v", i, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusInternalServerError {
+				t.Errorf("request %d: status %d, want 500", i, resp.StatusCode)
+			}
+		}
+		if _, body := classicGet(t, client, base+"/blog/"); body != "blog index\n" {
+			t.Errorf("the request after: %q", body)
+		}
+	})
+}
+
+// PHP code that runs as the request shuts down (a session handler that
+// writes then) has the request's own $_SERVER when it is the first to
+// mention it. Without opcache, which builds $_SERVER with every file that
+// it cached in a request that had it: Cairo's own, before each script.
+func TestClassicServerVarsAtShutdown(t *testing.T) {
+	ini := filepath.Join(t.TempDir(), "php.ini")
+	if err := os.WriteFile(ini, []byte("opcache.enable=0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, way := range classicWays {
+		t.Run(way.name, func(t *testing.T) {
+			base := way.start(t, 1, "CAIRO_PHP_INI="+ini)
+			jar, _ := cookiejar.New(nil)
+			client := &http.Client{Jar: jar}
+			want := ""
+			for _, query := range []string{"first=1", "second=" + strings.Repeat("x", 64), "third"} {
+				if _, body := classicGet(t, client, base+"/noted.php?"+query); body != "before="+want+"\n" {
+					t.Fatalf("?%.12s: %.60q, want before=%.40s", query, body, want)
+				}
+				want = query + " from 127.0.0.1"
+			}
+		})
+	}
 }

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Context\Canceled;
+use Cairo\Http\Request;
 use Cairo\Http\Response;
 
 use function Cairo\async;
@@ -67,6 +68,14 @@ $http->get('/slow', function (): Response {
     return Response::text(Boot::$id);
 });
 
+// Held for as long as its client stays, which hears at once which thread
+// has it: a thread that was replaced meanwhile lives on with it.
+$http->get('/held', function (Request $req): Response {
+    $req->earlyHints(['X-Boot' => Boot::$id]);
+    sleep(60);
+    return Response::text(Boot::$id);
+});
+
 $http->get('/waiting', fn (): Response => Response::text((string) Boot::$waiting));
 
 // How many memory mappings the process has: a fiber's stack is one, and its
@@ -86,6 +95,13 @@ $http->get('/slow-async', function (): Response {
 
 // A fatal error: PHP ends the whole thread, not only this request.
 $http->get('/crash', fn (): Response => exhaust_memory());
+
+// One allocation past PHP's hard memory limit (twice memory_limit), where
+// PHP 8.6 ends its process: here it is the same fatal error of the thread.
+$http->get('/hard', function (): Response {
+    ini_set('memory_limit', '16M');
+    return Response::text((string) strlen(sprintf('%0100000000d', 1)));
+});
 
 // exit() ends the whole thread too. The task is waiting when it does: PHP
 // unwinds it, its cleanup throws, and it catches that, as a framework's

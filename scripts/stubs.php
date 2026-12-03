@@ -18,7 +18,7 @@ $sources = array_slice($argv, 1) ?: array_map(static fn (string $file): string =
     'internal/core/php/app', 'internal/core/php/context', 'internal/core/php/channel', 'internal/core/php/async',
     'internal/core/php/offload', 'php/hooks', 'php/middleware', 'php/http', 'php/uploaded_file', 'php/http_response', 'php/http_stream', 'php/websocket', 'php/http_adapter',
     'php/mercure', 'php/mercure_publish',
-    'php/grpc', 'php/grpc_client', 'php/net', 'php/cache', 'php/pool', 'internal/core/php/request_local',
+    'php/grpc', 'php/grpc_client', 'php/net', 'php/cache', 'php/pool', 'internal/core/php/request_local', 'internal/core/php/world',
 ]);
 
 final class Stubs

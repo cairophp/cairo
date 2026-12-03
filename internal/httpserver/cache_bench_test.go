@@ -17,7 +17,7 @@ func (constPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(
 }
 
 func benchRoute(b *testing.B, c *RouteCache) {
-	h := routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: c}, constPHP{}, newResponseCache(cacheMaxBytes), nil, slog.Default(), 0)
+	h := routeHandler(Route{ID: 1, Method: "GET", Path: "/", Cache: c}, constPHP{}, newResponseCache(cacheMaxBytes), slog.Default(), served{})
 	req := httptest.NewRequest("GET", "/", nil)
 	b.ReportAllocs()
 	for b.Loop() {

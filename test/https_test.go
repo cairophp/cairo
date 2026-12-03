@@ -303,6 +303,17 @@ func TestRedirectToHTTPS(t *testing.T) {
 	if proto, body := fetch(t, follow, "http://localhost:"+plainPort+"/"); proto != "HTTP/2.0" || body != "HTTP/2.0 with TLS" {
 		t.Errorf("following the redirect: answer over %s says %q", proto, body)
 	}
+
+	// A host that the certificate does not name is sent nowhere.
+	req, _ = http.NewRequest(http.MethodGet, "http://"+plain+"/", nil)
+	req.Host = "elsewhere.test"
+	if resp, err = noFollow.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMisdirectedRequest || resp.Header.Get("Location") != "" {
+		t.Errorf("for another host: status %d to %q, want 421 and no Location", resp.StatusCode, resp.Header.Get("Location"))
+	}
 }
 
 // $http->autoTls(): the server presents the certificate it has for a

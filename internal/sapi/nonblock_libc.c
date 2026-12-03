@@ -124,8 +124,13 @@ void cairo_libc_call(void *call)
 	}
 	}
 	head->err = errno;
-	if (!settle(head, LC_DONE)) {
-		free(head);
+	cairo_libc_unmade(call);
+}
+
+void cairo_libc_unmade(void *call)
+{
+	if (!settle(call, LC_DONE)) {
+		free(call);
 	}
 }
 

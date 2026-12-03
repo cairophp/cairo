@@ -121,6 +121,7 @@ int cairo_offload_event(int tid, const cairo_msg *m, zval *event)
 		return SUCCESS;
 	}
 	zval_ptr_dtor(event);
+	ZVAL_NULL(event);   // its owner may free it again
 	return FAILURE;
 }
 

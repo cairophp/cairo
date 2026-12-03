@@ -21,6 +21,8 @@
 #include <ext/standard/php_fopen_wrappers.h>
 #include <zend_smart_str.h>
 #include "hooks.h"
+#include "persistent_stream.h"
+#include "tls_options.h"
 #include "_cgo_export.h"
 
 // What a hooked ops table is for. TLS streams are plain sockets to Go, which
@@ -52,8 +54,9 @@ static const php_stream_ops *find_orig_ops(const php_stream_ops *hooked)
 // request's, so its end forgets it (cairo_socket_request_end()).
 static __thread zend_function *wait_fn, *wait_pgsql_fn;
 
-// A wait outside any fiber, of a classic request on its thread's own stack:
-// the thread waits, as PHP would, but no longer than the request's deadline.
+// A wait that no fiber can be parked for: of a classic request on its
+// thread's own stack, or in a fiber that the app made (new Fiber). The
+// thread waits, as PHP would, but no longer than the request's deadline.
 // Returns as cairo_hook_wait() does.
 static int wait_on_stack(int fd, int write, double timeout)
 {
@@ -81,9 +84,17 @@ static int wait_on_stack(int fd, int write, double timeout)
 	}
 }
 
+bool cairo_hook_ended(void)
+{
+	zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context\\ContextException"), 0);
+	zend_class_entry *ended = zend_lookup_class_ex(name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+	zend_string_release(name);
+	return ended != NULL && EG(exception) != NULL && instanceof_function(EG(exception)->ce, ended);
+}
+
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 {
-	if (EG(active_fiber) == NULL) {
+	if (!cairo_fiber_parks()) {
 		return wait_on_stack(fd, write, timeout);
 	}
 	zend_function **fn = pgsql ? &wait_pgsql_fn : &wait_fn;
@@ -107,11 +118,21 @@ int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 	zend_call_known_function(wait, NULL, wait->common.scope, &retval, 3, args, NULL);
 	if (EG(exception) != NULL) {
 		zval_ptr_dtor(&retval);
-		return -2;
+		return cairo_hook_ended() ? -2 : -4;
 	}
 	int out = Z_TYPE(retval) == IS_LONG ? (int)Z_LVAL(retval) : 0;
 	zval_ptr_dtor(&retval);
 	return out;
+}
+
+void cairo_hook_cut(int fd)
+{
+	int saved = errno;
+	char drop[4096];
+	shutdown(fd, SHUT_RDWR);
+	while (recv(fd, drop, sizeof(drop), MSG_DONTWAIT) > 0) {
+	}
+	errno = saved;
 }
 
 // A stream's socket was just found not ready: waits for it under the
@@ -123,27 +144,6 @@ static int cairo_wait_fd(php_netstream_data_t *sock, int write)
 		timeout = (double)sock->timeout.tv_sec + (double)sock->timeout.tv_usec / 1e6;
 	}
 	return cairo_hook_wait((int)sock->socket, write, timeout, false);
-}
-
-// TLS options from the stream context's "ssl" group, in Go's terms.
-static void cairo_tls_options(php_stream *stream, int kind, zval *out)
-{
-	array_init(out);
-	add_assoc_long(out, "version", kind == SOCK_TLS10 ? 10 : kind == SOCK_TLS11 ? 11 : kind == SOCK_TLS12 ? 12 : kind == SOCK_TLS13 ? 13 : 0);
-	php_stream_context *ctx = PHP_STREAM_CONTEXT(stream);
-	const char *bools[] = {"verify_peer", "verify_peer_name", "allow_self_signed"};
-	const int defaults[] = {1, 1, 0};
-	for (int i = 0; i < 3; i++) {
-		zval *v = ctx ? php_stream_context_get_option(ctx, "ssl", bools[i]) : NULL;
-		add_assoc_bool(out, bools[i], v ? zend_is_true(v) : defaults[i]);
-	}
-	const char *strs[] = {"peer_name", "cafile", "capath", "local_cert", "local_pk", "passphrase", "SNI_server_name"};
-	for (int i = 0; i < 7; i++) {
-		zval *v = ctx ? php_stream_context_get_option(ctx, "ssl", strs[i]) : NULL;
-		if (v != NULL && Z_TYPE_P(v) == IS_STRING) {
-			add_assoc_str(out, strs[i], zend_string_copy(Z_STR_P(v)));
-		}
-	}
 }
 
 // Applies a connect result: a descriptor (>= 0) or an error message.
@@ -192,13 +192,42 @@ static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_
 	zval_ptr_dtor(&result);
 }
 
+// The crypto method that a TLS transport's name asks for, 0 for the
+// context's own.
+static int tls_method(int kind)
+{
+	switch (kind) {
+		case SOCK_TLS10: return STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT;
+		case SOCK_TLS11: return STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT;
+		case SOCK_TLS12: return STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+		case SOCK_TLS13: return STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+		default: return 0;
+	}
+}
+
+static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind);
+
+// Connects through Go, and gives the context of a TLS stream the peer's
+// certificates where it asked for them. Returns as cairo_sock_dial() does.
+static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
+{
+	int handled = cairo_sock_dial(stream, sock, xparam, kind);
+	if (handled && kind >= SOCK_TLS && xparam->outputs.returncode == 0 && sock->socket != -1) {
+		cairo_tls_capture(stream, (int)sock->socket);
+	}
+	return handled;
+}
+
 // Connects through Go (Cairo\Internal\Hooks::connect): the name lookup, the
 // connect and, for TLS, the handshake run as a Go operation of the fiber with Go's
 // resolver and netpoller. Returns 1 when handled (xparam filled in), 0 to let
 // PHP connect itself. TLS streams are always handled: PHP only sees a plain
 // socket to Go, which encrypts and decrypts.
-static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
+static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_stream_xport_param *xparam, int kind)
 {
+	if (stream->is_persistent && cairo_persistent_connect(stream, sock, xparam)) {
+		return 1;
+	}
 	int is_tls = kind >= SOCK_TLS;
 	if (sock == NULL || sock->socket != -1 || xparam->inputs.name == NULL) {
 		return 0;
@@ -210,7 +239,7 @@ static int cairo_sock_connect(php_stream *stream, php_netstream_data_t *sock, ph
 	zval opts;
 	ZVAL_UNDEF(&opts);
 	if (is_tls) {
-		cairo_tls_options(stream, kind, &opts);
+		cairo_tls_options(stream, tls_method(kind), &opts);
 	}
 	// Options Go's dialer does not take (a local bind address): let PHP do it.
 	if (!is_tls && (EG(active_fiber) == NULL || (kind == SOCK_TCP && PHP_STREAM_CONTEXT(stream)
@@ -295,16 +324,8 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		php_error_docref(NULL, E_WARNING, "Cairo supports TLS only as a client");
 		return -1;
 	}
-	int version = 0;
-	switch (method) {
-		case STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT: version = SOCK_TLS10; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT: version = SOCK_TLS11; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT: version = SOCK_TLS12; break;
-		case STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT: version = SOCK_TLS13; break;
-		default: version = SOCK_TLS; break;
-	}
 	zval opts;
-	cairo_tls_options(stream, version, &opts);
+	cairo_tls_options(stream, method, &opts);
 	zend_string *host = crypto_peer_host(stream);
 	double timeout = -1;
 	if (sock->timeout.tv_sec != -1) {
@@ -361,6 +382,7 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		int nfd = (int)Z_LVAL(result);
 		if (dup2(nfd, fd) >= 0) {
 			out = 1;
+			cairo_tls_capture(stream, fd);
 		} else {
 			php_error_docref(NULL, E_WARNING, "SSL: could not swap the socket: %s", strerror(errno));
 		}
@@ -516,6 +538,11 @@ static int cairo_sock_set_option(php_stream *stream, int option, int value, void
 			}
 		}
 	}
+	// PHP asks before it hands a persistent stream to a request that opens
+	// its id, and frees one that is dead: not under a fiber that waits in it.
+	if (option == PHP_STREAM_OPTION_CHECK_LIVENESS && stream->is_persistent && cairo_persistent_busy(stream)) {
+		return PHP_STREAM_OPTION_RETURN_OK;
+	}
 	return orig->set_option(stream, option, value, ptrparam);
 }
 
@@ -530,14 +557,34 @@ static int cairo_not_ready(void)
 
 // Whether a read or a write goes on to try again after its wait (1), or
 // is over: the stream's time is up (-1), the request's is, with its
-// exception thrown (-2), or another fiber closes the stream (-3), which
-// waits until this one is out of it (close() in nonblock_calls.c). 0: the
+// exception thrown (-2), another fiber closes the stream (-3), which
+// waits until this one is out of it (close() in nonblock_calls.c), or
+// another fiber waits on the socket and this wait was refused (-4). 0: the
 // runtime declined, and PHP's own call blocks.
-static int cairo_sock_waited(php_netstream_data_t *sock, int write)
+//
+// The exception of -2 leaves a question without its answer, or half a
+// message sent, in the middle of code that was written for PHP and expects
+// neither (a Redis client): the connection is cut and what the stream had
+// read ahead is dropped, so that client's next command fails instead of
+// reading this one's answer. A read that is to give up and go on has the
+// stream's own timeout (stream_set_timeout()).
+static int cairo_sock_waited(php_stream *stream, php_netstream_data_t *sock, int write)
 {
+	cairo_persistent_wait busy;
+	bool persistent = stream->is_persistent;
+	if (persistent) {
+		cairo_persistent_enter(&busy, stream);
+	}
 	int r = cairo_wait_fd(sock, write);
+	if (persistent) {
+		cairo_persistent_leave(&busy);
+	}
 	if (r == -1) {
 		sock->timeout_event = 1;
+	} else if (r == -2) {
+		cairo_hook_cut((int)sock->socket);
+		stream->writepos = stream->readpos;
+		stream->eof = 1;
 	}
 	return r;
 }
@@ -549,6 +596,9 @@ static ssize_t cairo_sock_read(php_stream *stream, char *buf, size_t count)
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
+	if (stream->is_persistent && cairo_persistent_refused(stream)) {
+		return -1;
+	}
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked && !stream->has_buffered_data
 		&& !(sock->timeout.tv_sec == 0 && sock->timeout.tv_usec == 0)) {
 		for (;;) {
@@ -562,7 +612,7 @@ static ssize_t cairo_sock_read(php_stream *stream, char *buf, size_t count)
 			if (n == 0 || !cairo_not_ready()) {
 				break;
 			}
-			int r = cairo_sock_waited(sock, 0);
+			int r = cairo_sock_waited(stream, sock, 0);
 			if (r == -3) {
 				stream->eof = 1;
 				return 0;
@@ -582,6 +632,9 @@ static ssize_t cairo_sock_write(php_stream *stream, const char *buf, size_t coun
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
 	php_netstream_data_t *sock = (php_netstream_data_t *)stream->abstract;
+	if (stream->is_persistent && cairo_persistent_refused(stream)) {
+		return -1;
+	}
 	if (sock != NULL && sock->socket != -1 && sock->is_blocked) {
 		for (;;) {
 			ssize_t n = send(sock->socket, buf, count, MSG_DONTWAIT);
@@ -593,7 +646,7 @@ static ssize_t cairo_sock_write(php_stream *stream, const char *buf, size_t coun
 			if (n == 0 || !cairo_not_ready()) {
 				break;
 			}
-			int r = cairo_sock_waited(sock, 1);
+			int r = cairo_sock_waited(stream, sock, 1);
 			if (r < 0) {
 				return -1;
 			}
@@ -653,16 +706,24 @@ static int sock_kind(const char *proto, size_t protolen)
 // ext/openssl's own factories, when PHP has it: used outside Cairo fibers.
 static php_stream_transport_factory tls_factory_orig[SOCK_KINDS];
 
-static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
+static php_stream *cairo_socket_make(const char *proto, size_t protolen,
 		const char *resourcename, size_t resourcenamelen,
 		const char *persistent_id, int options, int flags,
 		struct timeval *timeout,
 		php_stream_context *context STREAMS_DC)
 {
 	int kind = sock_kind(proto, protolen);
-	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && EG(active_fiber) == NULL) {
+	// A TLS server is ext/openssl's, in a fiber too: Go's TLS here is a
+	// client's, and the plain socket below would listen in clear text.
+	int serves = kind >= SOCK_TLS && (flags & STREAM_XPORT_SERVER);
+	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && (serves || EG(active_fiber) == NULL)) {
 		return tls_factory_orig[kind](proto, protolen, resourcename, resourcenamelen,
 			persistent_id, options, flags, timeout, context STREAMS_REL_CC);
+	}
+	if (serves) {
+		php_error_docref(NULL, E_WARNING, "a %.*s:// server needs PHP's openssl extension, which this PHP was built without",
+			(int)protolen, proto);
+		return NULL;
 	}
 	// TLS streams start as plain TCP sockets; connecting goes through Go.
 	php_stream *stream = php_stream_generic_socket_factory(kind >= SOCK_TLS ? "tcp" : proto, kind >= SOCK_TLS ? 3 : protolen,
@@ -674,6 +735,23 @@ static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
 		}
 	}
 	return stream;
+}
+
+// A persistent stream that a fiber connects is made with its connection
+// (persistent_stream.c): PHP's list never has it half made.
+static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
+		const char *resourcename, size_t resourcenamelen,
+		const char *persistent_id, int options, int flags,
+		struct timeval *timeout,
+		php_stream_context *context STREAMS_DC)
+{
+	if (persistent_id != NULL && EG(active_fiber) != NULL
+		&& (flags & (STREAM_XPORT_SERVER | STREAM_XPORT_CONNECT | STREAM_XPORT_CONNECT_ASYNC)) == STREAM_XPORT_CONNECT) {
+		cairo_xport_args args = {proto, protolen, resourcename, resourcenamelen, persistent_id, options, flags, timeout, context};
+		return cairo_persistent_connected(cairo_socket_make, &args STREAMS_REL_CC);
+	}
+	return cairo_socket_make(proto, protolen, resourcename, resourcenamelen,
+		persistent_id, options, flags, timeout, context STREAMS_REL_CC);
 }
 
 static void cairo_hook_sockets(void)
@@ -703,6 +781,7 @@ static void cairo_socket_request_end(void)
 {
 	wait_fn = wait_pgsql_fn = NULL;
 	crypto_setup_stream = NULL;
+	cairo_persistent_request_end();
 }
 
 const cairo_extension cairo_socket_hooks = {.startup = cairo_hook_sockets, .request_end = cairo_socket_request_end};

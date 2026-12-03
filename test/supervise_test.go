@@ -49,6 +49,7 @@ func startSupervise(t *testing.T, env ...string) (fetch func(path string) (int, 
 // in its root fiber, one in an async() task) get 500 at once instead of
 // hanging, the thread is restarted, and the server keeps answering.
 func TestCrashedThreadIsRestarted(t *testing.T) {
+	needsMemoryLimit(t)
 	fetch := startSupervise(t)
 	code, first := fetch("/boot")
 	if code != 200 || first == "" {
@@ -88,6 +89,7 @@ func TestCrashedThreadIsRestarted(t *testing.T) {
 // thread is restarted and runs the next job, and the request thread never
 // stopped.
 func TestCrashedOffloadThreadIsRestarted(t *testing.T) {
+	needsMemoryLimit(t)
 	fetch := startSupervise(t)
 	_, request := fetch("/boot")
 	code, first := fetch("/offload/boot")
@@ -189,6 +191,7 @@ func testRecycledThreadServesUntilTheNewOneHasBooted(t *testing.T, concurrency s
 // A recycled thread that dies while its replacement boots: the requests that
 // come then go to the replacement and wait for its boot only.
 func TestRecycledThreadCrashesWhileTheNewOneBoots(t *testing.T) {
+	needsMemoryLimit(t)
 	for _, mode := range []string{"fibers", "isolated"} {
 		t.Run(mode, func(t *testing.T) { testRecycledThreadCrashesWhileTheNewOneBoots(t, "CAIRO_CONCURRENCY="+mode) })
 	}
@@ -212,20 +215,37 @@ func testRecycledThreadCrashesWhileTheNewOneBoots(t *testing.T, concurrency stri
 	}
 }
 
+// An allocation past PHP's hard memory limit, where PHP 8.6 ends its
+// process, ends the thread that made it and no other: the server answers
+// on, from a fresh thread.
+func TestHardMemoryLimitEndsTheThreadOnly(t *testing.T) {
+	needsMemoryLimit(t)
+	fetch := startSupervise(t)
+	_, first := fetch("/boot")
+	if code, body := fetch("/hard"); code != 500 {
+		t.Fatalf("/hard: %d (%q), want 500", code, body)
+	}
+	if code, second := fetch("/boot"); code != 200 || second == first {
+		t.Fatalf("/boot after /hard: %d %q (before: %q), want 200 from a new thread", code, second, first)
+	}
+}
+
 // maxMemory: a thread whose PHP memory grows past the limit is replaced.
 func TestMaxMemoryRecyclesThread(t *testing.T) {
+	needsMemoryLimit(t)
 	fetch := startSupervise(t, "CAIRO_MAX_MEMORY=24M")
-	seen := map[string]bool{}
+	_, first := fetch("/boot")
 	for i := 0; i < 12; i++ { // 4 MiB more per request
-		code, id := fetch("/grow")
-		if code != 200 {
+		if code, id := fetch("/grow"); code != 200 {
 			t.Fatalf("/grow #%d: %d (%q)", i+1, code, id)
 		}
-		seen[id] = true
 	}
-	if len(seen) < 2 {
-		t.Fatalf("memory grew by 48 MiB with maxMemory('24M') and the thread was never replaced")
-	}
+	// A thread past its limit serves on until its replacement has come to
+	// its loop, and twelve requests can be over before that.
+	waitUntil(t, "another thread serves after memory grew by 48 MiB with maxMemory('24M')", func() bool {
+		_, id := fetch("/boot")
+		return id != first
+	})
 }
 
 // maxInFlight(5) on one thread: 10 requests that each wait 1s run five at a
@@ -256,6 +276,7 @@ func TestMaxInFlightQueuesInGo(t *testing.T) {
 // same: the process has no more memory mappings after three threads died
 // with 300 waiting requests each than a thread's idle fibers account for.
 func TestCrashedThreadFreesItsFiberStacks(t *testing.T) {
+	needsMemoryLimit(t)
 	fetch := startSupervise(t)
 	count := func(path string) int {
 		_, body := fetch(path)

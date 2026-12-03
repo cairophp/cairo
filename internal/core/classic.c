@@ -9,10 +9,12 @@
 #include "classic.h"
 #include "extension.h"
 #include "fiber_local.h"
+#include "fiber_output.h"
 #include "fibers.h"
 #include "loop.h"
 #include "parked.h"
 #include "sockets.h"
+#include "worlds.h"
 
 static __thread bool again;
 static __thread bool checked;
@@ -24,6 +26,8 @@ void cairo_request_ended(void)
 {
 	cairo_fibers_request_end();
 	cairo_local_request_end();
+	cairo_worlds_request_end();
+	cairo_fiber_output_request_end();
 	cairo_parked_request_end();
 	cairo_loop_request_end();
 	cairo_sockets_request_end();

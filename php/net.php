@@ -15,9 +15,11 @@ namespace Cairo\Net {
      * handler or async() task only the fiber waits.
      *
      * Options: timeout (seconds for the connect, default 30), and for tls
-     * the same "ssl" options as PHP stream contexts: verify_peer,
-     * verify_peer_name, allow_self_signed, peer_name, cafile, capath,
-     * local_cert, local_pk, passphrase, SNI_server_name.
+     * these "ssl" options of PHP's stream contexts, with PHP's meaning:
+     * verify_peer, verify_peer_name, allow_self_signed, verify_depth,
+     * peer_name, peer_fingerprint, cafile, capath, local_cert, local_pk,
+     * passphrase, SNI_enabled, SNI_server_name, min_proto_version,
+     * max_proto_version, alpn_protocols. Any other option throws.
      *
      * @param array<string, mixed> $options
      */
@@ -25,6 +27,14 @@ namespace Cairo\Net {
     {
         $tls = $options;
         unset($tls['timeout']);
+        $known = [
+            'verify_peer', 'verify_peer_name', 'allow_self_signed', 'verify_depth', 'peer_name', 'peer_fingerprint',
+            'cafile', 'capath', 'local_cert', 'local_pk', 'passphrase', 'SNI_enabled', 'SNI_server_name',
+            'min_proto_version', 'max_proto_version', 'alpn_protocols',
+        ];
+        if ($network === 'tls' && ($unknown = array_diff(array_keys($tls), $known)) !== []) {
+            throw new NetException('dial: tls has no option ' . implode(', ', $unknown), 'tls');
+        }
         $r = Net::call('net.dial', [
             'network' => $network,
             'address' => $address,
@@ -109,13 +119,13 @@ namespace Cairo\Net {
             return $this;
         }
 
-        /** Up to $max bytes, as soon as any arrive; '' at end of stream. */
+        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream. */
         public function read(int $max = 65536): string
         {
             return $this->readMode('some', $max)[0];
         }
 
-        /** Exactly $length bytes; throws NetException (kind "eof") if the peer closes first. */
+        /** Exactly $length bytes (16 MiB at most); throws NetException (kind "eof") if the peer closes first. */
         public function readExactly(int $length): string
         {
             [$data, $eof] = $this->readMode('exact', $length);
@@ -208,7 +218,7 @@ namespace Cairo\Net {
             $this->close();
         }
 
-        /** @return array{0: string, 1: string} the datagram and the sender's address */
+        /** @return array{0: string, 1: string} the datagram and the sender's address ('' for a unix socket with no name) */
         public function readFrom(int $max = 65536, ?float $timeout = null): array
         {
             $r = Net::call('net.readFrom', ['id' => $this->id, 'max' => $max, 'timeout' => (float) $timeout]);

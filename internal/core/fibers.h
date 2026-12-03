@@ -24,6 +24,17 @@ bool cairo_fiber_may_switch(void);
 // exception: there is no fiber to suspend, or it is being destroyed.
 zend_result cairo_fiber_suspend(zval *ret);
 
+// Whether ctx is a fiber that the scheduler runs under a context, not one
+// that the app made itself (new Fiber), nor PHP's main context in fiber mode.
+bool cairo_fiber_bound(const zend_fiber_context *ctx);
+
+// The fiber whose request the running code belongs to: the one that runs,
+// when the scheduler runs it under a context, and PHP's main context for
+// the thread's own stack. A fiber that the app made itself (new Fiber) is
+// bound to no request: its code belongs to whoever resumed it, as that of a
+// function it called would, and so does that one's deadline.
+zend_fiber_context *cairo_fiber_owner(void);
+
 // Queues fiber, which is suspended, for cairo_run_ready() to resume; and
 // how many fibers are queued.
 void cairo_fibers_queue(zend_fiber *fiber);
@@ -33,7 +44,8 @@ uint32_t cairo_fibers_queued(void);
 zend_result cairo_fibers_startup(void);
 
 // At request shutdown, after the destructors: frees the stacks of the
-// fibers that a fatal error left suspended.
+// fibers that a fatal error left suspended, and otherwise what the lists
+// of the thread's fibers hold.
 void cairo_fibers_shutdown(void);
 
 // After request shutdown: the lists of the thread's fibers were the
@@ -41,6 +53,7 @@ void cairo_fibers_shutdown(void);
 void cairo_fibers_request_end(void);
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_context, 0, 0, 0)
+	ZEND_ARG_INFO(0, owner)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_bind, 0, 0, 3)

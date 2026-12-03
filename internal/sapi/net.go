@@ -254,6 +254,15 @@ type deadlineNop struct{}
 
 func (deadlineNop) SetDeadline(time.Time) error { return nil }
 
+// cut closes a connection whose read or write the request's context ended,
+// and says so. Its question is still open, or half a message is on its
+// way: whoever uses the Conn after would take the late answer for their
+// own. Its next use fails as closed.
+func (nc *netConn) cut() map[string]any {
+	_ = nc.conn.Close()
+	return map[string]any{"ctx": true}
+}
+
 func loadConn(id int64) (*netConn, bool) {
 	v, ok := netConns.Load(id)
 	if !ok {
@@ -274,15 +283,16 @@ func netRead(ctx context.Context, req netRequest) map[string]any {
 	if req.Max <= 0 {
 		req.Max = 64 * 1024
 	}
+	if req.Max > netMaxRead {
+		return netFail("io", errReadTooLong)
+	}
 	nc.rmu.Lock()
 	defer nc.rmu.Unlock()
 	var out []byte
-	err := withDeadline(ctx, req.Timeout, nc.conn.SetReadDeadline, func() error {
+	err := withDeadline(ctx, req.Timeout, nc.conn.SetReadDeadline, func() (err error) {
 		switch req.Mode {
 		case "exact":
-			out = make([]byte, req.Max)
-			n, err := io.ReadFull(nc.r, out)
-			out = out[:n]
+			out, err = readExact(nc.r, req.Max)
 			return err
 		case "line":
 			eol := []byte(req.EOL)
@@ -301,7 +311,7 @@ func netRead(ctx context.Context, req netRequest) map[string]any {
 			}
 			return nil
 		default:
-			buf := make([]byte, req.Max)
+			buf := make([]byte, min(req.Max, netReadSome))
 			n, err := nc.r.Read(buf)
 			out = buf[:n]
 			if n > 0 {
@@ -314,7 +324,8 @@ func netRead(ctx context.Context, req netRequest) map[string]any {
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
-		return map[string]any{"ctx": true}
+		nc.r.Reset(nc.conn)
+		return nc.cut()
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		res["eof"] = true
 	default:
@@ -345,7 +356,7 @@ func netWrite(ctx context.Context, req netRequest) map[string]any {
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return map[string]any{"ctx": true}
+			return nc.cut()
 		}
 		return netErr(err)
 	}
@@ -361,6 +372,9 @@ func netReadFrom(ctx context.Context, req netRequest) map[string]any {
 	if req.Max <= 0 {
 		req.Max = 64 * 1024
 	}
+	if req.Max > netMaxRead {
+		return netFail("io", errReadTooLong)
+	}
 	buf := make([]byte, req.Max)
 	var n int
 	var from net.Addr
@@ -375,7 +389,12 @@ func netReadFrom(ctx context.Context, req netRequest) map[string]any {
 		}
 		return netErr(err)
 	}
-	return map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(buf[:n]), "from": from.String()}
+	// A unix datagram from a socket with no name has no sender to tell of.
+	sender := ""
+	if from != nil {
+		sender = from.String()
+	}
+	return map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(buf[:n]), "from": sender}
 }
 
 func netWriteTo(ctx context.Context, req netRequest) map[string]any {

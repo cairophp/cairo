@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Cairo {
 
+    use Cairo\Internal\PoolEntry;
     use Cairo\Internal\PoolWaiter;
     use Cairo\Internal\Scheduler;
     use Cairo\Internal\Waiter;
@@ -33,18 +34,19 @@ namespace Cairo {
      * PoolTimeout) and the moment the request is cancelled; that wait goes
      * through Go, which costs a little on a pool that is always full.
      *
-     * A connection is reset before the next fiber gets it: by default a PDO
+     * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
      * `fn (PDO $pdo) => $pdo->exec('DISCARD ALL')`. A connection whose reset
-     * throws is dropped. $maxLifetime and $maxIdleTime (seconds, 0: no limit)
-     * retire connections before the server or a firewall cuts them.
+     * throws, or leaves a transaction open, is dropped. $maxLifetime and
+     * $maxIdleTime (seconds, 0: no limit) retire connections before the
+     * server or a firewall cuts them.
      */
     final class Pool
     {
-        /** @var list<array{mixed, float, float}> connection, opened at, idle since */
+        /** @var list<PoolEntry> */
         private array $idle = [];
         private int $open = 0;
-        /** @var \WeakMap<Context, array{mixed, float, float}> fiber context => its connection */
+        /** @var \WeakMap<Context, ?PoolEntry> a fiber's own context => its connection (null: it gave it back, and release() is deferred there once) */
         private \WeakMap $held;
         /** @var array<int, PoolWaiter> fibers waiting for a connection, oldest first */
         private array $waiters = [];
@@ -79,18 +81,38 @@ namespace Cairo {
          * The current fiber's connection: the same one on every call in this
          * fiber, returned to the pool when the fiber ends (dropped if the
          * request was cancelled; call discard() after a connection error). A
-         * child task from async() gets its own.
+         * child task from async() gets its own. Under Context::run() it is
+         * the fiber's as well, and stays so after: but once a context that
+         * was current there has ended (a withTimeout() that ran out), what
+         * the connection was in the middle of is unknown, so it is dropped
+         * and the next get() opens another.
          */
         public function get(): mixed
         {
-            $ctx = Context::current();
-            if (isset($this->held[$ctx])) {
-                return $this->held[$ctx][0];
+            // Not current(): nothing ends a context that run() made current.
+            $own = Context::own();
+            $entry = $this->held[$own] ?? null;
+            if ($entry !== null && $entry->cut === $own->cut()) {
+                return $entry->conn;
             }
-            $entry = $this->acquire();
-            $this->held[$ctx] = $entry;
-            Context::defer(fn () => $this->release($ctx));
-            return $entry[0];
+            if ($entry !== null) {
+                $this->held[$own] = null;
+                $this->drop($entry);
+            }
+            $taken = $this->acquire();
+            $taken->cut = $own->cut();
+            if (!$this->held->offsetExists($own)) {
+                // Weak, so that a context nobody finished (its code was
+                // unwound) is freed, and its connection's place with it.
+                $ref = \WeakReference::create($own);
+                Context::defer(function () use ($ref): void {
+                    if (($own = $ref->get()) !== null) {
+                        $this->release($own);
+                    }
+                });
+            }
+            $this->held[$own] = $taken;
+            return $taken->conn;
         }
 
         /**
@@ -100,34 +122,33 @@ namespace Cairo {
          */
         public function with(callable $fn): mixed
         {
+            $own = Context::own();
+            $cut = $own->cut();
             $entry = $this->acquire();
-            $ok = false;
-            try {
-                $result = $fn($entry[0]);
-                $ok = true;
-                return $result;
-            } finally {
-                if ($ok && Context::current()->err() === null) {
-                    $this->giveBack($entry);
-                } else {
-                    $this->drop();
-                }
+            // No finally: when $fn throws or is unwound at the deadline,
+            // $entry goes with this frame and its destructor drops it.
+            $result = $fn($entry->conn);
+            if (Context::current()->err() === null && $own->cut() === $cut) {
+                $this->giveBack($entry);
+            } else {
+                $this->drop($entry);
             }
+            return $result;
         }
 
         /** Give the current fiber's connection back before the fiber ends. */
         public function put(): void
         {
-            $this->release(Context::current());
+            $this->release(Context::own());
         }
 
         /** Drop the current fiber's connection (it broke); the pool may open a new one. */
         public function discard(): void
         {
-            $ctx = Context::current();
-            if (isset($this->held[$ctx])) {
-                unset($this->held[$ctx]);
-                $this->drop();
+            $own = Context::own();
+            if (($entry = $this->held[$own] ?? null) !== null) {
+                $this->held[$own] = null;
+                $this->drop($entry);
             }
         }
 
@@ -137,26 +158,24 @@ namespace Cairo {
             return ['open' => $this->open, 'idle' => count($this->idle), 'waiting' => count($this->waiters), 'max' => $this->max];
         }
 
-        /** @return array{mixed, float, float} */
-        private function acquire(): array
+        private function acquire(): PoolEntry
         {
             while (true) {
                 $now = $this->ages ? microtime(true) : 0.0;
-                while ($this->idle !== []) {
-                    $entry = array_pop($this->idle);
+                while (($entry = array_pop($this->idle)) !== null) {
                     if (!$this->ages || !$this->expired($entry, $now)) {
+                        $entry->from = $this;
                         return $entry;
                     }
                     $this->open--;
                 }
                 if ($this->open < $this->max) {
+                    // Counted before it is made: a factory that throws, or
+                    // is unwound at the deadline, takes $entry with it.
                     $this->open++;
-                    try {
-                        return [($this->factory)(), $now, $now];
-                    } catch (\Throwable $e) {
-                        $this->drop();
-                        throw $e;
-                    }
+                    $entry = new PoolEntry($this, $now);
+                    $entry->conn = ($this->factory)();
+                    return $entry;
                 }
                 if (($entry = $this->wait()) !== null) {
                     return $entry;
@@ -172,16 +191,14 @@ namespace Cairo {
          * nothing but only ends when the pool has something for it. With one
          * it parks through Go, which also ends the wait at the timeout and
          * the moment the request is cancelled.
-         *
-         * @return array{mixed, float, float}|null
          */
-        private function wait(): ?array
+        private function wait(): ?PoolEntry
         {
             $ctx = Context::current();
             $fiber = \Fiber::getCurrent();
             if ($fiber === null || $ctx->requestId === 0 || !Scheduler::running()) {
                 if (Scheduler::onStack()) {
-                    return \Cairo\await(\Cairo\async(fn (): ?array => $this->wait()));
+                    return \Cairo\await(\Cairo\async(fn (): ?PoolEntry => $this->wait()));
                 }
                 throw new \LogicException('the pool is exhausted and there is no request fiber to wait in');
             }
@@ -215,60 +232,80 @@ namespace Cairo {
             ));
         }
 
-        /** @param array{mixed, float, float} $entry */
-        private function expired(array $entry, float $now): bool
+        private function expired(PoolEntry $entry, float $now): bool
         {
-            return ($this->maxLifetime > 0 && $now - $entry[1] >= $this->maxLifetime)
-                || ($this->maxIdleTime > 0 && $now - $entry[2] >= $this->maxIdleTime);
+            return ($this->maxLifetime > 0 && $now - $entry->opened >= $this->maxLifetime)
+                || ($this->maxIdleTime > 0 && $now - $entry->idleSince >= $this->maxIdleTime);
         }
 
-        private function release(Context $ctx): void
+        private function release(Context $own): void
         {
-            if (!isset($this->held[$ctx])) {
+            if (($entry = $this->held[$own] ?? null) === null) {
                 return;
             }
-            $entry = $this->held[$ctx];
-            unset($this->held[$ctx]);
-            if ($ctx->err() !== null) {
+            $this->held[$own] = null;
+            if ($own->err() !== null || $entry->cut !== $own->cut()) {
                 // Cancelled or past its deadline: an I/O wait on the
                 // connection may have been cut off, so it is not reused.
-                $this->drop();
+                $this->drop($entry);
                 return;
             }
             $this->giveBack($entry);
         }
 
-        /** @param array{mixed, float, float} $entry */
-        private function giveBack(array $entry): void
+        private function giveBack(PoolEntry $entry): void
         {
+            $conn = $entry->conn;
             try {
+                // Before the reset, which does more and not less: a
+                // transaction left open would be the next fiber's.
+                if ($conn instanceof \PDO && $conn->inTransaction()) {
+                    $conn->rollBack();
+                }
+                // And one that was ended with SQL, which nobody saw end, is
+                // not its request's to roll back once the next fiber has it.
+                if ($conn instanceof \PDO && class_exists(Internal\Transactions::class, false)) {
+                    Internal\Transactions::ended($conn);
+                }
                 if ($this->reset !== null) {
-                    ($this->reset)($entry[0]);
-                } elseif ($entry[0] instanceof \PDO && $entry[0]->inTransaction()) {
-                    $entry[0]->rollBack();
+                    ($this->reset)($conn);
+                    if ($conn instanceof \PDO && $conn->inTransaction()) {
+                        throw new \LogicException('it left a transaction open');
+                    }
                 }
             } catch (\Throwable $e) {
                 error_log('cairo: pool: dropped a connection whose reset failed: ' . $e->getMessage());
-                $this->drop();
+                $this->drop($entry);
                 return;
             }
             if ($this->ages) {
-                $entry[2] = microtime(true);
-                if ($this->expired($entry, $entry[2])) {
-                    $this->drop();
+                $entry->idleSince = microtime(true);
+                if ($this->expired($entry, $entry->idleSince)) {
+                    $this->drop($entry);
                     return;
                 }
             }
             if (($waiter = $this->nextWaiter()) !== null) {
-                $waiter->entry = $entry;
+                $waiter->entry = $entry;   // still out: lost with a waiter that never runs again
                 $waiter->wake();
                 return;
             }
+            $entry->from = null;
             $this->idle[] = $entry;
         }
 
-        /** A connection is gone: let the longest waiting fiber open a new one. */
-        private function drop(): void
+        private function drop(PoolEntry $entry): void
+        {
+            $entry->from = null;
+            $this->lost();
+        }
+
+        /**
+         * @internal A connection that was out is gone (PoolEntry's
+         * destructor, for one that nothing gave back): let the longest
+         * waiting fiber open a new one.
+         */
+        public function lost(): void
         {
             $this->open--;
             if (($waiter = $this->nextWaiter()) !== null) {
@@ -295,12 +332,38 @@ namespace Cairo {
 namespace Cairo\Internal {
 
     use Cairo\Context;
+    use Cairo\Pool;
+
+    /**
+     * One connection of a Cairo\Pool. While it is out (a fiber has it, or
+     * is being handed it), $from is its pool, and whatever frees this
+     * object without giving it back (a frame that an exception or the stop
+     * at the deadline unwound, a context that nobody finished) frees its
+     * place in the pool: a destructor runs where a finally does not.
+     */
+    final class PoolEntry
+    {
+        public mixed $conn = null;
+        public float $idleSince;
+        /** Context::cut() of the fiber that has it, when it took it. */
+        public int $cut = 0;
+
+        public function __construct(public ?Pool $from, public readonly float $opened)
+        {
+            $this->idleSince = $opened;
+        }
+
+        public function __destruct()
+        {
+            $this->from?->lost();
+        }
+    }
 
     /** A fiber waiting for one of a Cairo\Pool's connections. */
     final class PoolWaiter
     {
-        /** @var array{mixed, float, float}|null the connection it was handed */
-        public ?array $entry = null;
+        /** The connection it was handed. */
+        public ?PoolEntry $entry = null;
         /** A connection was dropped: it may open a new one. */
         public bool $slot = false;
 

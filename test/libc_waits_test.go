@@ -35,30 +35,29 @@ func TestClosingACommandSuspendsOnlyTheFiber(t *testing.T) {
 	}
 }
 
-// A deadline ends the fiber's wait for a command, not the command, which
-// is waited for when the next one starts: no child stays behind that
-// nobody waited for.
-func TestACommandLeftAtADeadlineIsWaitedForLater(t *testing.T) {
+// A deadline ends the fiber's wait for a child, not the child, and PHP has
+// given the child up by then: Go waits for it, so that none stays behind
+// that nobody waited for. Nothing else has to happen for that.
+func TestAChildLeftAtADeadlineIsWaitedFor(t *testing.T) {
 	s := startNonblocking(t, "off")
-	took, err := s.together(1, "/pclose?secs=0.5&within=0.1", `"exit":"deadline"`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if took > 400*time.Millisecond {
-		t.Errorf("a pclose() of 0.5s under a deadline of 0.1s took %s", took.Round(time.Millisecond))
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err = s.together(1, "/pclose?secs=0", `"exit":0`); err == nil {
-			_, err = s.together(1, "/children", `"children":0`)
+	for _, path := range []string{"/pclose?secs=0.5&within=0.1", "/proc-close?secs=0.5&within=0.1"} {
+		took, err := s.together(1, path, `"exit":"deadline"`)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err == nil {
-			return
+		if took > 400*time.Millisecond {
+			t.Errorf("%s: a child of 0.5s under a deadline of 0.1s took %s", path, took.Round(time.Millisecond))
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the command that was left is still not waited for: %v", err)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err = s.together(1, "/children", `"children":0`); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the child that was left is still not waited for: %v", path, err)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 

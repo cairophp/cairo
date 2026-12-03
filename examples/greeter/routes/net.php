@@ -4,6 +4,8 @@
 
 declare(strict_types=1);
 
+use Cairo\Context;
+use Cairo\Context\DeadlineExceeded;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Net;
@@ -84,6 +86,16 @@ return function ($http): void {
         } catch (NetException $e) {
             $out['tls_unverified'] = $e->kind;
         }
+        // A pinned certificate that is another's, and an option that dial() does not have.
+        $pin = ['cafile' => (string) $req->query('cafile'), 'peer_fingerprint' => str_repeat('0', 40)];
+        foreach (['tls_pinned' => $pin, 'tls_unknown' => ['verify_peers' => false]] as $case => $options) {
+            try {
+                Net\dial('tls', (string) $req->query('addr'), $options);
+                $out[$case] = 'no exception';
+            } catch (NetException $e) {
+                $out[$case] = $e->getMessage();
+            }
+        }
 
         $a = Net\listenPacket('udp', '127.0.0.1:0');
         $b = Net\listenPacket('udp', '127.0.0.1:0');
@@ -105,6 +117,57 @@ return function ($http): void {
         }
         $out['localhost'] = in_array('127.0.0.1', (new Resolver())->lookupHost('localhost'), true);
         $out['offload'] = Cairo\offload('cairo_example_net_line', (string) $req->query('plain'));
+        return Response::json($out);
+    });
+
+    // What a read takes at most, and a datagram from a socket with no name.
+    $http->get('/net/limits', function (Request $req): Response {
+        $listener = Net\listen('tcp', '127.0.0.1:0');
+        $server = Cairo\async(function () use ($listener): void {
+            $conn = $listener->accept(5);
+            $conn->write(str_repeat('x', 200000));
+            $conn->close();
+        });
+        $conn = Net\dial('tcp', $listener->address);
+        $out = ['long' => strlen($conn->readExactly(200000))];
+        foreach (['exactly' => fn () => $conn->readExactly(1 << 40), 'some' => fn () => $conn->read(1 << 40)] as $case => $read) {
+            try {
+                $read();
+                $out[$case] = 'no exception';
+            } catch (NetException $e) {
+                $out[$case] = $e->getMessage();
+            }
+        }
+        Cairo\await($server);
+
+        $path = sys_get_temp_dir() . '/cairo-net-' . bin2hex(random_bytes(6)) . '.sock';
+        $named = Net\listenPacket('unixgram', $path);
+        $nameless = stream_socket_client('udg://' . $path);
+        fwrite($nameless, 'hello');
+        [$data, $from] = $named->readFrom(1024, 2);
+        $out['nameless'] = ['data' => $data, 'from' => $from];
+        $named->close();
+        @unlink($path);
+        return Response::json($out);
+    });
+
+    // A read that a deadline ends closes its connection: the answer to
+    // "first" still comes from ?addr=, and "second" must not hear it.
+    $http->get('/net/cut', function (Request $req, Context $ctx): Response {
+        $conn = Net\dial('tcp', (string) $req->query('addr'));
+        $conn->write("first\n");
+        try {
+            $out = ['first' => $ctx->withTimeout(0.1)->run(static fn (): ?string => $conn->readLine())];
+        } catch (DeadlineExceeded) {
+            $out = ['first' => 'deadline'];
+        }
+        Cairo\sleep(0.4);
+        try {
+            $conn->write("second\n");
+            $out['second'] = $conn->readLine();
+        } catch (NetException $e) {
+            $out['second'] = $e->kind;
+        }
         return Response::json($out);
     });
 

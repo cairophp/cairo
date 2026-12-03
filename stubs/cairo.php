@@ -1262,7 +1262,9 @@ namespace Cairo\Http {
         {
         }
     }
+}
 
+namespace Cairo\Http {
     final class Request
     {
         public function __construct(private readonly array $event)

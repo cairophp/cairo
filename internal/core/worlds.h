@@ -26,6 +26,9 @@ PHP_FUNCTION(cairo_world_enter);
 // Called from PHP functions only (fibers.c).
 void cairo_world_bind_fiber(zend_fiber_context *ctx, bool inherit);
 
+// Whether the thread has worlds: a Cairo\World was made on it.
+bool cairo_worlds_on(void);
+
 // Whether slot, a static property, has a value per world.
 bool cairo_world_has(const zval *slot);
 

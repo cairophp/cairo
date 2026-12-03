@@ -122,9 +122,9 @@ func (w *compressWriter) Write(p []byte) (int, error) {
 		}
 	}
 	if w.stream != nil {
-		return w.stream.Write(p)
+		return writePaced(w.stream, w.ResponseWriter, p, w.c.pace)
 	}
-	return w.ResponseWriter.Write(p)
+	return writePaced(w.ResponseWriter, w.ResponseWriter, p, w.c.pace)
 }
 
 // writeWhole sends p, the whole body, compressed, with its length; or as it
@@ -139,11 +139,11 @@ func (w *compressWriter) writeWhole(p []byte) (int, error) {
 	*buf = w.c.enc.encodeAll(w.enc, *buf, p)
 	if len(*buf) >= len(p) {
 		w.ResponseWriter.WriteHeader(status)
-		return w.ResponseWriter.Write(p)
+		return writePaced(w.ResponseWriter, w.ResponseWriter, p, w.c.pace)
 	}
 	encode(w.Header(), w.enc, len(*buf))
 	w.ResponseWriter.WriteHeader(status)
-	if _, err := w.ResponseWriter.Write(*buf); err != nil {
+	if _, err := writePaced(w.ResponseWriter, w.ResponseWriter, *buf, w.c.pace); err != nil {
 		return 0, err
 	}
 	return len(p), nil

@@ -24,13 +24,18 @@ func (c *compressor) keep(r *response) {
 	}
 }
 
-// write sends r, the answer to one request. The body is whole, and its
-// length says so to the writer that compresses (compressWriter.begin).
-func (c *compressor) write(w http.ResponseWriter, r *response, pace time.Duration) {
-	if c != nil && len(r.body) > 0 && len(r.header["Content-Length"]) == 0 {
+// write sends r, the answer to one request. Where a writer that compresses
+// is around w (handler), the body goes to it whole, with its length, which
+// says so (compressWriter.begin): that writer paces what it writes.
+func (c *compressor) write(w http.ResponseWriter, req *http.Request, r *response, pace time.Duration) {
+	if c == nil || !transformable(req) {
+		r.write(w, pace)
+		return
+	}
+	if len(r.body) > 0 && len(r.header["Content-Length"]) == 0 {
 		w.Header()["Content-Length"] = []string{strconv.Itoa(len(r.body))}
 	}
-	r.write(w, pace)
+	r.write(w, 0)
 }
 
 // writeKept sends r, the cache's entry for key, in the smallest encoding
@@ -38,12 +43,12 @@ func (c *compressor) write(w http.ResponseWriter, r *response, pace time.Duratio
 // What it cannot send so goes the way of any answer.
 func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *response, cache *responseCache, key string, pace time.Duration) {
 	if c == nil || r.packed == nil || len(r.body) < c.minBytes || !transformable(req) || !c.encodable(r.status, r.header) {
-		c.write(w, r, pace)
+		c.write(w, req, r, pace)
 		return
 	}
 	enc := parseAccept(req.Header["Accept-Encoding"]).pick(c.once)
 	if enc == encNone {
-		c.write(w, r, pace)
+		c.write(w, req, r, pace)
 		return
 	}
 	p := r.packed
@@ -54,7 +59,7 @@ func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *resp
 		}
 	})
 	if p.body[enc] == nil {
-		c.write(w, r, pace)
+		c.write(w, req, r, pace)
 		return
 	}
 	h := w.Header()
@@ -62,7 +67,7 @@ func (c *compressor) writeKept(w http.ResponseWriter, req *http.Request, r *resp
 	vary(h)
 	encode(h, enc, len(p.body[enc]))
 	w.WriteHeader(r.status)
-	writeBody(w, p.body[enc], pace)
+	_, _ = w.Write(p.body[enc]) // the writer that compresses leaves it as it is, and paces it
 }
 
 // grow counts n more bytes for the entry of key, while it still holds r,

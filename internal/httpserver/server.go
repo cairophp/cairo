@@ -420,7 +420,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 				return
 			}
 			defer resp.free()
-			srv.comp.write(w, &resp, pace)
+			srv.comp.write(w, req, &resp, pace)
 			return
 		}
 		call := func(ctx context.Context) (*response, error) {
@@ -573,7 +573,7 @@ func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.L
 func (r *response) write(w http.ResponseWriter, pace time.Duration) {
 	r.head(w.Header())
 	w.WriteHeader(r.status)
-	writeBody(w, r.body, pace)
+	_, _ = writePaced(w, w, r.body, pace)
 }
 
 func (r *response) head(h http.Header) {

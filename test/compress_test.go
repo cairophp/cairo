@@ -112,6 +112,10 @@ func TestAnswersAreCompressed(t *testing.T) {
 		{"/page", "br", ""},
 		{"/page", "identity", ""},
 		{"/api", browser, "zstd"},
+		{"/report", browser, "zstd"},
+		{"/report", "gzip", "gzip"},
+		{"/report?pages=400", browser, "zstd"}, // 5.6 MB: compressed as it is written
+		{"/report?pages=400", "gzip", "gzip"},
 		{"/assets/app.css", browser, "zstd"},
 		{"/kept", browser, "br"},
 		{"/kept", "gzip, zstd", "zstd"},

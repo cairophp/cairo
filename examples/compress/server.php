@@ -45,6 +45,12 @@ $http->get('/api', fn (): Response => Response::json(array_map(
     range(1, 200),
 )));
 
+// A large answer: 420 KB, or as many pages as the request asks for. Up to
+// 4 MiB it is compressed in one piece, and past that as it is written.
+$http->get('/report', fn (Request $req): Response => Response::html(
+    str_repeat(page(), max(1, min(400, (int) ($req->query('pages') ?? 30)))),
+));
+
 // Too short to be worth it, and compressed already: both leave as they are.
 $http->get('/short', fn (): Response => Response::text('ok'));
 $http->get('/image', fn (): Response => new Response(200, ['Content-Type' => 'image/png'], "\x89PNG\r\n\x1a\n" . page()));

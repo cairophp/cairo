@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -108,24 +109,25 @@ func stallOf(writeTimeout float64) time.Duration {
 	return defaultStall
 }
 
-// writeBody is the body of an answer whose head is sent. With pace, a body
-// of more than a piece is written piece by piece, each within pace: the
-// client that stops reading is cut, and what it held (a goroutine, a body
-// that PHP lent) is free.
-func writeBody(w http.ResponseWriter, body []byte, pace time.Duration) {
+// writePaced writes the body of an answer whose head is sent. With pace, a
+// body of more than a piece is written piece by piece, each within pace:
+// the client that stops reading is cut, and what it held (a goroutine, a
+// body that PHP lent) is free. The deadlines are those of conn, the
+// client's writer, which dst is or writes to (an encoder).
+func writePaced(dst io.Writer, conn http.ResponseWriter, body []byte, pace time.Duration) (int, error) {
 	if pace <= 0 || len(body) <= stallPiece {
-		_, _ = w.Write(body)
-		return
+		return dst.Write(body)
 	}
-	rc := http.NewResponseController(w)
+	rc := http.NewResponseController(conn)
 	for b := body; len(b) > 0; {
 		n := min(len(b), stallPiece)
 		_ = rc.SetWriteDeadline(time.Now().Add(pace)) // a writer without deadlines had none to pass
-		if _, err := w.Write(b[:n]); err != nil {
-			return
+		if _, err := dst.Write(b[:n]); err != nil {
+			return len(body) - len(b), err
 		}
 		b = b[n:]
 	}
+	return len(body), nil
 }
 
 var (

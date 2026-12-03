@@ -1,0 +1,519 @@
+// Worlds. A world is a set of values for the static properties of the app's
+// classes: while a fiber that runs in world W runs, the properties hold W's
+// values, and those of the other worlds wait in their arrays. A booted app
+// of a framework keeps its state in statics (its container, its facades,
+// what its packages remember), so a thread that runs several booted apps
+// side by side gives each a world, and each app finds what it left there,
+// as it would in a worker process of its own.
+//
+// There is no list of properties. PHP tells of every class it links
+// (zend_observer_class_linked), and each static property that a class of
+// the app declares becomes a slot, as a registered static is one in
+// fiber_local.c. A world has a value for a slot once it has run with it;
+// until then the slot's is the declared one. The base world is the
+// thread's own: what the statics held when the first world was made, and
+// where the code outside every world runs.
+//
+// A fiber runs in the world it was bound to, a task in that of the code
+// that started it. At a switch to a fiber of another world the values move,
+// zval by zval. The scheduler's loop, on PHP's main context, runs no code
+// of an app, so a switch to it moves nothing: a thread that goes on with
+// the world it ran before has moved nothing at all.
+
+#include <php.h>
+#include <zend_exceptions.h>
+#include <zend_fibers.h>
+#include <zend_observer.h>
+
+#include "fiber_local.h"
+#include "fibers.h"
+#include "worlds.h"
+
+typedef struct cairo_world {
+	zend_long id;
+	uint32_t refs;   // its Cairo\World, and each fiber bound to it
+	uint32_t count;  // the slots it has a value for
+	zval *values;    // those values; stale while the world is live: they are in the slots
+	struct cairo_world *next_dead;
+} cairo_world;
+
+// All per thread, in the memory of its PHP request, which makes its worlds
+// anew (cairo_worlds_request_end() forgets them).
+static __thread bool enabled;  // a world was made: the app's statics are slots
+static __thread zend_string *runtime_dir;  // Cairo's own classes are not an app's
+static __thread zval **slots;  // the static properties
+static __thread zend_property_info **infos;  // their declarations
+static __thread zval *declared;  // each one's value in a world that has not run with it
+static __thread uint32_t nslots, slots_cap;
+static __thread uint32_t *unevaluated;  // slots whose declared value is a constant expression still
+static __thread uint32_t nunevaluated, unevaluated_cap;
+static __thread zend_string **linked;  // names of the classes PHP linked since look()
+static __thread uint32_t nlinked, linked_cap;
+static __thread HashTable known;  // the classes that look() has seen
+static __thread HashTable worlds;  // id -> world, until cairo_world_free()
+static __thread HashTable bound;  // fiber context -> the world it runs in; not there: the base
+static __thread zend_long last_id;
+static __thread cairo_world base;
+static __thread cairo_world *live;  // whose values are in the slots; NULL: the base's
+static __thread cairo_world *dead;  // unreferenced, freed at the next safe point
+
+static zend_ulong key_of(const void *p)
+{
+	return (zend_ulong)(uintptr_t)p >> 3;
+}
+
+static bool cairo_own_class(const zend_class_entry *ce)
+{
+	const zend_string *file = ce->info.user.filename;
+	return file != NULL && ZSTR_LEN(file) > ZSTR_LEN(runtime_dir)
+		&& ZSTR_VAL(file)[ZSTR_LEN(runtime_dir)] == '/'
+		&& memcmp(ZSTR_VAL(file), ZSTR_VAL(runtime_dir), ZSTR_LEN(runtime_dir)) == 0;
+}
+
+// A static property becomes a slot. boot: the class was there before the
+// first world, and what its static holds now is where every world starts,
+// as a request starts with a registered static's boot value. A class that
+// came later starts as declared: the value in the slot is that of the world
+// that loaded it.
+static void add_slot(zval *slot, zend_property_info *info, const zval *declaration, bool boot)
+{
+	if (cairo_local_has(slot)) {
+		return;  // a value per request already
+	}
+	if (nslots == slots_cap) {
+		slots_cap = slots_cap == 0 ? 256 : slots_cap * 2;
+		slots = safe_erealloc(slots, slots_cap, sizeof(*slots), 0);
+		infos = safe_erealloc(infos, slots_cap, sizeof(*infos), 0);
+		declared = safe_erealloc(declared, slots_cap, sizeof(*declared), 0);
+	}
+	slots[nslots] = slot;
+	infos[nslots] = info;
+	if (boot) {
+		ZVAL_COPY_DEREF(&declared[nslots], slot);
+	} else {
+		ZVAL_COPY_OR_DUP(&declared[nslots], declaration);
+	}
+	if (Z_TYPE(declared[nslots]) == IS_CONSTANT_AST) {
+		if (nunevaluated == unevaluated_cap) {
+			unevaluated_cap = unevaluated_cap == 0 ? 32 : unevaluated_cap * 2;
+			unevaluated = safe_erealloc(unevaluated, unevaluated_cap, sizeof(*unevaluated), 0);
+		}
+		unevaluated[nunevaluated++] = nslots;
+	}
+	nslots++;
+}
+
+static void add_class(zend_class_entry *ce, bool boot)
+{
+	if (ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)
+			|| ce->default_static_members_count == 0 || cairo_own_class(ce)
+			|| zend_hash_index_add_empty_element(&known, key_of(ce)) == NULL) {
+		return;
+	}
+	// PHP makes the table at the first use of a static: the same table now.
+	zend_class_init_statics(ce);
+	zval *table = CE_STATIC_MEMBERS(ce);
+	zend_property_info *info;
+	ZEND_HASH_MAP_FOREACH_PTR(&ce->properties_info, info) {
+		if (!(info->flags & ZEND_ACC_STATIC)) {
+			continue;
+		}
+		const zval *declaration = &ce->default_static_members_table[info->offset];
+		if (Z_TYPE_P(declaration) != IS_INDIRECT) {  // an inherited one is its parent's slot
+			add_slot(&table[info->offset], info, declaration, boot);
+		}
+	} ZEND_HASH_FOREACH_END();
+}
+
+// PHP linked a class. Its name is kept, not the class: opcache compiles a
+// file into classes of its own and then loads other copies of them.
+static void class_linked(zend_class_entry *ce, zend_string *name)
+{
+	if (!enabled || ce->default_static_members_count == 0) {
+		return;
+	}
+	if (nlinked == linked_cap) {
+		linked_cap = linked_cap == 0 ? 64 : linked_cap * 2;
+		linked = safe_erealloc(linked, linked_cap, sizeof(*linked), 0);
+	}
+	linked[nlinked++] = zend_string_copy(name);
+}
+
+// The classes linked since the last look get their slots. Before any other
+// world runs: until then only the live one has seen them.
+static void look(void)
+{
+	for (uint32_t i = 0; i < nlinked; i++) {
+		zend_class_entry *ce = zend_hash_find_ptr(EG(class_table), linked[i]);
+		if (ce != NULL) {
+			add_class(ce, false);
+		}
+		zend_string_release(linked[i]);
+	}
+	nlinked = 0;
+}
+
+// The declared value of slot i is a constant expression, which PHP has
+// evaluated by now for the world that runs (the first use of the class):
+// the same for every other world. No code of the app runs for it, here in
+// the middle of a fiber switch: the classes and constants it names are
+// loaded since PHP evaluated it, and the notice of a deprecated constant,
+// which the app has had, goes nowhere.
+static void evaluate(uint32_t i)
+{
+	zval value;
+	bool ok = false;
+	ZVAL_COPY(&value, &declared[i]);
+	if (EG(exception) == NULL) {
+		zval handler;
+		int reporting = EG(error_reporting);
+		ZVAL_COPY_VALUE(&handler, &EG(user_error_handler));
+		ZVAL_UNDEF(&EG(user_error_handler));
+		EG(error_reporting) = 0;
+		ok = zval_update_constant_ex(&value, infos[i]->ce) == SUCCESS
+			&& (!ZEND_TYPE_IS_SET(infos[i]->type) || zend_verify_property_type(infos[i], &value, true));
+		EG(error_reporting) = reporting;
+		ZVAL_COPY_VALUE(&EG(user_error_handler), &handler);
+		if (EG(exception) != NULL) {
+			zend_clear_exception();
+			ok = false;
+		}
+	}
+	if (!ok) {
+		// What the world that runs has: a value of the property's type at least.
+		zval_ptr_dtor_nogc(&value);
+		ZVAL_COPY_DEREF(&value, slots[i]);
+	}
+	zval_ptr_dtor_nogc(&declared[i]);
+	ZVAL_COPY_VALUE(&declared[i], &value);
+}
+
+// The world that runs has evaluated some: none is an expression in the slot
+// any more.
+static void settle(void)
+{
+	for (uint32_t n = 0; n < nunevaluated;) {
+		uint32_t i = unevaluated[n];
+		if (Z_TYPE_P(slots[i]) == IS_CONSTANT_AST) {
+			n++;
+			continue;
+		}
+		evaluate(i);
+		unevaluated[n] = unevaluated[--nunevaluated];
+	}
+}
+
+// The values a world holds while it does not run, with its array.
+static void free_values(cairo_world *w)
+{
+	for (uint32_t i = 0; i < w->count; i++) {
+		cairo_leave_property(&w->values[i], infos[i]);
+		zval_ptr_dtor(&w->values[i]);
+	}
+	if (w->values != NULL) {
+		efree(w->values);
+	}
+}
+
+// Values are freed only from PHP functions, never inside a fiber switch,
+// where a destructor running PHP code could switch fibers itself.
+static void free_dead(void)
+{
+	while (dead != NULL) {
+		cairo_world *w = dead;
+		dead = w->next_dead;
+		free_values(w);
+		efree(w);
+	}
+}
+
+static void release(cairo_world *w)
+{
+	if (w == NULL || --w->refs > 0 || w == live) {
+		return;  // a live one is queued when its values have moved out
+	}
+	w->next_dead = dead;
+	dead = w;
+}
+
+// Moves the values of the world that runs out of the slots, and those of
+// next (NULL: the base) in.
+static void world_move(cairo_world *next)
+{
+	if (next == live) {
+		return;
+	}
+	if (nlinked > 0) {
+		look();
+	}
+	if (nunevaluated > 0) {
+		settle();
+	}
+	cairo_world *out = live != NULL ? live : &base;
+	cairo_world *in = next != NULL ? next : &base;
+	if (out->count < nslots) {
+		out->values = safe_erealloc(out->values, nslots, sizeof(zval), 0);
+		out->count = nslots;
+	}
+	uint32_t had = in->count;
+	if (had < nslots) {
+		in->values = safe_erealloc(in->values, nslots, sizeof(zval), 0);
+		in->count = nslots;
+	}
+	uint32_t i = 0;
+	for (; i < had; i++) {
+		ZVAL_COPY_VALUE(&out->values[i], slots[i]);
+		ZVAL_COPY_VALUE(slots[i], &in->values[i]);
+		// It left with the expression, and PHP has evaluated it since, for
+		// another world: PHP evaluates a class once.
+		if (UNEXPECTED(Z_TYPE_P(slots[i]) == IS_CONSTANT_AST) && Z_TYPE(declared[i]) != IS_CONSTANT_AST) {
+			zval_ptr_dtor_nogc(slots[i]);
+			ZVAL_COPY(slots[i], &declared[i]);
+		}
+	}
+	for (; i < nslots; i++) {
+		ZVAL_COPY_VALUE(&out->values[i], slots[i]);
+		ZVAL_COPY(slots[i], &declared[i]);
+	}
+	live = next;
+	if (out != &base && out->refs == 0) {
+		out->next_dead = dead;
+		dead = out;
+	}
+}
+
+static cairo_world *world_of(const zend_fiber_context *ctx)
+{
+	return zend_hash_index_find_ptr(&bound, key_of(ctx));
+}
+
+// The world of the code that runs. A fiber that the app made itself (new
+// Fiber) is bound to none: it runs in that of the code that resumed it,
+// which is the live one.
+static cairo_world *running(void)
+{
+	const zend_fiber_context *ctx = EG(current_fiber_context);
+	if (ctx == EG(main_fiber_context) || cairo_fiber_bound(ctx)) {
+		return world_of(ctx);
+	}
+	return live;
+}
+
+static void world_bind(zend_fiber_context *ctx, cairo_world *w)
+{
+	cairo_world *old = world_of(ctx);
+	if (old != w) {
+		if (w != NULL) {
+			w->refs++;
+			zend_hash_index_update_ptr(&bound, key_of(ctx), w);
+		} else {
+			zend_hash_index_del(&bound, key_of(ctx));
+		}
+		release(old);
+	}
+	if (ctx == EG(current_fiber_context)) {
+		world_move(w);
+	}
+}
+
+void cairo_world_bind_fiber(zend_fiber_context *ctx, bool inherit)
+{
+	if (!enabled) {
+		return;
+	}
+	free_dead();
+	world_bind(ctx, inherit ? running() : NULL);
+}
+
+bool cairo_world_has(const zval *slot)
+{
+	for (uint32_t i = 0; i < nslots; i++) {
+		if (slots[i] == slot) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void world_switch(zend_fiber_context *from, zend_fiber_context *to)
+{
+	(void)from;
+	if (!enabled) {
+		return;
+	}
+	cairo_world *next = world_of(to);
+	// Bound to no context: the scheduler's loop, which runs no code of an
+	// app and leaves the values where they are, or a fiber that the app
+	// made, which runs with those of the code that resumed it.
+	if (next == NULL && !cairo_fiber_bound(to)) {
+		return;
+	}
+	world_move(next);
+}
+
+static void world_fiber_destroyed(zend_fiber_context *ctx)
+{
+	if (!enabled) {
+		return;
+	}
+	cairo_world *w = world_of(ctx);
+	if (w != NULL) {
+		zend_hash_index_del(&bound, key_of(ctx));
+		release(w);
+	}
+}
+
+// The thread's statics are slots from now on, with what they hold as the
+// base world's values.
+static void enable(zend_string *runtime)
+{
+	runtime_dir = zend_string_copy(runtime);
+	zend_hash_init(&known, 512, NULL, NULL, 0);
+	zend_hash_init(&worlds, 16, NULL, NULL, 0);
+	zend_hash_init(&bound, 64, NULL, NULL, 0);
+	enabled = true;
+	zend_class_entry *ce;
+	ZEND_HASH_MAP_FOREACH_PTR(EG(class_table), ce) {
+		add_class(ce, true);
+	} ZEND_HASH_FOREACH_END();
+}
+
+// cairo_world_new(string $runtime): int
+// A new world, in which every static is as declared (as it was when the
+// first world was made, for a class the thread had by then). $runtime is the
+// directory of Cairo's own PHP files, whose classes are the thread's.
+PHP_FUNCTION(cairo_world_new)
+{
+	zend_string *runtime;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(runtime)
+	ZEND_PARSE_PARAMETERS_END();
+#if PHP_VERSION_ID < 80200
+	// PHP tells of the classes it links from 8.2 on.
+	zend_throw_error(NULL, "Cairo\\World needs PHP 8.2 or later");
+	RETURN_THROWS();
+#else
+	if (!enabled) {
+		enable(runtime);
+	}
+	free_dead();
+	cairo_world *w = ecalloc(1, sizeof(*w));
+	w->id = ++last_id;
+	w->refs = 1;
+	zend_hash_index_add_new_ptr(&worlds, (zend_ulong)w->id, w);
+	RETURN_LONG(w->id);
+#endif
+}
+
+// cairo_world_free(int $world): void. Its Cairo\World is gone: its values
+// are freed once no fiber runs in it any more.
+PHP_FUNCTION(cairo_world_free)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!enabled) {
+		return;
+	}
+	cairo_world *w = zend_hash_index_find_ptr(&worlds, (zend_ulong)id);
+	if (w != NULL) {
+		zend_hash_index_del(&worlds, (zend_ulong)id);
+		release(w);
+	}
+	free_dead();
+}
+
+// cairo_world_enter(int $world): int. The code that runs is in $world from
+// now on (0, or one that is gone: in none), with its statics. Returns the
+// world it was in, to enter again on the way out.
+PHP_FUNCTION(cairo_world_enter)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!enabled) {
+		RETURN_LONG(0);
+	}
+	free_dead();
+	const cairo_world *was = running();
+	zend_long was_id = was != NULL ? was->id : 0;
+	world_bind(EG(current_fiber_context), id != 0 ? zend_hash_index_find_ptr(&worlds, (zend_ulong)id) : NULL);
+	RETURN_LONG(was_id);
+}
+
+void cairo_worlds_shutdown(void)
+{
+	if (!enabled || CG(unclean_shutdown)) {
+		return;
+	}
+	// Every world but the live one is dead once nothing refers to it: its
+	// Cairo\World is PHP's to free after this, and no fiber is left.
+	cairo_world *w;
+	ZEND_HASH_FOREACH_PTR(&bound, w) {
+		release(w);
+	} ZEND_HASH_FOREACH_END();
+	ZEND_HASH_FOREACH_PTR(&worlds, w) {
+		release(w);
+	} ZEND_HASH_FOREACH_END();
+	free_dead();
+	// The values of the world that runs are in the statics, PHP's to free
+	// with them: its array is only memory.
+	cairo_world *runs = live != NULL ? live : &base;
+	if (runs->values != NULL) {
+		efree(runs->values);
+	}
+	if (live != NULL) {
+		efree(live);
+		free_values(&base);
+	}
+	for (uint32_t i = 0; i < nslots; i++) {
+		zval_ptr_dtor_nogc(&declared[i]);
+	}
+	for (uint32_t i = 0; i < nlinked; i++) {
+		zend_string_release(linked[i]);
+	}
+	if (slots != NULL) {
+		efree(slots);
+		efree(infos);
+		efree(declared);
+	}
+	if (unevaluated != NULL) {
+		efree(unevaluated);
+	}
+	if (linked != NULL) {
+		efree(linked);
+	}
+	zend_string_release(runtime_dir);
+	zend_hash_destroy(&known);
+	zend_hash_destroy(&worlds);
+	zend_hash_destroy(&bound);
+	cairo_worlds_request_end();
+}
+
+void cairo_worlds_request_end(void)
+{
+	enabled = false;
+	runtime_dir = NULL;
+	slots = NULL;
+	infos = NULL;
+	declared = NULL;
+	nslots = slots_cap = 0;
+	unevaluated = NULL;
+	nunevaluated = unevaluated_cap = 0;
+	linked = NULL;
+	nlinked = linked_cap = 0;
+	last_id = 0;
+	base = (cairo_world){0};
+	live = dead = NULL;
+}
+
+void cairo_worlds_startup(void)
+{
+#if PHP_VERSION_ID >= 80200
+	zend_observer_fiber_switch_register(world_switch);
+	zend_observer_fiber_destroy_register(world_fiber_destroyed);
+	zend_observer_class_linked_register(class_linked);
+#endif
+}

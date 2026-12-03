@@ -18,6 +18,7 @@
 #include <zend_observer.h>
 
 #include "fiber_local.h"
+#include "worlds.h"
 
 typedef struct cairo_local_store {
 	uint32_t refs;
@@ -44,11 +45,7 @@ static cairo_local_store *cairo_running(void)
 	return cairo_live != NULL ? cairo_live : &cairo_boot;
 }
 
-// A value that the request passed by reference is a reference that the
-// typed property is a source of, as long as it is the property's value. It
-// stops being so when its store is freed: whoever else holds it may assign
-// it any type from then on.
-static void cairo_leave_property(zval *value, const zend_property_info *info)
+void cairo_leave_property(zval *value, const zend_property_info *info)
 {
 	if (!Z_ISREF_P(value) || !ZEND_REF_HAS_TYPE_SOURCES(Z_REF_P(value))) {
 		return;
@@ -150,6 +147,16 @@ static void cairo_local_destroy(zend_fiber_context *ctx)
 	ctx->reserved[cairo_local_slot] = NULL;
 }
 
+bool cairo_local_has(const zval *slot)
+{
+	for (uint32_t i = 0; i < cairo_slot_count; i++) {
+		if (cairo_slots[i] == slot) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // cairo_local_register(string $class, string $property): void
 PHP_FUNCTION(cairo_local_register)
 {
@@ -176,10 +183,13 @@ PHP_FUNCTION(cairo_local_register)
 	if (slot == NULL) {
 		RETURN_THROWS();  // it threw: no such static property
 	}
-	for (uint32_t i = 0; i < cairo_slot_count; i++) {
-		if (cairo_slots[i] == slot) {
-			return;  // already registered (a subclass shares its parent's static)
-		}
+	if (cairo_local_has(slot)) {
+		return;  // already registered (a subclass shares its parent's static)
+	}
+	if (cairo_world_has(slot)) {
+		zend_throw_error(NULL, "%s::$%s has a value per world already: register it before the first Cairo\\World is made",
+			ZSTR_VAL(info->ce->name), ZSTR_VAL(name));
+		RETURN_THROWS();
 	}
 	cairo_slots = safe_erealloc(cairo_slots, cairo_slot_count + 1, sizeof(zval *), 0);
 	cairo_slots[cairo_slot_count] = slot;

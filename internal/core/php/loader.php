@@ -87,7 +87,7 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php'];
+        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {
                 Runtime::loadOnUse($onUse[$class]);

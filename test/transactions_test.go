@@ -150,3 +150,116 @@ func (s nonblockingServer) leavesTheNextTransaction(t *testing.T, db string) {
 		t.Fatalf("after a connection was handed on the next request found %s, want no transaction and both writes", k)
 	}
 }
+
+// said waits for what path answers once it answers anything: how something
+// went that a request left running behind it.
+func (s nonblockingServer) said(t *testing.T, path string) string {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		how, err := s.fetch(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if how != "" {
+			return how
+		}
+	}
+	t.Fatalf("%s said nothing\n%s", path, s.logs.String())
+	return ""
+}
+
+// logged waits until the log has line.
+func (s nonblockingServer) logged(t *testing.T, line string) {
+	t.Helper()
+	waitUntil(t, "the log has "+line, func() bool { return strings.Contains(s.logs.String(), line) })
+}
+
+// A task that outlives its request (it runs under withoutCancel()) has its
+// transactions for itself: the end of its request, which is past when the
+// task begins one, does not end it, and one it leaves open is rolled back
+// when the task ends.
+func TestTransactionOfATaskThatOutlivesItsRequest(t *testing.T) {
+	for _, db := range []string{"sqlite", "mysql", "pgsql"} {
+		t.Run(db, func(t *testing.T) {
+			if env := "CAIRO_TEST_" + strings.ToUpper(db); db != "sqlite" && os.Getenv(env) == "" {
+				t.Skip(env + " is not set")
+			}
+			s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=1")
+			first := s.kept(t, db)
+			if _, err := s.fetch("/outlives?db=" + db); err != nil {
+				t.Fatal(err)
+			}
+			if how := s.said(t, "/outlives/said?db="+db); how != "committed" {
+				t.Fatalf("the transaction of a task that outlived its request: %s, want it committed\n%s", how, s.logs.String())
+			}
+			if k := s.kept(t, db); k.InTransaction || (k.Rows != nil && *k.Rows != *first.Rows+1) {
+				t.Fatalf("after the task's commit the next request found %s, want no transaction and its row", k)
+			}
+			if _, err := s.fetch("/outlives?forgets&db=" + db); err != nil {
+				t.Fatal(err)
+			}
+			if how := s.said(t, "/outlives/said?db="+db); how != "forgot" {
+				t.Fatalf("the task that leaves its transaction open: %s\n%s", how, s.logs.String())
+			}
+			s.logged(t, "a task that outlived its request ended with a PDO transaction open: rolled back")
+			if k := s.kept(t, db); k.InTransaction || (k.Rows != nil && *k.Rows != *first.Rows+1) {
+				t.Fatalf("after a task that left its transaction open the next request found %s, want no transaction and no row of it", k)
+			}
+		})
+	}
+}
+
+// An offload thread runs the jobs of every request in its one PHP request:
+// a transaction that a job left open on a connection the thread keeps is
+// rolled back when the job ends, and the next job finds none.
+func TestTransactionOfAnOffloadJobEndsWithIt(t *testing.T) {
+	s := serveOnOneThread(t, "../examples/transactions/server.php")
+	if body, err := s.fetch("/job/forgets"); err != nil || body != "began\n" {
+		t.Fatalf("the job that leaves a transaction open: %q, %v", body, err)
+	}
+	s.logged(t, "an offload job ended with a PDO transaction open: rolled back")
+	body, err := s.fetch("/job/finds")
+	if err != nil {
+		t.Fatalf("the next job on that thread: %v\n%s", err, s.logs.String())
+	}
+	var found struct {
+		Began bool `json:"began"`
+		Rows  int  `json:"rows"`
+	}
+	decode(t, body, &found)
+	if !found.Began || found.Rows != 0 {
+		t.Fatalf("the next job found %s, want a transaction of its own and no row of the job before", body)
+	}
+}
+
+// A pool's connection that is back has no transaction of the request that
+// had it, also when that request ended one with SQL, which nobody saw end:
+// the end of that request leaves alone the transaction that the next one
+// began on the connection with SQL.
+func TestTransactionEndedWithSQLLeavesThePooledConnection(t *testing.T) {
+	for _, db := range []string{"mysql", "pgsql"} {
+		t.Run(db, func(t *testing.T) {
+			if env := "CAIRO_TEST_" + strings.ToUpper(db); os.Getenv(env) == "" {
+				t.Skip(env + " is not set")
+			}
+			s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=5")
+			first := make(chan error, 1)
+			go func() {
+				_, err := s.fetch("/pool/first?db=" + db)
+				first <- err
+			}()
+			body, err := s.fetch("/pool/next?db=" + db)
+			if err != nil {
+				t.Fatalf("the request that took the pool's connection: %v\n%s", err, s.logs.String())
+			}
+			if err := <-first; err != nil {
+				t.Fatal(err)
+			}
+			var next keptConnection
+			decode(t, body, &next)
+			if !next.InTransaction {
+				t.Fatalf("the transaction that the next request began with SQL was gone before its commit\n%s", s.logs.String())
+			}
+		})
+	}
+}

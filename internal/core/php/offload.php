@@ -144,6 +144,13 @@ namespace Cairo\Internal {
         private static array $starters = [];
         /** @var list<\Closure(): void> what afterJob() was given */
         private array $afterJob = [];
+        private static ?self $current = null;
+
+        /** @internal The worker of this thread, when it is an offload thread that has come to its jobs. */
+        public static function current(): ?self
+        {
+            return self::$current;
+        }
 
         /**
          * @internal Calls $start with the worker of each offload thread
@@ -171,6 +178,7 @@ namespace Cairo\Internal {
 
         public function run(): void
         {
+            self::$current = $this;
             foreach (self::$starters as $start) {
                 $start($this);
             }

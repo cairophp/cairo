@@ -119,6 +119,13 @@ func TestContextWithoutCancel(t *testing.T) {
 	}
 }
 
+// The time of withoutCancel() is all that bounds the code under it.
+func TestContextWithoutCancelNeedsAFiniteTime(t *testing.T) {
+	if got := get(t, "/ctx/without-cancel/forever"); got != "refused\n" {
+		t.Errorf("withoutCancel(INF): %q, want it refused", got)
+	}
+}
+
 func TestContextValueFromGoMiddleware(t *testing.T) {
 	req, _ := http.NewRequest("GET", "http://"+httpAddr+"/ctx/value", nil)
 	req.Header.Set("X-Request-Id", "abc-123")

@@ -185,6 +185,17 @@ return function ($http): void {
         return Response::json($said ?? []);
     });
 
+    // withoutCancel() bounds what runs under it: it takes no time that is
+    // not finite.
+    $http->get('/ctx/without-cancel/forever', function (Request $req, Context $ctx): Response {
+        try {
+            $ctx->withoutCancel(INF);
+        } catch (ValueError $e) {
+            return Response::text("refused\n");
+        }
+        return Response::text("made\n");
+    });
+
     // A value set by Go middleware (Middleware::requestId()).
     $http->get('/ctx/value', fn (Request $req, Context $ctx): Response => Response::json([
         'request_id' => $ctx->value('request_id'),

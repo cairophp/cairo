@@ -157,6 +157,12 @@ namespace Cairo {
 
         private bool $finished = false;
 
+        /** @internal whether finish() has run: the fiber of this context has ended */
+        public function finished(): bool
+        {
+            return $this->finished;
+        }
+
         /** @internal runs deferred callbacks and drops this fiber's values */
         public function finish(): void
         {
@@ -347,12 +353,18 @@ namespace Cairo {
          * may take:
          * `$ctx->withoutCancel(2)->run(fn () => $lock->release())`.
          *
-         * Code that runs past its request's deadline is still stopped
-         * there; this is for what a `catch` or a `finally` does on the way
-         * out. PDO::rollBack() needs none: Cairo runs it so by itself.
+         * $seconds is the whole bound of what runs under it: the deadline
+         * of the request stops no code there, so keep it as short as the
+         * cleanup needs. A time that is not finite is refused. This is for
+         * what a `catch` or a `finally` does on the way out; the rest of
+         * the request's code is stopped at the request's deadline as
+         * before. PDO::rollBack() needs none: Cairo runs it so by itself.
          */
         public function withoutCancel(float $seconds): self
         {
+            if (!is_finite($seconds)) {
+                throw new \ValueError('withoutCancel() needs a finite number of seconds');
+            }
             return new self($this->requestId, microtime(true) + max(0.0, $seconds), $this, true, true);
         }
 

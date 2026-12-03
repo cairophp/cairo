@@ -262,6 +262,11 @@ namespace Cairo {
                 if ($conn instanceof \PDO && $conn->inTransaction()) {
                     $conn->rollBack();
                 }
+                // And one that was ended with SQL, which nobody saw end, is
+                // not its request's to roll back once the next fiber has it.
+                if ($conn instanceof \PDO && class_exists(Internal\Transactions::class, false)) {
+                    Internal\Transactions::ended($conn);
+                }
                 if ($this->reset !== null) {
                     ($this->reset)($conn);
                     if ($conn instanceof \PDO && $conn->inTransaction()) {

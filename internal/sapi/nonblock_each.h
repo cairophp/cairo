@@ -11,9 +11,11 @@
 // connections go on meanwhile. nonblock.c asks here for every call of an
 // entry at that level, and nonblock_free.c for an object of one that goes.
 
-// The connection a call is made on: the object of a method (pdo: a
-// statement's is its connection's), else the first argument when it is an
-// object or a resource. NULL: the call is on none (one that connects).
+// The connection a call is made on: that of the object of a method (pdo: a
+// statement's is its connection's), else of the first argument when it is
+// an object or a resource. An object or a resource is its own connection
+// unless it was tied to one (nonblock_roots.c). NULL: the call is on none
+// (one that connects).
 const void *nb_each_key(const zend_execute_data *ex, bool pdo);
 
 // The connection of an object that goes.

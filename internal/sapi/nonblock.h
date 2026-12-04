@@ -7,7 +7,8 @@
 #include "extension.h"
 
 // libc's waiting calls on the fiber, for the listed extensions. nonblock.c
-// has the list and the turns, nonblock_each.c the gate of a connection, nonblock_wait.c how a fiber waits and what Go
+// has the list and the turns, nonblock_each.c the gate of a connection,
+// nonblock_roots.c which connection an object belongs to, nonblock_wait.c how a fiber waits and what Go
 // does in its place, nonblock_calls.c, nonblock_sockets.c and
 // nonblock_sysv.c libc's calls, nonblock_libc.c the ones that wait inside
 // libc, nonblock_free.c the waits of an object that goes.

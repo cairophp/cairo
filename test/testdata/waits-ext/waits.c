@@ -1,7 +1,8 @@
 // A PHP extension for the tests of App::nonBlocking() and of streams that
 // fibers share: the waits that no function of PHP's own makes (and those
 // of sysvsem and sysvmsg, which the tests' PHP is built without), an
-// object that waits when it goes, and a PDO driver whose objects do.
+// object that waits when it goes, a PDO driver whose objects do, and a
+// connection that several objects share.
 // nonblocking_ext_test.go builds it with the C compiler and loads it into
 // the server it tests.
 
@@ -389,6 +390,152 @@ static const zend_function_entry farewell_methods[] = {
 	PHP_FE_END
 };
 
+// class WaitsLink: a connection that several objects share, as a database
+// connection and its statements do, or a broker's connection and its
+// channels. ask() sends a line and waits for the line that answers it.
+// class WaitsPart is such an object: made by WaitsLink::part() or from a
+// link (new WaitsPart($link)), it asks on the link's connection.
+typedef struct {
+	int fd;
+	zend_object *link;   // of a part: the link it keeps
+	zend_object std;
+} shared;
+
+static zend_object_handlers link_handlers;
+static zend_class_entry *link_ce, *part_ce;
+
+static shared *link_of(zend_object *obj)
+{
+	return (shared *)((char *)obj - offsetof(shared, std));
+}
+
+static void link_free(zend_object *obj)
+{
+	shared *l = link_of(obj);
+	if (l->link != NULL) {
+		OBJ_RELEASE(l->link);
+	} else if (l->fd >= 0) {
+		close(l->fd);
+	}
+	zend_object_std_dtor(obj);
+}
+
+static zend_object *link_new(zend_class_entry *ce)
+{
+	shared *l = zend_object_alloc(sizeof(*l), ce);
+	l->fd = -1;
+	zend_object_std_init(&l->std, ce);
+	object_properties_init(&l->std, ce);
+	l->std.handlers = &link_handlers;
+	return &l->std;
+}
+
+// Makes part ask on the connection of from.
+static void part_of(zend_object *part, zend_object *from)
+{
+	shared *p = link_of(part);
+	p->fd = link_of(from)->fd;
+	p->link = from;
+	GC_ADDREF(from);
+}
+
+// WaitsLink::__construct(string $ip, int $port)
+PHP_METHOD(WaitsLink, __construct)
+{
+	char *ip;
+	size_t ip_len;
+	zend_long port;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_STRING(ip, ip_len)
+		Z_PARAM_LONG(port)
+	ZEND_PARSE_PARAMETERS_END();
+	shared *l = link_of(Z_OBJ_P(ZEND_THIS));
+	int fd = l->fd >= 0 ? -1 : connected(ip, port);
+	if (fd < 0) {
+		zend_throw_exception(NULL, "WaitsLink: no connection, or connected already", 0);
+		RETURN_THROWS();
+	}
+	l->fd = fd;
+}
+
+// WaitsLink::part(): WaitsPart
+PHP_METHOD(WaitsLink, part)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	object_init_ex(return_value, part_ce);
+	part_of(Z_OBJ_P(return_value), Z_OBJ_P(ZEND_THIS));
+}
+
+// WaitsPart::__construct(WaitsLink $link)
+PHP_METHOD(WaitsPart, __construct)
+{
+	zval *from;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_OBJECT_OF_CLASS(from, link_ce)
+	ZEND_PARSE_PARAMETERS_END();
+	if (link_of(Z_OBJ_P(ZEND_THIS))->link != NULL) {
+		zend_throw_exception(NULL, "WaitsPart: made already", 0);
+		RETURN_THROWS();
+	}
+	part_of(Z_OBJ_P(ZEND_THIS), Z_OBJ_P(from));
+}
+
+// WaitsLink::ask(string $line): string|false, and WaitsPart::ask()
+// Sends $line and waits for the line that comes back, as a library does
+// for the answer to its question: in recv() on the connection.
+PHP_METHOD(WaitsLink, ask)
+{
+	zend_string *line;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(line)
+	ZEND_PARSE_PARAMETERS_END();
+	int fd = link_of(Z_OBJ_P(ZEND_THIS))->fd;
+	char answer[128];
+	size_t n = 0;
+	if (fd < 0 || send(fd, ZSTR_VAL(line), ZSTR_LEN(line), MSG_NOSIGNAL) != (ssize_t)ZSTR_LEN(line)
+		|| send(fd, "\n", 1, MSG_NOSIGNAL) != 1) {
+		RETURN_FALSE;
+	}
+	for (;;) {
+		if (n == sizeof(answer) || recv(fd, answer + n, 1, 0) != 1) {
+			RETURN_FALSE;
+		}
+		if (answer[n] == '\n') {
+			RETURN_STRINGL(answer, n);
+		}
+		n++;
+	}
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_link_construct, 0, 0, 2)
+	ZEND_ARG_TYPE_INFO(0, ip, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, port, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_link_part, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_link_ask, 0, 0, 1)
+	ZEND_ARG_TYPE_INFO(0, line, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_part_construct, 0, 0, 1)
+	ZEND_ARG_INFO(0, link)
+ZEND_END_ARG_INFO()
+
+static const zend_function_entry link_methods[] = {
+	PHP_ME(WaitsLink, __construct, arginfo_link_construct, ZEND_ACC_PUBLIC)
+	PHP_ME(WaitsLink, part, arginfo_link_part, ZEND_ACC_PUBLIC)
+	PHP_ME(WaitsLink, ask, arginfo_link_ask, ZEND_ACC_PUBLIC)
+	PHP_FE_END
+};
+
+static const zend_function_entry part_methods[] = {
+	PHP_ME(WaitsPart, __construct, arginfo_part_construct, ZEND_ACC_PUBLIC)
+	ZEND_MALIAS(WaitsLink, ask, ask, arginfo_link_ask, ZEND_ACC_PUBLIC)
+	PHP_FE_END
+};
+
 // PDO driver "waits" (DSN "waits:<ip>:<port>"): a connection says goodbye
 // when it goes, as PDO ODBC's do, and so does each statement of it, as SQL
 // Server's do. The classes of both are PDO's, and no function of PDO runs
@@ -450,6 +597,15 @@ static PHP_MINIT_FUNCTION(waits)
 	farewell_handlers.offset = offsetof(farewell, std);
 	farewell_handlers.free_obj = farewell_free;
 	farewell_handlers.clone_obj = NULL;
+	INIT_CLASS_ENTRY(ce, "WaitsLink", link_methods);
+	link_ce = zend_register_internal_class(&ce);
+	INIT_CLASS_ENTRY(ce, "WaitsPart", part_methods);
+	part_ce = zend_register_internal_class(&ce);
+	link_ce->create_object = part_ce->create_object = link_new;
+	memcpy(&link_handlers, &std_object_handlers, sizeof(link_handlers));
+	link_handlers.offset = offsetof(shared, std);
+	link_handlers.free_obj = link_free;
+	link_handlers.clone_obj = NULL;
 #if PHP_VERSION_ID >= 80400
 	// What PDO::connect() makes for the driver: a class of this extension
 	// that makes its objects as PDO does.

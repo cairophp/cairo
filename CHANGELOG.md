@@ -24,14 +24,15 @@ extension as it was.
 - Loaded extensions that are known to hold the thread are non-blocking with
   no line in `server.php`. Each is listed at the level it was measured right
   at, on connections of their own and on one that fibers share. With a gate
-  for each connection: `sockets`, `ftp`, `ldap`, `gearman`, `http` and PDO's
-  `dblib`, `odbc`, `sqlsrv` and `firebird` drivers. Taking turns:
-  `memcached`, `mongodb`, `ssh2`, `sqlsrv`, `odbc`, `amqp`, `imap`, `oci8`,
-  PDO's `oci` driver, `snmp`, `grpc`, `smbclient` and `gnupg`. SQLite and
-  dba are left out: no level made them faster. What an app lists with
-  `App::nonBlocking()` comes over it, so an extension that is already listed
-  keeps its level, and Cairo's own hooks (sleep, streams, curl, PDO MySQL
-  and pgsql) are not touched. The process takes 128 entries instead of 64.
+  for each connection: `sockets`, `ftp`, `ldap`, `gearman`, `http`,
+  `memcached`, `mongodb`, `ssh2`, `sqlsrv`, `odbc`, `amqp` and PDO's
+  `dblib`, `odbc`, `sqlsrv` and `firebird` drivers. Taking turns: `imap`,
+  `oci8`, PDO's `oci` driver, `snmp`, `grpc`, `smbclient` and `gnupg`.
+  SQLite and dba are left out: no level made them faster. What an app lists
+  with `App::nonBlocking()` comes over it, so an extension that is already
+  listed keeps its level, and Cairo's own hooks (sleep, streams, curl, PDO
+  MySQL and pgsql) are not touched. The process takes 128 entries instead
+  of 64.
 
 ### Added
 
@@ -39,7 +40,6 @@ extension as it was.
   there: the waits of that extension block the thread as PHP's own do.
   `Hook::LOADED` (in `Hook::ALL`) is the list of loaded extensions as a
   whole: `$app->hooks(Hook::ALL & ~Hook::LOADED)` lists none.
-
 - `App::nonBlocking([...], perConnection: true)`: a level between taking
   turns and `concurrent: true`. The fibers of a thread take turns on each
   connection instead of in the whole extension: a call waits only for the
@@ -47,9 +47,13 @@ extension as it was.
   first argument of a function, a PDO statement's connection). Fibers on
   connections of their own wait at the same time, and a connection that
   fibers share still answers each its own. For an extension whose objects
-  are each one connection; one that puts several objects on a connection
-  (statements, channels) or keeps something for the whole thread takes
-  turns.
+  are each one connection, and for one that puts several objects on a
+  connection: what a call on a connection returns (a statement, a result,
+  an sftp resource) and what is constructed from one of its objects (a
+  channel, a queue) is tied to that connection and shares its gate, as are
+  the `Memcached` objects of one persistent id and the
+  `MongoDB\Driver\Manager` objects of one URI. An extension that keeps
+  something for the whole thread takes turns.
 
 ### Fixed
 

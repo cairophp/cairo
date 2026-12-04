@@ -21,7 +21,7 @@ namespace Cairo\Internal {
         public const RAW = 4;
         /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
-        /** One fiber of a thread at a time on each connection: the object a call is made on. */
+        /** One fiber of a thread at a time on each connection: the object a call is made on, or the connection it belongs to. */
         public const EACH = 16;
 
         /**
@@ -66,11 +66,11 @@ namespace Cairo\Internal {
         /**
          * Extensions whose waits were measured to hold the thread, and the
          * level each has when it is loaded and the app says nothing of it
-         * (Hook::LOADED). One fiber at a time on each connection where one
-         * object is one connection: measured right with fibers on
-         * connections of their own and on one they share. The others put
-         * several objects on a connection (statements, channels, a
-         * persistent id) or keep something for the whole thread, and take
+         * (Hook::LOADED). One fiber at a time on each connection where that
+         * was measured right with fibers on connections of their own and
+         * on one they share, the objects that share a connection being
+         * tied to it (nonblock_roots.c). The others keep something for the
+         * whole thread, or failed with many connecting at once, and take
          * turns, which was right for every one of them. Not SQLite or dba:
          * a listed sync is a Go operation, and no level made them faster.
          */
@@ -78,10 +78,10 @@ namespace Cairo\Internal {
             'sockets' => self::EACH, 'ftp' => self::EACH, 'ldap' => self::EACH, 'gearman' => self::EACH,
             'http' => self::EACH, 'pdo:dblib' => self::EACH, 'pdo:odbc' => self::EACH,
             'pdo:sqlsrv' => self::EACH, 'pdo:firebird' => self::EACH,
-            'memcached' => self::TURNS, 'mongodb' => self::TURNS, 'ssh2' => self::TURNS,
-            'sqlsrv' => self::TURNS, 'odbc' => self::TURNS, 'amqp' => self::TURNS, 'imap' => self::TURNS,
-            'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS, 'grpc' => self::TURNS,
-            'smbclient' => self::TURNS, 'gnupg' => self::TURNS,
+            'memcached' => self::EACH, 'mongodb' => self::EACH, 'ssh2' => self::EACH,
+            'sqlsrv' => self::EACH, 'odbc' => self::EACH, 'amqp' => self::EACH,
+            'imap' => self::TURNS, 'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS,
+            'grpc' => self::TURNS, 'smbclient' => self::TURNS, 'gnupg' => self::TURNS,
         ];
 
         /** Extensions that hand PHP code a socket: nothing of theirs is mid-answer when a wait ends. */

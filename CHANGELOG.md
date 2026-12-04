@@ -7,6 +7,11 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-04
+
+One fix, for a request that is stopped at its deadline. Nothing to change in
+an app: the stubs and the image tag `0.12` stay as they are.
+
 ### Fixed
 
 - A request that is stopped at its deadline leaves the thread's memory whole
@@ -1644,7 +1649,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/cairophp/cairo/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/cairophp/cairo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/cairophp/cairo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/cairophp/cairo/compare/v0.9.0...v0.10.0

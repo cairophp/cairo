@@ -7,17 +7,31 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
-**Upgrading.** An app that loads one of the extensions under Changed and
-never listed it now has other requests run on the thread while one waits
-inside that extension, where the wait held the thread before. One call is
-still whole: fibers take turns in the extension, or on each connection. Two
-things change for a connection that requests share (a client kept in a
-static). The calls of two requests can alternate on it, so a sequence that
-must not be interrupted (a transaction) needs a connection of its own, from
-a `Cairo\Pool`. And a request's deadline now ends a wait inside the
-extension and cuts that connection, as it does for PDO, so the client must
-reconnect after a call that failed. `$app->blocking([...])` keeps an
-extension as it was.
+## [0.13.0] - 2026-12-04
+
+C extensions without a line in `server.php`. An extension that waits on
+sockets of its own held its PHP thread until the app listed it with
+`nonBlocking()`. The ones that were measured (memcached, mongodb, amqp,
+ldap, the ODBC and SQL Server drivers and more) are now listed once they
+are loaded, each at the fastest level that was right for it. That level is
+new for most of them: a gate for each connection (`perConnection: true`),
+where requests with a connection of their own wait at the same time and a
+connection that requests share still sees one call at a time.
+
+**Upgrading from 0.12.** An app that loads one of the extensions under
+Changed and never listed it now has other requests run on the thread while
+one waits inside that extension, where the wait held the thread before. One
+call is still whole: fibers take turns in the extension, or on each
+connection. Two things change for a connection that requests share (a
+client kept in a static). The calls of two requests can alternate on it, so
+a sequence that must not be interrupted (a transaction) needs a connection
+of its own, from a `Cairo\Pool`. And a request's deadline now ends a wait
+inside the extension and cuts that connection, as it does for PDO, so the
+client must reconnect after a call that failed. `$app->blocking([...])`
+keeps an extension as it was, and `$app->hooks(Hook::ALL & ~Hook::LOADED)`
+all of them. An app that passes its own flags to `hooks()` adds
+`Hook::LOADED` to get the list. Update the stubs package to `^0.13`, and the
+image tag to `0.13`.
 
 ### Changed
 
@@ -1707,7 +1721,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/cairophp/cairo/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/cairophp/cairo/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/cairophp/cairo/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/cairophp/cairo/compare/v0.10.0...v0.11.0

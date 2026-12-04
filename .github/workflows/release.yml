@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release from the head of main, such as v0.12.1
+        description: Version to release from the head of main, such as v0.13.0
         required: true
         type: string
 

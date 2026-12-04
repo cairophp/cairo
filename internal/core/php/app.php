@@ -386,10 +386,13 @@ namespace Cairo {
          * fiber that is inside a call on the same object (a method's, or
          * the first argument of a function; a PDO statement's connection),
          * so fibers on connections of their own wait at the same time and
-         * a connection that fibers share still answers each its own. For
-         * an extension whose objects are each one connection. One that
-         * puts several objects on a connection (statements, channels), or
-         * that keeps something for the whole thread, takes turns.
+         * a connection that fibers share still answers each its own. An
+         * object that shares a connection is tied to it: what a call on a
+         * connection returns (a statement, a result), what is constructed
+         * from one of its objects (a channel, a queue), and the Memcached
+         * objects of one persistent id and MongoDB Managers of one URI.
+         * An extension that keeps something for the whole thread, or
+         * shares a connection in a way no call shows, takes turns.
          *
          * A function that an entry names follows that entry and not its
          * extension's, whichever was listed first: an extension can take
@@ -398,11 +401,11 @@ namespace Cairo {
          * The extensions that are known to hold the thread need no line
          * here: one that is loaded is listed at the level it was measured
          * right at (Hook::LOADED). With $perConnection: sockets, ftp, ldap,
-         * gearman, http and PDO's dblib, odbc, sqlsrv and firebird drivers.
-         * Taking turns: memcached, mongodb, ssh2, sqlsrv, odbc, amqp, imap,
-         * oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg. A line
-         * here gives one of them the level you name, and blocking() takes
-         * it off the list.
+         * gearman, http, memcached, mongodb, ssh2, sqlsrv, odbc, amqp and
+         * PDO's dblib, odbc, sqlsrv and firebird drivers. Taking turns:
+         * imap, oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg. A
+         * line here gives one of them the level you name, and blocking()
+         * takes it off the list.
          *
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number

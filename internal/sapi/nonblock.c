@@ -21,7 +21,8 @@
 // a gate for each connection (NB_EACH, nonblock_each.c) lets one fiber at
 // a time into a call on a connection, and fibers on other connections go
 // on: for a library that keeps what it is in the middle of with the
-// connection, and has one object for each.
+// connection. The objects that share a connection are tied to it
+// (nonblock_roots.c).
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -41,6 +42,7 @@
 #include "nonblock.h"
 #include "nonblock_each.h"
 #include "nonblock_free.h"
+#include "nonblock_roots.h"
 #include "pending.h"
 #include "_cgo_export.h"
 
@@ -436,10 +438,21 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 		return;
 	}
 	if (nb_on[e] & NB_EACH) {
-		const void *conn = nb_each_key(execute_data, __atomic_load_n(&f->pdo, __ATOMIC_RELAXED));
+		bool pdo = __atomic_load_n(&f->pdo, __ATOMIC_RELAXED);
+		// Several objects on one connection are tied to it (nonblock_roots.c).
+		// Not where PHP code speaks the protocol on a socket, and not PDO's,
+		// which says itself whose a statement is: one object is one connection.
+		bool tied = !pdo && !(nb_on[e] & NB_RAW);
+		if (tied) {
+			nb_root_born(execute_data);
+		}
+		const void *conn = nb_each_key(execute_data, pdo);
 		int in = conn != NULL ? nb_each_enter(conn) : NB_EACH_PAST;
 		if (in != NB_EACH_ENDED) {
 			f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+			if (tied) {
+				nb_root_made(execute_data, return_value, conn);
+			}
 		}
 		if (in == NB_EACH_IN) {
 			nb_each_leave(conn);
@@ -802,6 +815,7 @@ static void nb_request_shutdown(void)
 		gate(e, 0);
 	}
 	nb_each_shutdown();
+	nb_roots_shutdown();
 }
 
 // The request's memory goes with it: its fibers, and Turns' methods. What
@@ -817,6 +831,7 @@ static void nb_request_end(void)
 	nb_free_request_end();
 	nb_wait_request_end();
 	nb_each_request_end();
+	nb_roots_request_end();
 }
 
 const cairo_extension cairo_nonblock = {

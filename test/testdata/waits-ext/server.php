@@ -109,6 +109,31 @@ $http->get('/farewell', function (Request $req): Response {
     return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'thrown' => $left]);
 });
 
+// ?n= fibers that each ask on the connection of a link to ?addr=: one of
+// its own, or with ?shared=1 the ONE link of them all. ?through= says
+// through what: an object the link made (part), one constructed from it
+// (new), the link itself (link), or by turns a part and the link (mixed).
+$http->get('/parts', function (Request $req): Response {
+    [$ip, $port] = explode(':', (string) $req->query('addr'));
+    $through = (string) $req->query('through');
+    $shared = $req->query('shared') === '1' ? new WaitsLink($ip, (int) $port) : null;
+    $start = hrtime(true);
+    $tasks = [];
+    for ($i = 1; $i <= (int) $req->query('n'); $i++) {
+        $tasks[] = async(static function () use ($shared, $through, $ip, $port, $i): string|false {
+            $link = $shared ?? new WaitsLink($ip, (int) $port);
+            $asks = match (true) {
+                $through === 'new' => new WaitsPart($link),
+                $through === 'link', $through === 'mixed' && $i % 2 === 0 => $link,
+                default => $link->part(),
+            };
+            return $asks->ask('q' . $i);
+        });
+    }
+    $answers = array_map(await(...), $tasks);
+    return Response::json(['took' => (hrtime(true) - $start) / 1e9, 'answers' => $answers]);
+});
+
 // A fiber waits for a semaphore (?what=sem), for a message (?what=receive)
 // or for room in a queue that is full (?what=send), and this one gives it
 // that after 0.3 s.

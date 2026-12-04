@@ -8,14 +8,15 @@
 // connection's: the object or the resource a call is made on. A fiber
 // waits only for the one that is inside a call on the same connection.
 //
-// It is right where one object is one connection. A library that puts
-// several objects on one connection (statements, channels), or keeps
-// something for the whole thread, takes turns instead.
+// A library puts several objects on one connection (statements, channels):
+// the connection of such a thing is its root (nonblock_roots.c). One that
+// keeps something for the whole thread takes turns instead.
 
 #include <php.h>
 #include <zend_fibers.h>
 
 #include "nonblock_each.h"
+#include "nonblock_roots.h"
 
 // A connection that a fiber is inside a call on, or that fibers wait for.
 typedef struct {
@@ -50,7 +51,7 @@ const void *nb_each_key(const zend_execute_data *ex, bool pdo)
 {
 	if (Z_TYPE(ex->This) == IS_OBJECT) {
 		const void *dbh = pdo ? nb_pdo_connection(Z_OBJ(ex->This)) : NULL;
-		return dbh != NULL ? dbh : (const void *)Z_OBJ(ex->This);
+		return dbh != NULL ? dbh : nb_root_of(Z_OBJ(ex->This));
 	}
 	if (ZEND_CALL_NUM_ARGS(ex) < 1) {
 		return NULL;
@@ -58,15 +59,15 @@ const void *nb_each_key(const zend_execute_data *ex, bool pdo)
 	const zval *arg = ZEND_CALL_ARG(ex, 1);
 	ZVAL_DEREF(arg);
 	if (Z_TYPE_P(arg) == IS_OBJECT) {
-		return Z_OBJ_P(arg);
+		return nb_root_of(Z_OBJ_P(arg));
 	}
-	return Z_TYPE_P(arg) == IS_RESOURCE ? (const void *)Z_RES_P(arg) : NULL;
+	return Z_TYPE_P(arg) == IS_RESOURCE ? nb_root_of(Z_RES_P(arg)) : NULL;
 }
 
 const void *nb_each_object(zend_object *obj)
 {
 	const void *dbh = nb_pdo_connection(obj);
-	return dbh != NULL ? dbh : (const void *)obj;
+	return dbh != NULL ? dbh : nb_root_of(obj);
 }
 
 static nb_hold *hold_of(const void *conn)

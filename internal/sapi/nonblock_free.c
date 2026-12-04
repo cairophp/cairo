@@ -26,6 +26,7 @@
 #include "nonblock.h"
 #include "nonblock_each.h"
 #include "nonblock_free.h"
+#include "nonblock_roots.h"
 #include "pending.h"
 
 // A class or a table of handlers of a listed extension, and what the
@@ -175,6 +176,7 @@ static void nb_free(zend_object *obj)
 	int flags = entry >= 0 ? nb_flags_of(entry) : 0;
 	if (flags == 0) {
 		w->orig.free(obj);
+		nb_root_forget(obj);
 		return;
 	}
 	cairo_pending pending = cairo_pending_aside();
@@ -188,6 +190,7 @@ static void nb_free(zend_object *obj)
 		frees = &me;
 	}
 	w->orig.free(obj);
+	nb_root_forget(obj);
 	freed(&me);
 	if (turn && conn != NULL) {
 		nb_each_leave(conn);

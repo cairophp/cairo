@@ -26,7 +26,7 @@ namespace Cairo {
         /** @var list<string> "Class::$property" the leak detector skips */
         private array $leaksIgnored = [];
         private int $hooks = Hook::ALL;
-        /** @var array<string, int> App::nonBlocking()'s entries => fibers of a thread inside at once (1: turns, 0: any number) */
+        /** @var array<string, int> App::nonBlocking()'s entries => fibers of a thread inside at once (1: turns, 0: any number, -1: one on each connection) */
         private array $nonBlocking = [];
         private string $concurrency = 'fibers';
         /** @var list<object|callable> */
@@ -379,6 +379,16 @@ namespace Cairo {
          * Oracle's client is one: "pdo:oci" has a limit of 16 unless you
          * name another.
          *
+         * With $perConnection, the fibers take turns on each connection
+         * instead of in the whole extension: a call waits only for the
+         * fiber that is inside a call on the same object (a method's, or
+         * the first argument of a function; a PDO statement's connection),
+         * so fibers on connections of their own wait at the same time and
+         * a connection that fibers share still answers each its own. For
+         * an extension whose objects are each one connection. One that
+         * puts several objects on a connection (statements, channels), or
+         * that keeps something for the whole thread, takes turns.
+         *
          * A function that an entry names follows that entry and not its
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
@@ -386,23 +396,26 @@ namespace Cairo {
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
-        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0): static
+        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0, bool $perConnection = false): static
         {
             if ($max < 0 || $max > 64 || ($max !== 0 && !$concurrent)) {
                 throw new \InvalidArgumentException('nonBlocking(): max is 1 to 64, with concurrent: true');
+            }
+            if ($perConnection && $concurrent) {
+                throw new \InvalidArgumentException('nonBlocking(): perConnection and concurrent are two levels, name one');
             }
             foreach ($extensions as $name) {
                 if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
                     throw new \InvalidArgumentException('nonBlocking(): not an extension name: ' . \var_export($name, true));
                 }
-                $this->nonBlocking[\strtolower($name)] = $concurrent ? $max : 1;
+                $this->nonBlocking[\strtolower($name)] = $perConnection ? -1 : ($concurrent ? $max : 1);
             }
             return $this;
         }
 
         /**
          * @internal
-         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number)
+         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number, -1: one on each connection)
          */
         public function nonBlockingList(): array
         {

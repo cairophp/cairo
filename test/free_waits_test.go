@@ -12,8 +12,8 @@ import (
 // that says goodbye to its server and waits for the answer): the free
 // handler runs from wherever the last reference went, so no function of the
 // extension is running. Its wait is the extension's all the same: it
-// suspends the fiber, fibers overlap in it at `concurrent`, and take turns
-// in it otherwise. The same goes for a connection and a statement of PDO,
+// suspends the fiber, fibers overlap in it at `concurrent` and, each with
+// an object of its own, at `perConnection`, and take turns in it otherwise. The same goes for a connection and a statement of PDO,
 // whose classes are every driver's: they are under the entry of their
 // connection's driver (`pdo:<driver>`).
 func TestObjectThatWaitsWhenItGoesSuspendsOnlyTheFiber(t *testing.T) {
@@ -40,10 +40,13 @@ func TestObjectThatWaitsWhenItGoesSuspendsOnlyTheFiber(t *testing.T) {
 		{"concurrent", "waits", "/farewell", "&thrown=1", 5, 5, 0.25, 0.8},
 		{"concurrent", "waits", "/farewell", "&sub=1", 5, 5, 0.25, 0.8},
 		{"turns", "waits", "/farewell", "", 3, 3, 0.85, 1.4},
+		{"connection", "waits", "/farewell", "", 5, 5, 0.25, 0.8},
+		{"connection", "waits", "/farewell", "&sub=1", 5, 5, 0.25, 0.8},
 		{"concurrent", "pdo:waits", "/pdo", "", 5, 5, 0.25, 0.8},
 		{"concurrent", "pdo:waits", "/pdo", "&connect=1", 5, 5, 0.25, 0.8},
 		{"concurrent", "pdo:waits", "/pdo", "&statement=1", 5, 10, 0.55, 1.1},
 		{"turns", "pdo:waits", "/pdo", "&statement=1", 2, 4, 1.15, 1.7},
+		{"connection", "pdo:waits", "/pdo", "&statement=1", 5, 10, 0.55, 1.1},
 	}
 	for _, c := range cases {
 		t.Run(c.level+c.route+c.query, func(t *testing.T) {

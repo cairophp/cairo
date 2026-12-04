@@ -7,6 +7,19 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `App::nonBlocking([...], perConnection: true)`: a level between taking
+  turns and `concurrent: true`. The fibers of a thread take turns on each
+  connection instead of in the whole extension: a call waits only for the
+  fiber that is inside a call on the same object (a method's object, the
+  first argument of a function, a PDO statement's connection). Fibers on
+  connections of their own wait at the same time, and a connection that
+  fibers share still answers each its own. For an extension whose objects
+  are each one connection; one that puts several objects on a connection
+  (statements, channels) or keeps something for the whole thread takes
+  turns.
+
 ### Fixed
 
 - An extension that takes turns (`App::nonBlocking()`) and calls PHP back

@@ -254,6 +254,16 @@ namespace Cairo {
          * Oracle's client is one: "pdo:oci" has a limit of 16 unless you
          * name another.
          *
+         * With $perConnection, the fibers take turns on each connection
+         * instead of in the whole extension: a call waits only for the
+         * fiber that is inside a call on the same object (a method's, or
+         * the first argument of a function; a PDO statement's connection),
+         * so fibers on connections of their own wait at the same time and
+         * a connection that fibers share still answers each its own. For
+         * an extension whose objects are each one connection. One that
+         * puts several objects on a connection (statements, channels), or
+         * that keeps something for the whole thread, takes turns.
+         *
          * A function that an entry names follows that entry and not its
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
@@ -261,13 +271,13 @@ namespace Cairo {
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
-        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0): static
+        public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0, bool $perConnection = false): static
         {
         }
 
         /**
          * @internal
-         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number)
+         * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number, -1: one on each connection)
          */
         public function nonBlockingList(): array
         {

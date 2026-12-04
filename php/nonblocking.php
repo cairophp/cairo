@@ -21,6 +21,8 @@ namespace Cairo\Internal {
         public const RAW = 4;
         /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
+        /** One fiber of a thread at a time on each connection: the object a call is made on. */
+        public const EACH = 16;
 
         /**
          * Reviewed: these functions keep no lock and nothing of the thread
@@ -72,7 +74,7 @@ namespace Cairo\Internal {
         private const LIMITS = ['pdo:oci' => 16];
 
         /**
-         * @param array<string, int> $listed App::nonBlocking()'s entries => fibers inside at once (1: turns, 0: any number)
+         * @param array<string, int> $listed App::nonBlocking()'s entries => fibers inside at once (1: turns, 0: any number, -1: one on each connection)
          * @return array<string, int> name => flags, with a concurrent entry's limit above them
          */
         public static function entries(array $listed): array
@@ -82,7 +84,11 @@ namespace Cairo\Internal {
                 $extension = \explode(':', $name, 2)[0];
                 $raw = isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0;
                 $atOnce = $atOnce === 0 ? self::LIMITS[$name] ?? 0 : $atOnce;
-                $entries[$name] = $atOnce === 1 ? self::TURNS | $raw : self::CONCURRENT | $raw | $atOnce << 8;
+                $entries[$name] = $raw | match ($atOnce) {
+                    -1 => self::EACH,
+                    1 => self::TURNS,
+                    default => self::CONCURRENT | $atOnce << 8,
+                };
             }
             return $entries;
         }
@@ -90,12 +96,12 @@ namespace Cairo\Internal {
 
     /**
      * The fibers of this thread that wait for their turn in an extension,
-     * or for a place in one with a limit (nb_turn() in nonblock.c, which
-     * knows who is inside).
+     * for a place in one with a limit (nb_turn() in nonblock.c, which
+     * knows who is inside) or for a connection (nonblock_each.c).
      */
     final class Turns
     {
-        /** @var array<int, array<int, Waiter>> entry => the fibers at its gate, first come first */
+        /** @var array<int, array<int, Waiter>> a gate (an entry's number, a connection's address) => the fibers at it, first come first */
         private static array $queues = [];
 
         /**
@@ -116,6 +122,10 @@ namespace Cairo\Internal {
                 $ended = Scheduler::instance()->waits->park($ctx, -1.0, $waiter);
             } finally {
                 unset(self::$queues[$gate][$key]);
+                // A connection's gate goes with it: no empty queue stays for each.
+                if ((self::$queues[$gate] ?? null) === []) {
+                    unset(self::$queues[$gate]);
+                }
             }
             // A fiber that next() woke has the turn, whatever became of its context.
             if ($ended !== null && !$waiter->done) {

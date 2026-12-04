@@ -18,8 +18,8 @@ import (
 )
 
 // nonblockingServer serves examples/nonblocking on one PHP thread, with
-// ext-sockets at level ("turns", "concurrent", or "off": not listed) and
-// what else env says.
+// ext-sockets at level ("turns", "connection", "concurrent", or "off": not
+// listed) and what else env says.
 type nonblockingServer struct {
 	addr string
 	logs *syncBuffer
@@ -188,7 +188,7 @@ func TestWaitsOnCairosListSuspendOnlyTheFiber(t *testing.T) {
 // that blocks: the socket's own timeout ends a read, a send returns once all
 // is sent, and MSG_WAITALL fills the buffer.
 func TestListedCallsBehaveAsTheCallsThatBlock(t *testing.T) {
-	for _, level := range []string{"turns", "concurrent"} {
+	for _, level := range []string{"turns", "connection", "concurrent"} {
 		t.Run(level, func(t *testing.T) {
 			s := startNonblocking(t, level)
 

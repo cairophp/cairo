@@ -6,7 +6,8 @@
 // waited for (a connection that says goodbye to its server) held the
 // thread. The free handlers of a listed extension's classes are therefore
 // wrapped: while one runs, the waits of its fiber are the entry's, and an
-// entry that takes turns is entered first. PDO's classes are every
+// entry that takes turns is entered first, or the object's connection where
+// the entry has a gate for each. PDO's classes are every
 // driver's: where a driver is listed, an object of theirs is under the
 // entry of its connection's driver, as a call of its methods is.
 //
@@ -23,6 +24,7 @@
 #include <zend_gc.h>
 
 #include "nonblock.h"
+#include "nonblock_each.h"
 #include "nonblock_free.h"
 #include "pending.h"
 
@@ -178,15 +180,18 @@ static void nb_free(zend_object *obj)
 	cairo_pending pending = cairo_pending_aside();
 	// A fiber whose context ended at the gate frees its object all the
 	// same, as before: its waits hold the thread, so no other fiber runs.
-	bool gated = nb_gated(entry);
-	bool turn = gated && nb_enter(entry);
+	const void *conn = flags & NB_EACH ? nb_each_object(obj) : NULL;
+	bool gated = conn != NULL || nb_gated(entry);
+	bool turn = conn != NULL ? nb_each_enter(conn) == NB_EACH_IN : gated && nb_enter(entry);
 	freeing me = {EG(active_fiber), EG(current_execute_data), flags, frees};
 	if (turn || !gated) {
 		frees = &me;
 	}
 	w->orig.free(obj);
 	freed(&me);
-	if (turn) {
+	if (turn && conn != NULL) {
+		nb_each_leave(conn);
+	} else if (turn) {
 		nb_leave(entry);
 	}
 	cairo_pending_back(pending);

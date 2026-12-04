@@ -211,6 +211,30 @@ func TestPHPSignalsHandlerThatWaits(t *testing.T) {
 	}
 }
 
+// A handler that throws is how a command leaves a loop that never waits. The
+// exception comes before whatever the code was about to do, the next part of
+// a string and the next argument of a call too, and the script goes on.
+func TestPHPSignalsHandlerThatThrows(t *testing.T) {
+	for mode, env := range signalModes {
+		t.Run(mode, func(t *testing.T) {
+			script := startSignalled(t, env, signalsScript, "throws", "400")
+			again := time.NewTicker(time.Millisecond)
+			defer again.Stop()
+			line, more := "", true
+			for more && line == "" {
+				select {
+				case line, more = <-script.lines:
+				case <-again.C:
+					script.cmd.Process.Signal(syscall.SIGUSR1) // it may have ended
+				}
+			}
+			if _, state := script.end(); line != "left its loops 400 times\n" || state.ExitCode() != 0 {
+				t.Errorf("got %q, ended with %v, stderr %q", line, state, script.stderr.String())
+			}
+		})
+	}
+}
+
 // A signal whose handler the script took off again does what it does
 // without one, and so does a signal that never had one.
 func TestPHPSignalsDefaultAction(t *testing.T) {

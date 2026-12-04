@@ -7,6 +7,16 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- A request that is stopped at its deadline leaves the thread's memory whole
+  wherever the stop lands. PHP cleans up after an exception as if the opcode
+  it was thrown at had begun, and one thrown at the VM's interrupt comes
+  before that opcode: where it was to store the next part of an interpolated
+  string or the next argument of a call, the slot now holds a value that is
+  safe to free (`internal/core/interrupt_throw.c`). The same goes for an
+  exception that a signal handler throws in a script of `cairo php`.
+
 ## [0.12.0] - 2026-12-03
 
 A framework's booted app in fiber mode, and compressed answers. `Cairo\World`

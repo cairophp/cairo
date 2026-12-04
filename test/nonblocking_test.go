@@ -18,8 +18,9 @@ import (
 )
 
 // nonblockingServer serves examples/nonblocking on one PHP thread, with
-// ext-sockets at level ("turns", "concurrent", or "off": not listed) and
-// what else env says.
+// ext-sockets at level ("turns", "connection" or "concurrent" from
+// App::nonBlocking(), "loaded": no line of the app, "off": App::blocking(),
+// "unlisted": no loaded extension is listed) and what else env says.
 type nonblockingServer struct {
 	addr string
 	logs *syncBuffer
@@ -188,7 +189,7 @@ func TestWaitsOnCairosListSuspendOnlyTheFiber(t *testing.T) {
 // that blocks: the socket's own timeout ends a read, a send returns once all
 // is sent, and MSG_WAITALL fills the buffer.
 func TestListedCallsBehaveAsTheCallsThatBlock(t *testing.T) {
-	for _, level := range []string{"turns", "concurrent"} {
+	for _, level := range []string{"turns", "connection", "concurrent"} {
 		t.Run(level, func(t *testing.T) {
 			s := startNonblocking(t, level)
 
@@ -375,18 +376,22 @@ func TestEntryOfAFunctionComesBeforeItsExtensions(t *testing.T) {
 }
 
 // An extension that is not listed blocks the thread, and detectBlocking()
-// names the function and the extension that did.
+// names the function and the extension that did: one that App::blocking()
+// took off the list ("off"), and a loaded one where the app turned
+// Hook::LOADED off ("unlisted").
 func TestBlockingReportNamesTheFunction(t *testing.T) {
-	s := startNonblocking(t, "off", "CAIRO_DETECT_BLOCKING=0.1")
-	if body, err := s.fetch("/sockets/ask?secs=0.3&addr=" + pongAfter(t)); err != nil || body != "pong" {
-		t.Fatalf("%q, %v", body, err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for !strings.Contains(s.logs.String(), "function=socket_read") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	logs := s.logs.String()
-	if !strings.Contains(logs, "a blocking call held the PHP thread") || !strings.Contains(logs, "function=socket_read") || !strings.Contains(logs, "extension=sockets") {
-		t.Fatalf("no report that names socket_read of ext-sockets:\n%s", logs)
+	for _, level := range []string{"off", "unlisted"} {
+		s := startNonblocking(t, level, "CAIRO_DETECT_BLOCKING=0.1")
+		if body, err := s.fetch("/sockets/ask?secs=0.3&addr=" + pongAfter(t)); err != nil || body != "pong" {
+			t.Fatalf("%s: %q, %v", level, body, err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for !strings.Contains(s.logs.String(), "function=socket_read") && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		logs := s.logs.String()
+		if !strings.Contains(logs, "a blocking call held the PHP thread") || !strings.Contains(logs, "function=socket_read") || !strings.Contains(logs, "extension=sockets") {
+			t.Fatalf("%s: no report that names socket_read of ext-sockets:\n%s", level, logs)
+		}
 	}
 }

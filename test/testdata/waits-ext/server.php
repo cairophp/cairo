@@ -24,7 +24,12 @@ $app = new App();
 // CAIRO_NB_LIST=pdo:waits lists the extension's PDO driver alone: the class
 // of PDO::connect()'s objects is the extension's, and would be under its
 // entry.
-$app->nonBlocking([getenv('CAIRO_NB_LIST') ?: 'waits'], concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent', max: (int) getenv('CAIRO_NB_MAX'));
+$app->nonBlocking(
+    [getenv('CAIRO_NB_LIST') ?: 'waits'],
+    concurrent: getenv('CAIRO_NB_LEVEL') === 'concurrent',
+    max: (int) getenv('CAIRO_NB_MAX'),
+    perConnection: getenv('CAIRO_NB_LEVEL') === 'connection',
+);
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/ping', fn (): Response => Response::text('pong'));

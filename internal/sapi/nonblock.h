@@ -7,7 +7,7 @@
 #include "extension.h"
 
 // libc's waiting calls on the fiber, for the listed extensions. nonblock.c
-// has the list and the turns, nonblock_wait.c how a fiber waits and what Go
+// has the list and the turns, nonblock_each.c the gate of a connection, nonblock_wait.c how a fiber waits and what Go
 // does in its place, nonblock_calls.c, nonblock_sockets.c and
 // nonblock_sysv.c libc's calls, nonblock_libc.c the ones that wait inside
 // libc, nonblock_free.c the waits of an object that goes.
@@ -18,6 +18,7 @@ extern const cairo_extension cairo_nonblock;
 #define NB_TURNS 2        // one fiber of a thread at a time: the others wait at its functions
 #define NB_RAW 4          // PHP code speaks the protocol: nb_park() leaves the sockets as they are (a recv or a send that a context ends cuts its own)
 #define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: a socket below a stream is the entry's that connected it
+#define NB_EACH 16        // one fiber of a thread at a time on each connection, the object a call is made on (nonblock_each.c)
 
 // The entry's flags when the call that is being made is a listed
 // extension's, in a fiber; 0 for every other call. errno stays as it was.

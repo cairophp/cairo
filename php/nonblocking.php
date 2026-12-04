@@ -21,6 +21,8 @@ namespace Cairo\Internal {
         public const RAW = 4;
         /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
+        /** One fiber of a thread at a time on each connection: the object a call is made on. */
+        public const EACH = 16;
 
         /**
          * Reviewed: these functions keep no lock and nothing of the thread
@@ -61,6 +63,27 @@ namespace Cairo\Internal {
             'sysvmsg:msg_receive' => self::CONCURRENT | self::RAW,
         ];
 
+        /**
+         * Extensions whose waits were measured to hold the thread, and the
+         * level each has when it is loaded and the app says nothing of it
+         * (Hook::LOADED). One fiber at a time on each connection where one
+         * object is one connection: measured right with fibers on
+         * connections of their own and on one they share. The others put
+         * several objects on a connection (statements, channels, a
+         * persistent id) or keep something for the whole thread, and take
+         * turns, which was right for every one of them. Not SQLite or dba:
+         * a listed sync is a Go operation, and no level made them faster.
+         */
+        public const LOADED = [
+            'sockets' => self::EACH, 'ftp' => self::EACH, 'ldap' => self::EACH, 'gearman' => self::EACH,
+            'http' => self::EACH, 'pdo:dblib' => self::EACH, 'pdo:odbc' => self::EACH,
+            'pdo:sqlsrv' => self::EACH, 'pdo:firebird' => self::EACH,
+            'memcached' => self::TURNS, 'mongodb' => self::TURNS, 'ssh2' => self::TURNS,
+            'sqlsrv' => self::TURNS, 'odbc' => self::TURNS, 'amqp' => self::TURNS, 'imap' => self::TURNS,
+            'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS, 'grpc' => self::TURNS,
+            'smbclient' => self::TURNS, 'gnupg' => self::TURNS,
+        ];
+
         /** Extensions that hand PHP code a socket: nothing of theirs is mid-answer when a wait ends. */
         private const RAW_EXTENSIONS = ['standard' => true, 'sockets' => true];
 
@@ -72,30 +95,43 @@ namespace Cairo\Internal {
         private const LIMITS = ['pdo:oci' => 16];
 
         /**
-         * @param array<string, int> $listed App::nonBlocking()'s entries => fibers inside at once (1: turns, 0: any number)
+         * @param array<string, int> $listed App::nonBlocking()'s entries => fibers inside at once (1: turns, 0: any number, -1: one on each connection)
+         * @param array<string, true> $blocked App::blocking()'s names, which are on no list
+         * @param bool $loaded whether the loaded extensions of LOADED are listed (Hook::LOADED)
          * @return array<string, int> name => flags, with a concurrent entry's limit above them
          */
-        public static function entries(array $listed): array
+        public static function entries(array $listed, array $blocked = [], bool $loaded = false): array
         {
             $entries = self::DEFAULT;
+            foreach ($loaded ? self::LOADED : [] as $name => $level) {
+                [$extension, $driver] = \explode(':', $name, 2) + [1 => null];
+                if (\extension_loaded($driver === null ? $extension : 'pdo_' . $driver)) {
+                    $entries[$name] = $level | (isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0);
+                }
+            }
+            // What the app lists comes over that: its level is the entry's.
             foreach ($listed as $name => $atOnce) {
                 $extension = \explode(':', $name, 2)[0];
                 $raw = isset(self::RAW_EXTENSIONS[$extension]) ? self::RAW : 0;
                 $atOnce = $atOnce === 0 ? self::LIMITS[$name] ?? 0 : $atOnce;
-                $entries[$name] = $atOnce === 1 ? self::TURNS | $raw : self::CONCURRENT | $raw | $atOnce << 8;
+                $entries[$name] = $raw | match ($atOnce) {
+                    -1 => self::EACH,
+                    1 => self::TURNS,
+                    default => self::CONCURRENT | $atOnce << 8,
+                };
             }
-            return $entries;
+            return \array_diff_key($entries, $blocked);
         }
     }
 
     /**
      * The fibers of this thread that wait for their turn in an extension,
-     * or for a place in one with a limit (nb_turn() in nonblock.c, which
-     * knows who is inside).
+     * for a place in one with a limit (nb_turn() in nonblock.c, which
+     * knows who is inside) or for a connection (nonblock_each.c).
      */
     final class Turns
     {
-        /** @var array<int, array<int, Waiter>> entry => the fibers at its gate, first come first */
+        /** @var array<int, array<int, Waiter>> a gate (an entry's number, a connection's address) => the fibers at it, first come first */
         private static array $queues = [];
 
         /**
@@ -116,6 +152,10 @@ namespace Cairo\Internal {
                 $ended = Scheduler::instance()->waits->park($ctx, -1.0, $waiter);
             } finally {
                 unset(self::$queues[$gate][$key]);
+                // A connection's gate goes with it: no empty queue stays for each.
+                if ((self::$queues[$gate] ?? null) === []) {
+                    unset(self::$queues[$gate]);
+                }
             }
             // A fiber that next() woke has the turn, whatever became of its context.
             if ($ended !== null && !$waiter->done) {
@@ -139,6 +179,10 @@ namespace Cairo\Internal {
         // names the function behind a call that held the thread.
         $app = $scheduler->app();
         $on = ($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0;
-        \cairo_nonblocking($on ? NonBlocking::entries($app->nonBlockingList()) : [], $app->blockingAfter());
+        $loaded = ($app->hookFlags() & \Cairo\Hook::LOADED) !== 0;
+        \cairo_nonblocking(
+            $on ? NonBlocking::entries($app->nonBlockingList(), $app->blockingList(), $loaded) : [],
+            $app->blockingAfter(),
+        );
     });
 }

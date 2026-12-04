@@ -17,7 +17,11 @@
 // its waits block the thread: its locks, what it keeps for the thread and
 // a connection that requests share need no review. A concurrent entry
 // with a limit is the same gate with more places: a library that takes
-// only so many calls of a thread at once (Oracle's client).
+// only so many calls of a thread at once (Oracle's client). An entry with
+// a gate for each connection (NB_EACH, nonblock_each.c) lets one fiber at
+// a time into a call on a connection, and fibers on other connections go
+// on: for a library that keeps what it is in the middle of with the
+// connection, and has one object for each.
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -35,13 +39,14 @@
 
 #include "hooks.h"
 #include "nonblock.h"
+#include "nonblock_each.h"
 #include "nonblock_free.h"
 #include "pending.h"
 #include "_cgo_export.h"
 
 // ---- the entries of the process, and the mark of a listed function ----
 
-#define NB_MAX 64
+#define NB_MAX 128
 #define NB_NONE 0xffff   // no entry
 #define NB_STACK ((zend_fiber *)(uintptr_t)1)   // who is inside when no fiber is: the thread's own stack
 
@@ -82,6 +87,7 @@ static bool nb_methods;   // a marked function is a method: classes of an app ma
 typedef struct {
 	zend_fiber *fiber;   // a fiber inside the extension
 	uint32_t depth;      // its calls inside one another
+	const zend_execute_data *frame;   // where it came in: what runs above it is the extension's doing
 } nb_inside;
 
 // The gate of an entry that takes turns (one place) or has a limit.
@@ -93,7 +99,7 @@ typedef struct {
 
 static __thread uint8_t nb_on[NB_MAX];   // an entry's flags on this thread; 0: not listed here
 static __thread bool nb_any;
-static __thread uint8_t nb_pdo[8];       // its PDO entries
+static __thread uint8_t nb_pdo[16];      // its PDO entries
 static __thread int nb_pdo_count;
 static __thread nb_gate nb_gates[NB_MAX];
 static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off
@@ -182,6 +188,11 @@ static int driver_matches(const zend_execute_data *ex, const char *driver)
 	return dbh != NULL && dbh->driver == NULL ? connects_with(ex, driver) : has_driver(dbh, driver);
 }
 
+const void *nb_pdo_connection(zend_object *obj)
+{
+	return nb_pdo_count > 0 ? dbh_of(obj) : NULL;
+}
+
 int nb_pdo_entry(zend_object *obj)
 {
 	const pdo_dbh_t *dbh = nb_pdo_count > 0 ? dbh_of(obj) : NULL;
@@ -247,6 +258,9 @@ int nb_listed_under(int *entry)
 	if (nb_gates[e].in != NULL && inside(&nb_gates[e], EG(active_fiber)) == NULL) {
 		return 0;
 	}
+	if ((nb_on[e] & NB_EACH) && !nb_each_inside(nb_each_key(ex, __atomic_load_n(&f->pdo, __ATOMIC_RELAXED)))) {
+		return 0;
+	}
 	*entry = e;
 	return nb_on[e];
 }
@@ -264,9 +278,9 @@ static zend_function *turns_method(zend_function **cache, const char *name, size
 	return *cache;
 }
 
-// Parks the fiber at gate e until a fiber inside has left. False with an
+// Parks the fiber at a gate until a fiber inside has left. False with an
 // exception thrown: the context ended, and the call is not made.
-static bool turn_wait(int e)
+bool nb_gate_wait(zend_long gate)
 {
 	zend_function *fn = turns_method(&turn_wait_fn, ZEND_STRL("wait"));
 	if (EG(exception) != NULL) {
@@ -278,16 +292,16 @@ static bool turn_wait(int e)
 		return false;
 	}
 	zval arg, ret;
-	ZVAL_LONG(&arg, e);
+	ZVAL_LONG(&arg, gate);
 	ZVAL_UNDEF(&ret);
 	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
 	zval_ptr_dtor(&ret);
 	return EG(exception) == NULL;
 }
 
-// Wakes the first fiber at gate e. The call that just returned may have
+// Wakes the first fiber at a gate. The call that just returned may have
 // thrown: that is kept aside meanwhile.
-static void turn_next(int e)
+void nb_gate_next(zend_long gate)
 {
 	zend_function *fn = turns_method(&turn_next_fn, ZEND_STRL("next"));
 	if (fn == NULL) {
@@ -295,7 +309,7 @@ static void turn_next(int e)
 	}
 	cairo_pending pending = cairo_pending_aside();
 	zval arg, ret;
-	ZVAL_LONG(&arg, e);
+	ZVAL_LONG(&arg, gate);
 	ZVAL_UNDEF(&ret);
 	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
 	zval_ptr_dtor(&ret);
@@ -314,19 +328,77 @@ bool nb_gated(int e)
 
 // A classic request runs on the thread's own stack, beside the fibers of
 // its async() tasks: it takes its place as one of them.
-static zend_fiber *running_fiber(void)
+zend_fiber *nb_running_fiber(void)
 {
 	return EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
 }
 
+// Whether a function is Cairo's own PHP code: its file is beside the one
+// of Turns, where the engine wrote every file of the runtime.
+static bool own_code(const zend_function *fn)
+{
+	const zend_function *turns = turns_method(&turn_wait_fn, ZEND_STRL("wait"));
+	const zend_string *file = fn->op_array.filename, *mine = turns != NULL ? turns->op_array.filename : NULL;
+	if (file == NULL || mine == NULL) {
+		return false;
+	}
+	const char *slash = zend_memrchr(ZSTR_VAL(mine), '/', ZSTR_LEN(mine));
+	size_t dir = slash != NULL ? (size_t)(slash - ZSTR_VAL(mine)) + 1 : 0;
+	return ZSTR_LEN(file) > dir && memcmp(ZSTR_VAL(file), ZSTR_VAL(mine), dir) == 0
+		&& memchr(ZSTR_VAL(file) + dir, '/', ZSTR_LEN(file) - dir) == NULL;
+}
+
+// Whether a fiber that is inside an extension since frame, and suspended,
+// is in PHP code of the app's that the extension called from there (a
+// callback: a consumer's handler, a user function of SQLite). The library
+// waits for that code, and what that code waits for may be a call that
+// waits at the gate for the library. A wait of the library's own has only
+// Cairo's code above the frame.
+bool nb_calls_back(const zend_fiber *fiber, const zend_execute_data *frame)
+{
+	if (fiber == NB_STACK) {
+		// The thread's own stack blocks in the library's waits. A fiber runs
+		// under it only when PHP code there runs the scheduler's loop.
+		return EG(active_fiber) != NULL;
+	}
+	if (fiber == NULL || fiber->context.status != ZEND_FIBER_STATUS_SUSPENDED) {
+		return false;
+	}
+	bool app = false;
+	const zend_execute_data *ex = fiber->execute_data;
+	for (; ex != NULL && ex != frame; ex = ex->prev_execute_data) {
+		app = app || (ex->func != NULL && ZEND_USER_CODE(ex->func->type) && !own_code(ex->func));
+	}
+	return app && ex == frame;
+}
+
+// Whether every fiber inside gate g is calling PHP back.
+static bool all_call_back(const nb_gate *g)
+{
+	for (int i = 0; i < g->n; i++) {
+		if (!nb_calls_back(g->in[i].fiber, g->in[i].frame)) {
+			return false;
+		}
+	}
+	return g->n > 0;
+}
+
+// False with an exception thrown: the context ended at the gate. False
+// with none: the fibers inside are calling PHP back, so the call is made
+// past the gate, where its waits block the thread as they do unlisted.
+// Waiting for a turn there would wait for the code that waits for this
+// call.
 bool nb_enter(int e)
 {
-	zend_fiber *fiber = running_fiber();
+	zend_fiber *fiber = nb_running_fiber();
 	nb_gate *g = &nb_gates[e];
 	nb_inside *me = inside(g, fiber);
 	while (me == NULL && g->n == g->places) {
+		if (all_call_back(g)) {
+			return false;
+		}
 		g->waiting++;
-		bool free = turn_wait(e);
+		bool free = nb_gate_wait(e);
 		g->waiting--;
 		if (!free) {
 			return false;
@@ -334,7 +406,7 @@ bool nb_enter(int e)
 	}
 	if (me == NULL) {
 		me = &g->in[g->n++];
-		*me = (nb_inside){.fiber = fiber};
+		*me = (nb_inside){.fiber = fiber, .frame = EG(current_execute_data)};
 	}
 	me->depth++;
 	return true;
@@ -343,28 +415,46 @@ bool nb_enter(int e)
 void nb_leave(int e)
 {
 	nb_gate *g = &nb_gates[e];
-	nb_inside *me = inside(g, running_fiber());
+	nb_inside *me = inside(g, nb_running_fiber());
 	if (me == NULL || --me->depth > 0) {
 		return;
 	}
 	*me = g->in[--g->n];
 	if (g->waiting > 0) {
-		turn_next(e);
+		nb_gate_next(e);
 	}
 }
 
-// The handler of every function of an extension with a gate.
+// The handler of every function of an extension with a gate, or with one
+// for each connection.
 static ZEND_NAMED_FUNCTION(nb_turn)
 {
 	const nb_fn *f = execute_data->func->internal_function.reserved[nb_slot];
 	int e;
-	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || nb_gates[e].in == NULL) {
+	if (!nb_any || (e = entry_of(execute_data, f)) < 0) {
+		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		return;
+	}
+	if (nb_on[e] & NB_EACH) {
+		const void *conn = nb_each_key(execute_data, __atomic_load_n(&f->pdo, __ATOMIC_RELAXED));
+		int in = conn != NULL ? nb_each_enter(conn) : NB_EACH_PAST;
+		if (in != NB_EACH_ENDED) {
+			f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		}
+		if (in == NB_EACH_IN) {
+			nb_each_leave(conn);
+		}
+		return;
+	}
+	if (nb_gates[e].in == NULL) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
 	if (nb_enter(e)) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		nb_leave(e);
+	} else if (EG(exception) == NULL) {
+		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	}
 }
 
@@ -606,15 +696,18 @@ PHP_FUNCTION(cairo_nonblocking)
 			continue;
 		}
 		zend_long flags = Z_LVAL_P(v) & 0xff, places = Z_LVAL_P(v) >> 8;
-		if (!(flags & (NB_CONCURRENT | NB_TURNS)) || flags > 15 || places < 0 || places > NB_PLACES) {
+		if (!(flags & (NB_CONCURRENT | NB_TURNS | NB_EACH)) || flags > 31 || places < 0 || places > NB_PLACES) {
 			continue;
 		}
 		if (flags & NB_TURNS) {
 			places = 1;
 		}
+		if (flags & NB_EACH) {
+			places = 0;   // its gates are its connections'
+		}
 		char name[sizeof(nb_entries[0].name)];
 		zend_str_tolower_copy(name, ZSTR_VAL(key), ZSTR_LEN(key));
-		int e = entry_index(name, places > 0);
+		int e = entry_index(name, places > 0 || (flags & NB_EACH));
 		if (e < 0) {
 			continue;
 		}
@@ -708,6 +801,7 @@ static void nb_request_shutdown(void)
 	for (int e = 0; e < NB_MAX; e++) {
 		gate(e, 0);
 	}
+	nb_each_shutdown();
 }
 
 // The request's memory goes with it: its fibers, and Turns' methods. What
@@ -722,6 +816,7 @@ static void nb_request_end(void)
 	turn_wait_fn = turn_next_fn = NULL;
 	nb_free_request_end();
 	nb_wait_request_end();
+	nb_each_request_end();
 }
 
 const cairo_extension cairo_nonblock = {

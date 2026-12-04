@@ -46,7 +46,7 @@
 
 // ---- the entries of the process, and the mark of a listed function ----
 
-#define NB_MAX 64
+#define NB_MAX 128
 #define NB_NONE 0xffff   // no entry
 #define NB_STACK ((zend_fiber *)(uintptr_t)1)   // who is inside when no fiber is: the thread's own stack
 
@@ -99,7 +99,7 @@ typedef struct {
 
 static __thread uint8_t nb_on[NB_MAX];   // an entry's flags on this thread; 0: not listed here
 static __thread bool nb_any;
-static __thread uint8_t nb_pdo[8];       // its PDO entries
+static __thread uint8_t nb_pdo[16];      // its PDO entries
 static __thread int nb_pdo_count;
 static __thread nb_gate nb_gates[NB_MAX];
 static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off

@@ -7,7 +7,38 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+**Upgrading.** An app that loads one of the extensions under Changed and
+never listed it now has other requests run on the thread while one waits
+inside that extension, where the wait held the thread before. One call is
+still whole: fibers take turns in the extension, or on each connection. Two
+things change for a connection that requests share (a client kept in a
+static). The calls of two requests can alternate on it, so a sequence that
+must not be interrupted (a transaction) needs a connection of its own, from
+a `Cairo\Pool`. And a request's deadline now ends a wait inside the
+extension and cuts that connection, as it does for PDO, so the client must
+reconnect after a call that failed. `$app->blocking([...])` keeps an
+extension as it was.
+
+### Changed
+
+- Loaded extensions that are known to hold the thread are non-blocking with
+  no line in `server.php`. Each is listed at the level it was measured right
+  at, on connections of their own and on one that fibers share. With a gate
+  for each connection: `sockets`, `ftp`, `ldap`, `gearman`, `http` and PDO's
+  `dblib`, `odbc`, `sqlsrv` and `firebird` drivers. Taking turns:
+  `memcached`, `mongodb`, `ssh2`, `sqlsrv`, `odbc`, `amqp`, `imap`, `oci8`,
+  PDO's `oci` driver, `snmp`, `grpc`, `smbclient` and `gnupg`. SQLite and
+  dba are left out: no level made them faster. What an app lists with
+  `App::nonBlocking()` comes over it, so an extension that is already listed
+  keeps its level, and Cairo's own hooks (sleep, streams, curl, PDO MySQL
+  and pgsql) are not touched. The process takes 128 entries instead of 64.
+
 ### Added
+
+- `App::blocking([...])` takes entries off the list, whoever put them
+  there: the waits of that extension block the thread as PHP's own do.
+  `Hook::LOADED` (in `Hook::ALL`) is the list of loaded extensions as a
+  whole: `$app->hooks(Hook::ALL & ~Hook::LOADED)` lists none.
 
 - `App::nonBlocking([...], perConnection: true)`: a level between taking
   turns and `concurrent: true`. The fibers of a thread take turns on each

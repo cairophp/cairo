@@ -28,6 +28,8 @@ namespace Cairo {
         private int $hooks = Hook::ALL;
         /** @var array<string, int> App::nonBlocking()'s entries => fibers of a thread inside at once (1: turns, 0: any number, -1: one on each connection) */
         private array $nonBlocking = [];
+        /** @var array<string, true> App::blocking()'s entries: on no list, whoever put them there */
+        private array $blocking = [];
         private string $concurrency = 'fibers';
         /** @var list<object|callable> */
         private array $resets = [];
@@ -393,6 +395,15 @@ namespace Cairo {
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
          *
+         * The extensions that are known to hold the thread need no line
+         * here: one that is loaded is listed at the level it was measured
+         * right at (Hook::LOADED). With $perConnection: sockets, ftp, ldap,
+         * gearman, http and PDO's dblib, odbc, sqlsrv and firebird drivers.
+         * Taking turns: memcached, mongodb, ssh2, sqlsrv, odbc, amqp, imap,
+         * oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg. A line
+         * here gives one of them the level you name, and blocking() takes
+         * it off the list.
+         *
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
@@ -405,12 +416,36 @@ namespace Cairo {
                 throw new \InvalidArgumentException('nonBlocking(): perConnection and concurrent are two levels, name one');
             }
             foreach ($extensions as $name) {
-                if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
-                    throw new \InvalidArgumentException('nonBlocking(): not an extension name: ' . \var_export($name, true));
-                }
-                $this->nonBlocking[\strtolower($name)] = $perConnection ? -1 : ($concurrent ? $max : 1);
+                $this->nonBlocking[self::entry('nonBlocking', $name)] = $perConnection ? -1 : ($concurrent ? $max : 1);
             }
             return $this;
+        }
+
+        /**
+         * Leave the waits of these extensions to block the thread, as
+         * PHP's own do: each entry (named as for nonBlocking()) is on no
+         * list, neither the one of loaded extensions nor Cairo's own nor
+         * nonBlocking()'s. For a library that misbehaves when its waits
+         * suspend the fiber. Hook::LOADED turns the whole list of loaded
+         * extensions off: hooks(Hook::ALL & ~Hook::LOADED).
+         *
+         * @param list<string> $extensions
+         */
+        public function blocking(array $extensions): static
+        {
+            foreach ($extensions as $name) {
+                $this->blocking[self::entry('blocking', $name)] = true;
+            }
+            return $this;
+        }
+
+        /** The name of an entry of nonBlocking() or blocking(), as the list has it. */
+        private static function entry(string $method, mixed $name): string
+        {
+            if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
+                throw new \InvalidArgumentException($method . '(): not an extension name: ' . \var_export($name, true));
+            }
+            return \strtolower($name);
         }
 
         /**
@@ -420,6 +455,15 @@ namespace Cairo {
         public function nonBlockingList(): array
         {
             return $this->nonBlocking;
+        }
+
+        /**
+         * @internal
+         * @return array<string, true>
+         */
+        public function blockingList(): array
+        {
+            return $this->blocking;
         }
 
         /** @internal The threshold of detectBlocking() in seconds, 0: off. */

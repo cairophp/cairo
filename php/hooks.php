@@ -29,7 +29,9 @@ namespace Cairo {
         public const PGSQL = 32;
         /** the waits of what is on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, file locks, ... suspend the fiber */
         public const EXTENSIONS = 64;
-        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
+        /** with EXTENSIONS: the loaded extensions that are known to hold the thread are on the list with no line of the app (App::nonBlocking() says which) */
+        public const LOADED = 128;
+        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS | self::LOADED;
     }
 }
 

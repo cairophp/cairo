@@ -268,6 +268,15 @@ namespace Cairo {
          * extension's, whichever was listed first: an extension can take
          * turns while one function of it is concurrent.
          *
+         * The extensions that are known to hold the thread need no line
+         * here: one that is loaded is listed at the level it was measured
+         * right at (Hook::LOADED). With $perConnection: sockets, ftp, ldap,
+         * gearman, http and PDO's dblib, odbc, sqlsrv and firebird drivers.
+         * Taking turns: memcached, mongodb, ssh2, sqlsrv, odbc, amqp, imap,
+         * oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg. A line
+         * here gives one of them the level you name, and blocking() takes
+         * it off the list.
+         *
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number
          */
@@ -276,10 +285,32 @@ namespace Cairo {
         }
 
         /**
+         * Leave the waits of these extensions to block the thread, as
+         * PHP's own do: each entry (named as for nonBlocking()) is on no
+         * list, neither the one of loaded extensions nor Cairo's own nor
+         * nonBlocking()'s. For a library that misbehaves when its waits
+         * suspend the fiber. Hook::LOADED turns the whole list of loaded
+         * extensions off: hooks(Hook::ALL & ~Hook::LOADED).
+         *
+         * @param list<string> $extensions
+         */
+        public function blocking(array $extensions): static
+        {
+        }
+
+        /**
          * @internal
          * @return array<string, int> name => fibers of a thread inside it at once (1: turns, 0: any number, -1: one on each connection)
          */
         public function nonBlockingList(): array
+        {
+        }
+
+        /**
+         * @internal
+         * @return array<string, true>
+         */
+        public function blockingList(): array
         {
         }
 
@@ -909,7 +940,9 @@ namespace Cairo {
         public const PGSQL = 32;
         /** the waits of what is on Cairo's list and App::nonBlocking()'s: poll, select, recv, read, connect, waitpid, file locks, ... suspend the fiber */
         public const EXTENSIONS = 64;
-        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS;
+        /** with EXTENSIONS: the loaded extensions that are known to hold the thread are on the list with no line of the app (App::nonBlocking() says which) */
+        public const LOADED = 128;
+        public const ALL = self::SLEEP | self::SOCKETS | self::CONNECT | self::DNS | self::CURL | self::PGSQL | self::EXTENSIONS | self::LOADED;
     }
 }
 

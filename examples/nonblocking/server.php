@@ -2,21 +2,25 @@
 
 // Waits that Cairo has no hook of its own for. Some suspend only their fiber
 // with no line of the app: stream_select(), the pipes and the exit of a child
-// process, a file lock that is held, mail(), a DNS record. A C extension that opens its own
-// sockets does once the app lists it with App::nonBlocking(): ext-sockets
-// here, and memcached, amqp or mongodb the same way.
+// process, a file lock that is held, mail(), a DNS record. So do the waits of
+// the C extensions that are known to open their own sockets, once they are
+// loaded: ext-sockets here, and ftp, ldap, memcached, amqp or mongodb the
+// same way. App::nonBlocking() lists any other extension, or gives one of
+// those another level, and App::blocking() takes one off the list.
 //
-// Listed, the fibers of a thread take turns in the extension: one is inside
-// at a time and every other request runs. With `perConnection: true` they
-// take turns on each connection, so those on connections of their own wait
-// together. With `concurrent: true` they are inside together whatever they
-// call, and with `max:` as well no more than that many at once.
+// The levels: the fibers of a thread take turns in the extension, one inside
+// at a time while every other request runs (what nonBlocking() gives an
+// extension). With `perConnection: true` they take turns on each connection,
+// so those on connections of their own wait together (what ext-sockets has
+// with no line). With `concurrent: true` they are inside together whatever
+// they call, and with `max:` as well no more than that many at once.
 
 declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Context;
 use Cairo\Context\DeadlineExceeded;
+use Cairo\Hook;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
@@ -25,8 +29,15 @@ use function Cairo\async;
 use function Cairo\await;
 
 $app = new App();
-$level = getenv('CAIRO_NB_LEVEL') ?: 'turns';
-if ($level !== 'off') {
+// CAIRO_NB_LEVEL: nothing (ext-sockets as a loaded extension has it), a
+// level of nonBlocking(), "off" (blocking()), or "unlisted" (no loaded
+// extension is listed).
+$level = getenv('CAIRO_NB_LEVEL') ?: 'loaded';
+if ($level === 'off') {
+    $app->blocking(['sockets']);
+} elseif ($level === 'unlisted') {
+    $app->hooks(Hook::ALL & ~Hook::LOADED);
+} elseif ($level !== 'loaded') {
     $app->nonBlocking(
         ['sockets'],
         concurrent: $level === 'concurrent',
@@ -37,7 +48,7 @@ if ($level !== 'off') {
 if ($mode = getenv('CAIRO_CONCURRENCY')) {
     $app->concurrency($mode);
 }
-// With the extension not listed, this names the function that blocked.
+// With the extension off the list, this names the function that blocked.
 $app->detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0));
 
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
@@ -167,7 +178,7 @@ $http->get('/persistent', function (Request $req, Context $ctx): Response {
     return Response::json(['said' => $req->query('say'), 'heard' => is_string($heard) ? trim($heard) : $heard]);
 });
 
-// ---- ext-sockets, listed above ----
+// ---- ext-sockets, at the level above ----
 
 $connect = static function (string $addr): Socket {
     [$host, $port] = explode(':', $addr);

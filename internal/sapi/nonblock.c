@@ -82,6 +82,7 @@ static bool nb_methods;   // a marked function is a method: classes of an app ma
 typedef struct {
 	zend_fiber *fiber;   // a fiber inside the extension
 	uint32_t depth;      // its calls inside one another
+	const zend_execute_data *frame;   // where it came in: what runs above it is the extension's doing
 } nb_inside;
 
 // The gate of an entry that takes turns (one place) or has a limit.
@@ -319,12 +320,70 @@ static zend_fiber *running_fiber(void)
 	return EG(active_fiber) != NULL ? EG(active_fiber) : NB_STACK;
 }
 
+// Whether a function is Cairo's own PHP code: its file is beside the one
+// of Turns, where the engine wrote every file of the runtime.
+static bool own_code(const zend_function *fn)
+{
+	const zend_function *turns = turns_method(&turn_wait_fn, ZEND_STRL("wait"));
+	const zend_string *file = fn->op_array.filename, *mine = turns != NULL ? turns->op_array.filename : NULL;
+	if (file == NULL || mine == NULL) {
+		return false;
+	}
+	const char *slash = zend_memrchr(ZSTR_VAL(mine), '/', ZSTR_LEN(mine));
+	size_t dir = slash != NULL ? (size_t)(slash - ZSTR_VAL(mine)) + 1 : 0;
+	return ZSTR_LEN(file) > dir && memcmp(ZSTR_VAL(file), ZSTR_VAL(mine), dir) == 0
+		&& memchr(ZSTR_VAL(file) + dir, '/', ZSTR_LEN(file) - dir) == NULL;
+}
+
+// Whether a fiber that is inside an extension since frame, and suspended,
+// is in PHP code of the app's that the extension called from there (a
+// callback: a consumer's handler, a user function of SQLite). The library
+// waits for that code, and what that code waits for may be a call that
+// waits at the gate for the library. A wait of the library's own has only
+// Cairo's code above the frame.
+static bool calls_back(const zend_fiber *fiber, const zend_execute_data *frame)
+{
+	if (fiber == NB_STACK) {
+		// The thread's own stack blocks in the library's waits. A fiber runs
+		// under it only when PHP code there runs the scheduler's loop.
+		return EG(active_fiber) != NULL;
+	}
+	if (fiber == NULL || fiber->context.status != ZEND_FIBER_STATUS_SUSPENDED) {
+		return false;
+	}
+	bool app = false;
+	const zend_execute_data *ex = fiber->execute_data;
+	for (; ex != NULL && ex != frame; ex = ex->prev_execute_data) {
+		app = app || (ex->func != NULL && ZEND_USER_CODE(ex->func->type) && !own_code(ex->func));
+	}
+	return app && ex == frame;
+}
+
+// Whether every fiber inside gate g is calling PHP back.
+static bool all_call_back(const nb_gate *g)
+{
+	for (int i = 0; i < g->n; i++) {
+		if (!calls_back(g->in[i].fiber, g->in[i].frame)) {
+			return false;
+		}
+	}
+	return g->n > 0;
+}
+
+// False with an exception thrown: the context ended at the gate. False
+// with none: the fibers inside are calling PHP back, so the call is made
+// past the gate, where its waits block the thread as they do unlisted.
+// Waiting for a turn there would wait for the code that waits for this
+// call.
 bool nb_enter(int e)
 {
 	zend_fiber *fiber = running_fiber();
 	nb_gate *g = &nb_gates[e];
 	nb_inside *me = inside(g, fiber);
 	while (me == NULL && g->n == g->places) {
+		if (all_call_back(g)) {
+			return false;
+		}
 		g->waiting++;
 		bool free = turn_wait(e);
 		g->waiting--;
@@ -334,7 +393,7 @@ bool nb_enter(int e)
 	}
 	if (me == NULL) {
 		me = &g->in[g->n++];
-		*me = (nb_inside){.fiber = fiber};
+		*me = (nb_inside){.fiber = fiber, .frame = EG(current_execute_data)};
 	}
 	me->depth++;
 	return true;
@@ -365,6 +424,8 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 	if (nb_enter(e)) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		nb_leave(e);
+	} else if (EG(exception) == NULL) {
+		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	}
 }
 

@@ -7,6 +7,16 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- An extension that takes turns (`App::nonBlocking()`) and calls PHP back
+  no longer stops its own callback: a handler of `AMQPQueue::consume()` or
+  `GearmanWorker::work()`, or a user function of SQLite, that waits for a
+  task which calls the extension waited for a turn that only its own return
+  gave, until the request's deadline. While the fibers inside an extension
+  are in PHP code that the extension called, a call of another fiber is made
+  past the gate, and its waits block the thread as an unlisted call's do.
+
 ## [0.12.1] - 2026-12-04
 
 One fix, for a request that is stopped at its deadline. Nothing to change in

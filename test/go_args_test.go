@@ -16,26 +16,7 @@ import (
 // object that says how it is encoded is asked, a string may hold any bytes,
 // and what cannot cross is refused in PHP.
 func TestGoOperationArguments(t *testing.T) {
-	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "testdata/go-args/server.php", "--threads", "1", "--offload-threads", "1")
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		_ = cmd.Wait()
-	})
-	if err := waitFor(addr, 10*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.Get("http://" + addr + "/args")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw := goArgs(t, "/args")
 	var got map[string]string
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("%s: %v", raw, err)
@@ -62,4 +43,43 @@ func TestGoOperationArguments(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got[name], want)
 		}
 	}
+}
+
+// The answer of an operation that is called on its thread is written into
+// room the caller has for a short one, and a longer answer comes in memory
+// of its own: PHP gets each whole, at every length around that room, and so
+// does a fiber, whose answer comes as an event.
+func TestGoOperationAnswers(t *testing.T) {
+	if raw := goArgs(t, "/answers"); string(raw) != "[]" {
+		t.Errorf("answers that are not their operation's: %s", raw)
+	}
+}
+
+// goArgs serves testdata/go-args and returns the body of path.
+func goArgs(t *testing.T, path string) []byte {
+	t.Helper()
+	addr := freeAddr()
+	cmd := exec.Command(cairoBin, "serve", "testdata/go-args/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		_ = cmd.Wait()
+	})
+	if err := waitFor(addr, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get("http://" + addr + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

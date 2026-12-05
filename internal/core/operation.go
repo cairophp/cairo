@@ -18,7 +18,7 @@ import (
 type op struct {
 	ID int64
 	*handler
-	Payload string
+	Payload []byte
 }
 
 // operation is an op with what it runs under and where its result goes. A
@@ -43,6 +43,10 @@ func (e *Engine) runOp(o operation) {
 	if o.probe != nil {
 		began = o.probe.WaitBegin()
 	}
+	// A map, encoded afterwards: the event written key by key is two
+	// allocations and 300 ns less, and calls from a few fibers at once
+	// measured a fifth slower with it, as they did not with those 300 ns
+	// spent waiting (cairophp/benchmarks, IMPROVEMENTS.md, step 31).
 	ev := map[string]any{"type": "io", "io": o.ID}
 	e.perform(o, ev)
 	if o.probe != nil {
@@ -65,7 +69,7 @@ func (e *Engine) perform(o operation, ev map[string]any) {
 		}
 	}()
 	if o.fiber != nil {
-		if res, errText := o.fiber(o.ctx, []byte(o.Payload)); errText != "" {
+		if res, errText := o.fiber(o.ctx, o.Payload); errText != "" {
 			ev["error"] = errText
 		} else {
 			ev["result"] = res
@@ -76,7 +80,7 @@ func (e *Engine) perform(o operation, ev map[string]any) {
 		ev["error"] = "unknown operation " + o.name
 		return
 	}
-	res, err := o.plain(o.ctx, []byte(o.Payload))
+	res, err := o.plain(o.ctx, o.Payload)
 	switch {
 	case o.ctx.Err() != nil:
 		ev["error"] = CtxError(o.ctx)

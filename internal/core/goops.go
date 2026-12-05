@@ -65,19 +65,27 @@ func named(name *C.char, n C.int) *handler {
 	return &handler{name: C.GoStringN(name, n)}
 }
 
-// goCall runs an operation on the calling PHP thread. Returns a map with
-// "result" or "error" in internal/wire's form: n bytes of C memory, which
-// the caller frees.
+// goCall runs an operation on the calling PHP thread. Its answer is a map
+// with "result" or "error" in internal/wire's form, n bytes: written into
+// buf, which is the caller's and has room for size bytes, and then nil is
+// returned; or, when it is longer, C memory that the caller frees. Most
+// answers are a few bytes, and C memory of their own was a call into C for
+// each. The arguments are copied: a handler may keep what it read of them (a
+// wire.Raw is a slice of the payload), and PHP frees them after the call.
 //
 //export goCall
-func goCall(name *C.char, nn C.int, data *C.char, dn C.int, n *C.int) unsafe.Pointer {
-	b := wire.AppendMap(nil, 1)
+func goCall(name *C.char, nn C.int, data *C.char, dn C.int, buf *C.char, size C.int, n *C.int) unsafe.Pointer {
+	own := (*byte)(unsafe.Pointer(buf))
+	b := wire.AppendMap(unsafe.Slice(own, int(size))[:0], 1)
 	if res, errText := callOp(named(name, nn), C.GoBytes(unsafe.Pointer(data), dn)); errText != "" {
 		b = wire.AppendString(wire.AppendKey(b, "error"), errText)
 	} else {
 		b = wire.AppendValue(wire.AppendKey(b, "result"), res)
 	}
 	*n = C.int(len(b))
+	if unsafe.SliceData(b) == own {
+		return nil // it fit: append() never left the caller's buffer
+	}
 	return C.CBytes(b)
 }
 

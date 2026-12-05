@@ -21,7 +21,12 @@ namespace Cairo\Internal {
         public const SOCKETS = 3;
         public const OFFLOAD = 4;
 
-        private int $lastId = 0;
+        /**
+         * @internal The id of the thread's last wait: each one takes the
+         * next, here and in Waiter::park(). The thread's, as its waits in C
+         * are: static, so that taking one is no call.
+         */
+        public static int $lastId = 0;
 
         /** @var array<int, \Fiber|true> the id of a wait => who closed its socket (closed()); true: the thread's own stack did */
         private array $closers = [];
@@ -31,10 +36,12 @@ namespace Cairo\Internal {
          * until wake() with the id that $waiter got in `op`, or until $ctx
          * ends. Returns how $ctx ended ('canceled' or 'deadline_exceeded'),
          * or null: the time was up, or the waiter was woken and says so.
-         * $kind is one of the constants above. The thread keeps the fiber
-         * and its timer in C (cairo_park() in parked.c).
+         * $kind is one of the constants above; it has no default, because
+         * one that names a constant is evaluated again at every call. The
+         * thread keeps the fiber and its timer in C (cairo_park() in
+         * parked.c).
          */
-        public function park(Context $ctx, float $seconds, ?Waiter $waiter = null, int $kind = self::PARKED): ?string
+        public function park(Context $ctx, float $seconds, ?Waiter $waiter, int $kind): ?string
         {
             if ($ctx->requestId === 0) {
                 throw new \LogicException('Cairo I/O must run inside a request handler or an async() task');
@@ -47,7 +54,7 @@ namespace Cairo\Internal {
             if ($seconds >= 0 && $seconds < 1e9 && ($limit = hrtime(true) + (int) ($seconds * 1e9)) < $at) {
                 $at = $limit;
             }
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             if ($waiter !== null) {
                 $waiter->op = $id;
             }
@@ -76,7 +83,7 @@ namespace Cairo\Internal {
         public function socket(Context $ctx, int $fd, bool $write, float $seconds): ?bool
         {
             $at = self::until($ctx, $seconds);
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             return $this->waited($ctx, $id, \cairo_wait_socket($fd, $write ? 2 : 1, $id, $ctx, $ctx->requestId, $at));
         }
 
@@ -96,7 +103,7 @@ namespace Cairo\Internal {
                 $events[$fd] = ($events[$fd] ?? 0) | 2;
             }
             $at = self::until($ctx, $seconds);
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             return $this->waited($ctx, $id, \cairo_wait_sockets($events, $id, $ctx, $ctx->requestId, $at));
         }
 
@@ -172,12 +179,6 @@ namespace Cairo\Internal {
         {
             $ctx->ended($ended);
             return $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
-        }
-
-        /** End wait $id if it still goes on: its fiber runs at the loop's next turn. */
-        public function wake(int $id): void
-        {
-            \cairo_wake($id);
         }
 
         /**

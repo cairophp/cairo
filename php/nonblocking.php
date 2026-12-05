@@ -149,7 +149,7 @@ namespace Cairo\Internal {
             $key = \spl_object_id($waiter);
             self::$queues[$gate][$key] = $waiter;
             try {
-                $ended = Scheduler::instance()->waits->park($ctx, -1.0, $waiter);
+                $ended = Scheduler::instance()->waits->park($ctx, -1.0, $waiter, Waits::PARKED);
             } finally {
                 unset(self::$queues[$gate][$key]);
                 // A connection's gate goes with it: no empty queue stays for each.

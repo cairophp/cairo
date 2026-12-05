@@ -53,11 +53,11 @@ namespace Cairo {
         public function send(mixed $value): void
         {
             // The commonest case by itself: room, and no receiver to hand the
-            // value to. select() is only for the wait.
+            // value to.
             if (!$this->closed && $this->receivers === [] && count($this->buffer) < $this->capacity) {
                 $this->buffer[] = $value;
             } elseif (!$this->pollSend($value)) {
-                select([[$this, $value]]);
+                $this->parkSend($value);
             }
         }
 
@@ -73,7 +73,7 @@ namespace Cairo {
             }
             $got = $this->pollRecv();
             if (!$got[0]) {
-                $got = select([$this]);
+                $got = $this->parkRecv();
             }
             if (!$got[2]) {
                 throw new Channel\Closed();
@@ -138,7 +138,7 @@ namespace Cairo {
             while (true) {
                 $got = $this->pollRecv();
                 if (!$got[0]) {
-                    $got = select([$this]);
+                    $got = $this->parkRecv();
                 }
                 if (!$got[2]) {
                     return;
@@ -250,6 +250,63 @@ namespace Cairo {
             unset($this->receivers[spl_object_id($waiter)], $this->senders[spl_object_id($waiter)]);
         }
 
+        /**
+         * recv() when it must wait: what select([$this]) does for one case
+         * and no timeout, and nothing of what several cases need. It has
+         * just been tried, so it is not tried again, and the only deadline
+         * is the running context's. select() itself where the wait is more
+         * than a park: on a context's done() channel, whose deadline is
+         * another context's, on the thread's own stack, outside a request.
+         *
+         * @return array{int|string|null, mixed, bool} as select()
+         */
+        private function parkRecv(): array
+        {
+            $ctx = Context::current();
+            if ($this->context !== null || $ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
+                return select([$this]);
+            }
+            $waiter = new Internal\Waiter();
+            $id = spl_object_id($waiter);
+            $this->receivers[$id] = [$waiter, 0];
+            try {
+                $ended = $waiter->park($ctx);
+            } finally {
+                unset($this->receivers[$id]);
+            }
+            if ($waiter->done) {
+                return $waiter->result;
+            }
+            if ($ended !== null) {
+                throw Internal\Waits::exceptionOf($ctx, $ended);
+            }
+            return [null, null, false];
+        }
+
+        /** send() when it must wait, as parkRecv() is for recv(). */
+        private function parkSend(mixed $value): void
+        {
+            $ctx = Context::current();
+            if ($ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
+                select([[$this, $value]]);
+                return;
+            }
+            $waiter = new Internal\Waiter();
+            $id = spl_object_id($waiter);
+            $this->senders[$id] = [$waiter, 0, $value];
+            try {
+                $ended = $waiter->park($ctx);
+            } finally {
+                unset($this->senders[$id]);
+            }
+            if ($waiter->error !== null) {
+                throw $waiter->error;
+            }
+            if (!$waiter->done && $ended !== null) {
+                throw Internal\Waits::exceptionOf($ctx, $ended);
+            }
+        }
+
         private function takeSender(): ?array
         {
             foreach ($this->senders as $id => $s) {
@@ -340,7 +397,7 @@ namespace Cairo {
                 }
             }
             try {
-                $ended = Internal\Scheduler::instance()->waits->park($ctx, $wait, $waiter);
+                $ended = Internal\Scheduler::instance()->waits->park($ctx, $wait, $waiter, Internal\Waits::PARKED);
             } finally {
                 foreach ($cases as $case) {
                     ($case instanceof Channel ? $case : $case[0])->remove($waiter);
@@ -384,7 +441,9 @@ namespace Cairo\Channel {
 
 namespace Cairo\Internal {
 
-    /** @internal a fiber waiting in select() */
+    use Cairo\Context;
+
+    /** @internal a fiber waiting in select(), or in a channel's recv() or send() */
     final class Waiter
     {
         /** The id of its wait (Waits::park), 0 before it waits. */
@@ -394,6 +453,22 @@ namespace Cairo\Internal {
         public array $result = [null, null, false];
         public ?\Throwable $error = null;
 
+        /**
+         * Park the running fiber, which is a request's, until wake() or
+         * fail(), or until $ctx ends: how it ended then ('canceled' or
+         * 'deadline_exceeded'), else null. Waits::park() for a wait with no
+         * limit of its own, as one call into C: the context is asked before,
+         * and after only when nobody woke the waiter.
+         */
+        public function park(Context $ctx): ?string
+        {
+            if (($ended = $ctx->endedAs()) !== null) {
+                return $ended;
+            }
+            \cairo_park($this->op = ++Waits::$lastId, $ctx, $ctx->requestId, $ctx->deadlineTick(), Waits::PARKED);
+            return $this->done ? null : $ctx->endedAs();
+        }
+
         /** Another fiber completed one of this waiter's cases. */
         public function wake(int|string $key, mixed $value, bool $ok): void
         {
@@ -402,7 +477,7 @@ namespace Cairo\Internal {
             }
             $this->done = true;
             $this->result = [$key, $value, $ok];
-            Scheduler::instance()->waits->wake($this->op);
+            \cairo_wake($this->op);
         }
 
         public function fail(\Throwable $error): void
@@ -412,7 +487,7 @@ namespace Cairo\Internal {
             }
             $this->done = true;
             $this->error = $error;
-            Scheduler::instance()->waits->wake($this->op);
+            \cairo_wake($this->op);
         }
     }
 }

@@ -66,6 +66,25 @@ func TestChannelBuffer(t *testing.T) {
 	}
 }
 
+// recv(), send() and foreach park on their channel without select(): a wait
+// that its context ends leaves no waiter behind for a value to go to, the
+// receivers that wait are served in turn, a context's done() channel closes
+// at its own deadline, and the context that run() made current is current.
+func TestChannelWaits(t *testing.T) {
+	got := getJSON(t, "/chan/waits")
+	want := map[string]any{
+		"send_gave_up": "nothing left behind",
+		"recv_gave_up": "nobody takes a value",
+		"in_turn":      []any{"a", "b"},
+		"done_channel": "closed",
+		"foreach":      []any{1.0, 2.0, 3.0},
+		"current":      []any{true, true, true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("/chan/waits = %v, want %v", got, want)
+	}
+}
+
 // Fibers waiting on channels suspend, so one PHP thread serves many at once.
 func TestChannelHandoffDoesNotBlockThread(t *testing.T) {
 	const n = 100

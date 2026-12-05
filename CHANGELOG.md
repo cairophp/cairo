@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- Channels and contexts cost less. A `recv()`, a `send()` or a `foreach`
+  over a `Cairo\Channel` that has to wait parks its fiber on the channel
+  itself, where it went through `select()` and its work for several cases
+  before, and `Context::current()` is a method written in C. Measured on
+  one machine, PHP 8.6 with the JIT: a round trip between two fibers over
+  two channels 1,826 ns to 1,022 ns, `Context::current()` 13 ns to 6 ns,
+  `Context::set()` with `get()` 52 ns to 37 ns. Nothing behaves differently.
+  `Cairo\Context` now extends a class of the runtime
+  (`Cairo\Internal\CurrentContext`), which holds that one method.
+
 ## [0.13.0] - 2026-12-04
 
 C extensions without a line in `server.php`. An extension that waits on

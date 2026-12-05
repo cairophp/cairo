@@ -55,6 +55,16 @@ func TestGoOperationAnswers(t *testing.T) {
 	}
 }
 
+// The answers of operations that many fibers of a thread ask for at once
+// come as events from several goroutines at a time, and the memory of a
+// short event that the thread has read is the next one's: each fiber gets
+// its own answer whole, at every length around a short event's.
+func TestAnswersOfManyFibersStayApart(t *testing.T) {
+	if raw := goArgs(t, "/apart"); string(raw) != "[]" {
+		t.Errorf("answers that are not their operation's: %s", raw)
+	}
+}
+
 // goArgs serves testdata/go-args and returns the body of path.
 func goArgs(t *testing.T, path string) []byte {
 	t.Helper()

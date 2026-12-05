@@ -48,10 +48,43 @@ static long futex(int32_t *word, int op, int32_t val, const struct timespec *tim
 	return syscall(SYS_futex, word, op, val, timeout, NULL, 0);
 }
 
-// A message for an event of n bytes, which the caller fills, or NULL.
-static cairo_msg *new_event(int kind, int64_t id, size_t n)
+// Each mailbox has one message of its own, with room for a short event, as
+// the result of most operations is one. An operation and its result pass
+// between two threads, and a message that one of them allocates and the
+// other frees was a tenth of what a call cost with both awake. A sender of
+// a short event takes the mailbox's message when nobody has it (lent), the
+// thread gives it back once it has read the event, and every other event
+// has memory of the allocator's, as before.
+//
+// The message is known by its address and nothing else. It is static
+// memory, so no block of the allocator's can be taken for it, whatever its
+// kind and length say, and its room is the one declared here: a sender
+// writes SHORT_EVENT bytes at most into it, and only after it took the
+// message with an exchange, so no two write into it. Handing it to free()
+// is an error that the allocator ends the process for; cairo_inbox_drain()
+// is the other place that an event of the inbox comes to, and takes it out.
+// Before the next sender has it, what it held is wiped: nothing of a
+// request stays in it past its reading.
+typedef union {
+	cairo_msg m;
+	char room[256];
+} own_event;
+
+enum { SHORT_EVENT = sizeof(own_event) - sizeof(cairo_msg) };
+
+static _Alignas(64) own_event owns[CAIRO_MAX_THREADS];
+
+// A message for an event of n bytes for thread tid, which the caller fills,
+// or NULL.
+static cairo_msg *new_event(int tid, int kind, int64_t id, size_t n)
 {
-	cairo_msg *m = n > INT32_MAX ? NULL : malloc(sizeof(*m) + n);
+	cairo_msg *m = NULL;
+	if (kind == CAIRO_EVENT && n <= SHORT_EVENT && __atomic_load_n(&boxes[tid].lent, __ATOMIC_RELAXED) == 0
+		&& __atomic_exchange_n(&boxes[tid].lent, 1, __ATOMIC_SEQ_CST) == 0) {
+		m = &owns[tid].m;
+	} else if (n <= INT32_MAX) {
+		m = malloc(sizeof(*m) + n);
+	}
 	if (m != NULL) {
 		m->id = id;
 		m->kind = kind;
@@ -61,9 +94,21 @@ static cairo_msg *new_event(int kind, int64_t id, size_t n)
 	return m;
 }
 
+// The thread tid has read m, or will not: the mailbox's own message is its
+// senders' again, and any other is freed.
+static void event_done(int tid, cairo_msg *m)
+{
+	if (m != &owns[tid].m) {
+		free(m);
+		return;
+	}
+	memset(m->data, 0, m->len);
+	__atomic_store_n(&boxes[tid].lent, 0, __ATOMIC_SEQ_CST);
+}
+
 int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n)
 {
-	cairo_msg *m = new_event(kind, id, n);
+	cairo_msg *m = new_event(tid, kind, id, n);
 	if (m == NULL) {
 		return -1;
 	}
@@ -74,7 +119,7 @@ int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n)
 
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn)
 {
-	cairo_msg *m = tn > INT32_MAX ? NULL : new_event(CAIRO_EVENT_CALL, id, n + tn);
+	cairo_msg *m = tn > INT32_MAX ? NULL : new_event(tid, CAIRO_EVENT_CALL, id, n + tn);
 	if (m == NULL) {
 		return -1;
 	}
@@ -118,8 +163,14 @@ cairo_msg *cairo_inbox_drain(int tid)
 	}
 	*end = rest;
 	int64_t n = 0;
-	for (cairo_msg *m = list; m != NULL; m = m->next) {
-		n++;
+	for (cairo_msg **at = &list, *m; (m = *at) != NULL; n++) {
+		// The caller frees the list: the mailbox's own message is not on it.
+		if (m == &owns[tid].m) {
+			*at = m->next;
+			event_done(tid, m);
+		} else {
+			at = &m->next;
+		}
 	}
 	__atomic_store_n(&box->took, box->took + n, __ATOMIC_RELAXED);
 	return list;
@@ -445,7 +496,7 @@ PHP_FUNCTION(cairo_next_event)
 	if (ok != SUCCESS) {
 		ok = fail_alone(m, ok, return_value);
 	}
-	free(m);
+	event_done(tid, m);
 	if (ok != SUCCESS) {
 		zend_throw_exception(NULL, "cairo: malformed event", 0);
 		RETURN_THROWS();

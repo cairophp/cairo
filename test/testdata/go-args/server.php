@@ -5,13 +5,18 @@
 // list of strings, and answers what Go made of it: "ok", or why not.
 // For TestGoOperationAnswers: /answers asks for operations that do not
 // exist, whose answer is an error with the name in it, of every length
-// around the room that a direct call has for a short answer.
+// around the room that a direct call has for a short answer. /apart asks
+// the same from many fibers at once, whose answers come as events from
+// several goroutines at a time, around the length of a short event.
 
 declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Http\Response;
 use Cairo\Internal\Go;
+
+use function Cairo\async;
+use function Cairo\await;
 
 enum Tag: string
 {
@@ -45,6 +50,27 @@ $http->get('/answers', function (): Response {
         }
     }
     return Response::json($wrong);
+});
+$http->get('/apart', function (): Response {
+    $tasks = [];
+    for ($fiber = 0; $fiber < 32; $fiber++) {
+        $tasks[] = async(function () use ($fiber): array {
+            $wrong = [];
+            for ($i = 0; $i < 300; $i++) {
+                $name = "fiber $fiber call $i " . str_repeat('x', ($fiber * 7 + $i) % 260);
+                try {
+                    Go::call($name, []);
+                    $wrong[] = "$fiber $i: no error";
+                } catch (RuntimeException $e) {
+                    if ($e->getMessage() !== 'unknown operation ' . $name) {
+                        $wrong[] = "$fiber $i: " . substr($e->getMessage(), 0, 80);
+                    }
+                }
+            }
+            return $wrong;
+        });
+    }
+    return Response::json(array_merge(...array_map(await(...), $tasks)));
 });
 $http->get('/args', function (): Response {
     $deep = [];

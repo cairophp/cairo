@@ -7,6 +7,13 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-05
+
+The calls that every request makes of the engine cost less: a channel, a
+context, a task, and a call into Go, which from a fiber that calls alone
+went from 51 µs to 1.9 µs. Nothing to change in an app, and nothing
+behaves differently: the image tag `0.13` stays as it is.
+
 ### Changed
 
 - Channels and contexts cost less. A `recv()`, a `send()` or a `foreach`
@@ -1765,7 +1772,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/cairophp/cairo/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/cairophp/cairo/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/cairophp/cairo/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/cairophp/cairo/compare/v0.11.0...v0.12.0

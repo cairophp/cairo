@@ -47,7 +47,7 @@ type mailbox struct {
 	inbox unsafe.Pointer
 	// How many events were ever queued for the thread.
 	pushed atomic.Int64
-	_      [48]byte // how the thread sleeps and is woken, which is C's (loop.h)
+	_      [48]byte // how the thread sleeps and is woken, and who has its own message for a short event, which are C's (loop.h)
 }
 
 // The two layouts are one: neither size, and neither place of the inbox, may

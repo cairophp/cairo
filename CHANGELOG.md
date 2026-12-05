@@ -39,6 +39,17 @@ change the PHP API; patch versions do not.
   as fast as it was, calls with more PHP between them than the 20 µs gain
   nothing, and calls from 64 fibers at once cost 2.4 µs where they cost
   2.1 µs. Nothing behaves differently.
+- A call into Go from a fiber costs a third less with both sides awake.
+  The result of an operation is written straight into memory that its
+  goroutine keeps, where it was a map that was encoded, and a short result
+  crosses to the PHP thread in a message that the thread's mailbox has of
+  its own, where the goroutine allocated one and the thread freed it.
+  Measured on one machine (a cloud VM, 4 CPUs, PHP 8.6), for each call: a
+  fiber that calls alone 3.0 µs to 1.9 µs, two fibers at once 3.3 µs to
+  1.8 µs, sixteen 2.0 µs to 1.8 µs, 64 fibers 1.9 µs to 1.7 µs; a request
+  that makes ten calls in a row 2,627 to 2,982 requests a second. Requests
+  with one call or none are as fast as they were. Nothing behaves
+  differently.
 
 ## [0.13.0] - 2026-12-04
 

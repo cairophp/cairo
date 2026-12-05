@@ -27,7 +27,8 @@ typedef struct {
 	int64_t pushed;   // how many events were ever queued for it
 	int32_t asleep;   // while the thread sleeps, 1 on this word or 2 in its epoll (sockets.h): the sender that takes it off wakes the thread
 	int32_t waker;    // 1 + the descriptor that wakes the thread from its epoll; 0 before it has one
-	char end[40];
+	int32_t lent;     // 1 while a sender or the thread has the mailbox's own message for a short event (loop.c)
+	char end[36];
 } cairo_mailbox;
 
 enum { cairo_mailbox_inbox_at = offsetof(cairo_mailbox, inbox) };

@@ -37,58 +37,74 @@ type operation struct {
 }
 
 // runOp performs one operation, then wakes its fiber on the PHP thread with
-// the result.
-func (e *Engine) runOp(o operation) {
+// the result. The event is written into buf, the memory of the event
+// before it on this goroutine, and what it returns is the memory for the
+// next: an event that was a map, encoded afterwards, cost two allocations
+// and 0.3 to 0.6 µs of a call (cairophp/benchmarks, IMPROVEMENTS.md, step 33).
+func (e *Engine) runOp(o operation, buf []byte) []byte {
 	var began time.Time
 	if o.probe != nil {
 		began = o.probe.WaitBegin()
 	}
-	// A map, encoded afterwards: the event written key by key is two
-	// allocations and 300 ns less, and calls from a few fibers at once
-	// measured a fifth slower with it, as they did not with those 300 ns
-	// spent waiting (cairophp/benchmarks, IMPROVEMENTS.md, step 31).
-	ev := map[string]any{"type": "io", "io": o.ID}
-	e.perform(o, ev)
+	res, failed := e.perform(o)
 	if o.probe != nil {
 		o.probe.WaitEnd(o.name, began)
 	}
 	if o.scoped {
 		o.thread.endScope(o.ID)
 	}
-	if err := o.thread.send(eventOther, o.request, wire.Encode(ev)); err != nil {
+	buf = ioEvent(buf[:0], o.ID, res, failed)
+	if err := o.thread.send(eventOther, o.request, buf); err != nil {
 		e.log.Error("result not sent to its php thread", "thread", o.thread.id, "op", o.name, "err", err)
 	}
+	if cap(buf) > maxEventKept {
+		return nil
+	}
+	clear(buf) // the thread has its copy: nothing of a request is kept past its operation
+	return buf
 }
 
-// perform runs o's handler and puts its result or its error in ev.
-func (e *Engine) perform(o operation, ev map[string]any) {
+// maxEventKept is the most memory of an event that a goroutine keeps for
+// its next one: a large result is not held for as long as the goroutine
+// lives.
+const maxEventKept = 4 << 10
+
+// ioEvent appends the event that tells a fiber of the end of operation id:
+// its result, or what failed. It is what wire.Encode makes of the map with
+// these keys, which are in the order it would write them in.
+func ioEvent(b []byte, id int64, res any, failed string) []byte {
+	b = wire.AppendMap(b, 3)
+	if failed != "" {
+		b = wire.AppendString(wire.AppendKey(b, "error"), failed)
+	}
+	b = wire.AppendInt(wire.AppendKey(b, "io"), id)
+	if failed == "" {
+		b = wire.AppendValue(wire.AppendKey(b, "result"), res)
+	}
+	return wire.AppendString(wire.AppendKey(b, "type"), "io")
+}
+
+// perform runs o's handler and returns its result, or what failed.
+func (e *Engine) perform(o operation) (res any, failed string) {
 	defer func() {
 		if r := recover(); r != nil {
-			delete(ev, "result")
-			ev["error"] = panicked(e.log, o.name, r)
+			res, failed = nil, panicked(e.log, o.name, r)
 		}
 	}()
 	if o.fiber != nil {
-		if res, errText := o.fiber(o.ctx, o.Payload); errText != "" {
-			ev["error"] = errText
-		} else {
-			ev["result"] = res
-		}
-		return
+		return o.fiber(o.ctx, o.Payload)
 	}
 	if o.plain == nil {
-		ev["error"] = "unknown operation " + o.name
-		return
+		return nil, "unknown operation " + o.name
 	}
 	res, err := o.plain(o.ctx, o.Payload)
 	switch {
 	case o.ctx.Err() != nil:
-		ev["error"] = CtxError(o.ctx)
+		return nil, CtxError(o.ctx)
 	case err != nil:
-		ev["error"] = err.Error()
-	default:
-		ev["result"] = res
+		return nil, err.Error()
 	}
+	return res, ""
 }
 
 // panicked is what PHP is told of an operation whose handler panicked with

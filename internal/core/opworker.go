@@ -37,8 +37,9 @@ func (e *Engine) start(w opWorker, o operation) {
 }
 
 func (e *Engine) work(w opWorker, o operation) {
+	var event []byte // the memory of the last event, which the next is written into
 	for {
-		e.runOp(o)
+		event = e.runOp(o, event)
 		t := o.thread
 		t.mu.Lock()
 		t.flying--

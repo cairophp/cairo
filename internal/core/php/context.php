@@ -17,9 +17,15 @@ namespace Cairo {
      * thread: its deadline is a time that the thread's own waits watch.
      * When a fiber asks Go for an operation, the operation runs under the
      * Go context of its request, narrowed to this context's deadline.
+     *
+     * @method static self current() The context of the running code: its request's or its async() task's, or the one that run() has made current.
      */
-    final class Context
+    final class Context extends Internal\CurrentContext
     {
+        // current() is the parent's, which is written in C (fibers.c): every
+        // wait and every Context::get() asks for it, and a method in PHP
+        // cost a PHP call around the C function that knows the answer.
+
         private static ?self $background = null;
 
         /** @var array<string, mixed> values set on this context */
@@ -177,13 +183,17 @@ namespace Cairo {
             $this->values = [];
         }
 
-        /** The context that run() has made the current one of the fiber that this one is bound to (null: this one). */
+        /**
+         * The context that run() has made the current one of the fiber that
+         * this one is bound to (null: this one). current() reads it in C, by
+         * this name (running_of() in fibers.c).
+         */
         private ?self $running = null;
 
-        public static function current(): self
+        /** @internal the context of code that is bound to none: outside every request, or in a fiber that the app made */
+        public static function background(): self
         {
-            $own = \cairo_fiber_context();
-            return $own === null ? (self::$background ??= new self(0, null)) : ($own->running ?? $own);
+            return self::$background ??= new self(0, null);
         }
 
         /**
@@ -195,7 +205,7 @@ namespace Cairo {
         public static function owner(): self
         {
             $own = \cairo_fiber_context(true);
-            return $own === null ? (self::$background ??= new self(0, null)) : ($own->running ?? $own);
+            return $own === null ? self::background() : ($own->running ?? $own);
         }
 
         /**
@@ -207,7 +217,7 @@ namespace Cairo {
          */
         public static function own(): self
         {
-            return \cairo_fiber_context(true) ?? (self::$background ??= new self(0, null));
+            return \cairo_fiber_context(true) ?? self::background();
         }
 
         /**

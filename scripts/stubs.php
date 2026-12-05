@@ -134,7 +134,9 @@ final class Stubs
                     $open++;
                 }
                 $close = $this->match($open);
-                $this->out .= $this->text($chunk, $open + 1);
+                // A parent in Cairo\Internal is left out as that namespace is:
+                // what a class has from it is in its docblock (@method).
+                $this->out .= preg_replace('/ extends Internal\\\\\w+/', '', $this->text($chunk, $open + 1));
                 $this->i = $open + 1;
                 $this->block($close, true);
                 $this->out .= '}';

@@ -209,6 +209,58 @@ PHP_FUNCTION(cairo_fiber_context)
 	RETURN_OBJ_COPY(context);
 }
 
+// Where a context keeps the one that Context::run() has made current in its
+// fiber for a while: its property `running` (context.php). Every bound
+// context is a Cairo\Context, a final class, so the place of the property
+// in the object is looked up once for the thread.
+static zval *running_of(zend_object *context)
+{
+	static __thread uint32_t offset;
+	if (offset == 0) {
+		zend_property_info *info = zend_hash_str_find_ptr(&context->ce->properties_info, ZEND_STRL("running"));
+		if (info == NULL || (info->flags & ZEND_ACC_STATIC)) {
+			return NULL;
+		}
+		offset = info->offset;
+	}
+	return OBJ_PROP(context, offset);
+}
+
+// Cairo\Internal\CurrentContext::current(): Cairo\Context
+// Context::current(), which Cairo\Context inherits: the context that the
+// running fiber is bound to, or the one that Context::run() has named
+// there for as long as its function runs. Code that is bound to none gets
+// the context of what runs outside every request, which PHP keeps
+// (Context::background()).
+static ZEND_METHOD(Cairo_Internal_CurrentContext, current)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	zend_fiber_context *ctx = EG(current_fiber_context);
+	zend_object *context = ctx != NULL ? ctx->reserved[slot] : NULL;
+	if (context == NULL) {
+		zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context"), 0);
+		zend_class_entry *ce = zend_lookup_class(name);
+		zend_string_release(name);
+		if (ce != NULL) {
+			zend_call_method_with_0_params(NULL, ce, NULL, "background", return_value);
+		}
+		return;
+	}
+	zval *running = running_of(context);
+	if (running != NULL && Z_TYPE_P(running) == IS_OBJECT) {
+		context = Z_OBJ_P(running);
+	}
+	RETURN_OBJ_COPY(context);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(arginfo_current_context, 0, 0, Cairo\\Context, 0)
+ZEND_END_ARG_INFO()
+
+static const zend_function_entry current_context_methods[] = {
+	ZEND_ME(Cairo_Internal_CurrentContext, current, arginfo_current_context, ZEND_ACC_PUBLIC | ZEND_ACC_STATIC)
+	ZEND_FE_END
+};
+
 // cairo_fiber_bind(?Fiber $fiber, ?object $context, int $request, int $deadline = 0): void
 // $fiber runs under $context from now on, for request $request (0: none),
 // whose request-local statics it sees (fiber_local.h), in the world of the
@@ -463,5 +515,12 @@ zend_result cairo_fibers_startup(void)
 		return FAILURE;  // every reserved pointer of a fiber is taken
 	}
 	zend_observer_fiber_destroy_register(fiber_destroyed);
+	// A class declared in PHP gets a method written in C only from a
+	// parent: Context::current() is called at every wait and by the app,
+	// and written in PHP it cost a PHP call around the lines above.
+	zend_class_entry ce;
+	INIT_CLASS_ENTRY(ce, "Cairo\\Internal\\CurrentContext", current_context_methods);
+	zend_class_entry *registered = zend_register_internal_class(&ce);
+	registered->ce_flags |= ZEND_ACC_EXPLICIT_ABSTRACT_CLASS;
 	return SUCCESS;
 }

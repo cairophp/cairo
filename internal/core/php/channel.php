@@ -270,7 +270,7 @@ namespace Cairo {
             $id = spl_object_id($waiter);
             $this->receivers[$id] = [$waiter, 0];
             try {
-                $ended = Internal\Scheduler::instance()->waits->park($ctx, -1.0, $waiter, Internal\Waits::PARKED);
+                $ended = $waiter->park($ctx);
             } finally {
                 unset($this->receivers[$id]);
             }
@@ -295,7 +295,7 @@ namespace Cairo {
             $id = spl_object_id($waiter);
             $this->senders[$id] = [$waiter, 0, $value];
             try {
-                $ended = Internal\Scheduler::instance()->waits->park($ctx, -1.0, $waiter, Internal\Waits::PARKED);
+                $ended = $waiter->park($ctx);
             } finally {
                 unset($this->senders[$id]);
             }
@@ -441,7 +441,9 @@ namespace Cairo\Channel {
 
 namespace Cairo\Internal {
 
-    /** @internal a fiber waiting in select() */
+    use Cairo\Context;
+
+    /** @internal a fiber waiting in select(), or in a channel's recv() or send() */
     final class Waiter
     {
         /** The id of its wait (Waits::park), 0 before it waits. */
@@ -451,6 +453,22 @@ namespace Cairo\Internal {
         public array $result = [null, null, false];
         public ?\Throwable $error = null;
 
+        /**
+         * Park the running fiber, which is a request's, until wake() or
+         * fail(), or until $ctx ends: how it ended then ('canceled' or
+         * 'deadline_exceeded'), else null. Waits::park() for a wait with no
+         * limit of its own, as one call into C: the context is asked before,
+         * and after only when nobody woke the waiter.
+         */
+        public function park(Context $ctx): ?string
+        {
+            if (($ended = $ctx->endedAs()) !== null) {
+                return $ended;
+            }
+            \cairo_park($this->op = ++Waits::$lastId, $ctx, $ctx->requestId, $ctx->deadlineTick(), Waits::PARKED);
+            return $this->done ? null : $ctx->endedAs();
+        }
+
         /** Another fiber completed one of this waiter's cases. */
         public function wake(int|string $key, mixed $value, bool $ok): void
         {
@@ -459,7 +477,7 @@ namespace Cairo\Internal {
             }
             $this->done = true;
             $this->result = [$key, $value, $ok];
-            Scheduler::instance()->waits->wake($this->op);
+            \cairo_wake($this->op);
         }
 
         public function fail(\Throwable $error): void
@@ -469,7 +487,7 @@ namespace Cairo\Internal {
             }
             $this->done = true;
             $this->error = $error;
-            Scheduler::instance()->waits->wake($this->op);
+            \cairo_wake($this->op);
         }
     }
 }

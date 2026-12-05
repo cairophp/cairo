@@ -21,7 +21,12 @@ namespace Cairo\Internal {
         public const SOCKETS = 3;
         public const OFFLOAD = 4;
 
-        private int $lastId = 0;
+        /**
+         * @internal The id of the thread's last wait: each one takes the
+         * next, here and in Waiter::park(). The thread's, as its waits in C
+         * are: static, so that taking one is no call.
+         */
+        public static int $lastId = 0;
 
         /** @var array<int, \Fiber|true> the id of a wait => who closed its socket (closed()); true: the thread's own stack did */
         private array $closers = [];
@@ -49,7 +54,7 @@ namespace Cairo\Internal {
             if ($seconds >= 0 && $seconds < 1e9 && ($limit = hrtime(true) + (int) ($seconds * 1e9)) < $at) {
                 $at = $limit;
             }
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             if ($waiter !== null) {
                 $waiter->op = $id;
             }
@@ -78,7 +83,7 @@ namespace Cairo\Internal {
         public function socket(Context $ctx, int $fd, bool $write, float $seconds): ?bool
         {
             $at = self::until($ctx, $seconds);
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             return $this->waited($ctx, $id, \cairo_wait_socket($fd, $write ? 2 : 1, $id, $ctx, $ctx->requestId, $at));
         }
 
@@ -98,7 +103,7 @@ namespace Cairo\Internal {
                 $events[$fd] = ($events[$fd] ?? 0) | 2;
             }
             $at = self::until($ctx, $seconds);
-            $id = ++$this->lastId;
+            $id = ++self::$lastId;
             return $this->waited($ctx, $id, \cairo_wait_sockets($events, $id, $ctx, $ctx->requestId, $at));
         }
 
@@ -174,12 +179,6 @@ namespace Cairo\Internal {
         {
             $ctx->ended($ended);
             return $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
-        }
-
-        /** End wait $id if it still goes on: its fiber runs at the loop's next turn. */
-        public function wake(int $id): void
-        {
-            \cairo_wake($id);
         }
 
         /**

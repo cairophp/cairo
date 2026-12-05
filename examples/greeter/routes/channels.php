@@ -156,6 +156,60 @@ return function ($http): void {
         return Response::json($out);
     });
 
+    // recv(), send() and foreach when they have to wait: what ends the wait,
+    // and that a fiber which gave up is not handed a value afterwards.
+    $http->get('/chan/waits', function (Request $req, Context $ctx): Response {
+        $out = [];
+        $short = static fn (): Context => $ctx->withTimeout(0.05);
+
+        $ch = new Channel();
+        try {
+            $short()->run(static fn () => $ch->send('late'));
+        } catch (Context\DeadlineExceeded) {
+            $out['send_gave_up'] = $ch->tryRecv() ? 'its value was still there' : 'nothing left behind';
+        }
+        try {
+            $short()->run(static fn () => $ch->recv());
+        } catch (Context\DeadlineExceeded) {
+            $out['recv_gave_up'] = $ch->trySend('x') ? 'somebody took a value' : 'nobody takes a value';
+        }
+
+        // Two receivers wait: values go to them in the order they came.
+        $first = async(static fn () => $ch->recv());
+        $second = async(static fn () => $ch->recv());
+        sleep(0);
+        $ch->send('a');
+        $ch->send('b');
+        $out['in_turn'] = [await($first), await($second)];
+
+        // A context's done() channel closes at that context's deadline, not
+        // at the one of the code that reads it.
+        $done = $short()->done();
+        try {
+            $done->recv();
+        } catch (Channel\Closed) {
+            $out['done_channel'] = 'closed';
+        }
+
+        $feed = new Channel();
+        async(static function () use ($feed): void {
+            foreach ([1, 2, 3] as $n) {
+                sleep(0);
+                $feed->send($n);
+            }
+            $feed->close();
+        });
+        $out['foreach'] = iterator_to_array($feed, false);
+
+        $inner = $short();
+        $out['current'] = [
+            Context::current() === $ctx,
+            $inner->run(static fn (): bool => Context::current() === $inner),
+            Context::current() === $ctx,
+        ];
+        return Response::json($out);
+    });
+
     // A value handed over after 1 second: many of these at once on one PHP
     // thread take about 1 second in all.
     $http->get('/chan/handoff', function (): Response {

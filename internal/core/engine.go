@@ -148,6 +148,8 @@ type thread struct {
 	scoped map[int64]context.CancelFunc
 	idle   []opWorker // goroutines that wait for an operation (opworker.go)
 	ended  bool       // the thread ended: a goroutine that finishes an operation does not wait
+	flying int        // operations of the thread that goroutines are running
+	watch  watch      // the goroutine that looks out for the next one (opwatch.go)
 
 	// Supervision (see supervise.go).
 	sendMu   sync.RWMutex  // held for reading while an event is queued; taken to set retired and gone

@@ -37,23 +37,44 @@ func (e *Engine) start(w opWorker, o operation) {
 }
 
 func (e *Engine) work(w opWorker, o operation) {
-	for ok := true; ok; o, ok = <-w {
+	for {
 		e.runOp(o)
 		t := o.thread
 		t.mu.Lock()
-		keep := !t.ended && len(t.idle) < maxIdleWorkers
-		if keep {
-			t.idle = append(t.idle, w)
-		}
+		t.flying--
+		watching := t.arm(w)
+		keep := watching || t.rest(w)
 		t.mu.Unlock()
+		if watching {
+			var caught bool
+			if o, caught, keep = t.lookOut(w); caught {
+				continue
+			}
+		}
 		if !keep {
+			return
+		}
+		var ok bool
+		if o, ok = <-w; !ok {
 			return
 		}
 	}
 }
 
+// rest puts w, which has no operation, with the goroutines that wait for
+// one, and reports whether it did: not for a thread that has ended, or that
+// has enough of them. The caller holds t.mu.
+func (t *thread) rest(w opWorker) bool {
+	if t.ended || len(t.idle) >= maxIdleWorkers {
+		return false
+	}
+	t.idle = append(t.idle, w)
+	return true
+}
+
 // endWorkers ends the goroutines that wait for an operation of thread t,
-// which has ended; those in an operation end after it.
+// which has ended; those in an operation end after it, and the one that
+// looks out for the next one ends when its time is up (opwatch.go).
 func (t *thread) endWorkers() {
 	t.mu.Lock()
 	for _, w := range t.idle {

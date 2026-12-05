@@ -127,6 +127,7 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 		return -1
 	}
 	run := operation{op: o, ctx: context.Background(), thread: t, request: -request}
+	run.ID = e.nextID.Add(1)
 	t.mu.Lock()
 	if request >= 0 {
 		c := t.calls[request]
@@ -136,9 +137,6 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 		}
 		run.ctx, run.request, run.probe = c.ctx, request, c.probe
 	}
-	w := t.worker()
-	t.mu.Unlock()
-	run.ID = e.nextID.Add(1)
 	if scope != 0 {
 		var cancel context.CancelFunc
 		if math.IsInf(scope, 1) {
@@ -148,12 +146,19 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 			run.ctx, cancel = context.WithDeadline(run.ctx, time.Unix(int64(sec), int64(frac*1e9)))
 		}
 		run.scoped = true
-		t.mu.Lock()
 		t.scoped[run.ID] = cancel
-		t.mu.Unlock()
 	}
+	t.flying++
+	var w opWorker
+	handed := t.hand(run)
+	if !handed {
+		w = t.worker()
+	}
+	t.mu.Unlock()
 	t.box.handed = 1
-	e.start(w, run)
+	if !handed {
+		e.start(w, run)
+	}
 	return C.longlong(run.ID)
 }
 

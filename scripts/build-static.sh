@@ -288,7 +288,9 @@ fi
 
 # The flag is one that PHP's headers read, not an option of its configure:
 # a PHP that stops reading it would lose the faster code without a word.
-if [ -n "$PHP_CPU_PATHS" ] && ! nm "$PREFIX/lib/libphp.a" 2>/dev/null | grep -q ' T php_base64_encode_ssse3$'; then
+# (grep reads all of nm's output: one that left at its first match would
+# end nm with a signal, which pipefail counts as a failure.)
+if [ -n "$PHP_CPU_PATHS" ] && ! nm "$PREFIX/lib/libphp.a" 2>/dev/null | grep ' T php_base64_encode_ssse3$' >/dev/null; then
   echo "PHP $PHP_VERSION was built without its CPU-specific code ($PHP_CPU_PATHS had no effect)" >&2
   exit 1
 fi

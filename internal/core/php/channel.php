@@ -53,11 +53,11 @@ namespace Cairo {
         public function send(mixed $value): void
         {
             // The commonest case by itself: room, and no receiver to hand the
-            // value to. select() is only for the wait.
+            // value to.
             if (!$this->closed && $this->receivers === [] && count($this->buffer) < $this->capacity) {
                 $this->buffer[] = $value;
             } elseif (!$this->pollSend($value)) {
-                select([[$this, $value]]);
+                $this->parkSend($value);
             }
         }
 
@@ -73,7 +73,7 @@ namespace Cairo {
             }
             $got = $this->pollRecv();
             if (!$got[0]) {
-                $got = select([$this]);
+                $got = $this->parkRecv();
             }
             if (!$got[2]) {
                 throw new Channel\Closed();
@@ -138,7 +138,7 @@ namespace Cairo {
             while (true) {
                 $got = $this->pollRecv();
                 if (!$got[0]) {
-                    $got = select([$this]);
+                    $got = $this->parkRecv();
                 }
                 if (!$got[2]) {
                     return;
@@ -248,6 +248,63 @@ namespace Cairo {
         public function remove(Internal\Waiter $waiter): void
         {
             unset($this->receivers[spl_object_id($waiter)], $this->senders[spl_object_id($waiter)]);
+        }
+
+        /**
+         * recv() when it must wait: what select([$this]) does for one case
+         * and no timeout, and nothing of what several cases need. It has
+         * just been tried, so it is not tried again, and the only deadline
+         * is the running context's. select() itself where the wait is more
+         * than a park: on a context's done() channel, whose deadline is
+         * another context's, on the thread's own stack, outside a request.
+         *
+         * @return array{int|string|null, mixed, bool} as select()
+         */
+        private function parkRecv(): array
+        {
+            $ctx = Context::current();
+            if ($this->context !== null || $ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
+                return select([$this]);
+            }
+            $waiter = new Internal\Waiter();
+            $id = spl_object_id($waiter);
+            $this->receivers[$id] = [$waiter, 0];
+            try {
+                $ended = Internal\Scheduler::instance()->waits->park($ctx, -1.0, $waiter, Internal\Waits::PARKED);
+            } finally {
+                unset($this->receivers[$id]);
+            }
+            if ($waiter->done) {
+                return $waiter->result;
+            }
+            if ($ended !== null) {
+                throw Internal\Waits::exceptionOf($ctx, $ended);
+            }
+            return [null, null, false];
+        }
+
+        /** send() when it must wait, as parkRecv() is for recv(). */
+        private function parkSend(mixed $value): void
+        {
+            $ctx = Context::current();
+            if ($ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
+                select([[$this, $value]]);
+                return;
+            }
+            $waiter = new Internal\Waiter();
+            $id = spl_object_id($waiter);
+            $this->senders[$id] = [$waiter, 0, $value];
+            try {
+                $ended = Internal\Scheduler::instance()->waits->park($ctx, -1.0, $waiter, Internal\Waits::PARKED);
+            } finally {
+                unset($this->senders[$id]);
+            }
+            if ($waiter->error !== null) {
+                throw $waiter->error;
+            }
+            if (!$waiter->done && $ended !== null) {
+                throw Internal\Waits::exceptionOf($ctx, $ended);
+            }
         }
 
         private function takeSender(): ?array

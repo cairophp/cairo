@@ -27,6 +27,18 @@ change the PHP API; patch versions do not.
   `async()` with `await()` 747 ns to 645 ns, a call on the thread 448 ns to
   388 ns. A call from a fiber costs what its hand-over between two threads
   costs, as before. Nothing behaves differently.
+- A call into Go from a fiber finds its goroutine awake. An operation that
+  found both sides asleep paid two wake-ups of threads, which were all but
+  3 µs of it. The goroutine that finished an operation now looks out for
+  the thread's next one for 20 µs before it sleeps, and the PHP thread
+  leaves it there without waking anyone. Measured on one machine (a cloud
+  VM, 4 CPUs, PHP 8.6): a call that a fiber makes alone in a loop 51.1 µs
+  to 2.7 µs, from two fibers at once 19.9 µs to 3.0 µs for each, from
+  sixteen 2.9 µs to 2.6 µs; a request that makes ten calls in a row, one
+  at a time, 1,524 to 2,540 requests a second. A request with one call is
+  as fast as it was, calls with more PHP between them than the 20 µs gain
+  nothing, and calls from 64 fibers at once cost 2.4 µs where they cost
+  2.1 µs. Nothing behaves differently.
 
 ## [0.13.0] - 2026-12-04
 

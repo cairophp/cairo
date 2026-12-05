@@ -21,7 +21,7 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 		<-release
 		return nil, nil
 	})
-	t.Cleanup(func() { delete(goOps, "test.ctx") })
+	t.Cleanup(func() { delete(ops, "test.ctx") })
 	e := &Engine{}
 	a := e.newThread(0, poolWorker, 0)
 	e.newThread(1, poolWorker, 1)
@@ -30,15 +30,15 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 	defer cancel()
 	a.calls[7] = &call{id: 7, thread: a, ctx: ctx, resp: make(chan *reply, 1)}
 
-	if e.submit(1, 7, 0, op{Op: "test.ctx"}) != -1 || e.submit(-1, 7, 0, op{Op: "test.ctx"}) != -1 ||
-		e.submit(maxThreads, 7, 0, op{Op: "test.ctx"}) != -1 {
+	if e.submit(1, 7, 0, op{handler: ops["test.ctx"]}) != -1 || e.submit(-1, 7, 0, op{handler: ops["test.ctx"]}) != -1 ||
+		e.submit(maxThreads, 7, 0, op{handler: ops["test.ctx"]}) != -1 {
 		t.Error("a caller that is not thread 0 started an operation of its request")
 	}
-	if e.submit(0, 8, 0, op{Op: "test.ctx"}) != -1 {
+	if e.submit(0, 8, 0, op{handler: ops["test.ctx"]}) != -1 {
 		t.Error("an operation started for a request the thread does not hold")
 	}
 
-	if id := int64(e.submit(0, -8, 0, op{Op: "test.ctx"})); id <= 0 {
+	if id := int64(e.submit(0, -8, 0, op{handler: ops["test.ctx"]})); id <= 0 {
 		t.Error("an operation was refused after its request's answer")
 	} else {
 		queued := a.queued()
@@ -63,7 +63,7 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 		{"the request's own context", 0, func(int64) { cancel() }, context.Canceled},
 	} {
 		queued := a.queued()
-		id := int64(e.submit(0, 7, tc.scope, op{Op: "test.ctx"}))
+		id := int64(e.submit(0, 7, tc.scope, op{handler: ops["test.ctx"]}))
 		if id <= 0 {
 			t.Fatalf("%s: the operation was refused", tc.name)
 		}
@@ -110,7 +110,7 @@ func TestSubmitMakesTheThreadLook(t *testing.T) {
 	a.box.handed = 0 // the mailbox is the thread id's, and outlives a test
 	a.calls[7] = &call{id: 7, thread: a, ctx: ctx, resp: make(chan *reply, 1)}
 
-	if e.submit(0, 7, 0, op{Op: "no such operation"}); a.box.handed != 1 {
+	if e.submit(0, 7, 0, op{handler: &handler{name: "no such operation"}}); a.box.handed != 1 {
 		t.Error("an operation did not mark the thread as having handed Go something")
 	}
 	a.box.handed = 0
@@ -132,12 +132,12 @@ func TestAnOperationThatPanicsFailsAlone(t *testing.T) {
 	RegisterFiberOp("test.fiberpanic", func(context.Context, []byte) (any, string) {
 		panic("out of range")
 	})
-	t.Cleanup(func() { delete(goOps, "test.panic"); delete(fiberOps, "test.fiberpanic") })
+	t.Cleanup(func() { delete(ops, "test.panic"); delete(ops, "test.fiberpanic") })
 	var logged strings.Builder
 	e := &Engine{log: slog.New(slog.NewTextHandler(&logged, nil))}
 	for _, name := range []string{"test.panic", "test.fiberpanic"} {
 		ev := map[string]any{"type": "io"}
-		e.perform(operation{op: op{Op: name}, ctx: context.Background()}, ev)
+		e.perform(operation{op: op{handler: ops[name]}, ctx: context.Background()}, ev)
 		if _, ok := ev["result"]; ok || ev["error"] != "internal error in "+name {
 			t.Errorf("%s: its fiber is told %v", name, ev)
 		}

@@ -846,6 +846,16 @@ namespace Cairo {
         /** @internal */ public mixed $result = null;
         /** @internal */ public ?\Throwable $error = null;
         /** @internal @var list<\Fiber> */ public array $waiters = [];
+        /** @internal @var (callable(): mixed)|null what the task runs, until it has */ public mixed $job = null;
+        /** @internal the context its fiber is bound to, until it ends */ public ?Context $context = null;
+
+        /**
+         * @internal What the task's fiber runs. The task is the fiber's job
+         * itself: a closure around $job was about a tenth of a task's cost.
+         */
+        public function run(): void
+        {
+        }
     }
 
     /**

@@ -3,6 +3,9 @@
 // For TestGoOperationArguments: what PHP values become on their way to a Go
 // operation. /args passes each as the `tags` of cache.purge, which takes a
 // list of strings, and answers what Go made of it: "ok", or why not.
+// For TestGoOperationAnswers: /answers asks for operations that do not
+// exist, whose answer is an error with the name in it, of every length
+// around the room that a direct call has for a short answer.
 
 declare(strict_types=1);
 
@@ -25,7 +28,25 @@ final class Tags implements JsonSerializable
 }
 
 $app = new App();
-$app->http(getenv('CAIRO_HTTP') ?: ':8080')->get('/args', function (): Response {
+$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http->get('/answers', function (): Response {
+    $wrong = [];
+    foreach ([...range(1, 600), 70_000] as $length) {
+        $name = str_repeat('x', $length);
+        foreach (['callNow', 'call'] as $how) {
+            try {
+                Go::$how($name, []);
+                $wrong[] = "$how $length: no error";
+            } catch (RuntimeException $e) {
+                if ($e->getMessage() !== 'unknown operation ' . $name) {
+                    $wrong[] = "$how $length: " . substr($e->getMessage(), 0, 80);
+                }
+            }
+        }
+    }
+    return Response::json($wrong);
+});
+$http->get('/args', function (): Response {
     $deep = [];
     for ($i = 0; $i < 70; $i++) {
         $deep = [$deep];

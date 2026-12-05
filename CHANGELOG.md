@@ -18,6 +18,15 @@ change the PHP API; patch versions do not.
   `Context::set()` with `get()` 52 ns to 37 ns. Nothing behaves differently.
   `Cairo\Context` now extends a class of the runtime
   (`Cairo\Internal\CurrentContext`), which holds that one method.
+- Tasks cost less, and a call into Go on its thread. A task of `async()`
+  is the job of its fiber itself, where a closure was made around it, and
+  the end of a fiber's context looks before it works. An operation in Go is
+  found with no copy of its name, in one table for both kinds, its arguments
+  are copied once, and a call on the thread gets a short answer written
+  into room of the caller's. Measured on one machine, PHP 8.6 with the JIT:
+  `async()` with `await()` 747 ns to 645 ns, a call on the thread 448 ns to
+  388 ns. A call from a fiber costs what its hand-over between two threads
+  costs, as before. Nothing behaves differently.
 
 ## [0.13.0] - 2026-12-04
 

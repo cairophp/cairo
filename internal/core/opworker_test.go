@@ -16,7 +16,7 @@ func TestWorkersWaitForTheNextOperation(t *testing.T) {
 		<-release
 		return nil, nil
 	})
-	t.Cleanup(func() { delete(goOps, "test.hold") })
+	t.Cleanup(func() { delete(ops, "test.hold") })
 	e := &Engine{}
 	a := e.newThread(0, poolWorker, 0)
 	t.Cleanup(func() { e.failCalls(a, true) })
@@ -37,7 +37,7 @@ func TestWorkersWaitForTheNextOperation(t *testing.T) {
 	}
 	run := func(n int) {
 		for i := 0; i < n; i++ {
-			e.submit(0, 7, 0, op{Op: "test.hold"})
+			e.submit(0, 7, 0, op{handler: ops["test.hold"]})
 		}
 		for i := 0; i < n; i++ {
 			<-started

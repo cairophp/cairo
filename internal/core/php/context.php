@@ -172,15 +172,21 @@ namespace Cairo {
         /** @internal runs deferred callbacks and drops this fiber's values */
         public function finish(): void
         {
-            while (($fn = array_pop($this->deferred)) !== null) {
-                try {
-                    $fn();
-                } catch (\Throwable $e) {
-                    error_log('cairo: deferred callback failed: ' . $e);
+            // Most fibers defer nothing and set no value: asking first is
+            // cheaper than the call and the write that find nothing.
+            if ($this->deferred !== []) {
+                while (($fn = array_pop($this->deferred)) !== null) {
+                    try {
+                        $fn();
+                    } catch (\Throwable $e) {
+                        error_log('cairo: deferred callback failed: ' . $e);
+                    }
                 }
             }
             $this->finished = true;
-            $this->values = [];
+            if ($this->values !== []) {
+                $this->values = [];
+            }
         }
 
         /**

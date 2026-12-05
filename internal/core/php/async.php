@@ -17,6 +17,32 @@ namespace Cairo {
         /** @internal */ public mixed $result = null;
         /** @internal */ public ?\Throwable $error = null;
         /** @internal @var list<\Fiber> */ public array $waiters = [];
+        /** @internal @var (callable(): mixed)|null what the task runs, until it has */ public mixed $job = null;
+        /** @internal the context its fiber is bound to, until it ends */ public ?Context $context = null;
+
+        /**
+         * @internal What the task's fiber runs. The task is the fiber's job
+         * itself: a closure around $job was about a tenth of a task's cost.
+         */
+        public function run(): void
+        {
+            $job = $this->job;
+            $context = $this->context;
+            $this->job = $this->context = null;
+            try {
+                $this->result = \cairo_guard($job);
+            } catch (\Throwable $e) {
+                $this->error = $e;
+                Scheduler::instance()->taskFailed();
+            } finally {
+                $context->finish();
+            }
+            $this->done = true;
+            foreach ($this->waiters as $waiter) {
+                Scheduler::instance()->ready($waiter);
+            }
+            $this->waiters = [];
+        }
     }
 
     /**
@@ -105,22 +131,9 @@ namespace Cairo\Internal {
             $task->done = true;
             return $task;
         }
-        $context = $parent->child();
-        Scheduler::instance()->startFiber(static function () use ($fn, $task, $context): void {
-            try {
-                $task->result = \cairo_guard($fn);
-            } catch (\Throwable $e) {
-                $task->error = $e;
-                Scheduler::instance()->taskFailed();
-            } finally {
-                $context->finish();
-            }
-            $task->done = true;
-            foreach ($task->waiters as $waiter) {
-                Scheduler::instance()->ready($waiter);
-            }
-            $task->waiters = [];
-        }, $context);
+        $task->job = $fn;
+        $task->context = $parent->child();
+        Scheduler::instance()->startFiber($task, $task->context);
         return $task;
     }
 }

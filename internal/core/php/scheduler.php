@@ -11,6 +11,7 @@ namespace Cairo\Internal {
 
     use Cairo\App;
     use Cairo\Context;
+    use Cairo\Task;
 
     /**
      * What answers the requests of one type on a thread. A server's PHP file
@@ -107,9 +108,9 @@ namespace Cairo\Internal {
         public function __construct(private readonly App $app)
         {
             $this->waits = new Waits();
-            $this->work = function (\Closure|array $job): void {
+            $this->work = function (\Closure|array|Task $job): void {
                 do {
-                    $job instanceof \Closure ? $job() : $this->serve($job);
+                    $job instanceof Task ? $job->run() : ($job instanceof \Closure ? $job() : $this->serve($job));
                     unset($job);   // an idle fiber must not keep the last job's captures alive
                 } while (($job = \cairo_fiber_idle()) !== null);
             };
@@ -188,14 +189,14 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Run $job in a fiber bound to $context: a closure, or the event of
-         * a request to serve. A fiber whose job is done waits for the next one
-         * (cairo_fiber_idle() in fibers.c), and a new fiber is made only when
-         * none waits.
+         * Run $job in a fiber bound to $context: a closure, a task of
+         * async(), or the event of a request to serve. A fiber whose job is
+         * done waits for the next one (cairo_fiber_idle() in fibers.c), and a
+         * new fiber is made only when none waits.
          *
-         * @param \Closure|array<string, mixed> $job
+         * @param \Closure|Task|array<string, mixed> $job
          */
-        public function startFiber(\Closure|array $job, Context $context): void
+        public function startFiber(\Closure|array|Task $job, Context $context): void
         {
             if (!\cairo_fiber_reuse($context, $context->requestId, $job)) {
                 $fiber = new \Fiber($this->work);

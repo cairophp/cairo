@@ -149,10 +149,15 @@ func TestNoOperationIsLostBetweenWatches(t *testing.T) {
 	if got := ran.Load(); got != total {
 		t.Errorf("%d operations ran, want %d", got, total)
 	}
-	a.mu.Lock()
-	flying := a.flying
-	a.mu.Unlock()
-	if flying != 0 {
-		t.Errorf("%d operations are counted as under way after all have reported", flying)
+	// A goroutine reports its operation before it counts it as done.
+	flying := func() int {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.flying
+	}
+	for end := time.Now().Add(5 * time.Second); flying() != 0; runtime.Gosched() {
+		if time.Now().After(end) {
+			t.Fatalf("%d operations are still counted as under way after all have reported", flying())
+		}
 	}
 }

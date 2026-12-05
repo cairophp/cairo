@@ -13,11 +13,11 @@ import (
 	"github.com/cairophp/cairo/internal/wire"
 )
 
-// op is an operation a fiber asked Go to perform while it is suspended,
-// looked up by name and given the payload.
+// op is an operation a fiber asked Go to perform while it is suspended:
+// what its name stands for (named in goops.go), and the payload it is given.
 type op struct {
-	ID      int64
-	Op      string
+	ID int64
+	*handler
 	Payload string
 }
 
@@ -46,13 +46,13 @@ func (e *Engine) runOp(o operation) {
 	ev := map[string]any{"type": "io", "io": o.ID}
 	e.perform(o, ev)
 	if o.probe != nil {
-		o.probe.WaitEnd(o.Op, began)
+		o.probe.WaitEnd(o.name, began)
 	}
 	if o.scoped {
 		o.thread.endScope(o.ID)
 	}
 	if err := o.thread.send(eventOther, o.request, wire.Encode(ev)); err != nil {
-		e.log.Error("result not sent to its php thread", "thread", o.thread.id, "op", o.Op, "err", err)
+		e.log.Error("result not sent to its php thread", "thread", o.thread.id, "op", o.name, "err", err)
 	}
 }
 
@@ -61,23 +61,22 @@ func (e *Engine) perform(o operation, ev map[string]any) {
 	defer func() {
 		if r := recover(); r != nil {
 			delete(ev, "result")
-			ev["error"] = panicked(e.log, o.Op, r)
+			ev["error"] = panicked(e.log, o.name, r)
 		}
 	}()
-	if h, ok := fiberOps[o.Op]; ok {
-		if res, errText := h(o.ctx, []byte(o.Payload)); errText != "" {
+	if o.fiber != nil {
+		if res, errText := o.fiber(o.ctx, []byte(o.Payload)); errText != "" {
 			ev["error"] = errText
 		} else {
 			ev["result"] = res
 		}
 		return
 	}
-	h, ok := goOps[o.Op]
-	if !ok {
-		ev["error"] = "unknown operation " + o.Op
+	if o.plain == nil {
+		ev["error"] = "unknown operation " + o.name
 		return
 	}
-	res, err := h(o.ctx, []byte(o.Payload))
+	res, err := o.plain(o.ctx, []byte(o.Payload))
 	switch {
 	case o.ctx.Err() != nil:
 		ev["error"] = CtxError(o.ctx)

@@ -165,13 +165,13 @@ PHP_FUNCTION(cairo_go_call)
 		smart_str_free(&encoded);
 		RETURN_THROWS();
 	}
-	if (ZSTR_LEN(encoded.s) > INT_MAX) {
+	if (ZSTR_LEN(encoded.s) > INT_MAX || ZSTR_LEN(name) > INT_MAX) {
 		smart_str_free(&encoded);
 		zend_value_error("cairo_go_call(): the arguments are larger than 2 GB");
 		RETURN_THROWS();
 	}
 	int n = 0;
-	char *res = goCall(ZSTR_VAL(name), ZSTR_VAL(encoded.s), (int)ZSTR_LEN(encoded.s), &n);
+	char *res = goCall(ZSTR_VAL(name), (int)ZSTR_LEN(name), ZSTR_VAL(encoded.s), (int)ZSTR_LEN(encoded.s), &n);
 	smart_str_free(&encoded);
 	int ok = cairo_wire_decode(res, n < 0 ? 0 : (size_t)n, return_value);
 	free(res);

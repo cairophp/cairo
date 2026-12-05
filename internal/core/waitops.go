@@ -14,5 +14,5 @@ import "C"
 //
 //export goFiberCall
 func goFiberCall(tid C.int, request C.longlong, scope C.double, name *C.char, nn C.int, payload *C.char, np C.int) C.longlong {
-	return engine.submit(tid, int64(request), float64(scope), op{Op: C.GoStringN(name, nn), Payload: C.GoStringN(payload, np)})
+	return engine.submit(tid, int64(request), float64(scope), op{handler: named(name, nn), Payload: C.GoStringN(payload, np)})
 }

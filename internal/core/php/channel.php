@@ -340,7 +340,7 @@ namespace Cairo {
                 }
             }
             try {
-                $ended = Internal\Scheduler::instance()->waits->park($ctx, $wait, $waiter);
+                $ended = Internal\Scheduler::instance()->waits->park($ctx, $wait, $waiter, Internal\Waits::PARKED);
             } finally {
                 foreach ($cases as $case) {
                     ($case instanceof Channel ? $case : $case[0])->remove($waiter);

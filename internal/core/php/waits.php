@@ -31,10 +31,12 @@ namespace Cairo\Internal {
          * until wake() with the id that $waiter got in `op`, or until $ctx
          * ends. Returns how $ctx ended ('canceled' or 'deadline_exceeded'),
          * or null: the time was up, or the waiter was woken and says so.
-         * $kind is one of the constants above. The thread keeps the fiber
-         * and its timer in C (cairo_park() in parked.c).
+         * $kind is one of the constants above; it has no default, because
+         * one that names a constant is evaluated again at every call. The
+         * thread keeps the fiber and its timer in C (cairo_park() in
+         * parked.c).
          */
-        public function park(Context $ctx, float $seconds, ?Waiter $waiter = null, int $kind = self::PARKED): ?string
+        public function park(Context $ctx, float $seconds, ?Waiter $waiter, int $kind): ?string
         {
             if ($ctx->requestId === 0) {
                 throw new \LogicException('Cairo I/O must run inside a request handler or an async() task');

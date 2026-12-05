@@ -210,7 +210,7 @@ namespace Cairo {
                 if ($waiter->park === null) {
                     \Fiber::suspend();
                 } else {
-                    $ended = Scheduler::instance()->waits->park($ctx, $this->acquireTimeout, $waiter->park);
+                    $ended = Scheduler::instance()->waits->park($ctx, $this->acquireTimeout, $waiter->park, Internal\Waits::PARKED);
                 }
             } finally {
                 unset($this->waiters[$id]);

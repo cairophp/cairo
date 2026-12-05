@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"math"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // An operation runs under the context of its request, which only the thread
@@ -136,13 +139,35 @@ func TestAnOperationThatPanicsFailsAlone(t *testing.T) {
 	var logged strings.Builder
 	e := &Engine{log: slog.New(slog.NewTextHandler(&logged, nil))}
 	for _, name := range []string{"test.panic", "test.fiberpanic"} {
-		ev := map[string]any{"type": "io"}
-		e.perform(operation{op: op{handler: ops[name]}, ctx: context.Background()}, ev)
-		if _, ok := ev["result"]; ok || ev["error"] != "internal error in "+name {
-			t.Errorf("%s: its fiber is told %v", name, ev)
+		res, failed := e.perform(operation{op: op{handler: ops[name]}, ctx: context.Background()})
+		if res != nil || failed != "internal error in "+name {
+			t.Errorf("%s: its fiber is told %v, %q", name, res, failed)
 		}
 		if !strings.Contains(logged.String(), "op="+name) || !strings.Contains(logged.String(), "operation_test.go") {
 			t.Errorf("%s: the log has no panic with its stack: %s", name, logged.String())
+		}
+	}
+}
+
+// The event of a finished operation is written key by key, and PHP reads
+// it as the map it was: the bytes are the map's encoding, also behind what
+// the memory held before.
+func TestTheEventOfAnOperationIsItsMapEncoded(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		res    any
+		failed string
+		want   map[string]any
+	}{
+		{"a result", map[string]any{"rows": 3, "ok": true}, "", map[string]any{"type": "io", "io": int64(9), "result": map[string]any{"rows": 3, "ok": true}}},
+		{"no result", nil, "", map[string]any{"type": "io", "io": int64(9), "result": nil}},
+		{"bytes", []byte("body"), "", map[string]any{"type": "io", "io": int64(9), "result": []byte("body")}},
+		{"an error", nil, "canceled", map[string]any{"type": "io", "io": int64(9), "error": "canceled"}},
+		{"an error beside a result", "left over", "refused", map[string]any{"type": "io", "io": int64(9), "error": "refused"}},
+	} {
+		kept := append(make([]byte, 0, 64), "the event before"...)
+		if got, want := ioEvent(kept[:0], 9, tc.res, tc.failed), wire.Encode(tc.want); !bytes.Equal(got, want) {
+			t.Errorf("%s: the event is %q, want %q", tc.name, got, want)
 		}
 	}
 }

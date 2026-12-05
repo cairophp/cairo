@@ -7,7 +7,10 @@ PHP thread can hold thousands of requests at once.
 
 > Status: v0.13.1. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
-> [CHANGELOG.md](CHANGELOG.md) lists what changed. Design doc:
+> [CHANGELOG.md](CHANGELOG.md) lists what changed. The documentation is at
+> [cairophp.github.io/docs](https://cairophp.github.io/docs/), and
+> [How Cairo works](https://cairophp.github.io/docs/how-cairo-works.html)
+> follows a request through the process, step by step. Design doc:
 > [Cairo: architecture and design proposal](https://claude.ai/artifact/PBihYMjib8P4eh56BboTPa)
 
 ```php
@@ -49,9 +52,10 @@ cairo php artisan migrate
 
 ## Install
 
-Cairo ships as one static binary for Linux on amd64 and arm64, with PHP 8.5,
+Cairo ships as one static binary for Linux on amd64 and arm64, with PHP 8.6,
 opcache and the extensions built in. Nothing else is needed at run time, not even
-libc. This installs the latest release into `/usr/local/bin`, after checking
+libc. Each release also has a binary and an image for PHP 8.3, 8.4 and 8.5
+(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.13-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
 it against the release's `SHA256SUMS`:
 
 ```sh
@@ -63,7 +67,7 @@ yourself. In a container, and on macOS and Windows through Docker, use the
 [official image](https://github.com/cairophp/docs/blob/main/docker.md):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.5
+FROM ghcr.io/cairophp/cairo:0.13
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -76,23 +80,60 @@ It runs on Linux (amd64 and arm64); see
 yourself, see [Building](https://github.com/cairophp/docs/blob/main/building.md). For your IDE and PHPStan, add the
 [stubs package](https://github.com/cairophp/docs/blob/main/ide.md).
 
+## What runs on it
+
+- **An app written for Cairo:** a `server.php` like the one above, in fiber
+  mode: every request in its own fiber, with `async()`, channels, deadlines
+  and `offload()`.
+- **Laravel:** [cairophp/laravel](https://github.com/cairophp/laravel), a
+  runtime with one booted app per thread and a world per request, or
+  [cairophp/laravel-octane](https://github.com/cairophp/octane), a driver
+  for Laravel Octane.
+- **Symfony:** [cairophp/symfony-runtime](https://github.com/cairophp/symfony-runtime)
+  serves the app's own front controller.
+- **PSR-15 apps, and code that is not fiber-safe:** [isolated mode](https://github.com/cairophp/docs/blob/main/isolated-mode.md)
+  gives each request a thread of its own for its length.
+- **WordPress and other script apps:** [classic mode](https://github.com/cairophp/docs/blob/main/classic.md) runs
+  a PHP request for each HTTP request, as PHP-FPM does; `cairo serve` on a
+  folder needs no `server.php`.
+
+PHP's own functions wait without holding their thread (streams, PDO MySQL
+and PostgreSQL, curl, `sleep()`), and so do the C extensions that were
+measured, once they are loaded
+([extensions and other waits](https://github.com/cairophp/docs/blob/main/nonblocking.md)).
+
 ## Documentation
 
-The user documentation is in [cairophp/docs](https://github.com/cairophp/docs):
+The user documentation is in [cairophp/docs](https://github.com/cairophp/docs),
+and as a site at [cairophp.github.io/docs](https://cairophp.github.io/docs/):
 
+- **Guides:** [sixteen tutorials](https://github.com/cairophp/docs/blob/main/guides/README.md) that build a service
+  step by step, from a first app to Laravel, Symfony, WordPress, gRPC and a
+  server in production
 - **Start:** [install](https://github.com/cairophp/docs/blob/main/install.md), [Docker](https://github.com/cairophp/docs/blob/main/docker.md),
-  [PHP command line](https://github.com/cairophp/docs/blob/main/cli.md),
-  [how it works](https://github.com/cairophp/docs/blob/main/how-it-works.md), [stability](https://github.com/cairophp/docs/blob/main/stability.md)
-- **Serving:** [gRPC](https://github.com/cairophp/docs/blob/main/grpc.md), [middleware](https://github.com/cairophp/docs/blob/main/middleware.md),
-  [response cache](https://github.com/cairophp/docs/blob/main/response-cache.md), [TLS](https://github.com/cairophp/docs/blob/main/tls.md)
-- **Concurrency:** [context and deadlines](https://github.com/cairophp/docs/blob/main/context.md),
+  [adding PHP extensions](https://github.com/cairophp/docs/blob/main/extensions.md), [PHP command line](https://github.com/cairophp/docs/blob/main/cli.md),
+  [how it works](https://github.com/cairophp/docs/blob/main/how-it-works.md), [stability](https://github.com/cairophp/docs/blob/main/stability.md),
+  [upgrading](https://github.com/cairophp/docs/blob/main/upgrading.md)
+- **API:** [every class and function](https://github.com/cairophp/docs/blob/main/api.md),
+  [the command line](https://github.com/cairophp/docs/blob/main/command-line.md)
+- **Serving:** [HTTP server](https://github.com/cairophp/docs/blob/main/http-server.md), [HTTPS and HTTP/2](https://github.com/cairophp/docs/blob/main/https.md),
+  [gRPC](https://github.com/cairophp/docs/blob/main/grpc.md), [middleware](https://github.com/cairophp/docs/blob/main/middleware.md),
+  [response cache](https://github.com/cairophp/docs/blob/main/response-cache.md), [compression](https://github.com/cairophp/docs/blob/main/compression.md),
+  [streaming and Server-Sent Events](https://github.com/cairophp/docs/blob/main/streaming.md),
+  [WebSockets and topics](https://github.com/cairophp/docs/blob/main/websockets.md), [the Mercure hub](https://github.com/cairophp/docs/blob/main/mercure.md),
+  [TLS](https://github.com/cairophp/docs/blob/main/tls.md)
+- **Concurrency:** [the three modes](https://github.com/cairophp/docs/blob/main/modes.md),
+  [context and deadlines](https://github.com/cairophp/docs/blob/main/context.md),
   [async, await and offload](https://github.com/cairophp/docs/blob/main/concurrency.md),
   [request state](https://github.com/cairophp/docs/blob/main/context-values.md), [runtime hooks](https://github.com/cairophp/docs/blob/main/runtime-hooks.md),
+  [extensions and other waits](https://github.com/cairophp/docs/blob/main/nonblocking.md),
   [finding blocking code](https://github.com/cairophp/docs/blob/main/blocking.md)
-- **Data and I/O:** [PostgreSQL](https://github.com/cairophp/docs/blob/main/postgresql.md),
+- **Data and I/O:** [MySQL and MariaDB](https://github.com/cairophp/docs/blob/main/mysql.md), [PostgreSQL](https://github.com/cairophp/docs/blob/main/postgresql.md),
   [connection pools](https://github.com/cairophp/docs/blob/main/pools.md), [`Cairo\Net`](https://github.com/cairophp/docs/blob/main/net.md)
 - **Running applications:** [isolated mode](https://github.com/cairophp/docs/blob/main/isolated-mode.md),
+  [classic mode](https://github.com/cairophp/docs/blob/main/classic.md),
   [PSR-15, Symfony and Laravel](https://github.com/cairophp/docs/blob/main/frameworks.md),
+  [compatibility](https://github.com/cairophp/docs/blob/main/compatibility.md), [reloading the code](https://github.com/cairophp/docs/blob/main/reload.md),
   [thread supervision](https://github.com/cairophp/docs/blob/main/supervision.md),
   [metrics, health probes and tracing](https://github.com/cairophp/docs/blob/main/observability.md)
 - **Tooling:** [IDE and static analysis](https://github.com/cairophp/docs/blob/main/ide.md),
@@ -135,37 +176,35 @@ people and coding agents alike. Changes go through pull requests against
 `main`; add a line to `CHANGELOG.md` under Unreleased. To report a security
 problem, see [SECURITY.md](SECURITY.md).
 
-Benchmarks against PHP-FPM, FrankenPHP, RoadRunner and Swoole, and the log of
-every performance change with its measured effect, are in
+Benchmarks against PHP-FPM, FrankenPHP, RoadRunner, Swoole and others, and the
+log of every performance change with its measured effect, are in
 [cairophp/benchmarks](https://github.com/cairophp/benchmarks).
 
 ## Layout
 
 ```
-cmd/cairo/            the binary (serve, php, gen)
-internal/codegen/     cairo gen: PHP classes and clients from .proto files
-internal/core/        the core engine: embedded PHP (C bridge), PHP threads, the goroutines of Go operations, offload pool
+cmd/cairo/            the binary (serve, php, gen, version)
+internal/core/        the core engine: embedded PHP (C bridge), PHP threads, the scheduler's loop, the queues between Go and PHP, the goroutines of Go operations, offload pool
 internal/core/php/    the core's PHP side (embedded in the binary); runtime.php is what every PHP thread runs
-internal/sapi/        the extensions next to the embedded PHP: runtime hooks, PDO pgsql, clients, diagnostics
+internal/wire/        the binary format of what crosses between Go and the PHP threads
 internal/spec/        the server declaration sent by server.php
-internal/httpserver/  net/http server built from the declaration
+internal/sapi/        the extensions next to the embedded PHP: runtime hooks, non-blocking waits, clients, diagnostics
+internal/httpserver/  net/http server built from the declaration: routes, cache, compression, streams, WebSockets
+internal/grpcserver/  grpc-go server, proto compilation, health, reflection
+internal/pbwire/      a gRPC message between protobuf's bytes and PHP's array
+internal/duplex/      the two ends of a stream as PHP has them (gRPC streams, streamed answers, WebSockets)
 internal/middleware/  Go middleware declared from PHP (HTTP and gRPC)
+internal/servertls/   certificates of a declared server: files, or ACME
 internal/cachetag/    tags of cached responses, for Cairo\Cache::purge()
 internal/telemetry/   metrics (Prometheus), traces (OpenTelemetry) and readiness, as server.php declared them
-internal/grpcserver/  grpc-go server, proto compilation, health, reflection
+internal/mercurehub/  the Mercure hub of $http->mercure() (AGPL-3.0; left out with TAGS=nomercure)
 internal/filewatch/   tells cairo serve --watch when the code of the app changes
+internal/codegen/     cairo gen: PHP classes and clients from .proto files
 php/                  the PHP side of the extensions, one file per concern (embedded in the binary)
-php/cache.php         Cairo\Cache, loaded on first use
-php/pool.php          Cairo\Pool, loaded on first use
-examples/greeter/     HTTP + gRPC example
-examples/isolated/    isolated mode: superglobals, echo/header(), resets
-examples/frameworks/  PSR-15 handlers and Symfony-style kernels (composer install first)
-examples/supervise/   thread restart after a fatal error, maxRequests and maxMemory
-examples/blocking/    detectBlocking: logs requests that hold their PHP thread
-examples/cache/       response cache: ->cache() and Cache::purge()
-examples/pool/        Cairo\Pool: wait timeout, reset, lifetimes
-examples/mercure/     a Mercure hub in the server: $http->mercure() and mercure_publish()
-examples/reload/      new code in a running server: cairo serve --watch and kill -USR1
+examples/             a runnable app for each feature, which the end-to-end tests serve:
+                      greeter (HTTP + gRPC), isolated, classic, frameworks, worlds, streaming,
+                      websocket, mercure, compress, cache, pool, nonblocking, blocking, deadline,
+                      supervise, reload, observability, https, cli and more
 
 stubs/                Cairo's PHP API as stubs for IDEs (generated by scripts/stubs.php)
 test/                 end-to-end tests
@@ -173,6 +212,7 @@ third_party/NOTICES   licenses of code Cairo adapts (PHP embed SAPI, FrankenPHP)
 AGENTS.md             how to build, test and change Cairo (CLAUDE.md points here)
 install.sh            installs the release binary for this machine
 Dockerfile.image      the official image, built from a release's binaries
+Dockerfile.native     the native image, which loads extensions built with the PHP image's tools
 SECURITY.md           how to report a vulnerability
 CHANGELOG.md          what changed in each release
 LICENSE, NOTICE       Apache-2.0

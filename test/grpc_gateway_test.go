@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -150,13 +151,22 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 	}
 	internal("a stream of the backend's that broke", cs.RecvMsg(reply))
 
+	// A call that finds the connection to the backend still going down
+	// fails with that connection's end, which names no address. Only a
+	// call that has to dial fails with the address it could not reach, so
+	// the gateway is called until its log has that one.
 	behind.Stop()
-	_, err = g.call(ctx, "SayHello", map[string]any{"name": "Cairo"})
-	internal("a backend that is down", err)
+	down := 0
+	waitUntil(t, "the log has "+lis.Addr().String(), func() bool {
+		_, err := g.call(ctx, "SayHello", map[string]any{"name": "Cairo"})
+		internal("a backend that is down", err)
+		down++
+		return strings.Contains(log.String(), lis.Addr().String())
+	})
 
 	// The log has what the callers did not get. A call is answered before
 	// its line is written, so the last one may still be on its way.
-	for _, want := range []string{"cannot ask " + backendSecret, "the stream of " + backendSecret + " broke", lis.Addr().String()} {
+	for _, want := range []string{"cannot ask " + backendSecret, "the stream of " + backendSecret + " broke"} {
 		waitUntil(t, "the log has "+want, func() bool { return strings.Contains(log.String(), want) })
 	}
 	resp, err := http.Get("http://" + ops + "/metrics")
@@ -173,7 +183,7 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 	}
 	want := []string{
 		`cairo_grpc_call_duration_seconds_count{code="Internal",method="helloworld.Greeter/CountUp"} 1`,
-		`cairo_grpc_call_duration_seconds_count{code="Internal",method="helloworld.Greeter/SayHello"} 4`,
+		fmt.Sprintf(`cairo_grpc_call_duration_seconds_count{code="Internal",method="helloworld.Greeter/SayHello"} %d`, 3+down),
 		`cairo_grpc_call_duration_seconds_count{code="NotFound",method="helloworld.Greeter/SayHello"} 1`,
 		`cairo_grpc_call_duration_seconds_count{code="OK",method="helloworld.Greeter/SayHello"} 1`,
 	}

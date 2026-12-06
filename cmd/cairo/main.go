@@ -71,7 +71,7 @@ func run(args []string) error {
 		usage()
 		return nil
 	case "version":
-		fmt.Println("cairo", version)
+		printVersion()
 		return nil
 	case "serve":
 		return serve(args[1:])

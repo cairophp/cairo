@@ -7,6 +7,19 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-06
+
+Two fixes for apps that are served as they are. The default static binary
+runs PHP's code for the CPU it is on, which PHP's build leaves out on musl:
+hashing, base64 and their kin are as fast as in the glibc binary. And in
+fiber mode PHP's default locale is each request's own, which a Symfony app
+that is served side by side counts on. The image tag `0.13` stays as it is.
+
+**Upgrading.** One thing to check, in fiber mode only: an app that set the
+default locale (`Locale::setDefault()`) once, in the first request of a
+thread and for all that follow, sets it while it boots instead. What a
+request sets now ends with that request.
+
 ### Changed
 
 - The static binary on musl (the default download, and the Alpine image)
@@ -1802,7 +1815,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/cairophp/cairo/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/cairophp/cairo/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/cairophp/cairo/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/cairophp/cairo/compare/v0.12.0...v0.12.1

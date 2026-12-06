@@ -7,6 +7,33 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- In fiber mode PHP's default locale (ext/intl: `Locale::setDefault()`, the
+  ini setting `intl.default_locale`) is each request's own, as it is under
+  PHP-FPM. A framework sets it for every request (Symfony's
+  `Request::setLocale()`), and PHP's formatters read it in C, so a request
+  that waited went on with the locale of whichever request had run last on
+  its thread, and the next request started with it. A request now starts
+  with the locale its thread had when it began to serve (php.ini's, or what
+  the booting app set), sees its own `Locale::setDefault()` to its end, and
+  what it set ends with it. It costs nothing until two requests with
+  different locales take turns on a thread, and then about 90 ns a switch
+  between them. Isolated and classic mode are as before. An app that set
+  the locale once, in the first request of a thread and for all that
+  follow, sets it while it boots instead.
+- The static binary on musl (the default download, and the Alpine image)
+  is built with PHP's code for the CPU it runs on. PHP's configure leaves
+  that code out on musl, so SHA-256 never used the SHA extensions and
+  base64, `crc32()`, `addslashes()` and their kin ran their plain versions:
+  a SHA-256 of 50 MiB took 144 ms in the static binary against 31 ms in the
+  glibc one. The build now turns it on for x86-64, PHP picks each function
+  when it starts by what the CPU has, as its macOS and Windows builds do,
+  and the build fails if the code is missing. A PHP 8.6 built for musl with
+  and without the switch: that SHA-256 137 ms to 32 ms, with the same
+  answers. The glibc binaries (`-gnu`) and the `-trixie` images always had
+  it. arm64 is as before.
+
 ## [0.13.1] - 2026-12-05
 
 The calls that every request makes of the engine cost less: a channel, a

@@ -11,18 +11,35 @@
 // request runs with the values of whoever resumed it. A request's store is
 // referenced by the request, until cairo_local_end(), and by each fiber
 // bound to it, so it lives as long as any of its fibers.
+//
+// A registered ini setting (cairo_local_ini()) is a request's own the same
+// way, for what PHP keeps there and PHP-FPM would take back at the end of a
+// request (the default locale). PHP has the setting once for the thread, so
+// a store remembers what it was when its request last ran, and the value
+// is set again when a fiber of another request runs next. A switch to
+// PHP's main context, where the scheduler runs no code of the app, sets
+// nothing: a request that goes on after its own wait finds its value there
+// and pays a comparison.
 
 #include <php.h>
 #include <zend_fibers.h>
 #include <zend_extensions.h>
+#include <zend_ini.h>
 #include <zend_observer.h>
 
 #include "fiber_local.h"
 #include "worlds.h"
 
+// The ini settings a thread can have registered: each costs every switch
+// between two requests a comparison.
+#define CAIRO_LOCAL_INI_MAX 8
+
 typedef struct cairo_local_store {
 	uint32_t refs;
 	zval *values;  // one per slot; UNDEF while its request runs
+	// What each registered ini setting was when the request last ran (NULL:
+	// what PHP started the thread with), read when another request ran next.
+	zend_string *ini[CAIRO_LOCAL_INI_MAX];
 	struct cairo_local_store *next_dead;
 } cairo_local_store;
 
@@ -36,6 +53,9 @@ static __thread bool cairo_requests_init;
 static __thread cairo_local_store cairo_boot;
 static __thread cairo_local_store *cairo_live;  // whose values are in the slots; NULL: the boot store
 static __thread cairo_local_store *cairo_dead;  // unreferenced, freed at the next safe point
+static __thread zend_ini_entry *cairo_inis[CAIRO_LOCAL_INI_MAX];  // the registered ini settings
+static __thread uint32_t cairo_ini_count;
+static __thread cairo_local_store *cairo_ini_live;  // whose settings PHP has now; NULL: nobody's that still runs
 
 // A fiber's store, in a reserved slot of its context (NULL: the boot store).
 static int cairo_local_slot = -1;
@@ -59,6 +79,72 @@ void cairo_leave_property(zval *value, const zend_property_info *info)
 	} ZEND_REF_FOREACH_TYPE_SOURCES_END();
 }
 
+// What the setting is now, for a store to keep: a value that was set while
+// the thread ran is a string of this thread's. One that was never set is
+// PHP's own, which every thread shares: nobody counts a reference to it.
+static zend_string *cairo_ini_now(const zend_ini_entry *e)
+{
+	return e->modified && e->value != NULL ? zend_string_copy(e->value) : NULL;
+}
+
+// Gives the setting the value a request left it with. No PHP code runs for
+// it: an ini setting's handler is C, so this is safe inside a fiber switch.
+static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
+{
+	if (want == NULL) {
+		if (e->modified) {
+			zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
+		}
+		return;
+	}
+	if (e->modified && e->value != NULL && (e->value == want || zend_string_equals(e->value, want))) {
+		return;
+	}
+	// A value that the setting took before: its handler takes it again.
+	zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true);
+}
+
+// A fiber of the request of in runs next: PHP gets its ini settings, and
+// the request that ran before keeps what PHP had.
+static void cairo_ini_enter(cairo_local_store *in)
+{
+	if (in == cairo_ini_live) {
+		return;
+	}
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		if (cairo_ini_live != NULL) {
+			zend_string *was = cairo_ini_live->ini[i];
+			cairo_ini_live->ini[i] = cairo_ini_now(cairo_inis[i]);
+			if (was != NULL) {
+				zend_string_release(was);
+			}
+		}
+		cairo_ini_set(cairo_inis[i], in->ini[i]);
+	}
+	cairo_ini_live = in;
+}
+
+static void cairo_ini_free(cairo_local_store *s)
+{
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		if (s->ini[i] != NULL) {
+			zend_string_release(s->ini[i]);
+			s->ini[i] = NULL;
+		}
+	}
+}
+
+// s can run no more. The settings it left with PHP stay until a request
+// runs next, which then has nobody to keep them for.
+static void cairo_queue_dead(cairo_local_store *s)
+{
+	if (s == cairo_ini_live) {
+		cairo_ini_live = NULL;
+	}
+	s->next_dead = cairo_dead;
+	cairo_dead = s;
+}
+
 // Values are freed only from PHP functions, never inside a fiber switch,
 // where a destructor running PHP code could switch fibers itself.
 static void cairo_free_dead(void)
@@ -66,6 +152,7 @@ static void cairo_free_dead(void)
 	while (cairo_dead != NULL) {
 		cairo_local_store *s = cairo_dead;
 		cairo_dead = s->next_dead;
+		cairo_ini_free(s);
 		for (uint32_t i = 0; i < cairo_slot_count; i++) {
 			cairo_leave_property(&s->values[i], cairo_slot_infos[i]);
 			zval_ptr_dtor(&s->values[i]);
@@ -83,8 +170,7 @@ static void cairo_release(cairo_local_store *s)
 	if (s == cairo_live) {
 		return;  // its values are in the slots: queued when the switch moves them out
 	}
-	s->next_dead = cairo_dead;
-	cairo_dead = s;
+	cairo_queue_dead(s);
 }
 
 static cairo_local_store *cairo_new_store(void)
@@ -99,6 +185,11 @@ static cairo_local_store *cairo_new_store(void)
 		// still: the request gets its value, not the reference, through
 		// which its writes would be every request's.
 		ZVAL_COPY_DEREF(&s->values[i], cairo_live == NULL ? cairo_slots[i] : &cairo_boot.values[i]);
+	}
+	memset(s->ini, 0, sizeof(s->ini));
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		// What the thread set before its first request, as for the statics.
+		s->ini[i] = cairo_boot.ini[i] != NULL ? zend_string_copy(cairo_boot.ini[i]) : NULL;
 	}
 	return s;
 }
@@ -118,16 +209,18 @@ static void cairo_local_move(cairo_local_store *next)
 		ZVAL_UNDEF(&in->values[i]);
 	}
 	cairo_live = next;
+	if (next != NULL && cairo_ini_count > 0) {
+		cairo_ini_enter(next);
+	}
 	if (out != &cairo_boot && out->refs == 0) {
-		out->next_dead = cairo_dead;
-		cairo_dead = out;
+		cairo_queue_dead(out);
 	}
 }
 
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
-	if (cairo_slot_count == 0) {
+	if (cairo_slot_count == 0 && cairo_ini_count == 0) {
 		return;
 	}
 	cairo_local_store *next = to->reserved[cairo_local_slot];
@@ -157,6 +250,55 @@ bool cairo_local_has(const zval *slot)
 	return false;
 }
 
+// Whether the thread has served no request yet: a slot or a setting that
+// came later would be missing in the stores of the requests under way.
+static bool cairo_local_open(void)
+{
+	return cairo_live == NULL && !(cairo_requests_init && zend_hash_num_elements(&cairo_requests) > 0);
+}
+
+static void cairo_requests_table(void)
+{
+	if (!cairo_requests_init) {
+		zend_hash_init(&cairo_requests, 64, NULL, NULL, 0);
+		cairo_requests_init = true;
+	}
+}
+
+// cairo_local_ini(string $name): bool. The ini setting is each request's
+// own from now on: a request starts with what the setting is now, and what
+// it sets ends with it. False for a setting that PHP does not have (its
+// extension is not loaded) or that code may not set.
+PHP_FUNCTION(cairo_local_ini)
+{
+	zend_string *name;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(name)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!cairo_local_open()) {
+		zend_throw_error(NULL, "request-local ini settings must be registered before the server starts");
+		RETURN_THROWS();
+	}
+	zend_ini_entry *e = zend_hash_find_ptr(EG(ini_directives), name);
+	if (cairo_local_slot < 0 || e == NULL || (e->modifiable & ZEND_INI_USER) == 0) {
+		RETURN_FALSE;
+	}
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		if (cairo_inis[i] == e) {
+			RETURN_TRUE;
+		}
+	}
+	if (cairo_ini_count == CAIRO_LOCAL_INI_MAX) {
+		zend_throw_error(NULL, "a thread has at most %d request-local ini settings", CAIRO_LOCAL_INI_MAX);
+		RETURN_THROWS();
+	}
+	cairo_inis[cairo_ini_count] = e;
+	cairo_boot.ini[cairo_ini_count] = cairo_ini_now(e);
+	cairo_ini_count++;
+	cairo_requests_table();
+	RETURN_TRUE;
+}
+
 // cairo_local_register(string $class, string $property): void
 PHP_FUNCTION(cairo_local_register)
 {
@@ -165,7 +307,7 @@ PHP_FUNCTION(cairo_local_register)
 		Z_PARAM_STR(class_name)
 		Z_PARAM_STR(name)
 	ZEND_PARSE_PARAMETERS_END();
-	if (cairo_live != NULL || (cairo_requests_init && zend_hash_num_elements(&cairo_requests) > 0)) {
+	if (!cairo_local_open()) {
 		zend_throw_error(NULL, "request-local statics must be registered before the server starts");
 		RETURN_THROWS();
 	}
@@ -198,15 +340,12 @@ PHP_FUNCTION(cairo_local_register)
 	cairo_boot.values = safe_erealloc(cairo_boot.values, cairo_slot_count + 1, sizeof(zval), 0);
 	ZVAL_UNDEF(&cairo_boot.values[cairo_slot_count]);
 	cairo_slot_count++;
-	if (!cairo_requests_init) {
-		zend_hash_init(&cairo_requests, 64, NULL, NULL, 0);
-		cairo_requests_init = true;
-	}
+	cairo_requests_table();
 }
 
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 {
-	if (cairo_local_slot < 0 || cairo_slot_count == 0) {
+	if (cairo_local_slot < 0 || (cairo_slot_count == 0 && cairo_ini_count == 0)) {
 		return;
 	}
 	cairo_free_dead();
@@ -270,9 +409,11 @@ void cairo_local_shutdown(void)
 	zend_hash_destroy(&cairo_requests);
 	cairo_free_dead();
 	if (cairo_live != NULL && cairo_live->refs == 0) {
+		cairo_ini_free(cairo_live);
 		efree(cairo_live->values);  // they are in the slots
 		efree(cairo_live);
 	}
+	cairo_ini_free(&cairo_boot);
 	for (uint32_t i = 0; i < cairo_slot_count; i++) {
 		// The boot values, when a request's are in the slots.
 		cairo_leave_property(&cairo_boot.values[i], cairo_slot_infos[i]);
@@ -292,6 +433,8 @@ void cairo_local_request_end(void)
 	cairo_requests_init = false;
 	cairo_boot = (cairo_local_store){0};
 	cairo_live = cairo_dead = NULL;
+	cairo_ini_count = 0;
+	cairo_ini_live = NULL;
 }
 
 void cairo_fiber_local_startup(void)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cairophp/cairo"
@@ -53,6 +54,35 @@ func init() {
 	cairo.QuickFunc("test.channel", func(struct{}) (chan int, error) { return make(chan int), nil })
 	cairo.QuickFunc("test.list", func(in []string) (int, error) { return len(in), nil })
 	cairo.QuickFunc("test.any", func(in any) (any, error) { return in, nil })
+	cairo.QuickFunc("test.parcel", func(in parcel) (parcel, error) {
+		if in.Note == "keep" {
+			kept = in
+		}
+		if in.Note == "panic" {
+			panic("on purpose")
+		}
+		return in, nil
+	})
+	cairo.Func("test.parcel_later", func(_ context.Context, in parcel) (parcel, error) { return in, nil })
+}
+
+// parcel has a field of each kind that a call could leave behind.
+type parcel struct {
+	Note  string            `json:"note"`
+	N     int64             `json:"n"`
+	To    *point            `json:"to"`
+	Tags  []string          `json:"tags"`
+	Meta  map[string]string `json:"meta"`
+	Extra any               `json:"extra"`
+}
+
+var kept parcel
+
+func full(note string) map[string]any {
+	return map[string]any{
+		"note": note, "n": int64(7), "to": map[string]any{"lat": 1.5, "lng": 2.5},
+		"tags": []any{"a", "b"}, "meta": map[string]any{"k": "v"}, "extra": []any{int64(1), "two"},
+	}
 }
 
 func call(t *testing.T, name string, ctx context.Context, args any) ([]byte, *funcs.Failure) {
@@ -144,6 +174,104 @@ func TestListsAndUntypedValues(t *testing.T) {
 	if failed != nil || string(res) != string(wire.Encode(in)) {
 		t.Errorf("any: %x, %+v", res, failed)
 	}
+}
+
+func TestACallStartsWithZeroValues(t *testing.T) {
+	alone, _ := wire.Marshal(parcel{N: 3})
+	for _, name := range []string{"test.parcel", "test.parcel_later"} {
+		for range 20 {
+			if _, failed := call(t, name, context.Background(), full("all")); failed != nil {
+				t.Fatal(failed)
+			}
+			// A call that fails after its argument was read leaves nothing either.
+			call(t, name, context.Background(), map[string]any{"note": "x", "tags": []any{"a"}, "n": "many"})
+			res, failed := call(t, name, context.Background(), map[string]any{"n": int64(3)})
+			if failed != nil || string(res) != string(alone) {
+				t.Fatalf("%s after a call with every field: %x, %+v", name, res, failed)
+			}
+		}
+	}
+}
+
+func TestAPanicLeavesNothingForTheNextCall(t *testing.T) {
+	func() {
+		defer func() { recover() }()
+		call(t, "test.parcel", context.Background(), full("panic"))
+		t.Error("no panic")
+	}()
+	alone, _ := wire.Marshal(parcel{N: 3})
+	if res, failed := call(t, "test.parcel", context.Background(), map[string]any{"n": int64(3)}); failed != nil || string(res) != string(alone) {
+		t.Fatalf("%x, %+v", res, failed)
+	}
+}
+
+// A function may keep what it was given: neither the caller's bytes, which
+// are its own again after the call, nor a later call changes it.
+func TestWhatAFunctionKeepsIsItsOwn(t *testing.T) {
+	var f funcs.Func
+	for _, f = range funcs.All() {
+		if f.Name == "test.parcel" {
+			break
+		}
+	}
+	args := wire.Encode(full("keep"))
+	if _, failed := f.Call(context.Background(), args, nil); failed != nil {
+		t.Fatal(failed)
+	}
+	want, _ := wire.Marshal(kept)
+	for i := range args {
+		args[i] ^= 0xff
+	}
+	other := full("other")
+	other["tags"], other["meta"], other["to"] = []any{"x", "y"}, map[string]any{"k": "w"}, map[string]any{"lat": 9.0, "lng": 9.0}
+	for range 20 {
+		if _, failed := call(t, "test.parcel", context.Background(), other); failed != nil {
+			t.Fatal(failed)
+		}
+	}
+	if got, _ := wire.Marshal(kept); string(got) != string(want) {
+		t.Fatalf("what the function kept changed:\n%x\n%x", got, want)
+	}
+}
+
+func TestTheResultGoesBehindWhatIsThere(t *testing.T) {
+	for _, f := range funcs.All() {
+		if f.Name != "test.sum" {
+			continue
+		}
+		room := make([]byte, 3, 64)
+		copy(room, "abc")
+		res, failed := f.Call(context.Background(), wire.Encode(map[string]any{"from": map[string]any{"lat": 1.5}}), room)
+		if failed != nil || string(res) != "abc"+string(wire.Encode(1.5)) || &res[0] != &room[0] {
+			t.Fatalf("%q, %+v", res, failed)
+		}
+	}
+}
+
+func TestCallsAtTheSameTime(t *testing.T) {
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			in := full(fmt.Sprint("goroutine ", g))
+			in["n"] = int64(g)
+			want := wire.Encode(in)
+			var back map[string]any
+			for range 500 {
+				res, failed := call(t, "test.parcel", context.Background(), in)
+				if failed != nil {
+					t.Error(failed)
+					return
+				}
+				if err := wire.Unmarshal(res, &back); err != nil || string(wire.Encode(back)) != string(want) {
+					t.Errorf("goroutine %d got %v, %v", g, back, err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestTheTableNamesTypes(t *testing.T) {

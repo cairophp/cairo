@@ -252,3 +252,17 @@ func TestPHPCommandLineReadsPHPIni(t *testing.T) {
 		}
 	}
 }
+
+// A script that looks for a class in the Cairo namespace which is not there,
+// as a framework does for the classes a package of that namespace might
+// have (Symfony, for a bundle's extension), gets PHP's answer: the runtime
+// is loaded and its files are gone, so nothing tries to load it again.
+func TestPHPCommandLineLooksForAMissingCairoClass(t *testing.T) {
+	code := `spl_autoload_register(fn (string $class) => print("asked for $class\n"));
+var_dump(class_exists('Cairo\\Packaged\\Missing'), class_exists('Cairo\\Context'));`
+	got := runCLI(t, cliRun{args: []string{"php", "-r", code}})
+	want := "asked for Cairo\\Packaged\\Missing\nbool(false)\nbool(true)\n"
+	if got.status != 0 || got.stderr != "" || got.stdout != want {
+		t.Errorf("status %d, stderr %q, stdout %q, want %q", got.status, got.stderr, got.stdout, want)
+	}
+}

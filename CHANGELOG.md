@@ -7,6 +7,26 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- The static binary on musl for x86-64 (the default download, and the
+  Alpine image) copies memory with a routine of its own. musl's `memcpy()`
+  there is a plain loop, and PHP copies memory all the time, mostly a few
+  dozen bytes whose number differs from call to call: such a copy took 25
+  to 35 ns in the binary against 4 to 5 ns with glibc's, and one of a few
+  KiB around twice as long. The binary now brings `memmove()` and
+  `memcpy()` for everything linked into it: one routine on SSE2, which
+  every x86-64 CPU has, with `rep movsb` for the long copies of a CPU that
+  reports a fast one, so it still starts on any x86-64 CPU. Measured with
+  only that routine replaced in the released 0.13.3 binary: on one thread a
+  loop of SHA-256 over short strings is 6% faster, encoding and decoding
+  JSON 5%, and building HTML from strings 18%; a Symfony and a Laravel app
+  under load answer 3 to 4% more requests a second on a page that mixes
+  queries, HTTP calls and hashing, and 4 to 11% more on a route that only
+  hashes, with the same memory. A hello page is level within the noise of
+  the runs. The glibc binaries (`-gnu`), the `-trixie` images and arm64 are
+  as before.
+
 ## [0.13.3] - 2026-12-06
 
 One fix, for `cairo php`: `bin/console` and Composer's scripts work again

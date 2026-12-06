@@ -28,6 +28,12 @@ import (
 	"sort"
 )
 
+// Version counts the changes to the format that code outside this
+// repository would have to follow. testdata/vectors.txt is the format in
+// examples: values that every decoder reads the same, and bytes that every
+// decoder refuses.
+const Version = 1
+
 // Tags; keep in sync with internal/core/wire.h.
 const (
 	TagNull   = 0

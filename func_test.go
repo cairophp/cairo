@@ -59,7 +59,7 @@ func call(t *testing.T, name string, ctx context.Context, args any) ([]byte, *fu
 	t.Helper()
 	for _, f := range funcs.All() {
 		if f.Name == name {
-			return f.Call(ctx, wire.Encode(args))
+			return f.Call(ctx, wire.Encode(args), nil)
 		}
 	}
 	t.Fatalf("no function %s", name)
@@ -121,7 +121,7 @@ func TestArgumentsThatDoNotFit(t *testing.T) {
 		}
 	}
 	for _, f := range funcs.All() {
-		if _, failed := f.Call(context.Background(), []byte{wire.TagMap, 9}); failed == nil || failed.Kind != funcs.Arguments {
+		if _, failed := f.Call(context.Background(), []byte{wire.TagMap, 9}, nil); failed == nil || failed.Kind != funcs.Arguments {
 			t.Errorf("%s took malformed arguments: %+v", f.Name, failed)
 		}
 	}

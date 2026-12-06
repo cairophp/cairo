@@ -33,7 +33,7 @@ func panics(f func()) (msg string) {
 }
 
 func TestRegister(t *testing.T) {
-	call := func(context.Context, []byte) ([]byte, *Failure) { return nil, nil }
+	call := func(context.Context, []byte, []byte) ([]byte, *Failure) { return nil, nil }
 	Register(Func{Name: "b.two", Call: call})
 	Register(Func{Name: "a.one", Quick: true, Call: call})
 	for want, f := range map[string]Func{

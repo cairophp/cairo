@@ -77,6 +77,8 @@ func fail(_ context.Context, in struct {
 		return "", cairo.Error{Kind: "not_found", Message: "no such order"}
 	case "plain":
 		return "", errors.New("the database said no")
+	case "long":
+		return "", errors.New(strings.Repeat("e", 5000))
 	case "panic":
 		panic("a bug in a native function")
 	}
@@ -100,13 +102,13 @@ func wait(ctx context.Context, in struct {
 // they are: how the tests show the decoder in C the values of
 // internal/wire/testdata/vectors.txt, the malformed ones too. Only code of
 // this module can register a call on bytes.
-func raw(_ context.Context, args []byte) ([]byte, *funcs.Failure) {
+func raw(_ context.Context, args, out []byte) ([]byte, *funcs.Failure) {
 	// The argument is ['hex' => '...']: a map of one string.
 	const head = 1 + 4 + 4 + len("hex") + 1 + 4
 	if len(args) < head {
 		return nil, &funcs.Failure{Kind: funcs.Arguments, Message: "probe.raw takes ['hex' => string]"}
 	}
-	b, err := hex.DecodeString(string(args[head:]))
+	b, err := hex.AppendDecode(out, args[head:])
 	if err != nil {
 		return nil, &funcs.Failure{Kind: funcs.Arguments, Message: err.Error()}
 	}

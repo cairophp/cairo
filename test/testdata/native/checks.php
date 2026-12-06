@@ -11,6 +11,8 @@ declare(strict_types=1);
 use Cairo\Native;
 use Cairo\NativeException;
 
+require_once __DIR__ . '/quick.php';
+
 /**
  * Runs every check.
  *
@@ -26,6 +28,12 @@ function native_checks(): array
             if ($problem !== null) {
                 $wrong[] = "$name$how: $problem";
             }
+        }
+    }
+    foreach (native_quick_way() as $name => $problem) {
+        $checked++;
+        if ($problem !== null) {
+            $wrong[] = "$name: $problem";
         }
     }
     return ['checked' => $checked, 'wrong' => $wrong];

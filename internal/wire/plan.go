@@ -12,7 +12,7 @@ import (
 // decoder reads one value into v, which is of the type the decoder was
 // made for, and says where the value ended. What a type needs is found
 // once, as for the encoder: four floats into a struct measured 140 ns with
-// a look at each value's type and each key in the type's table, and 95 ns
+// a look at each value's type and each key in the type's table, and 80 ns
 // with a decoder for the type.
 //
 // A decoder has a short way for the value its type most often gets (a

@@ -64,6 +64,23 @@ fi
 JOBS="$(nproc)"
 mkdir -p "$DEPS" "$(dirname "$OUT")"
 
+# PHP has faster code for what a CPU can do beyond x86-64's baseline (SHA-NI
+# for SHA-256, SSSE3 and AVX2 for base64, SSE4.2 for crc32 and addslashes) and
+# picks it when the process starts, where the compiler has
+# __attribute__((target)). Its configure does not ask on musl: the rule is
+# about the ifunc attribute, which musl has not, and it skips both questions.
+# Without ifunc PHP sets function pointers at module startup, as it does on
+# macOS, so the answer to the second question is all that is missing. Every
+# file that reads PHP's headers must agree on it (some functions are pointers
+# with it), so Cairo's C code gets the same flag below. x86-64 only: on arm64
+# the switch changes nothing that was measured.
+PHP_CPU_PATHS=""
+if [ -z "$GLIBC" ] && [ "$(uname -m)" = x86_64 ] &&
+  echo 'static __attribute__((target("ssse3"))) int f(void) { return 0; } int main(void) { return f(); }' |
+  "${CC:-cc}" -Werror -x c -o /dev/null - 2>/dev/null; then
+  PHP_CPU_PATHS="-DHAVE_FUNC_ATTRIBUTE_TARGET=1"
+fi
+
 # Every library is linked statically, so pkg-config must list what each
 # library needs in turn.
 export PKG_CONFIG="pkg-config --static"
@@ -256,7 +273,7 @@ done
   cd "$PHP_SRC"
   [ -x configure ] || ./buildconf --force
   # shellcheck disable=SC2086
-  ./configure \
+  CPPFLAGS="${CPPFLAGS:+$CPPFLAGS }$PHP_CPU_PATHS" ./configure \
     --prefix="$PREFIX" \
     --enable-zts \
     --enable-embed=static \
@@ -267,6 +284,16 @@ done
   make install
 )
 mark "php-$PHP_VERSION"
+fi
+
+# The flag is one that PHP's headers read, not an option of its configure:
+# a PHP that stops reading it would lose the faster code without a word.
+# (Counted, so that grep reads all of nm's output: a grep that leaves at its
+# first match, as -q and one that writes to /dev/null do, ends nm with a
+# signal, which pipefail counts as a failure.)
+if [ -n "$PHP_CPU_PATHS" ] && [ "$(nm "$PREFIX/lib/libphp.a" 2>/dev/null | grep -c ' T php_base64_encode_ssse3$' || true)" = 0 ]; then
+  echo "PHP $PHP_VERSION was built without its CPU-specific code ($PHP_CPU_PATHS had no effect)" >&2
+  exit 1
 fi
 
 if [ "${STAGE:-}" = php ]; then
@@ -284,7 +311,7 @@ objcopy --redefine-sym poll=cairo_libpq_poll "$DEPS/lib/libpq.a"
 
 PHP_CONFIG="$PREFIX/bin/php-config"
 export CGO_ENABLED=1
-export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ"
+export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ $PHP_CPU_PATHS"
 # libphp.a first, then what it needs. The group lets the linker go back and
 # forth between libraries that need each other. ext/intl is C++.
 # Cairo's curl hook takes over two libcurl functions by renaming calls to

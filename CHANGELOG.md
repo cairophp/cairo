@@ -7,6 +7,11 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-06
+
+One change, for the static binary on musl for x86-64: it copies memory
+faster. Nothing to configure and no change to the PHP API.
+
 ### Changed
 
 - The static binary on musl for x86-64 (the default download, and the
@@ -1853,7 +1858,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.4...HEAD
+[0.13.4]: https://github.com/cairophp/cairo/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/cairophp/cairo/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/cairophp/cairo/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/cairophp/cairo/compare/v0.13.0...v0.13.1

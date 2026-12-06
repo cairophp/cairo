@@ -7,6 +7,10 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- Documentation: an Arabic README (`README.ar.md`), linked from the top of `README.md`.
+
 ## [0.13.3] - 2026-12-06
 
 One fix, for `cairo php`: `bin/console` and Composer's scripts work again

@@ -7,6 +7,36 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- Native functions: Go code of your app, compiled into the binary and
+  called from PHP by name. In Go, `cairo.Func("geo.geocode", fn)` registers
+  a function that may wait: it runs on a goroutine under the request's
+  context while the fiber that called is suspended, so its PHP thread
+  serves other requests meanwhile, and it ends with the request's deadline,
+  a client that left or `cancel()`. `cairo.QuickFunc("geo.distance", fn)`
+  registers one that only computes: it runs on the calling PHP thread. In
+  PHP, `Cairo\Native::call('geo.distance', ['from' => $a, 'to' => $b])`
+  passes an array, which is read into the function's argument struct by its
+  `json` tags, and returns the result as PHP values, with no JSON text in
+  between and strings that may hold any bytes. A failure is a
+  `Cairo\NativeException` whose `kind` is the function's own
+  (`cairo.Error{Kind: "not_found"}`) or one of `unknown`, `arguments`,
+  `error` and `internal`; a function that panics fails its own call and the
+  server goes on. Only a registered name can be called: a name that comes
+  from a request reaches nothing else in the binary. Measured on one thread
+  of a cloud VM: a quick function with no arguments 0.39 µs, with two
+  points of two floats 0.76 µs, and a function that waits 1.4 to 2.2 µs
+  when it is alone on its thread. A binary has the functions of the Go
+  packages that its `cmd/cairo` imports: build Cairo from its source with a
+  file there that imports yours. `examples/native` has an app.
+- `cairo funcs` lists the native functions of a binary: each name, whether
+  it runs on the calling thread or waits, and its types.
+- The wire format between Go and PHP has a version (1) and a file of
+  examples that every decoder must agree on, valid and malformed
+  (`internal/wire/testdata/vectors.txt`); the decoders in Go and in C are
+  tested against it.
+
 ## [0.13.4] - 2026-12-06
 
 One change, for the static binary on musl for x86-64: it copies memory

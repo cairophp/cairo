@@ -57,6 +57,7 @@ func usage() {
                            as PHP-FPM serves it: classic mode, each request runs its script
   cairo php [options] <file.php> [args...]    PHP's command line (cairo php -h)
   cairo gen [--out DIR] [-I DIR]... <file.proto>...
+  cairo funcs                                 the native functions compiled into this binary
   cairo version`)
 }
 
@@ -76,6 +77,8 @@ func run(args []string) error {
 		return serve(args[1:])
 	case "gen":
 		return gen(args[1:])
+	case "funcs":
+		return listFuncs()
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])

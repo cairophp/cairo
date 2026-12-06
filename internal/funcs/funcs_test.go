@@ -46,11 +46,28 @@ func TestRegister(t *testing.T) {
 			t.Errorf("%q: got %q", want, msg)
 		}
 	}
+	OnStart(func(context.Context) error { return nil })
 	got := All()
 	if len(got) != 2 || got[0].Name != "a.one" || !got[0].Quick || got[1].Name != "b.two" {
 		t.Fatalf("got %+v", got)
 	}
 	if msg := panics(func() { Register(Func{Name: "late.one", Call: call}) }); !strings.Contains(msg, "after the start") {
 		t.Errorf("a function registered after All(): %q", msg)
+	}
+	if msg := panics(func() { OnStart(nil) }); !strings.Contains(msg, "after the start") || len(Starts()) != 1 {
+		t.Errorf("OnStart after All(): %q, %d kept", msg, len(Starts()))
+	}
+}
+
+func TestCallHandlerNeedsAServer(t *testing.T) {
+	if _, failed := CallHandler(context.Background(), "a.one", nil); failed == nil || failed.Kind != NotRunning {
+		t.Fatalf("with no server: %+v", failed)
+	}
+	ServeHandlers(func(_ context.Context, name string, args []byte) ([]byte, *Failure) {
+		return append([]byte(name), args...), nil
+	})
+	t.Cleanup(func() { ServeHandlers(nil) })
+	if res, failed := CallHandler(context.Background(), "a.one", []byte("!")); failed != nil || string(res) != "a.one!" {
+		t.Fatalf("got %q, %+v", res, failed)
 	}
 }

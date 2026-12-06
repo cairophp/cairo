@@ -32,6 +32,12 @@ func RegisterFuncs() {
 	for _, f := range funcs.All() {
 		op := nativeOp + f.Name
 		call := f.Call
+		if !f.Quick {
+			// A handler call from inside the function is told by its context (handlers.go).
+			call = func(ctx context.Context, args []byte) ([]byte, *funcs.Failure) {
+				return f.Call(context.WithValue(ctx, inFunc{}, true), args)
+			}
+		}
 		core.RegisterOp(op, func(ctx context.Context, args []byte) (any, error) {
 			res, failed := call(ctx, args)
 			if failed != nil {

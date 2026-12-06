@@ -37,6 +37,8 @@ namespace Cairo {
         private array $handlers = [];
         /** @var list<string> handler id => route ("GET /users/{id}", "helloworld.Greeter") */
         private array $routes = [];
+        /** @var array<string, int> handle()'s names => handler id */
+        private array $named = [];
 
         /** Number of PHP threads: 'auto' (one per CPU core) or a number. */
         public function threads(int|string $threads): static
@@ -489,6 +491,40 @@ namespace Cairo {
             return $server;
         }
 
+        /**
+         * Declares a handler that the app's Go code calls by name, with
+         * cairo.Call(ctx, 'orders.paid', $in, &$out): a consumer of a queue
+         * or a timer that Go runs (cairo.OnStart) and whose work is PHP's.
+         *
+         *     $app->handle('orders.paid', function (array $order, Context $ctx): array {
+         *         return ['ok' => $orders->markPaid((int) $order['id'])];
+         *     });
+         *
+         * $handler is fn (array $args, Context $ctx): mixed. A call runs as
+         * a request does: in a fiber of its own, under a context that ends
+         * with the caller's, and it counts against maxInFlight(). What it
+         * returns goes back to Go as a copy. An exception fails the call:
+         * a Cairo\NativeException with its kind, anything else as "php"
+         * with its message, and its trace in the log.
+         *
+         * A name is lowercase words of letters, digits and underscores
+         * joined by dots, 64 bytes at most. Go reaches the handlers
+         * declared here and nothing else of the app's PHP.
+         *
+         * @param callable(array<mixed>, Context): mixed $handler
+         */
+        public function handle(string $name, callable $handler): static
+        {
+            if (strlen($name) > 64 || preg_match('/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/D', $name) !== 1) {
+                throw new \InvalidArgumentException("handle(): '$name' is not a handler's name: lowercase words joined by dots, 64 bytes at most");
+            }
+            if (isset($this->named[$name])) {
+                throw new \LogicException("handle(): the handler $name is declared twice");
+            }
+            $this->named[$name] = $this->register($handler, 'handler:' . $name);
+            return $this;
+        }
+
         /** @internal */
         public function register(mixed $handler, string $route = ''): int
         {
@@ -503,6 +539,9 @@ namespace Cairo {
          */
         public function scriptsOnly(): bool
         {
+            if ($this->named !== []) {
+                return false;   // a handler call is no script: the scheduler answers it
+            }
             foreach ($this->servers as $servers) {
                 foreach ($servers as $server) {
                     if (!$server instanceof Http\Server || !$server->scriptsOnly()) {
@@ -537,6 +576,9 @@ namespace Cairo {
             $spec['extensions']['timing'] = ['slow_requests' => $this->slowRequests, 'heavy_routes' => $this->isolated() ? 0.0 : $this->heavyRoutes];
             $spec['extensions']['blocking'] = ['after' => $this->detectBlocking];
             $spec['extensions']['tracing'] = $this->tracing;
+            if ($this->named !== []) {
+                $spec['extensions']['handlers'] = $this->named;
+            }
             return $spec;
         }
     }

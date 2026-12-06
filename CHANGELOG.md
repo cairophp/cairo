@@ -43,6 +43,23 @@ change the PHP API; patch versions do not.
   builder has no Mercure hub unless `--mercure` asks for it: the hub is
   under the AGPL-3.0. `cairo version` lists the modules of such a binary,
   each with its version and checksum.
+- Go calls PHP: `$app->handle('orders.paid', fn (array $order, Context $ctx) => ...)`
+  declares a handler by name in server.php, and your Go code runs it with
+  `cairo.Call(ctx, "orders.paid", order, &result)`. A call runs as a
+  request does: in a fiber of a PHP thread, so 50 calls whose handlers each
+  wait a second are answered by one thread in a second, under a context
+  that ends with the caller's, and with its route (`handler:orders.paid`)
+  in the slow request log. What the handler returns crosses back as a copy;
+  an exception fails the call with its kind (`Cairo\NativeException`), or
+  as `php` with its message. `cairo.OnStart(fn)` starts what lives beside
+  the requests, a consumer of a queue or a timer, once the server runs, and
+  its context ends when the server stops. Go reaches only the handlers that
+  server.php declared. A call that could only wait for itself is refused
+  at once (`reentrant`): from a `QuickFunc`, and from inside a `Func` in
+  isolated or classic mode or with `maxInFlight()`. Measured on one thread
+  of a cloud VM: 50 µs for a call alone (the thread is woken for it, as for
+  a request), and 220,000 to 390,000 calls a second when they come 8 to 64
+  at a time. `examples/native` keeps the app's stores in Go this way.
 - `cairo funcs` lists the native functions of a binary: each name, whether
   it runs on the calling thread or waits, and its types.
 - The wire format between Go and PHP has a version (1) and a file of

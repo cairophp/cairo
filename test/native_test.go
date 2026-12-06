@@ -190,10 +190,16 @@ func TestNativeFunctionSuspendsOnlyItsFiber(t *testing.T) {
 		t.Errorf("took %s: the calls were not concurrent", took)
 	}
 
+	// Go has the stores from PHP's handler once the server has started.
+	if err := waitForAnswer(base+"/nearest?to=30.0444,31.2357", `{"store":"Zamalek","km":2.4}`, 5*time.Second); err != nil {
+		t.Error(err)
+	}
 	// A quick function and the kinds of the example's failures.
 	for path, want := range map[string]string{
 		"/distance?from=30.0444,31.2357&to=31.2001,29.9187": `200 {"km":180}`,
 		"/distance?from=30.0444,31.2357&to=north":           `422 {"error":"out_of_range"}`,
+		"/nearest?to=31.0,30.0":                             `200 {"store":"Alexandria","km":23.6}`,
+		"/nearest?to=north":                                 `422 {"error":"out_of_range"}`,
 		"/geocode?q=Atlantis":                               `404 {"error":"not_found"}`,
 		"/geocode":                                          `422 {"error":"invalid"}`,
 	} {

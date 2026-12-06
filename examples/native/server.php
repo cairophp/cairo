@@ -7,12 +7,18 @@
 // runs in Go while its fiber is suspended and the thread serves the other
 // requests. `cairo funcs` lists what a binary has.
 //
+// And the other way: Go calls PHP. $app->handle() declares a handler by
+// name, which the app's Go code calls with cairo.Call(). geo/stores.go asks
+// for the stores when the server has started (cairo.OnStart) and keeps a
+// copy in Go, which geo.nearest reads.
+//
 // A binary has these two when it is built with the tag `examplefuncs`
 // (cmd/cairo/examplefuncs.go imports the package).
 
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Middleware;
@@ -35,6 +41,16 @@ function point(?string $text): array
 }
 
 $app = new App();
+
+// What Go asks for with cairo.Call(ctx, "stores.all", nil, &list). A
+// handler runs as a request does, in a fiber, under the caller's deadline:
+// in an app these are rows of its database.
+$app->handle('stores.all', fn (array $args, Context $ctx): array => [
+    ['name' => 'Zamalek', 'lat' => 30.0609, 'lng' => 31.2197],
+    ['name' => 'Alexandria', 'lat' => 31.2001, 'lng' => 29.9187],
+    ['name' => 'Aswan', 'lat' => 24.0889, 'lng' => 32.8998],
+]);
+
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
     ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
 
@@ -47,6 +63,16 @@ $http->get('/distance', function (Request $req): Response {
         return Response::json(['error' => $e->kind], 422);
     }
     return Response::json(['km' => round($km, 1)]);
+});
+
+// /nearest?to=30.04,31.24 is answered from Go's copy of the stores.
+$http->get('/nearest', function (Request $req): Response {
+    try {
+        $near = Native::call('geo.nearest', point($req->query('to')));
+    } catch (NativeException $e) {
+        return Response::json(['error' => $e->kind], $e->kind === 'not_ready' ? 503 : 422);
+    }
+    return Response::json(['store' => $near['store'], 'km' => round($near['km'], 1)]);
 });
 
 // /geocode?q=Cairo waits for the geocoder in Go. The request's deadline and

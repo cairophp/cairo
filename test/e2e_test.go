@@ -65,8 +65,9 @@ func run(m *testing.M) (int, error) {
 		}
 	} else {
 		// The tags are the Makefile's: the Mercure hub with what it needs
-		// for clients of the protocol before 1.0.
-		build := exec.Command("go", "build", "-tags", "deprecated_topic,deprecated_claim", "-o", bin, "../cmd/cairo")
+		// for clients of the protocol before 1.0. And examplefuncs, for the
+		// native functions of the tests (native_test.go).
+		build := exec.Command("go", "build", "-tags", "deprecated_topic,deprecated_claim,examplefuncs", "-o", bin, "../cmd/cairo")
 		build.Stdout, build.Stderr = os.Stderr, os.Stderr
 		if err := build.Run(); err != nil {
 			return 0, fmt.Errorf("build cairo: %w", err)

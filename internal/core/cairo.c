@@ -232,6 +232,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_go_call, arginfo_cairo_go_call)
 	PHP_FE(cairo_guard, arginfo_cairo_guard)
 	PHP_FE(cairo_local_register, arginfo_cairo_local_register)
+	PHP_FE(cairo_local_ini, arginfo_cairo_local_ini)
 	PHP_FE(cairo_fiber_context, arginfo_cairo_fiber_context)
 	PHP_FE(cairo_fiber_bind, arginfo_cairo_fiber_bind)
 	PHP_FE(cairo_fiber_reuse, arginfo_cairo_fiber_reuse)

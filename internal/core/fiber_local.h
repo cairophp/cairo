@@ -6,7 +6,8 @@
 
 // Request-local statics (Cairo\RequestLocal): static properties that hold
 // one request's state. Each request on a thread keeps its own value, swapped
-// into the property when one of its fibers runs.
+// into the property when one of its fibers runs. A registered ini setting
+// (cairo_local_ini()) is a request's own the same way.
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_local_register, 0, 0, 2)
 	ZEND_ARG_INFO(0, class)
@@ -17,7 +18,12 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_local_end, 0, 0, 1)
 	ZEND_ARG_INFO(0, request)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_local_ini, 0, 1, _IS_BOOL, 0)
+	ZEND_ARG_TYPE_INFO(0, name, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
 PHP_FUNCTION(cairo_local_register);
+PHP_FUNCTION(cairo_local_ini);
 PHP_FUNCTION(cairo_local_end);
 
 // The fiber of ctx runs for request from now on (0: for none), with that

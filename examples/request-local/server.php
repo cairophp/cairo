@@ -5,6 +5,7 @@
 //
 //     cairo serve server.php
 //     curl 'localhost:8080/tenant?name=acme'
+//     curl 'localhost:8080/locale?set=fr_FR'
 
 declare(strict_types=1);
 
@@ -53,6 +54,12 @@ RequestLocal::register(Tenant::class, 'current', 'seen', 'features');
 // set, and what a request sets ends with it.
 putenv('BOOTED=yes');
 
+// So is PHP's default locale (ext/intl) where requests run side by side:
+// a framework sets it for each request, and PHP's formatters read it.
+if (class_exists(Locale::class)) {
+    Locale::setDefault('de_DE');
+}
+
 $app = new App();
 $app->concurrency(getenv('CAIRO_MODE') ?: 'fibers');
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
@@ -78,6 +85,25 @@ $http->get('/env', function (Request $req): Response {
     sleep(0.2);
     $after = await(async(fn (): array => ['tenant' => getenv('TENANT'), 'booted' => getenv('BOOTED')]));
     return Response::json(['before' => $before, 'after' => $after, 'listed' => getenv()['TENANT'] ?? null]);
+});
+
+// Sets the default locale for this request, waits while others run, and
+// reads it back from an async() task, as PHP code sees it and as PHP's own
+// formatters do.
+$http->get('/locale', function (Request $req): Response {
+    if (!class_exists(Locale::class)) {
+        return new Response(501, [], 'this PHP has no ext/intl');
+    }
+    $before = Locale::getDefault();
+    if ($req->query('set') !== null) {
+        Locale::setDefault((string) $req->query('set'));
+    }
+    sleep(0.2);
+    $after = await(async(fn (): array => [
+        'default' => Locale::getDefault(),
+        'formatter' => (new NumberFormatter('', NumberFormatter::DECIMAL))->getLocale(Locale::VALID_LOCALE),
+    ]));
+    return Response::json(['before' => $before, 'after' => $after]);
 });
 
 // The same in a job on an offload thread, whose next job is another

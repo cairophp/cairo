@@ -5,7 +5,7 @@ servers in PHP; Go does the serving. Every request runs in its own PHP Fiber,
 and a fiber that waits on I/O parks while its thread runs the others, so one
 PHP thread can hold thousands of requests at once.
 
-> Status: v0.13.4. The PHP API may still change before 1.0:
+> Status: v0.14.0. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
 > [CHANGELOG.md](CHANGELOG.md) lists what changed. The documentation is at
 > [cairophp.github.io/docs](https://cairophp.github.io/docs/), and
@@ -55,7 +55,7 @@ cairo php artisan migrate
 Cairo ships as one static binary for Linux on amd64 and arm64, with PHP 8.6,
 opcache and the extensions built in. Nothing else is needed at run time, not even
 libc. Each release also has a binary and an image for PHP 8.3, 8.4 and 8.5
-(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.13-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
+(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.14-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
 it against the release's `SHA256SUMS`:
 
 ```sh
@@ -67,7 +67,7 @@ yourself. In a container, and on macOS and Windows through Docker, use the
 [official image](https://github.com/cairophp/docs/blob/main/docker.md):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.13
+FROM ghcr.io/cairophp/cairo:0.14
 COPY --chown=cairo:cairo . /app
 ```
 

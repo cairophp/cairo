@@ -7,6 +7,17 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-06
+
+Native functions: Go code of your app, compiled into the binary, that PHP
+calls by name (`Cairo\Native::call()`), and PHP handlers that your Go code
+calls by name (`$app->handle()`, `cairo.Call()`). The builder image,
+`ghcr.io/cairophp/cairo-builder`, makes such a binary from your Go modules,
+for each PHP, on musl and on glibc; this release is its first.
+
+**Upgrading from 0.13.** Nothing changes for an app that uses none of the
+new API. Update the stubs package to `^0.14`, and the image tag to `0.14`.
+
 ### Added
 
 - Native functions: Go code of your app, compiled into the binary and
@@ -1918,7 +1929,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/cairophp/cairo/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/cairophp/cairo/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/cairophp/cairo/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/cairophp/cairo/compare/v0.13.1...v0.13.2

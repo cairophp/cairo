@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- `cairo php`: a script that looked for a class in the `Cairo` namespace
+  which does not exist ended with a fatal error (`Failed opening required
+  '.../loader.php'`). A framework does that for the classes a package might
+  have: Symfony asks for the extension class of each bundle, so
+  `bin/console`, and the scripts Composer runs after an install, failed
+  under `cairo php` in an app with the bundle of cairophp/symfony-runtime
+  0.2.0. An autoloader that is meant for scripts which are served tried to
+  load the runtime again, whose files the command line has removed by then;
+  it is no longer registered where the runtime is already loaded.
+
 ## [0.13.2] - 2026-12-06
 
 Two fixes for apps that are served as they are. The default static binary

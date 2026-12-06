@@ -18,7 +18,13 @@ namespace Cairo\Internal {
     require_once __DIR__ . '/async.php';
     require_once __DIR__ . '/channel.php';
     require_once __DIR__ . '/offload.php';
-    spl_autoload_register(PlainRequest::upgrade(...));
+    // Under `cairo php` the whole runtime is loaded before this file, and its
+    // files are gone from the disk once the script begins: a class that is
+    // looked for and not there (a package's own, in the Cairo namespace)
+    // has nothing left to load.
+    if (!\function_exists(__NAMESPACE__ . '\\load')) {
+        spl_autoload_register(PlainRequest::upgrade(...));
+    }
 
     /** @internal */
     final class PlainRequest

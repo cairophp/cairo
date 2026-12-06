@@ -9,6 +9,12 @@ name: image
 # and trixie for the newest PHP). release.yml calls it once a release is
 # public. Run it by hand only for the newest release: it moves the `latest`,
 # `trixie` and `phpX.Y` tags to the release it is given.
+#
+# It also pushes the builder images, ghcr.io/cairophp/cairo-builder (the
+# builder stage of Dockerfile.static and Dockerfile.gnu at the tag: what
+# builds a binary with an app's Go modules in it), for each PHP on musl and
+# on glibc: 0.6.0-php8.4 and 0.6-php8.4, with -gnu behind for glibc, and
+# 0.6.0 and 0.6 for the newest PHP.
 on:
   workflow_call:
     inputs:
@@ -161,3 +167,90 @@ jobs:
           VERSION="${VERSION#v}"
           test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version)" = "cairo $TAG"
           test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, PHP_ZTS;')" = "${{ matrix.php }}1"
+
+  # A builder image holds the libraries and PHP of its build, which take
+  # hours to compile under emulation: each architecture is built on a runner
+  # of its own and pushed under a tag of its own, and builder-tags names the
+  # two as one image.
+  builder:
+    needs: versions
+    strategy:
+      matrix:
+        php: ${{ fromJSON(needs.versions.outputs.php) }}
+        libc: [musl, gnu]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      # The release names a PHP by its minor version; the build wants the
+      # full one, which the tag's own list has.
+      - id: name
+        run: |
+          php="$(jq -r --arg minor "${{ matrix.php }}" '.[] | select(startswith($minor + "."))' .github/php-versions.json)"
+          test -n "$php" || { echo "no PHP ${{ matrix.php }} in .github/php-versions.json" >&2; exit 1; }
+          echo "php=$php" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/cairophp/cairo-builder:${TAG#v}-php${{ matrix.php }}${{ matrix.libc == 'gnu' && '-gnu' || '' }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder
+          build-args: |
+            PHP_VERSION=${{ steps.name.outputs.php }}
+            CAIRO_VERSION=${{ inputs.tag }}
+          push: true
+          tags: ${{ steps.name.outputs.image }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
+
+  builder-tags:
+    needs: [versions, builder]
+    strategy:
+      matrix:
+        php: ${{ fromJSON(needs.versions.outputs.php) }}
+        libc: [musl, gnu]
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+      PHP: ${{ matrix.php }}
+      SUFFIX: ${{ matrix.libc == 'gnu' && '-gnu' || '' }}
+      NEWEST: ${{ matrix.php == needs.versions.outputs.newest }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # For v0.6.0 and PHP 8.4: 0.6.0-php8.4 and 0.6-php8.4, and 0.6.0 and
+      # 0.6 when 8.4 is the newest. A prerelease gets only its full version.
+      - name: Name the two architectures as one image
+        run: |
+          image=ghcr.io/cairophp/cairo-builder
+          version="${TAG#v}"
+          names=("$version")
+          case "$version" in *-*) ;; *) names+=("${version%.*}") ;; esac
+          tags=()
+          for name in "${names[@]}"; do
+            tags+=(--tag "$image:$name-php$PHP$SUFFIX")
+            if [ "$NEWEST" = true ]; then tags+=(--tag "$image:$name$SUFFIX"); fi
+          done
+          docker buildx imagetools create "${tags[@]}" \
+            "$image:$version-php$PHP$SUFFIX-amd64" "$image:$version-php$PHP$SUFFIX-arm64"
+          docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX"

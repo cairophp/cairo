@@ -27,9 +27,22 @@ change the PHP API; patch versions do not.
   from a request reaches nothing else in the binary. Measured on one thread
   of a cloud VM: a quick function with no arguments 0.39 µs, with two
   points of two floats 0.76 µs, and a function that waits 1.4 to 2.2 µs
-  when it is alone on its thread. A binary has the functions of the Go
-  packages that its `cmd/cairo` imports: build Cairo from its source with a
-  file there that imports yours. `examples/native` has an app.
+  when it is alone on its thread. `examples/native` has an app.
+- The builder: `ghcr.io/cairophp/cairo-builder` builds a static binary with
+  your Go modules in it, the code that registers your native functions.
+  `docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.14-php8.6
+  --with github.com/acme/geo@v1.2.0 --with /app/go/billing -o /app/bin/cairo`
+  adds a module at a version and one from a directory, or use the image as
+  a stage of your own Dockerfile (`RUN cairo-build ...`). There is an image
+  for each PHP, on musl and on glibc (`-gnu`, the binary that loads
+  extensions). Every `--with` value is checked by Go's own rules for a
+  module path and a version before anything runs, and a version has to be
+  a full one (`v1.2.0`, not `latest`). The build looks for known
+  vulnerabilities in the Go modules it reaches (`govulncheck`) and reports
+  them; `--strict` builds nothing when there is one. A binary of the
+  builder has no Mercure hub unless `--mercure` asks for it: the hub is
+  under the AGPL-3.0. `cairo version` lists the modules of such a binary,
+  each with its version and checksum.
 - `cairo funcs` lists the native functions of a binary: each name, whether
   it runs on the calling thread or waits, and its types.
 - The wire format between Go and PHP has a version (1) and a file of

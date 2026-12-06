@@ -7,7 +7,6 @@
 
 #include <php.h>
 #include <zend_exceptions.h>
-#include <zend_interfaces.h>
 #include <zend_smart_str.h>
 
 #include "extension.h"
@@ -144,11 +143,24 @@ static ZEND_METHOD(Cairo_Internal_NativeCall, call)
 	}
 	uintptr_t id = (uintptr_t)zend_hash_find_ptr(&quick, name);
 	if (id == 0) {
-		// A function that a fiber waits for, or no function at all.
-		zend_class_entry *native = class_named(ZEND_STRL("Cairo\\Native"));
-		if (native != NULL) {
-			zend_call_method_with_2_params(NULL, native, NULL, "later", return_value, ZEND_CALL_ARG(execute_data, 1), args);
+		// A function that a fiber waits for, or no function at all:
+		// Cairo\Native, the class this was called on, has the rest in PHP.
+		zend_class_entry *native = zend_get_called_scope(execute_data);
+		zend_function *later = native != NULL ? zend_hash_str_find_ptr(&native->function_table, ZEND_STRL("later")) : NULL;
+		if (later == NULL) {
+			native = class_named(ZEND_STRL("Cairo\\Native")); // called under the parent's own name
+			later = native != NULL ? zend_hash_str_find_ptr(&native->function_table, ZEND_STRL("later")) : NULL;
 		}
+		if (later == NULL || !(later->common.fn_flags & ZEND_ACC_STATIC)) {
+			if (!EG(exception)) {
+				zend_throw_error(NULL, "Cairo\\Native: no Cairo\\Native::later() to call");
+			}
+			RETURN_THROWS();
+		}
+		zval params[2];
+		ZVAL_STR(&params[0], name);
+		ZVAL_COPY_VALUE(&params[1], args);
+		zend_call_known_function(later, NULL, native, return_value, 2, params, NULL);
 		return;
 	}
 	smart_str buf = take();

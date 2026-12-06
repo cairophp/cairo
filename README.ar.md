@@ -6,7 +6,7 @@
 
 Cairo خادم تطبيقات PHP مكتوب بلغة Go. تُعرِّف خوادم HTTP و gRPC داخل PHP، ويتولّى Go تقديم الخدمة. يعمل كل طلب داخل Fiber خاصة به في PHP، وعندما تنتظر Fiber عملية إدخال أو إخراج تتوقف مؤقتًا بينما يشغّل خيطها بقية الطلبات، لذلك يستطيع خيط PHP واحد أن يحمل آلاف الطلبات في الوقت نفسه.
 
-> الحالة: الإصدار v0.13.3. قد تتغيّر واجهة PHP قبل الإصدار 1.0. يوضح [الاستقرار](https://github.com/cairophp/docs/blob/main/stability.md) ما يمكن أن يغيّره أي إصدار، ويسرد [CHANGELOG.md](CHANGELOG.md) ما تغيّر. التوثيق متاح باللغة الإنجليزية في [cairophp.github.io/docs](https://cairophp.github.io/docs/)، ويتتبّع [كيف يعمل Cairo](https://cairophp.github.io/docs/how-cairo-works.html) طلبًا عبر العملية خطوة بخطوة. مستند التصميم: [Cairo: architecture and design proposal](https://claude.ai/artifact/PBihYMjib8P4eh56BboTPa)
+> الحالة: الإصدار v0.13.4. قد تتغيّر واجهة PHP قبل الإصدار 1.0. يوضح [الاستقرار](https://github.com/cairophp/docs/blob/main/stability.md) ما يمكن أن يغيّره أي إصدار، ويسرد [CHANGELOG.md](CHANGELOG.md) ما تغيّر. التوثيق متاح باللغة الإنجليزية في [cairophp.github.io/docs](https://cairophp.github.io/docs/)، ويتتبّع [كيف يعمل Cairo](https://cairophp.github.io/docs/how-cairo-works.html) طلبًا عبر العملية خطوة بخطوة. مستند التصميم: [Cairo: architecture and design proposal](https://claude.ai/artifact/PBihYMjib8P4eh56BboTPa)
 
 ```php
 <?php // server.php

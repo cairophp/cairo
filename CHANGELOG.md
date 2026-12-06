@@ -7,6 +7,12 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-06
+
+One fix, for `cairo php`: `bin/console` and Composer's scripts work again
+in a Symfony app that has the bundle of cairophp/symfony-runtime 0.2.
+Nothing changes for a server. The image tag `0.13` stays as it is.
+
 ### Fixed
 
 - `cairo php`: a script that looked for a class in the `Cairo` namespace
@@ -1827,7 +1833,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/cairophp/cairo/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/cairophp/cairo/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/cairophp/cairo/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/cairophp/cairo/compare/v0.12.1...v0.13.0

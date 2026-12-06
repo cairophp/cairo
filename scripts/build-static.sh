@@ -81,6 +81,16 @@ if [ -z "$GLIBC" ] && [ "$(uname -m)" = x86_64 ] &&
   PHP_CPU_PATHS="-DHAVE_FUNC_ATTRIBUTE_TARGET=1"
 fi
 
+# musl copies memory with a plain loop on x86-64, and PHP copies all the
+# time: where musl is linked in, the binary brings its own memmove() and
+# memcpy() (internal/sapi/memmove.c), which the linker then takes for every
+# library in it. Not beside a shared glibc, which has a faster one, and not
+# on arm64, where musl's is in assembly.
+STATIC_MEMMOVE=""
+if [ -z "$GLIBC" ] && [ "$(uname -m)" = x86_64 ]; then
+  STATIC_MEMMOVE="-DCAIRO_STATIC_MEMMOVE"
+fi
+
 # Every library is linked statically, so pkg-config must list what each
 # library needs in turn.
 export PKG_CONFIG="pkg-config --static"
@@ -311,7 +321,7 @@ objcopy --redefine-sym poll=cairo_libpq_poll "$DEPS/lib/libpq.a"
 
 PHP_CONFIG="$PREFIX/bin/php-config"
 export CGO_ENABLED=1
-export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ $PHP_CPU_PATHS"
+export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ $PHP_CPU_PATHS $STATIC_MEMMOVE"
 # libphp.a first, then what it needs. The group lets the linker go back and
 # forth between libraries that need each other. ext/intl is C++.
 # Cairo's curl hook takes over two libcurl functions by renaming calls to
@@ -324,7 +334,7 @@ if [ -z "$GLIBC" ]; then
   # is linked in (see internal/sapi/nonblock_libc.c).
   WRAP="$WRAP -Wl,--wrap=res_search -Wl,--wrap=getnameinfo"
   export CGO_LDFLAGS="$WRAP -Wl,--start-group $LIBS -Wl,--end-group -lstdc++ -lm"
-  EXTLDFLAGS="-static"
+  EXTLDFLAGS="-static -Wl,-Map=$WORK/cairo.map"
 else
   # Every library is linked in but glibc's own, which stay shared: a program
   # that links glibc statically cannot load an extension either. The
@@ -342,10 +352,26 @@ else
 fi
 
 cd "$ROOT"
+if [ -n "$STATIC_MEMMOVE" ]; then
+  # The routine must call nothing: a compiler that made a call of memcpy()
+  # of one of its loops would have it call itself.
+  "${CC:-cc}" -O2 "$STATIC_MEMMOVE" -c internal/sapi/memmove.c -o "$WORK/memmove.o"
+  if [ -n "$(nm -u "$WORK/memmove.o")" ]; then
+    echo "internal/sapi/memmove.c calls out: $(nm -u "$WORK/memmove.o" | tr -s ' \n' ' ')" >&2
+    exit 1
+  fi
+fi
 go build -trimpath -tags "netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}" \
   -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -linkmode external -extldflags '$EXTLDFLAGS'" \
   -o "$OUT" ./cmd/cairo
 echo "cairo ${CAIRO_VERSION:-dev} with PHP $PHP_VERSION: $OUT"
+
+# The linker lists each member it took from an archive: libc's own routine
+# among them means the binary's was not linked, and nothing else would tell.
+if [ -n "$STATIC_MEMMOVE" ] && [ "$(grep -c 'libc\.a(mem\(cpy\|move\)\.' "$WORK/cairo.map" || true)" != 0 ]; then
+  echo "the binary copies with libc's memcpy(): internal/sapi/memmove.c is not in it" >&2
+  exit 1
+fi
 
 if [ -n "$GLIBC" ]; then
   # What phpize needs to build an extension for this PHP, at the paths it

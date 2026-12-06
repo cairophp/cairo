@@ -1,5 +1,7 @@
 # Cairo
 
+**English** | [العربية](README.ar.md)
+
 Cairo is a PHP application server written in Go. You declare HTTP and gRPC
 servers in PHP; Go does the serving. Every request runs in its own PHP Fiber,
 and a fiber that waits on I/O parks while its thread runs the others, so one

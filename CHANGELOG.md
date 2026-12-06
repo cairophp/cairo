@@ -7,6 +7,10 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- Documentation: an Arabic README (`README.ar.md`), linked from the top of `README.md`.
+
 ## [0.13.4] - 2026-12-06
 
 One change, for the static binary on musl for x86-64: it copies memory

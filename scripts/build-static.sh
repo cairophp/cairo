@@ -378,9 +378,12 @@ if [ -n "${GO_MODULES:-}" ]; then
   go run ./scripts/go-modules "${modules[@]}"
 fi
 if [ -n "${GO_VULNCHECK:-}" ]; then
-  # The version of the Makefile's vuln target, built with this Go.
+  # The version of the Makefile's vuln target, built with this Go. Without
+  # the linker flags, which are the binary's: the tool itself would be
+  # linked with them (--wrap of functions it calls), and reading the
+  # source needs only the compiler's.
   status=0
-  GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$TAGS" ./cmd/cairo || status=$?
+  CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$TAGS" ./cmd/cairo || status=$?
   if [ "$status" != 0 ] && [ "$GO_VULNCHECK" = strict ]; then
     echo "govulncheck found a known vulnerability, or could not look for one (status $status): nothing was built" >&2
     exit 1

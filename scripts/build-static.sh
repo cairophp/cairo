@@ -33,6 +33,14 @@
 #   CAIRO_TAGS          Go build tags (default: deprecated_topic,deprecated_claim,
 #                       which the Mercure hub needs for clients of the protocol
 #                       before 1.0; nomercure leaves the hub out)
+#   GO_MODULES          Go modules compiled in, the code of an app that registers
+#                       native functions: each as module@version or the
+#                       absolute path of its directory, separated by spaces
+#                       (scripts/go-modules checks and adds them)
+#   GO_VULNCHECK        report or strict: look for known vulnerabilities in the
+#                       Go modules the build reaches (govulncheck) before it is
+#                       built. strict fails the build on a finding, and when
+#                       the check could not be made
 set -euo pipefail
 
 PHP_VERSION="${1:-8.6.0}"
@@ -361,7 +369,29 @@ if [ -n "$STATIC_MEMMOVE" ]; then
     exit 1
   fi
 fi
-go build -trimpath -tags "netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}" \
+TAGS="netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}"
+if [ -n "${GO_MODULES:-}" ]; then
+  # A module's go.mod cannot make the build fetch another Go.
+  export GOTOOLCHAIN=local
+  # Split at spaces and nothing more: no pattern in a value is expanded.
+  read -r -a modules <<< "$GO_MODULES"
+  go run ./scripts/go-modules "${modules[@]}"
+fi
+if [ -n "${GO_VULNCHECK:-}" ]; then
+  # The version of the Makefile's vuln target, built with this Go.
+  status=0
+  GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$TAGS" ./cmd/cairo || status=$?
+  if [ "$status" != 0 ] && [ "$GO_VULNCHECK" = strict ]; then
+    echo "govulncheck found a known vulnerability, or could not look for one (status $status): nothing was built" >&2
+    exit 1
+  fi
+  case "$status" in
+    0) ;;
+    3) echo "govulncheck found the vulnerabilities above; the build goes on (--strict would stop it)" >&2 ;;
+    *) echo "govulncheck could not look for known vulnerabilities (status $status); the build goes on" >&2 ;;
+  esac
+fi
+go build -trimpath -tags "$TAGS" \
   -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -linkmode external -extldflags '$EXTLDFLAGS'" \
   -o "$OUT" ./cmd/cairo
 echo "cairo ${CAIRO_VERSION:-dev} with PHP $PHP_VERSION: $OUT"

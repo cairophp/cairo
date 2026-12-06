@@ -16,16 +16,22 @@ import (
 )
 
 // needsNative skips a test where the binary has no native functions of the
-// tests: one that was not built with the tag examplefuncs (CAIRO_TEST_BIN).
+// tests (CAIRO_TEST_BIN): one built without the tag examplefuncs and without
+// the module test/testdata/gomodule. CAIRO_TEST_NATIVE=1 says that it has
+// them, and a binary without is then a failure.
 func needsNative(t *testing.T) {
 	t.Helper()
 	out, err := exec.Command(cairoBin, "funcs").Output()
 	if err != nil {
 		t.Fatalf("cairo funcs: %v", err)
 	}
-	if !strings.Contains(string(out), "probe.echo") {
-		t.Skip("the binary was built without the tag examplefuncs: it has no native functions")
+	if strings.Contains(string(out), "probe.echo") {
+		return
 	}
+	if os.Getenv("CAIRO_TEST_NATIVE") != "" {
+		t.Fatalf("CAIRO_TEST_NATIVE is set and the binary has no native functions of the tests:\n%s", out)
+	}
+	t.Skip("the binary has no native functions of the tests")
 }
 
 // vectors is the wire format's examples, for the checks in PHP.

@@ -192,6 +192,92 @@ jobs:
           file dist/cairo
           test "$(dist/cairo php -d apc.enable_cli=1 -r 'apcu_store("k", 42); echo apcu_fetch("k"), " ", function_exists("shmop_open") ? "shmop" : "none";')" = "42 shmop"
 
+  # The builder image (the builder stage of Dockerfile.static and
+  # Dockerfile.gnu, whose entry point is scripts/cairo-build) of the newest
+  # PHP: it refuses what names no module, and builds a binary with a module
+  # from Go's proxy and one from a directory, which brings the functions of
+  # test/native_test.go. The whole suite then runs against that binary, which
+  # has no Mercure hub (its tests skip).
+  builder:
+    name: builder (${{ matrix.libc }})
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        libc: [musl, gnu]
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: cairo
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cairo
+          POSTGRES_PASSWORD: cairo
+          POSTGRES_DB: cairo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cairo"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the builder image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder
+          build-args: PHP_VERSION=${{ needs.versions.outputs.newest }}
+          load: true
+          tags: cairo-builder
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-amd64-php${{ needs.versions.outputs.newest }}
+      - name: What names no module is refused
+        run: |
+          for value in rsc.io/quote rsc.io/quote@latest 'rsc.io/quote@v1.5.2"' '-modfile=/tmp/x@v1.5.2' rsc.io/../quote@v1.5.2 ../quote /src/scripts; do
+            if docker run --rm cairo-builder --with "$value" -o /tmp/cairo 2> refused.log; then
+              echo "the builder took --with $value" >&2
+              exit 1
+            fi
+            cat refused.log
+            # Refused by the check of the values, which comes before any fetch.
+            test "$(grep -c '^go-modules: ' refused.log)" = 1
+          done
+          if docker run --rm cairo-builder --with 'rsc.io/quote@v1.5.2 -x' -o /tmp/cairo; then exit 1; fi
+      - name: Build a binary with two modules
+        run: |
+          mkdir dist
+          time docker run --rm -v "$PWD:/app" cairo-builder --strict \
+            --with rsc.io/quote@v1.5.2 --with /app/test/testdata/gomodule -o /app/dist/cairo
+          file dist/cairo
+          ls -lh dist/cairo
+          dist/cairo version
+          dist/cairo funcs
+          test "$(dist/cairo version | sed -n 2p)" = "  rsc.io/quote v1.5.2 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y="
+          test "$(dist/cairo version | sed -n 3p)" = "  cairo.test/gomodule => /app/test/testdata/gomodule"
+          test "$(dist/cairo php -r 'echo Cairo\Native::call("module.hello", ["name" => "ci"]);')" = "hello ci"
+      - name: Test against it
+        env:
+          CAIRO_TEST_BIN: ${{ github.workspace }}/dist/cairo
+          CAIRO_TEST_STATIC: ${{ matrix.libc == 'musl' && '1' || '' }}
+          CAIRO_TEST_NATIVE: "1"
+          CAIRO_TEST_MYSQL: "mysql:host=127.0.0.1;port=3306"
+          CAIRO_TEST_MYSQL_USER: root
+          CAIRO_TEST_MYSQL_PASSWORD: cairo
+          CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
+          CAIRO_TEST_PGSQL_USER: cairo
+          CAIRO_TEST_PGSQL_PASSWORD: cairo
+        run: go test ./test -count=1 -v
+
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,
   # fully static) and glibc (Dockerfile.gnu, which loads extensions: an

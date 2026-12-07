@@ -1,6 +1,7 @@
 package cairo
 
 import (
+	"encoding"
 	"encoding/json"
 	"math"
 	"math/bits"
@@ -31,7 +32,7 @@ import (
 // describe says what f's own PHP function takes and returns.
 func describe(f *funcs.Func, in, out reflect.Type) {
 	f.Params = paramsOf(in)
-	f.Result, f.ResultNull, f.ResultDoc = phpType(out, 0)
+	f.Result, f.ResultNull, f.ResultDoc = phpType(out, 0, true)
 }
 
 // paramsOf is the parameters for an argument of type in: nil when it
@@ -49,7 +50,7 @@ func paramsOf(in reflect.Type) []funcs.Param {
 		if !phpIdentifier(field.Key) {
 			return nil
 		}
-		kind, null, doc := phpType(field.Type, 0)
+		kind, null, doc := phpType(field.Type, 0, false)
 		params[i] = funcs.Param{Name: field.Key, Kind: kind, Null: null, Doc: doc}
 	}
 	for i := len(fields) - 1; i >= 0 && (fields[i].Omit || fields[i].Type.Kind() == reflect.Pointer); i-- {
@@ -78,23 +79,32 @@ func phpIdentifier(name string) bool {
 const docDepth = 3
 
 // phpType is what PHP has for a value of type t: its kind, whether null
-// stands for one too, and the type as PHP's tools write it.
-func phpType(t reflect.Type, depth int) (funcs.Kind, bool, string) {
+// stands for one too, and the type as PHP's tools write it. result is for
+// a value that Go writes: a nil pointer is written there, as null, where
+// an argument may leave the key out.
+func phpType(t reflect.Type, depth int, result bool) (funcs.Kind, bool, string) {
 	if t == reflect.TypeFor[wire.Raw]() || t == reflect.TypeFor[json.RawMessage]() {
 		return funcs.Mixed, true, "mixed"
+	}
+	if result && t.Kind() != reflect.Interface && (writesItself(t) || t.Kind() != reflect.Pointer && writesItself(reflect.PointerTo(t))) {
+		return funcs.Mixed, true, "mixed" // whatever its method writes
 	}
 	switch t.Kind() {
 	case reflect.Bool:
 		return funcs.Bool, false, "bool"
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+	case reflect.Uint, reflect.Uint64, reflect.Uintptr:
+		if result {
+			return funcs.Mixed, false, "int|float" // a float past PHP's largest int
+		}
+		return funcs.Int, false, "int"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint8, reflect.Uint16, reflect.Uint32:
 		return funcs.Int, false, "int"
 	case reflect.Float32, reflect.Float64:
 		return funcs.Float, false, "float"
 	case reflect.String:
 		return funcs.String, false, "string"
 	case reflect.Pointer:
-		kind, _, doc := phpType(t.Elem(), depth)
+		kind, _, doc := phpType(t.Elem(), depth, result)
 		if doc != "mixed" {
 			doc += "|null"
 		}
@@ -103,19 +113,26 @@ func phpType(t reflect.Type, depth int) (funcs.Kind, bool, string) {
 		if t.Elem().Kind() == reflect.Uint8 {
 			return funcs.String, t.Kind() == reflect.Slice, "string"
 		}
-		_, _, elem := phpType(t.Elem(), depth+1)
-		return funcs.Array, t.Kind() == reflect.Slice, "list<" + elem + ">"
+		// Go writes a nil list or map as PHP's empty array.
+		_, _, elem := phpType(t.Elem(), depth+1, result)
+		return funcs.Array, !result && t.Kind() == reflect.Slice, "list<" + elem + ">"
 	case reflect.Map:
-		_, _, elem := phpType(t.Elem(), depth+1)
-		return funcs.Array, true, "array<string, " + elem + ">"
+		_, _, elem := phpType(t.Elem(), depth+1, result)
+		return funcs.Array, !result, "array<string, " + elem + ">"
 	case reflect.Struct:
-		return funcs.Array, false, shape(t, depth)
+		return funcs.Array, false, shape(t, depth, result)
 	}
 	return funcs.Mixed, true, "mixed"
 }
 
+// writesItself is whether values of type t are written by a method of
+// theirs (internal/wire's encoder): as any value at all.
+func writesItself(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[json.Marshaler]()) || t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
+}
+
 // shape is a struct as the array PHP has for it: array{lat: float, lng: float}.
-func shape(t reflect.Type, depth int) string {
+func shape(t reflect.Type, depth int, result bool) string {
 	fields := wire.Fields(t)
 	if depth >= docDepth || len(fields) == 0 {
 		return "array<string, mixed>"
@@ -130,10 +147,10 @@ func shape(t reflect.Type, depth int) string {
 			b.WriteString(", ")
 		}
 		b.WriteString(field.Key)
-		if field.Omit || field.Type.Kind() == reflect.Pointer {
+		if field.Omit || !result && field.Type.Kind() == reflect.Pointer {
 			b.WriteByte('?')
 		}
-		_, _, doc := phpType(field.Type, depth+1)
+		_, _, doc := phpType(field.Type, depth+1, result)
 		b.WriteString(": " + doc)
 	}
 	return b.String() + "}"
@@ -174,7 +191,8 @@ func scalars[In, Out any](fn func(In) (Out, error)) funcs.Scalars {
 		return nil
 	}
 	for _, field := range fields {
-		if !slotted(field.Type) {
+		// A field of an embedded struct may be behind a pointer.
+		if !slotted(field.Type) || len(field.Index) != 1 {
 			return nil
 		}
 	}

@@ -2,12 +2,14 @@ package sapi
 
 /*
 #include <stdint.h>
+#include <stdlib.h>
 #include "native_direct.h"
 #include "native_quick.h"
 */
 import "C"
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/cairophp/cairo/internal/core"
@@ -111,7 +113,7 @@ func goNativeDirect(i C.int, buf *C.char, size C.int) C.int {
 
 // goNativeScalars runs quick function id with numbers alone: n values of
 // eight bytes each in, one out. A failure is written into the call's
-// room, cut to what fits there.
+// room, or when it is longer comes in C memory that the caller frees.
 //
 //export goNativeScalars
 func goNativeScalars(id C.int, slots *C.uint64_t, n C.int, call *C.cairo_native_call) C.uint64_t {
@@ -120,13 +122,15 @@ func goNativeScalars(id C.int, slots *C.uint64_t, n C.int, call *C.cairo_native_
 		return C.uint64_t(res)
 	}
 	room := unsafe.Slice((*byte)(unsafe.Pointer(call.room)), int(call.size))
-	at := copy(room, failed.Kind)
-	if at < len(room) {
-		room[at] = 0
-		at++
+	text := append(append(append(room[:0], failed.Kind...), 0), failed.Message...)
+	if len(text) > math.MaxInt32 {
+		text = text[:math.MaxInt32]
 	}
-	call.len = C.int(at + copy(room[at:], failed.Message))
+	call.len = C.int(len(text))
 	call.failed = 1
+	if unsafe.SliceData(text) != unsafe.SliceData(room) {
+		call.far = (*C.char)(C.CBytes(text)) // it did not fit: append() left the caller's room
+	}
 	return 0
 }
 

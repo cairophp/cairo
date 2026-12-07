@@ -18,6 +18,7 @@ typedef struct cairo_native_call {
 	int size;
 	int len;    // out: the answer's length
 	int failed; // out: the answer is a failure: its kind, a zero byte, its message
+	char *far;  // out, of a call with numbers alone: a failure longer than the room, in C memory that the caller frees
 } cairo_native_call;
 
 // Most results are a few bytes: one that fits in this much room on the

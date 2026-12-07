@@ -131,6 +131,25 @@ static int read_arg(const direct_param *p, uint32_t i, zval *z, direct_arg *arg)
 	return SUCCESS;
 }
 
+// Throws the failure of a call with numbers alone, which is in the call's
+// room or, when it is longer, in C memory that is freed here.
+static void throw_failure(cairo_native_call *call)
+{
+	if (call->far == NULL) {
+		cairo_native_throw(call->room, call->len < 0 || call->len > call->size ? 0 : (size_t)call->len);
+		return;
+	}
+	// A fatal error on the way (the message does not fit in memory_limit)
+	// would leave the C memory behind.
+	zend_try {
+		cairo_native_throw(call->far, call->len < 0 ? 0 : (size_t)call->len);
+	} zend_catch {
+		free(call->far);
+		zend_bailout();
+	} zend_end_try();
+	free(call->far);
+}
+
 // The call with numbers alone: each argument as eight bytes, and the
 // result the same way.
 static void call_scalars(const direct_fn *f, const direct_arg *args, uint32_t argc, zval *return_value)
@@ -150,10 +169,10 @@ static void call_scalars(const direct_fn *f, const direct_arg *args, uint32_t ar
 		}
 	}
 	char room[512]; // for a failure: its kind, a zero byte and its message
-	cairo_native_call call = {NULL, 0, room, (int)sizeof(room), 0, 0};
+	cairo_native_call call = {NULL, 0, room, (int)sizeof(room), 0, 0, NULL};
 	uint64_t bits = goNativeScalars(f->quick, slots, f->n, &call);
 	if (call.failed) {
-		cairo_native_throw(room, call.len < 0 || call.len > (int)sizeof(room) ? 0 : (size_t)call.len);
+		throw_failure(&call);
 		return;
 	}
 	switch (f->result) {
@@ -206,10 +225,25 @@ static void as_array(const direct_fn *f, direct_arg *args, uint32_t argc, zval *
 	}
 }
 
+// The direct_fn of the PHP function that runs. A closure of one
+// (distance(...), Closure::fromCallable()) runs a copy of the function
+// that the closure has, at another address: the copy's name says whose.
+static const direct_fn *running(const zend_function *fn)
+{
+	const direct_fn *f = zend_hash_index_find_ptr(&functions, KEY_OF(fn));
+	if (EXPECTED(f != NULL) || fn->common.function_name == NULL) {
+		return f;
+	}
+	zend_string *key = zend_string_tolower(fn->common.function_name);
+	const zend_function *own = zend_hash_find_ptr(EG(function_table), key);
+	zend_string_release(key);
+	return own != NULL ? zend_hash_index_find_ptr(&functions, KEY_OF(own)) : NULL;
+}
+
 // Every function made here runs this.
 static ZEND_NAMED_FUNCTION(native_direct)
 {
-	const direct_fn *f = zend_hash_index_find_ptr(&functions, KEY_OF(execute_data->func));
+	const direct_fn *f = running(execute_data->func);
 	uint32_t argc = ZEND_NUM_ARGS();
 	if (f == NULL) {
 		zend_throw_error(NULL, "Cairo\\Native: this is no native function");
@@ -221,7 +255,7 @@ static ZEND_NAMED_FUNCTION(native_direct)
 	}
 	if (f->call & CALL_ARRAY) {
 		zval none, *array = argc > 0 ? ZEND_CALL_ARG(execute_data, 1) : NULL;
-		if (array == NULL || Z_TYPE_P(array) == IS_NULL) {
+		if (array == NULL) {
 			ZVAL_EMPTY_ARRAY(&none);
 			array = &none;
 		} else if (Z_TYPE_P(array) != IS_ARRAY) {
@@ -263,7 +297,8 @@ static ZEND_NAMED_FUNCTION(native_direct)
 	cairo_native_give(&buf);
 }
 
-static zend_type type_of(uint8_t kind, bool null)
+// The type of a parameter of a kind, or of a result, which is never an object.
+static zend_type type_of(uint8_t kind, bool null, bool result)
 {
 	uint32_t mask;
 	switch (kind & KIND_MASK) {
@@ -280,7 +315,7 @@ static zend_type type_of(uint8_t kind, bool null)
 		mask = MAY_BE_STRING;
 		break;
 	case KIND_ARRAY:
-		mask = MAY_BE_ARRAY | MAY_BE_OBJECT;
+		mask = result ? MAY_BE_ARRAY : MAY_BE_ARRAY | MAY_BE_OBJECT;
 		break;
 	default:
 		return (zend_type)ZEND_TYPE_INIT_MASK(MAY_BE_ANY);
@@ -348,7 +383,7 @@ static void make(reader *r)
 
 	zend_internal_arg_info *info = pecalloc(n + 1, sizeof(*info), 1);
 	info[0].name = (const char *)(uintptr_t)required;
-	info[0].type = type_of((uint8_t)result, false);
+	info[0].type = type_of((uint8_t)result, false, true);
 	for (unsigned i = 0; i < n; i++) {
 		unsigned kind = byte(r);
 		size_t len;
@@ -364,7 +399,7 @@ static void make(reader *r)
 			info[i + 1].type = (zend_type)ZEND_TYPE_INIT_MASK(MAY_BE_ARRAY);
 			info[i + 1].default_value = "[]";
 		} else {
-			info[i + 1].type = type_of((uint8_t)kind, i >= required);
+			info[i + 1].type = type_of((uint8_t)kind, i >= required, false);
 			info[i + 1].default_value = i >= required ? "null" : NULL;
 		}
 	}

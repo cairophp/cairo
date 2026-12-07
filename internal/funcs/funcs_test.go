@@ -32,12 +32,28 @@ func panics(f func()) (msg string) {
 	return ""
 }
 
+func TestPHPName(t *testing.T) {
+	for name, want := range map[string]string{
+		"ping":                "Native\\ping",
+		"geo.distance":        "Native\\Geo\\distance",
+		"user_profile.get":    "Native\\UserProfile\\get",
+		"orders.v2.mark_paid": "Native\\Orders\\V2\\mark_paid",
+		"a_.b__c9.d_":         "Native\\A\\BC9\\d_",
+	} {
+		if got := PHPName(name); got != want {
+			t.Errorf("%s: got %s, want %s", name, got, want)
+		}
+	}
+}
+
 func TestRegister(t *testing.T) {
 	call := func(context.Context, []byte, []byte) ([]byte, *Failure) { return nil, nil }
 	Register(Func{Name: "b.two", Call: call})
 	Register(Func{Name: "a.one", Quick: true, Call: call})
+	Register(Func{Name: "user_profile.get", Call: call})
 	for want, f := range map[string]Func{
-		"twice":           {Name: "a.one", Call: call},
+		"twice": {Name: "a.one", Call: call},
+		"functions user_profile.get and userprofile.get are the same PHP function, Native\\Userprofile\\get()": {Name: "userprofile.get", Call: call},
 		"not a function":  {Name: "A.one", Call: call},
 		"has no code":     {Name: "c.three"},
 		"is not a functi": {Name: "", Call: call},
@@ -48,7 +64,7 @@ func TestRegister(t *testing.T) {
 	}
 	OnStart(func(context.Context) error { return nil })
 	got := All()
-	if len(got) != 2 || got[0].Name != "a.one" || !got[0].Quick || got[1].Name != "b.two" {
+	if len(got) != 3 || got[0].Name != "a.one" || !got[0].Quick || got[1].Name != "b.two" || got[2].Name != "user_profile.get" {
 		t.Fatalf("got %+v", got)
 	}
 	if msg := panics(func() { Register(Func{Name: "late.one", Call: call}) }); !strings.Contains(msg, "after the start") {

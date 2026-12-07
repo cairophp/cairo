@@ -139,7 +139,7 @@ void cairo_native_run(int id, smart_str *buf, zval *return_value)
 		return;
 	}
 	char room[CAIRO_NATIVE_ROOM];
-	cairo_native_call call = {ZSTR_VAL(buf->s), (int)ZSTR_LEN(buf->s), room, (int)sizeof(room), 0, 0};
+	cairo_native_call call = {ZSTR_VAL(buf->s), (int)ZSTR_LEN(buf->s), room, (int)sizeof(room), 0, 0, NULL};
 	char *far = goNativeQuick(id, &call);
 	if (far == NULL) {
 		answer(&call, room, return_value);

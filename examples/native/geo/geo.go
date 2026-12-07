@@ -1,6 +1,6 @@
 // Package geo is the Go code of examples/native: two functions that the
-// app's PHP calls with Cairo\Native::call(). A binary has them once a file
-// of its package main imports this package.
+// app's PHP calls as Native\Geo\distance() and Native\Geo\geocode(). A
+// binary has them once a file of its package main imports this package.
 package geo
 
 import (
@@ -26,8 +26,8 @@ type Point struct {
 	Lng float64 `json:"lng"`
 }
 
-// Points is what geo.distance takes: PHP passes
-// ['from' => ['lat' => ..., 'lng' => ...], 'to' => [...]].
+// Points is what geo.distance takes. Its fields are the parameters of the
+// PHP function: distance(from: ['lat' => ..., 'lng' => ...], to: [...]).
 type Points struct {
 	From Point `json:"from"`
 	To   Point `json:"to"`
@@ -50,7 +50,7 @@ func Distance(in Points) (float64, error) {
 	return 2 * earthKm * math.Asin(math.Min(1, math.Sqrt(h))), nil
 }
 
-// Query is what geo.geocode takes: ['q' => 'Cairo'].
+// Query is what geo.geocode takes: geocode(q: 'Cairo').
 type Query struct {
 	Q string `json:"q"`
 }

@@ -2751,6 +2751,23 @@ namespace Cairo {
      * Only the functions the binary registered can be called, by the names
      * they were registered under: `cairo funcs` lists them.
      *
+     * Each of them is a PHP function of its own as well, under the
+     * namespace `Native`, with the fields of its argument as parameters:
+     *
+     *     $km = \Native\Geo\distance(from: $a, to: $b);
+     *
+     * The words of the name before the last are the namespace, each
+     * written as PSR-4 has it (`user_profile.get` is
+     * `Native\UserProfile\get()`), and the last word is the function.
+     * PHP checks such a call as it checks any function's: the number of
+     * arguments, their names and, where types are strict, their types.
+     * The parameters at the end that the function may do without (a
+     * pointer, or `omitempty`, in Go) can be left out. Numbers and bools
+     * cross as they are, with nothing packed. `cairo funcs --stubs DIR`
+     * writes the functions as stubs for IDEs and static analysers. call()
+     * is for a name that the code has as a string, and for an argument
+     * that is no struct.
+     *
      * call() gives the function $args and returns its result. $args is read
      * into the function's argument type by key, as JSON would be, and the
      * result comes back as PHP values: a struct or a map is an array with

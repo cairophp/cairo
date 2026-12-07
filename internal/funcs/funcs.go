@@ -107,6 +107,9 @@ func Register(f Func) {
 	if _, taken := all[f.Name]; taken {
 		panic("cairo: function " + f.Name + " registered twice")
 	}
+	if wrong := described(f); wrong != "" {
+		panic("cairo: function " + f.Name + " " + wrong)
+	}
 	// PHP knows a function without regard to case.
 	php := strings.ToLower(PHPName(f.Name))
 	if other, taken := phpNames[php]; taken {

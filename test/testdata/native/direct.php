@@ -14,6 +14,7 @@ use Cairo\NativeException;
 use function Native\Probe\sum;
 
 require_once __DIR__ . '/direct_weak.php';
+require_once __DIR__ . '/direct_edges.php';
 
 /**
  * @return array<string, ?string>
@@ -22,7 +23,7 @@ function native_direct_way(): array
 {
     $out = [];
     $parts = [native_direct_alike(), native_direct_numbers(), native_direct_refused(), native_direct_callables(),
-        native_direct_reflection(), native_direct_packing(), native_direct_weak()];
+        native_direct_reflection(), native_direct_packing(), native_direct_weak(), native_direct_edges()];
     foreach ($parts as $part) {
         foreach ($part as $name => $problem) {
             $out["its own function: $name"] = $problem;

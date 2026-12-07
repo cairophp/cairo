@@ -54,9 +54,17 @@ func TestRegister(t *testing.T) {
 	for want, f := range map[string]Func{
 		"twice": {Name: "a.one", Call: call},
 		"functions user_profile.get and userprofile.get are the same PHP function, Native\\Userprofile\\get()": {Name: "userprofile.get", Call: call},
-		"not a function":  {Name: "A.one", Call: call},
-		"has no code":     {Name: "c.three"},
-		"is not a functi": {Name: "", Call: call},
+		"not a function": {Name: "A.one", Call: call},
+		"has no code":    {Name: "c.three"},
+		"a parameter that PHP cannot name: per-page":    {Name: "d.four", Call: call, Params: []Param{{Name: "per-page"}}},
+		"a parameter that PHP cannot name: this":        {Name: "d.four", Call: call, Params: []Param{{Name: "this"}}},
+		"two parameters named a":                        {Name: "d.four", Call: call, Params: []Param{{Name: "a"}, {Name: "a"}}},
+		"the parameter b after one that may be left ou": {Name: "d.four", Call: call, Params: []Param{{Name: "a", Optional: true}, {Name: "b"}}},
+		"more parameters than":                          {Name: "d.four", Call: call, Params: make([]Param, MaxParams+1)},
+		"a parameter of no kind":                        {Name: "d.four", Call: call, Params: []Param{{Name: "a", Kind: Array + 1}}},
+		"a result of no kind":                           {Name: "d.four", Call: call, Result: 77},
+		"waits and is called with numbers alone":        {Name: "d.four", Call: call, Scalars: func([]uint64) (uint64, *Failure) { return 0, nil }},
+		"is not a functi":                               {Name: "", Call: call},
 	} {
 		if msg := panics(func() { Register(f) }); !strings.Contains(msg, want) {
 			t.Errorf("%q: got %q", want, msg)

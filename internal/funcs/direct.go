@@ -47,6 +47,51 @@ const MaxSlots = 8
 // bits, a bool as 0 or 1), the result the same way.
 type Scalars func(slots []uint64) (uint64, *Failure)
 
+// ValidParam is whether PHP can have name for a parameter. Plain ASCII
+// only: it becomes part of a function's signature.
+func ValidParam(name string) bool {
+	if name == "" || len(name) > MaxName || name == "this" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+		if !letter && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// described is what is wrong with what f says of its PHP function, or
+// "": the adapter makes the function from it as it stands.
+func described(f Func) string {
+	if len(f.Params) > MaxParams {
+		return "has more parameters than a PHP function of Cairo's takes"
+	}
+	names := map[string]bool{}
+	for i, p := range f.Params {
+		switch {
+		case !ValidParam(p.Name):
+			return "has a parameter that PHP cannot name: " + p.Name
+		case names[p.Name]:
+			return "has two parameters named " + p.Name
+		case p.Kind > Array:
+			return "has a parameter of no kind: " + p.Name
+		case !p.Optional && i > 0 && f.Params[i-1].Optional:
+			return "has the parameter " + p.Name + " after one that may be left out"
+		}
+		names[p.Name] = true
+	}
+	switch {
+	case f.Result > Array:
+		return "has a result of no kind"
+	case f.Scalars != nil && !f.Quick:
+		return "waits and is called with numbers alone"
+	}
+	return ""
+}
+
 // PHPName is the PHP function that the function registered as name is:
 // under the namespace Native, each word before the last a part of the
 // namespace in the form PSR-4 has for one (user_profile.get is

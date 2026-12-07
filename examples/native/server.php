@@ -1,11 +1,16 @@
 <?php
 
 // Native functions: Go code that is compiled into the binary and called
-// from PHP by name with Native::call(). geo/geo.go has the two of this
-// example: geo.distance only computes, so it is a quick function and runs
-// on the PHP thread that calls it, and geo.geocode asks a service, so it
-// runs in Go while its fiber is suspended and the thread serves the other
-// requests. `cairo funcs` lists what a binary has.
+// from PHP as a function. What Go registers as geo.distance is the PHP
+// function Native\Geo\distance(), and the fields of its argument in Go
+// are its parameters. geo/geo.go has the two of this example:
+// geo.distance only computes, so it is a quick function and runs on the
+// PHP thread that calls it, and geo.geocode asks a service, so it runs in
+// Go while its fiber is suspended and the thread serves the other
+// requests. `cairo funcs` lists what a binary has, and `cairo funcs
+// --stubs DIR` writes the functions as stubs for an IDE.
+// Native::call('geo.distance', ['from' => ..., 'to' => ...]) is the same
+// call with the name as a string.
 //
 // And the other way: Go calls PHP. $app->handle() declares a handler by
 // name, which the app's Go code calls with cairo.Call(). geo/stores.go asks
@@ -22,8 +27,11 @@ use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Middleware;
-use Cairo\Native;
 use Cairo\NativeException;
+
+use function Native\Geo\distance;
+use function Native\Geo\geocode;
+use function Native\Geo\nearest;
 
 /**
  * "30.04,31.24" as a point. What is not two numbers is a point that
@@ -57,7 +65,7 @@ $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
 // /distance?from=30.04,31.24&to=31.20,29.92
 $http->get('/distance', function (Request $req): Response {
     try {
-        $km = Native::call('geo.distance', ['from' => point($req->query('from')), 'to' => point($req->query('to'))]);
+        $km = distance(from: point($req->query('from')), to: point($req->query('to')));
     } catch (NativeException $e) {
         // The kind is the function's own: cairo.Error{Kind: "out_of_range"} in Go.
         return Response::json(['error' => $e->kind], 422);
@@ -68,7 +76,8 @@ $http->get('/distance', function (Request $req): Response {
 // /nearest?to=30.04,31.24 is answered from Go's copy of the stores.
 $http->get('/nearest', function (Request $req): Response {
     try {
-        $near = Native::call('geo.nearest', point($req->query('to')));
+        ['lat' => $lat, 'lng' => $lng] = point($req->query('to'));
+        $near = nearest($lat, $lng);
     } catch (NativeException $e) {
         return Response::json(['error' => $e->kind], $e->kind === 'not_ready' ? 503 : 422);
     }
@@ -80,7 +89,7 @@ $http->get('/nearest', function (Request $req): Response {
 // exception, which the server answers as it does for any other wait.
 $http->get('/geocode', function (Request $req): Response {
     try {
-        return Response::json(Native::call('geo.geocode', ['q' => $req->query('q') ?? '']));
+        return Response::json(geocode(q: $req->query('q') ?? ''));
     } catch (NativeException $e) {
         $status = match ($e->kind) {
             'not_found' => 404,

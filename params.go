@@ -47,7 +47,7 @@ func paramsOf(in reflect.Type) []funcs.Param {
 	}
 	params := make([]funcs.Param, len(fields))
 	for i, field := range fields {
-		if !phpIdentifier(field.Key) {
+		if !funcs.ValidParam(field.Key) {
 			return nil
 		}
 		kind, null, doc := phpType(field.Type, 0, false)
@@ -57,22 +57,6 @@ func paramsOf(in reflect.Type) []funcs.Param {
 		params[i].Optional = true
 	}
 	return params
-}
-
-// phpIdentifier is whether PHP can have name for a parameter. Plain ASCII
-// only: it becomes part of a function's signature.
-func phpIdentifier(name string) bool {
-	if name == "" || len(name) > funcs.MaxName || name == "this" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
-		if !letter && (i == 0 || c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
 }
 
 // docDepth is how far into a type its fields are spelled out for PHP's tools.
@@ -140,7 +124,7 @@ func shape(t reflect.Type, depth int, result bool) string {
 	var b strings.Builder
 	b.WriteString("array{")
 	for i, field := range fields {
-		if !phpIdentifier(field.Key) {
+		if !funcs.ValidParam(field.Key) {
 			return "array<string, mixed>"
 		}
 		if i > 0 {

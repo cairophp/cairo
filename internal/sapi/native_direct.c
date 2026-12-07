@@ -40,7 +40,7 @@ typedef struct direct_fn {
 	zend_string *name; // as it was registered: what Cairo\Native::later() is asked for
 	int quick;         // its number among the quick functions, or -1 for one that a fiber waits for
 	uint8_t call;      // CALL_*
-	uint8_t result;    // KIND_* of the result of a call with numbers alone
+	uint8_t result;    // KIND_* of the result, with KIND_NULL where it may be null
 	uint8_t n, required;
 	direct_param params[];
 } direct_fn;
@@ -175,7 +175,7 @@ static void call_scalars(const direct_fn *f, const direct_arg *args, uint32_t ar
 		throw_failure(&call);
 		return;
 	}
-	switch (f->result) {
+	switch (f->result & KIND_MASK) {
 	case KIND_BOOL:
 		RETURN_BOOL(bits != 0);
 	case KIND_FLOAT: {
@@ -206,7 +206,7 @@ static int pack(const direct_fn *f, direct_arg *args, uint32_t argc, smart_str *
 		uint32_t len = (uint32_t)ZSTR_LEN(f->params[i].name);
 		smart_str_appendl(out, (const char *)&len, sizeof(len));
 		smart_str_appendl(out, ZSTR_VAL(f->params[i].name), len);
-		if (cairo_wire_encode_value(args[i].value, out) == FAILURE) {
+		if (cairo_wire_encode_member(args[i].value, out) == FAILURE) {
 			return FAILURE;
 		}
 	}
@@ -223,6 +223,46 @@ static void as_array(const direct_fn *f, direct_arg *args, uint32_t argc, zval *
 			zend_hash_add_new(Z_ARRVAL_P(out), f->params[i].name, args[i].value);
 		}
 	}
+}
+
+// Holds a result to the type that PHP was told the function returns.
+// PHP does not check what an internal function returns, and opcache and
+// its JIT compile the code around a call by the declared type: a value
+// of another type there is read as what it is not. So a function whose
+// result is not what its registration said fails its call, whatever
+// language it is written in.
+static void hold_result(const direct_fn *f, zval *return_value)
+{
+	if (EG(exception)) {
+		return;
+	}
+	bool fits;
+	switch (f->result & KIND_MASK) {
+	case KIND_BOOL:
+		fits = Z_TYPE_P(return_value) == IS_TRUE || Z_TYPE_P(return_value) == IS_FALSE;
+		break;
+	case KIND_INT:
+		fits = Z_TYPE_P(return_value) == IS_LONG;
+		break;
+	case KIND_FLOAT:
+		fits = Z_TYPE_P(return_value) == IS_DOUBLE;
+		break;
+	case KIND_STRING:
+		fits = Z_TYPE_P(return_value) == IS_STRING;
+		break;
+	case KIND_ARRAY:
+		fits = Z_TYPE_P(return_value) == IS_ARRAY;
+		break;
+	default:
+		return; // mixed
+	}
+	if (fits || (Z_TYPE_P(return_value) == IS_NULL && (f->result & KIND_NULL))) {
+		return;
+	}
+	static const char wrong[] = "internal\0cairo: the result is not of the type the function was registered with";
+	zval_ptr_dtor(return_value);
+	ZVAL_NULL(return_value);
+	cairo_native_throw(wrong, sizeof(wrong) - 1);
 }
 
 // The direct_fn of the PHP function that runs. A closure of one
@@ -264,11 +304,13 @@ static ZEND_NAMED_FUNCTION(native_direct)
 		}
 		if (f->quick < 0) {
 			cairo_native_later(NULL, f->name, array, return_value);
+			hold_result(f, return_value);
 			return;
 		}
 		smart_str buf = cairo_native_take();
 		if (cairo_wire_encode(Z_ARRVAL_P(array), &buf) == SUCCESS) {
 			cairo_native_run(f->quick, &buf, return_value);
+			hold_result(f, return_value);
 		}
 		cairo_native_give(&buf);
 		return;
@@ -284,15 +326,17 @@ static ZEND_NAMED_FUNCTION(native_direct)
 		as_array(f, args, argc, &array);
 		cairo_native_later(NULL, f->name, &array, return_value);
 		zval_ptr_dtor(&array);
+		hold_result(f, return_value);
 		return;
 	}
 	if (f->call & CALL_SCALARS) {
-		call_scalars(f, args, argc, return_value);
+		call_scalars(f, args, argc, return_value); // the result is made of its declared kind
 		return;
 	}
 	smart_str buf = cairo_native_take();
 	if (pack(f, args, argc, &buf) == SUCCESS) {
 		cairo_native_run(f->quick, &buf, return_value);
+		hold_result(f, return_value);
 	}
 	cairo_native_give(&buf);
 }
@@ -376,7 +420,7 @@ static void make(reader *r)
 	f->name = zend_string_init_interned(name, name_len, 1);
 	f->quick = quick;
 	f->call = (uint8_t)call;
-	f->result = (uint8_t)(result & KIND_MASK);
+	f->result = (uint8_t)result;
 	f->n = (uint8_t)n;
 	f->required = (uint8_t)required;
 	pefree(name, 1);

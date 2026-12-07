@@ -15,9 +15,10 @@ change the PHP API; patch versions do not.
   deployment, pitfalls), and with `--laravel` or `--symfony` the skill of
   that framework's package. They go to `.agents/skills`, which Codex,
   Copilot, Cursor and Gemini CLI read, and `.claude/skills` for Claude
-  Code, or to each `--dir` given. The skills are in the binary and name
-  its version, so publishing again after an upgrade brings them up to
-  date.
+  Code, or to each `--dir` given. The `cairo` skill has the full
+  documentation beside it as Markdown (`docs/`). The skills are in the
+  binary and name its version, so publishing again after an upgrade brings
+  them up to date.
 
 ## [0.15.1] - 2026-12-07
 

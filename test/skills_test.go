@@ -30,8 +30,10 @@ func TestSkillsPublish(t *testing.T) {
 		if err != nil || !strings.HasPrefix(string(skill), "---\nname: cairo\n") || strings.Contains(string(skill), "{{") {
 			t.Errorf("%s/cairo/SKILL.md: %v\n%.200s", dir, err, skill)
 		}
-		if _, err := os.Stat(filepath.Join(app, filepath.FromSlash(dir), "cairo", "references", "concurrency.md")); err != nil {
-			t.Errorf("%s: no reference files: %v", dir, err)
+		for _, f := range []string{"references/concurrency.md", "docs/README.md", "docs/api.md"} {
+			if _, err := os.Stat(filepath.Join(app, filepath.FromSlash(dir), "cairo", filepath.FromSlash(f))); err != nil {
+				t.Errorf("%s: no %s: %v", dir, f, err)
+			}
 		}
 		if _, err := os.Stat(filepath.Join(app, filepath.FromSlash(dir), "cairo-laravel")); err == nil {
 			t.Errorf("%s has the Laravel skill, which nobody asked for", dir)

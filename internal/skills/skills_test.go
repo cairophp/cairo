@@ -63,6 +63,11 @@ func TestSkillsAreWellFormed(t *testing.T) {
 			}
 		}
 	}
+	for _, page := range []string{"cairo/docs/README.md", "cairo/docs/api.md", "cairo/docs/laravel.md", "cairo/docs/command-line.md"} {
+		if files[page] == "" {
+			t.Errorf("the docs have no %s: run scripts/skills-docs.sh", page)
+		}
+	}
 	if !strings.Contains(files["cairo/references/deploy.md"], "ghcr.io/cairophp/cairo:0.15") {
 		t.Error("deploy.md does not pin the release's minor")
 	}

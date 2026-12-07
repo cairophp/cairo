@@ -79,7 +79,7 @@ the operation has for its own length.
 | `internal/mercurehub/`, `internal/sapi/mercure.go`, `php/mercure.php`, `php/mercure_publish.php` | The Mercure hub of `$http->mercure()`. `internal/mercurehub` is the one package that imports the hub (`github.com/dunglas/mercure`, **AGPL-3.0**: see `third_party/NOTICES`), and the build tag `nomercure` leaves it out (`nohub.go`): import the hub nowhere else. The HTTP server gives the hub its requests before its own router (`Hub.Routes`), outside the metrics, the traces and the timeout, because a subscriber stays for hours and holds no PHP. `mercure_publish()` is a Go operation that calls `Hub.Publish`. Clients from before Mercure 1.0 need the hub's build tags `deprecated_topic` and `deprecated_claim`, which the Makefile and the static build set (`TAGS`, `CAIRO_TAGS`) |
 | `internal/cachetag/` | Tags of cached responses: declared by routes in `httpserver`, purged from PHP through `sapi` |
 | `internal/codegen/` | `cairo gen`: PHP classes and clients from `.proto` files. A .proto file may be somebody else's, and three things in it are free strings, which are never written as code (`names.go`): `option php_namespace` must be a PHP namespace, in the file and in what it imports (`checkNamespaces`; it is also the directory of the files), a field's `json_name` is its key as a quoted string (`phpString`) and its property only where PHP can name one so (the field's own name otherwise), and the file's name is cut down for the comment it is in (`inComment`). The names that protobuf's grammar makes identifiers are written as they are. `Write` goes through an `os.Root` of the output directory |
-| `internal/skills/`, `cmd/cairo/skills.go` | `cairo skills publish`: the skills that tell the coding agents of an app's developers how to build on Cairo (`cairo/SKILL.md` and its `references/`, and `cairo-laravel` and `cairo-symfony`, which `--laravel` and `--symfony` add: the framework is the developer's to name, nothing is guessed from the app), embedded in the binary so that an app gets the skills of the release that serves it, and written into `.agents/skills` (Codex, Copilot, Cursor, Gemini CLI and others) and `.claude/skills` (Claude Code), or the `--dir`s given, through an `os.Root` of each (`codegen.Write`). A file of a skill is replaced and any other file is left alone. `{{version}}` (0.15.1) and `{{minor}}` (0.15) in a skill become the binary's version, so the pins of images and packages follow the release; every other fact in them is written by hand |
+| `internal/skills/`, `cmd/cairo/skills.go` | `cairo skills publish`: the skills that tell the coding agents of an app's developers how to build on Cairo (`cairo/SKILL.md` and its `references/`, and `cairo-laravel` and `cairo-symfony`, which `--laravel` and `--symfony` add: the framework is the developer's to name, nothing is guessed from the app), embedded in the binary so that an app gets the skills of the release that serves it, and written into `.agents/skills` (Codex, Copilot, Cursor, Gemini CLI and others) and `.claude/skills` (Claude Code), or the `--dir`s given, through an `os.Root` of each (`codegen.Write`). A file of a skill is replaced and any other file is left alone. `cairo/docs/` is cairophp/docs as Markdown for agents (made by its `site/agents.py`, copied with `scripts/skills-docs.sh`), so an app's agents have the docs of the release its binary is. `{{version}}` (0.15.1) and `{{minor}}` (0.15) in a skill become the binary's version, so the pins of images and packages follow the release; every other fact in them is written by hand |
 | `stubs/` | Generated IDE stubs of the public API in `internal/core/php/` and `php/`; `scripts/publish-stubs.sh` copies this directory to `cairophp/stubs`, the Composer package, on each release |
 | `examples/` | Runnable apps. The end-to-end tests serve these, so they are also fixtures |
 | `test/` | End-to-end tests: they start the `cairo` binary on an example and talk to it over HTTP and gRPC |
@@ -506,12 +506,15 @@ Cairo is a server: per-request code runs millions of times.
 
 ## Releasing
 
-1. Move the Unreleased entries of `CHANGELOG.md` into a new
+1. Copy the docs that describe the release into the skills:
+   `scripts/skills-docs.sh ../docs` on cairophp/docs at the commit that
+   documents it, and commit `internal/skills/cairo/docs`.
+2. Move the Unreleased entries of `CHANGELOG.md` into a new
    `## [x.y.z] - YYYY-MM-DD` section and update the links at the bottom.
-2. Merge that to `main`, then release it: run the `release` workflow on
+3. Merge that to `main`, then release it: run the `release` workflow on
    `main` from the Actions page with the version (`vx.y.z`), which tags the
    head of `main` itself, or push the tag (`git tag vx.y.z && git push origin vx.y.z`).
-3. `.github/workflows/release.yml` builds the static binaries for amd64 and
+4. `.github/workflows/release.yml` builds the static binaries for amd64 and
    arm64 and each PHP of `.github/php-versions.json`, on musl and on glibc
    (`-gnu`, with its `-gnu-dev.tar.gz` kit), with `cairo version`
    set to the tag, checks them, and publishes a GitHub release with
@@ -528,11 +531,11 @@ Cairo is a server: per-request code runs millions of times.
    tag), tagged `x.y.z-phpA.B` and `x.y-phpA.B` for each PHP, with `-gnu`
    behind for glibc, and `x.y.z` and `x.y` for the newest, and each of
    them with Rust in it (the stage `builder-rust`), with `-rust` behind.
-4. The same run publishes the stubs under the same tag (job `stubs`, with
+5. The same run publishes the stubs under the same tag (job `stubs`, with
    a token of the org's GitHub App: the variable `STUBS_APP_ID` and the
    secret `STUBS_APP_KEY`). By hand, should it fail:
    `git clone git@github.com:cairophp/stubs.git /tmp/stubs && scripts/publish-stubs.sh /tmp/stubs vx.y.z`.
-5. `cairophp/octane` and `cairophp/symfony-runtime` have their own versions:
+6. `cairophp/octane` and `cairophp/symfony-runtime` have their own versions:
    each has a `release` workflow to run on `main` with the version, which
    tags it and makes its GitHub release; Packagist follows the tag.
 

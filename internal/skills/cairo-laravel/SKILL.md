@@ -13,6 +13,10 @@ check the installed ones (`composer show cairophp/laravel
 cairophp/laravel-octane`) and their README in `vendor/` when a flag or key
 here is not there.
 
+The `cairo` skill has the full docs of the release beside it: the guide
+[A Laravel app on Cairo, through Octane](../cairo/docs/laravel.md) builds such an app step by step, and
+[Frameworks](../cairo/docs/frameworks.md) is the reference.
+
 ## Pick the package
 
 | The app | Package | How it runs |

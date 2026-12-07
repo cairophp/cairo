@@ -1,0 +1,192 @@
+# Upgrading to 0.15
+
+0.15 makes each [native function](native-functions.md) a PHP function of
+its own (`geo.distance` is `Native\Geo\distance()`), lets you write native
+functions [in Rust](native-functions-rust.md), and fixes a crash at start
+that came once in a few hundred starts. Nothing changes for an app that
+has no native functions. This page lists, release by release, what to
+change when you upgrade; the
+[CHANGELOG](https://github.com/cairophp/cairo/blob/main/CHANGELOG.md) has
+every change.
+
+First, the versions: the image tag `ghcr.io/cairophp/cairo:0.15`, the stubs
+`cairophp/stubs:^0.15` ([Stability](stability.md) says why to pin the
+minor version), and for an app with native functions the builder image
+`ghcr.io/cairophp/cairo-builder:0.15`.
+
+## From 0.14
+
+An app with no native functions has nothing to change: move the image tag
+to `0.15` and the stubs to `^0.15`.
+
+An app with native functions builds its binary again with the builder of
+0.15, and has two things to check:
+
+- **The namespace `Native\` is for native functions.** The binary makes a
+  PHP function of each function you registered, when it starts:
+  `user_profile.get` is `Native\UserProfile\get()`. A function of your own
+  with the same name in that namespace would be declared twice, which PHP
+  refuses.
+- **Two names that PHP takes for one stop the binary at start.** PHP does
+  not tell `user_profile.get` from `userprofile.get`: the binary names both
+  and does not start. Rename one.
+
+`Cairo\Native::call()` works as before, and the two ways of calling answer
+alike ([Calling a function](native-functions.md#calling-a-function)).
+
+## From 0.13
+
+Nothing to change for 0.14, which added
+[native functions](native-functions.md): Go code of your app, compiled into
+the binary, that PHP calls by name, and PHP handlers that your Go code
+calls by name. An app with Go code of its own builds its binary with the
+builder
+([Building a binary with your functions](native-functions.md#building-a-binary-with-your-functions))
+and runs it in place of the released one.
+
+## 0.13.4
+
+Nothing to change. In 0.13.4 the static binary on musl for x86-64 (the
+default download and the Alpine image) copies memory with a routine of its
+own in place of musl's plain loop. Measured against 0.13.3 on a Symfony
+and a Laravel app under load: 2 to 6% more requests a second on a page
+that mixes queries, HTTP calls and hashing, 4 to 6% on a route that only
+hashes, and no change on a hello page or a page of queries; memory moved
+by no more than runs of one binary differ by. It still starts on any
+x86-64 CPU. The glibc binaries (`-gnu`), the `-trixie` images and arm64
+are as before.
+
+## 0.13.3
+
+Nothing to change. 0.13.3 fixes `cairo php` for a script that looks for a
+class in the `Cairo` namespace which does not exist: it ended with a fatal
+error (`Failed opening required '.../loader.php'`). Symfony does that for
+each bundle, so `bin/console` and the scripts Composer runs failed under
+`cairo php` in an app with the bundle of cairophp/symfony-runtime 0.2.0
+(0.2.1 of that package avoids it on an older Cairo as well). A server was
+never affected.
+
+## 0.13.2
+
+One thing to check, in fiber mode only. PHP's default locale
+(`Locale::setDefault()`) is now each request's own
+([the default locale](request-local.md#the-default-locale)): a request
+starts with the locale its thread had when it began to serve, and what it
+sets ends with it. Before, a request went on with the locale of whichever
+request had run last on its thread. An app that set the locale once, in the
+first request of a thread and for all that follow, sets it while it boots
+instead (in `server.php`, or where the app is made).
+
+The static binary on musl, which is the default download and the Alpine
+image, now runs PHP's code for the CPU it is on (the SHA extensions, SSSE3,
+AVX2), as the glibc binaries always did: a SHA-256 of 50 MiB went from
+144 ms to about 32 ms. Nothing to change for it.
+
+## 0.13.1
+
+Nothing to change. 0.13.1 makes the calls that every request makes of the
+engine cheaper (a channel, a context, a task, a call into Go) and nothing
+behaves differently, so the image tag `0.13` and the stubs `^0.13` pick it
+up as they are. Measured on one machine, PHP 8.6: a round trip between two
+fibers over two channels 1,826 ns to 1,022 ns, `Context::current()` 13 ns
+to 6 ns, `async()` with `await()` 747 ns to 645 ns, and a call into Go that
+a fiber makes alone 51 µs to 1.9 µs.
+
+## From 0.12
+
+0.13 makes the C extensions that were measured to hold a PHP thread
+non-blocking with no line in `server.php`: memcached, mongodb, amqp, ldap,
+the ODBC and SQL Server drivers and more are listed once they are loaded
+([Extensions and other waits without a hook](nonblocking.md)). For an app
+that loads one of them and never listed it, a few behaviours change.
+
+Nothing changes for an app that loads none of the extensions in
+[the list](nonblocking.md#extensions-that-are-listed-once-they-are-loaded),
+or that already lists the ones it loads with `nonBlocking()`: an entry of
+the app's keeps its level.
+
+| What changed | What to do |
+|---|---|
+| A loaded extension of the list is non-blocking without `nonBlocking()`: while one request waits inside it, other requests run on the thread, where the wait held the thread before. One call is still whole: fibers take turns in the extension, or on each connection | Nothing, for an app whose requests each have a connection of their own. `->blocking(['memcached'])` keeps an extension as it was, and `->hooks(Hook::ALL & ~Hook::LOADED)` all of them ([Turning it off](nonblocking.md#turning-it-off)) |
+| On a connection that requests share (a client kept in a static), the calls of two requests can alternate | Give a sequence that must not be interrupted (a transaction) a connection of its own, from a [`Cairo\Pool`](pools.md) |
+| A request's deadline ends a wait inside such an extension and cuts that connection, as it does for PDO | Reconnect after a call that failed at a deadline, or take connections from a pool, which drops the one that was cut |
+| `Hook::LOADED` is the list as a whole, and it is in `Hook::ALL` | An app that passes its own flags to `hooks()` adds `Hook::LOADED` (with `Hook::EXTENSIONS`) to get the list |
+| The handler of `AMQPQueue::consume()` or `GearmanWorker::work()`, or a user function of SQLite, in an extension that takes turns no longer waits for its own return when it awaits a task that calls the extension | Nothing |
+
+New and optional: `nonBlocking([...], perConnection: true)` is a level
+between taking turns and `concurrent: true`
+([A gate for each connection](nonblocking.md#a-gate-for-each-connection)),
+for an extension of your own list whose requests each have a connection.
+
+## From 0.11
+
+0.12 ran a framework's booted app in fiber mode (`Cairo\World`), compressed
+answers (`$http->compress()`), and ended a PDO transaction with the request
+that began it.
+
+| What changed | What to do |
+|---|---|
+| A PDO transaction that a request leaves open is rolled back when the request ends, and the log says so (fiber and isolated mode). An `offload()` job's ends with the job | Commit in the request that began it. A transaction that must outlive its request belongs to a task under `Context::withoutCancel()` ([Runtime hooks](runtime-hooks.md)) |
+| A PDO made with `PDO::ATTR_PERSISTENT` while another PDO holds the same persistent connection gets a connection of its own, which closes with it | Nothing, unless your code counted on two PDOs sharing one connection: share the PDO, or use a [`Cairo\Pool`](pools.md) |
+| A trace that a request brings (`traceparent`) is continued, but its caller no longer decides whether it is recorded: `tracing(sample: ...)` draws for it here | Behind callers you trust (a mesh), set `OTEL_TRACES_SAMPLER` (for example `parentbased_traceidratio`) and no `sample` |
+| A client's `Baggage` header is not taken in, so it is not handed on to the services that `Cairo\Grpc\Client` calls | Pass what the next service needs in metadata of your own |
+| The redirect from HTTP to HTTPS (`redirectHttp`) answers `421 Misdirected Request` for a host that the server has no certificate for | Add the name to the certificate or to `autoTls()` |
+
+## From 0.10 or older
+
+0.11 was a security release: the fixes from a review of 0.10, in every mode.
+Requests reach PHP by PHP's own rules and within `php.ini`'s limits, and
+nothing one request leaves on its thread reaches the next. What changed
+there, by what your app does:
+
+### Request bodies and uploads
+
+| What changed | What to do |
+|---|---|
+| Bodies and uploads follow `php.ini`: PHP's defaults are 8 MiB a body (`post_max_size`) and 2 MiB a file (`upload_max_filesize`). Cairo allowed 32 MiB before | Raise them in a `php.ini` of your own (`cairo serve --php-ini php.ini`) for forms that take more |
+| `$http->maxBodies()` bounds the bytes of bodies a server holds at once, 256 MiB by default; past it a request gets 503 | Set it to what the machine can spare ([HTTP server](http-server.md)) |
+| A body has 60 seconds to arrive on a server with no read timeout | Set `timeouts(read: ...)` to the longest upload you accept |
+
+### Paths, headers and cookies
+
+| What changed | What to do |
+|---|---|
+| `$_SERVER['REQUEST_URI']` is no longer decoded, as under PHP-FPM | Compare decoded paths with `$req->path()` or `PATH_INFO`, or `rawurldecode()` it |
+| A one-part route parameter no longer takes a `/` through `%2F`: such a path is a 404 | Declare the parameter as the rest of the path: `{name...}` |
+| A header whose name has `_` or another character that is no letter, digit or `-` no longer reaches PHP | Send `X-Token`, not `X_Token` |
+| A cookie's name is not URL-decoded, and a `+` in its value stays a plus sign, as under PHP-FPM | Nothing, unless your code relied on the old decoding |
+
+### Sessions and limits
+
+| What changed | What to do |
+|---|---|
+| In isolated mode a session ends with its request, as under PHP-FPM | Call `session_start()` in each request that uses one, or set `session.auto_start` |
+| `session_start()` throws in fiber mode | Serve an app with sessions in isolated mode ([Which mode does my app need?](choose-a-mode.md)) |
+| `set_time_limit()` and `max_execution_time` no longer change anything in fiber and isolated mode | Use `Middleware::timeout()` |
+| A thread past `maxRequests()` or `maxMemory()` serves on while as many threads as the pool has are still finishing their requests | Nothing: it is replaced once one of them has ended |
+
+### Deadlines and connections
+
+| What changed | What to do |
+|---|---|
+| A stream, an ext-sockets socket or a `Cairo\Net` connection whose read or write ended at the request's deadline (or a `withTimeout()`) is closed | Open a new one after catching the exception, or use the connection's own timeout (`stream_set_timeout()`, `setTimeout()`) |
+| Code that never waits is stopped at its deadline also when the client has left, and in a fiber the app made itself (`new Fiber`), where `sleep()` and socket reads now throw `Context\DeadlineExceeded` | Nothing, unless code caught nothing there |
+| A pool's connection that `get()` gave under `Context::run()` stays the fiber's after `run()` returns; after such a context ended, the fiber's next `get()` gives a new connection | Nothing, in most apps |
+| A pool's `$reset` no longer sees an open transaction: it is rolled back first | Remove your own rollback from `$reset` if you like |
+| `Cairo\Net` reads of more than 16 MiB are made in pieces | Read in a loop until you have what you need |
+
+### TLS of PHP's client streams
+
+| What changed | What to do |
+|---|---|
+| A stream with `verify_peer` off still verifies the server's name, as under PHP | Turn `verify_peer_name` off as well where that is meant (tests only) |
+| A context with an `ssl` option that Cairo's TLS cannot follow no longer connects, and the error names the option | Drop the option, or open an issue for the one you need ([TLS for outgoing connections](tls.md)) |
+
+### gRPC and WebSockets
+
+| What changed | What to do |
+|---|---|
+| A gRPC server answers reflection (grpcurl, Postman) only when declared | Add `$grpc->reflection()` where the API is not public |
+| A status from `Cairo\Grpc\Client` that a handler lets through is no longer passed to its caller: it is logged and the call ends with `INTERNAL` | In a gateway, catch `Cairo\Grpc\ClientException` and throw a `Cairo\Grpc\Exception` with the code and text the caller may read |
+| `cairo gen` refuses an `option php_namespace` that is no PHP namespace | Fix the option in the `.proto` file |
+| A WebSocket handler that asks for messages of more than 1 GiB (`maxMessage:`) throws | Ask for less |

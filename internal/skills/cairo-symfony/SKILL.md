@@ -12,6 +12,10 @@ another Cairo); `cairophp/symfony-runtime` has versions of its own,
 so check the installed one (`composer show cairophp/symfony-runtime`) and
 its README in `vendor/` when an option here is not there.
 
+The `cairo` skill has the full docs of the release beside it: the guide
+[A Symfony app on Cairo](../cairo/docs/symfony.md) builds such an app step by step, and
+[Frameworks](../cairo/docs/frameworks.md) is the reference.
+
 ## Set it up
 
 ```sh

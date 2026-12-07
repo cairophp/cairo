@@ -32,8 +32,11 @@ minors. Check before you write.
 2. The stubs are the exact PHP API: `composer require --dev cairophp/stubs:^{{minor}}`,
    then read `vendor/cairophp/stubs/cairo.php` (signatures and docblocks).
    Never `require` the stubs: the binary declares those classes.
-3. The docs: https://cairophp.github.io/docs/ (source: cairophp/docs, one
-   Markdown file per topic; `api.md` lists every class and function).
+3. The full docs of this release are beside this skill, as Markdown:
+   [docs/README.md](docs/README.md) is the index (guides, then the
+   reference), [docs/api.md](docs/api.md) lists every class and function.
+   Read the page of a feature before using an option this skill does not
+   show. The latest docs are at https://cairophp.github.io/docs/llms.txt.
 4. Runnable examples: `examples/` in cairophp/cairo, one folder per feature.
 5. `cairo funcs` lists the native functions a binary has; `cairo php -m` its
    extensions.
@@ -161,6 +164,7 @@ Read the one that matches the task; each is self-contained.
 | [references/frameworks.md](references/frameworks.md) | Which package serves which framework, PSR-15 apps (Slim, Mezzio), WordPress and scripts. Laravel and Symfony in depth: the `cairo-laravel` and `cairo-symfony` skills |
 | [references/native.md](references/native.md) | Native functions in Go and Rust, `Native\` functions, Go/Rust calling PHP handlers, the builder image |
 | [references/deploy.md](references/deploy.md) | Install, images, extensions, `php.ini`, threads and memory, recycling, reload, signals, observability, `cairo php`, workers, production checklist |
+| [docs/README.md](docs/README.md) | The full documentation of this release: every guide and reference page, one Markdown file each |
 | [references/pitfalls.md](references/pitfalls.md) | Symptoms and their fixes: wrong user's data, 404 on everything, a stalled thread, `Cannot redeclare`, and more |
 
 ## Workflow for an agent

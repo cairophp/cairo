@@ -7,6 +7,25 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-07
+
+One change, to the lock files of the Rust code: serde_json is 1.0.157,
+because an advisory (RUSTSEC-2026-0649, "Deserializing RawValue from Map
+skips JSON validation") names 1.0.156. The binaries are as in 0.15.0, and no
+change to the PHP API.
+
+### Security
+
+- The lock files of the crate `cairo` (`rust/cairo`), of the example
+  (`examples/native-rust`) and of the tests' Rust library take serde_json
+  1.0.157. The crate does not use `RawValue`, which the advisory is about,
+  so no binary of 0.15.0 was exposed; but the builder's `cargo audit`
+  (`--strict`) refused to build the tests' library, so the builder images
+  are checked again on a lock file that passes. An app's own library is
+  built as its own `Cargo.lock` says: one that pins serde_json 1.0.156 is
+  refused by `--strict` and reported otherwise, and `cargo update -p
+  serde_json` moves it on (#172).
+
 ## [0.15.0] - 2026-12-07
 
 Native functions are PHP functions now, and they can be written in Rust. A
@@ -2062,7 +2081,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/cairophp/cairo/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/cairophp/cairo/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/cairophp/cairo/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/cairophp/cairo/compare/v0.13.3...v0.13.4

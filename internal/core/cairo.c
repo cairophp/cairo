@@ -38,6 +38,7 @@
 #include "cserve.h"
 #include "module.h"
 #include "extension.h"
+#include "fixedmap.h"
 #include "outbox.h"
 #include "wire.h"
 #include "sockets.h"
@@ -868,7 +869,10 @@ static int cairo_sapi_startup(sapi_module_struct *sapi)
 			sapi->ini_entries = cairo_ini_entries;
 		}
 	}
+	// opcache maps its shared memory in there, at an address it picked.
+	cairo_fixedmap_guard(1);
 	int rc = php_module_startup(sapi, &cairo_module_entry);
+	cairo_fixedmap_guard(0);
 	cairo_opcache_restore();
 	cairo_startgate_init();
 	return rc;

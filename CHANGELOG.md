@@ -56,7 +56,9 @@ change the PHP API; patch versions do not.
   threads, medians of five runs: with 100 calls of the order, 10,700 and
   15,400 requests per second, and with 100 calls on two points, 38,500
   and 48,600; with 10 calls, or with 100 calls on numbers alone, the two
-  are within the noise of the measurement.
+  are within the noise of the measurement. A function that waits costs
+  more in Rust than in Go: 1.3 µs against 0.8 µs for one that returns at
+  once.
 
 ### Changed
 

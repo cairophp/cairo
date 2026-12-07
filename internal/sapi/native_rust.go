@@ -141,6 +141,12 @@ func goNativeRust(id C.int) C.int {
 // longer one comes in C memory.
 const rustRoom = 1024
 
+// rustRooms has those rooms. A call copies its answer out of its room,
+// and nothing but an answer's own bytes is read from one, so a room goes
+// back as it is. A room made for each call was a kilobyte of garbage a
+// call: 1.75 µs for a call that returns at once against 1.3 with these.
+var rustRooms = sync.Pool{New: func() any { return new([rustRoom]byte) }}
+
 // rustIn is what a call made from Go hands the function besides room.
 type rustIn struct {
 	args     []byte
@@ -152,11 +158,12 @@ type rustIn struct {
 // rustRun is one call of function i from Go: the result appended to out,
 // or the failure.
 func rustRun(i int, in rustIn, out []byte) ([]byte, *funcs.Failure) {
-	room := make([]byte, rustRoom)
+	room := rustRooms.Get().(*[rustRoom]byte)
+	defer rustRooms.Put(room)
 	call := C.cairo_rust_in{
 		args:        (*C.char)(unsafe.Pointer(unsafe.SliceData(in.args))),
 		args_len:    C.size_t(len(in.args)),
-		room:        (*C.char)(unsafe.Pointer(unsafe.SliceData(room))),
+		room:        (*C.char)(unsafe.Pointer(room)),
 		size:        rustRoom,
 		deadline_ns: C.int64_t(in.deadline),
 		done:        (*C.int32_t)(unsafe.Pointer(in.done)),
@@ -174,7 +181,7 @@ func rustRun(i int, in rustIn, out []byte) ([]byte, *funcs.Failure) {
 		kind, message, _ := bytes.Cut(answer, []byte{0})
 		return nil, &funcs.Failure{Kind: string(kind), Message: string(message)}
 	}
-	if len(out) == 0 {
+	if res.far != nil && len(out) == 0 {
 		return answer, nil
 	}
 	return append(out, answer...), nil

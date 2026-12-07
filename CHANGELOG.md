@@ -7,6 +7,26 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
+Native functions are PHP functions now, and they can be written in Rust. A
+function that an app registered is its own PHP function in the namespace
+`Native\` (`geo.distance` is `Native\Geo\distance()`), with the fields of
+its argument as its parameters. An app's library in Rust, built on the crate
+`cairo`, registers functions that PHP calls the same way, calls PHP's
+handlers back, and is built into the binary by the builder images whose tag
+ends in `-rust`. And a crash at start that came once in a few hundred starts
+is fixed.
+
+**Upgrading from 0.14.** Nothing changes for an app that has no native
+functions. One that has them gets a PHP function for each, in the namespace
+`Native\`, which is for these alone: a function of the app's own with the
+same name in that namespace would be declared twice, and two registered names
+that PHP takes for one (`user_profile.get` and `userprofile.get`) stop the
+binary at start with both names. `Cairo\Native::call()` works as before.
+Update the stubs package to `^0.15`, and the tags of the image and of the
+builder image to `0.15`.
+
 ### Added
 
 - A native function is a PHP function of its own: `geo.distance` is
@@ -2042,7 +2062,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/cairophp/cairo/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/cairophp/cairo/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/cairophp/cairo/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/cairophp/cairo/compare/v0.13.2...v0.13.3

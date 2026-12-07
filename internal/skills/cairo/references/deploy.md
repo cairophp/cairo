@@ -1,0 +1,159 @@
+# Install, configure, deploy, operate
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | bash          # newest PHP (8.6)
+curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | CAIRO_PHP=8.4 CAIRO_VERSION=v{{version}} bash
+curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | CAIRO_LIBC=gnu CAIRO_PHP=8.5 bash  # glibc + dev kit
+cairo version
+```
+
+Linux on amd64/arm64 only. PHP 8.3, 8.4, 8.5, 8.6 builds; prefer 8.4+ (on
+8.3 opcache's restart cannot be seen coming and reloaded threads skip
+opcache). macOS/Windows: develop in Docker with the code mounted (restart
+the container after edits, or use `serve server.php --watch`).
+
+The release binary has: bcmath bz2 calendar ctype curl date dom exif
+fileinfo filter gd gmp hash iconv intl json mbstring mysqli mysqlnd openssl
+pcntl (scripts only) pcre PDO pdo_mysql pdo_pgsql pdo_sqlite posix random
+session SimpleXML sockets sodium sqlite3 tokenizer xml xmlreader xmlwriter
+zip zlib, and OPcache (JIT `tracing` on by default where built in). It
+cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
+
+## More extensions
+
+| Need | Use |
+|---|---|
+| Container, PECL/core extensions (redis, imagick, mongodb...) | native image `ghcr.io/cairophp/cairo:{{minor}}-php8.5-trixie` + `docker-php-ext-install` / `pecl install` (as root, then `USER cairo`) |
+| A VM/server with glibc ≥ 2.36 | glibc binary (`CAIRO_LIBC=gnu`) + its dev kit (`phpize`, `php-config` in `/opt/cairo/phpA.B`) |
+| One static file | build a static binary with `EXTRA_EXTENSIONS`, `PECL_EXTENSIONS`, `APK_PACKAGES` (`Dockerfile.static`) |
+
+Extensions must be thread-safe (ZTS). In the native image, `php` is the
+official image's CLI: run app commands as `cairo php ...` (or
+`docker run my-app php artisan ...`, where `php` is cairo's argument). The
+`php` image lacks mbstring, intl, gd, zip, bcmath, pcntl, mysqli, PDO MySQL
+until you add them.
+
+## Images
+
+```dockerfile
+FROM composer:2 AS vendor
+WORKDIR /app
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-scripts --prefer-dist --optimize-autoloader
+
+FROM ghcr.io/cairophp/cairo:{{minor}}
+COPY --chown=cairo:cairo . /app
+COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
+```
+
+- Tags: `{{minor}}` (newest {{minor}}.x, newest PHP), `{{minor}}-php8.4`, `{{version}}`,
+  `{{version}}-php8.4` (frozen), `latest`/`php8.4` (avoid). Pin `{{minor}}` or
+  `{{minor}}-php8.6`.
+- Runs `cairo serve server.php` in `/app` as user `cairo` (uid 1000). Other
+  command: `docker run my-app serve app/server.php --threads 4`.
+- `server.php` must listen on `:8080`, not `127.0.0.1`.
+- Ports below 1024 need `USER root`; `-p 80:8080` does not.
+- `/usr/local/bin/php` links to cairo: `docker run --rm my-app php artisan migrate --force`.
+- A CPU limit does not set the PHP thread count (it counts the machine's
+  CPUs): set `threads()`/`--threads` and `offloadThreads()` when limited.
+- Stop timeout ≥ `--drain` + `--grace` (30 s default):
+  `docker stop -t 35`, `terminationGracePeriodSeconds`.
+
+## php.ini
+
+`--php-ini FILE|DIR`, else `CAIRO_PHP_INI`, else `PHPRC`, else PHP's search
+(never the current directory). Without one: errors logged, not displayed.
+
+```ini
+; php.ini for production
+memory_limit = 256M              ; per PHP thread, not per request
+post_max_size = 25M
+upload_max_filesize = 20M
+mysqlnd.collect_statistics = 0   ; MySQL apps: removes a process-wide lock
+display_errors = Off
+```
+
+`max_execution_time`/`max_input_time` are forced off for the server; use
+`Middleware::timeout()`. PHP's log lines go to Cairo's stderr log with
+`source=php` unless `error_log` names a file. `CAIRO_OPCACHE=0` disables
+opcache; `opcache.jit = disable` turns the JIT off.
+
+## Threads and memory
+
+- `$app->threads(n)` / `--threads`: request threads (default one per core).
+  Fiber mode: follow CPUs (1 to 1.5 per core). Isolated/classic: threads =
+  concurrent requests; start at ~4 per core for I/O-heavy apps and watch
+  p99.
+- `$app->offloadThreads(n)`: CPU jobs, one per core.
+- Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
+  memory) ends the whole thread: its in-flight requests get 500, the thread
+  is replaced.
+- `$app->maxInFlight(n)`: cap requests per thread; extra requests wait in Go.
+- `$app->maxRequests(10_000)->maxMemory('256M')`: recycle a thread after n
+  requests or when `memory_get_usage()` passes the limit; no request is
+  cut. Frequent `php thread not recycled yet` logs mean very long requests
+  (streams, sockets) outlive the limits.
+- `GOMAXPROCS` and `GOGC` (400) are tuned automatically when unset.
+
+## Reload and stop
+
+```sh
+cairo serve server.php --watch                     # dev: reload on file change (250 ms poll)
+cairo serve server.php --watch-path src --watch-path config
+kill -USR1 <pid>                                   # deploy in place: new threads, no dropped request
+cairo serve server.php --grace 30s --drain 5s      # SIGTERM: /readyz 503 for 5 s, then 30 s for in-flight
+```
+
+- Reload starts one trial thread with the code on disk; if it fails (parse
+  error, exception in `server.php`) nothing changes and the log says why.
+  Then threads are replaced a quarter at a time. Long requests keep their
+  old thread and code until they end.
+- A changed declaration (routes, servers, addresses) cannot reload:
+  `--watch` restarts the process in place, `SIGUSR1` refuses it. A changed
+  `.env` also restarts under `--watch`.
+- `--watch` looks at `*.php`, `*.twig`, `*.yaml`, `*.yml`, `.env*`,
+  `composer.lock` under the app dir (not `vendor`, `node_modules`,
+  `storage`, `var`, dot dirs).
+
+## Observability
+
+```php
+$app->http('127.0.0.1:9100')->metrics()->health();   // Prometheus + /healthz, /readyz, no PHP
+$app->tracing(service: 'orders');                     // OTLP over HTTP; OTEL_* env vars work
+$app->slowRequests(1.0);                              // where a slow request's time went
+$http->use(Middleware::accessLog());                  // or log in the proxy
+```
+
+Metrics: `cairo_http_request_duration_seconds` (method, route, status),
+`cairo_grpc_call_duration_seconds`, `cairo_php_*`, Go runtime, process.
+Logs: structured `time=... level=... msg=...` lines on stderr.
+
+## Commands and workers
+
+```sh
+cairo php artisan migrate --force
+cairo php bin/console messenger:consume async
+cairo php artisan queue:work            # SIGTERM finishes the current job
+cairo php composer.phar install --no-dev
+cairo php -d memory_limit=512M report.php
+```
+
+One process per worker; scale with the supervisor. `async()` in a script
+overlaps waits (each task its own connection).
+
+## Production checklist
+
+- [ ] Image pinned to a minor (`{{minor}}`), runs as `cairo`; stubs `^{{minor}}`.
+- [ ] HTTPS via `tls()`/`autoTls()` (cert dir on a volume) or a TLS-ending proxy.
+- [ ] `Middleware::timeout()` on every server; `->noTimeout()` only on streams/sockets.
+- [ ] `timeouts()` and `maxBodies()` fit the app; `php.ini` body limits fit the forms.
+- [ ] `metrics()`/`health()` on a private address; gRPC `reflection()` off on public ports.
+- [ ] Threads sized for the mode; `memory_limit` × threads fits the machine.
+- [ ] `maxRequests()`/`maxMemory()` if anything leaks.
+- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production.
+- [ ] Secrets from the environment; `display_errors` off.
+- [ ] A supervisor restarts the process (one process, many threads; a C crash takes all).
+- [ ] Stop timeout ≥ drain + grace; `--drain` behind a load balancer.
+- [ ] MySQL: `mysqlnd.collect_statistics = 0`.

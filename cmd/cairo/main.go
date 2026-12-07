@@ -59,6 +59,9 @@ func usage() {
   cairo gen [--out DIR] [-I DIR]... <file.proto>...
   cairo funcs [--stubs DIR]                   the native functions compiled into this binary,
                                               or their PHP functions as stubs for IDEs
+  cairo skills publish [--laravel] [--symfony] [--dir DIR]...
+                                              the skills that tell coding agents how to build on
+                                              this release, into .agents/skills and .claude/skills
   cairo version`)
 }
 
@@ -80,6 +83,8 @@ func run(args []string) error {
 		return gen(args[1:])
 	case "funcs":
 		return listFuncs(args[1:])
+	case "skills":
+		return publishSkills(args[1:])
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])

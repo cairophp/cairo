@@ -1,0 +1,41 @@
+# Pitfalls: symptom, cause, fix
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| A user sees another user's data, randomly, under load | Request state in a static, global or singleton in fiber mode | Locals, `Request`, `Context::set()`; `RequestLocal::register()`; `detectLeaks()` to find it; or isolated mode |
+| `$_GET`/`$_POST`/`$_SERVER` empty, `filter_input()` null | Fiber mode fills no superglobals | `$req->query()`, `form()`, `json()`, `header()`; or isolated mode |
+| `session_start()` throws `Error` | One PHP session per thread in fiber mode | Isolated mode; Symfony: `CairoSymfonyBundle`; or a token/cookie store of your own |
+| Every GET path returns the home page | `GET /` is a catch-all in Go's patterns | Declare the root as `/{$}` |
+| `echo` output never reaches the client | Fiber mode: the answer is the returned `Response` | Return `Response::text()`/`json()`; `echo` works in isolated/classic only |
+| All requests on a thread stall together | CPU work or an unhooked blocking call in a fiber | `detectBlocking()`, `heavyRoutes()`; `offload()` for CPU; `nonBlocking([...])` for the extension |
+| 50 waiting requests take 50 s on one thread | Isolated/classic mode, `Hook::NONE`, or a `new Fiber` of your own | Fiber mode with hooks; use `async()` instead of raw fibers |
+| `socket is already in use by another fiber` / `persistent stream is in use by another fiber` | One connection shared by concurrent fibers | `Cairo\Pool` or a connection per request; persistent connections only in isolated/classic |
+| Queries of two requests interleave / wrong results on a shared client | A static DB/Redis client shared across requests | A pool; one connection per fiber; multi-step sequences on their own connection |
+| A connection fails right after a timeout | A wait ended by the deadline closes its connection on purpose | Reconnect (pools do it); catch, `discard()`, retry |
+| Writes answered 200 but never committed (other servers) | Transaction left open on a reused connection | Cairo rolls back at request end for `beginTransaction()`; never `exec('BEGIN')` |
+| Cleanup in `finally` fails after a timeout | Every wait under an ended context throws | `$ctx->withoutCancel(2)->run(fn () => ...)` |
+| `catch (\Throwable)` swallows the deadline, request still killed | 50 ms later the request is unwound like `exit()` | Let `ContextException` propagate; rethrow it in broad catches |
+| `ini_set()`/time zone/locale "leaks" between requests | Thread-wide PHP state | Set once in `server.php`; isolated: undo in `resetAfterRequest()` |
+| `set_time_limit()` does nothing | PHP's timer is per thread | `Middleware::timeout()` |
+| Settings in `server.php` missing in WordPress scripts | Scripts-only classic apps don't run `server.php` per request | `php.ini` or `auto_prepend_file` |
+| Controller keeps data from a previous request | `[Ctrl::class, 'm']` is built once per thread | No properties holding request data; pass via arguments |
+| Changes in `src/` not visible | Threads keep loaded code | `--watch` in dev; `SIGUSR1`, `cairo:reload`, `octane:reload` in prod |
+| `SIGUSR1` reload refused | The declaration changed (routes/servers) | Restart the process |
+| `Cannot redeclare function` after a few requests (Laravel worlds) | A `require` guarded by a static flag runs again in a new world | `require_once`, `function_exists()`; or put the path in `warm` |
+| `Cannot redeclare function Native\...` | Native stubs were `require`d | Only point tools at stubs, never include them; same for `cairophp/stubs` |
+| `offload()` fails with a closure | Jobs are serialized to another thread | `OffloadTask` object, function name or `[Class::class, 'static']`, loaded by `server.php` |
+| Streams/WebSockets cut after N seconds | `Middleware::timeout()` applies | `->noTimeout()` on the route |
+| Thread dies, in-flight requests get 500 | Fatal error (memory) ends the thread | Raise `memory_limit`, cap with `maxInFlight()`, recycle with `maxMemory()` |
+| `two servers listen on :8080` at start | `$app->http(':8080')` called twice | Call `http()` once per address and keep the `Http\Server` in a variable |
+| Published port answers nothing in Docker | Listening on `127.0.0.1` | `$app->http(':8080')` |
+| Extension missing (`redis`, `imagick`) in the image | Static binary cannot load extensions | Native image `-trixie` or glibc binary |
+| `$http->mercure()` fails at start on a builder binary | The AGPL hub is left out by default | `cairo-build --mercure` (read the license) |
+| Rust function call refuses `null` | Non-`Option` fields reject null | `Option<T>` or `#[serde(default)]` |
+| `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
+| Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |
+| `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` | Test for `cli` only where a terminal is meant |
+| `Request` has no host | No host accessor in 0.15; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
+| amphp/Revolt script hangs or exits 255 under `cairo php` | Its own event loop expects to resume fibers | `CAIRO_SCHEDULER=off cairo php worker.php` |
+| Uploads > 2 MB fail | PHP defaults `upload_max_filesize=2M`, `post_max_size=8M` | A `php.ini` via `--php-ini` |
+| `503` with `Retry-After` under upload load | `maxBodies()` budget (256 MiB) used up | Raise `maxBodies()` to what memory allows |
+| Laravel served via `$http->fallback($kernel)` leaks state | Nothing resets the app between requests | `cairophp/laravel` or the Octane driver |

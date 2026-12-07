@@ -1,0 +1,192 @@
+# Concurrency, context and request state
+
+All of this works in every mode (fibers, isolated, classic, `cairo php`):
+it is the scheduler of a PHP thread. Where no scheduler runs (inside an
+`offload()` job, a script's shutdown functions) `async()` runs its task to
+the end, `offload()` runs in place, `sleep()` blocks, and a `Channel` that
+must wait throws `LogicException`.
+
+```php
+use Cairo\{Channel, Context};
+use function Cairo\{async, await, all, select, sleep, offload};
+```
+
+## Tasks
+
+```php
+[$user, $orders] = await(all([
+    async(fn () => fetchUser($id)),        // a fiber of its own on this thread
+    async(fn () => fetchOrders($id)),
+]));                                        // keys are kept; total time = the slowest
+```
+
+- `async($fn)` runs `$fn` until its first suspension, then returns a
+  `Task`. It runs under the current context (deadline, values).
+- `await($task)` returns the result or rethrows the task's exception.
+  `all($tasks)` is a task for all of them.
+- Each task that does I/O needs its **own connection** (a `Pool::get()`
+  inside the task gives it one).
+- `Cairo\sleep($s)` suspends the fiber and throws when the context ends.
+  PHP's own `sleep()`/`usleep()` are hooked too.
+
+## Channels and select
+
+```php
+$jobs = new Channel(100);                 // new Channel() is unbuffered
+async(function () use ($jobs, $ids) {
+    foreach ($ids as $id) {
+        $jobs->send($id);
+    }
+    $jobs->close();
+});
+foreach ($jobs as $id) { /* until closed and drained */ }
+
+[$key, $value, $ok] = select([
+    'job'  => $jobs,                      // receive
+    'out'  => [$results, $row],           // send
+    'done' => $ctx->done(),               // closes when the context ends
+], timeout: 0.5);                         // [null, null, false] on timeout; 0 never waits
+```
+
+`tryRecv(&$v)`, `trySend($v)` never wait; `recv()` after close and drain
+throws `Channel\Closed`. Channels live on one thread: values are not copied
+and cannot cross threads (use `offload()` for that).
+
+## Context and deadlines
+
+`Context::current()` (also the handler's second argument) is what the fiber
+runs under:
+
+| Method | Use |
+|---|---|
+| `remaining()`, `deadline()`, `err()`, `throwIfDone()` | inspect the deadline |
+| `withTimeout($s)`, `withDeadline($at)`, `withCancel()` | child context; `->run($fn)` runs `$fn` under it |
+| `cancel()` | end a child made by the three above |
+| `done()` | channel for `select()` |
+| `withoutCancel($s)` | child that survives the parent's end, for cleanup (finite `$s`) |
+| `value($key)` | values from Go middleware: `request_id`, `traceparent` |
+
+```php
+// A shorter budget for one call:
+$profile = $ctx->withTimeout(0.3)->run(fn () => $client->get('http://profiles/me'));
+
+// Cancel background work:
+$c = $ctx->withCancel();
+$task = $c->run(fn () => async(fn () => crawl($urls)));
+$c->cancel();                              // its waits throw Context\Canceled
+
+// Cleanup that must still reach a server after a deadline or a client that left:
+try {
+    $lock = $locks->take('report');
+    build($report);
+} finally {
+    $ctx->withoutCancel(2)->run(fn () => $lock->release());
+}
+```
+
+How the request deadline (`Middleware::timeout()`, gRPC deadline) ends
+code:
+
+1. A Cairo wait still waiting throws `Context\DeadlineExceeded` → 504 /
+   `DEADLINE_EXCEEDED`.
+2. Code that never waits (a CPU loop) is interrupted at its next loop
+   iteration or function call with the same exception.
+3. Code that catches it and carries on is unwound **50 ms later like
+   `exit()`**: no `catch`, no `finally`, destructors run. Only that request
+   stops.
+
+A single long C call (huge `preg_match()`, `sort()`) finishes before the
+check. A client that leaves ends the request's waits at once with
+`Context\Canceled`. A wait on a connection that the context ended **closes
+that connection** (the late answer would corrupt the next reader): open a
+new one. `PDO::rollBack()` needs no `withoutCancel()`: Cairo gives it 5 s
+itself.
+
+## Request state
+
+```php
+Context::set('user', $user);                     // this fiber and the tasks it starts
+Context::get('user', null);  Context::has('tenant');
+Context::getOrSet('db', fn () => $pool->get());
+Context::defer(fn () => audit($id));            // when the fiber ends; for a request, after the response is sent
+```
+
+Values follow Go's `context.WithValue`: a task sees its parent's values; a
+value set in a task stays in the task. Deferred callbacks run last-first.
+
+### Request-local statics
+
+For code that keeps request state in a static you cannot change:
+
+```php
+Cairo\RequestLocal::register(Tenant::class, 'current');   // in server.php, before serving
+```
+
+Each request starts with the value the static had at boot; what it sets is
+its own (and its tasks') and is dropped at its end. Any visibility works.
+Costs ~15 ns per switch between requests. Unregistered statics stay
+shared: find them with `$app->detectLeaks(ignore: ['Vendor\Thing::$cache'])`
+(development only; ~3 ms per request on a Laravel app).
+
+### Worlds (framework runtimes)
+
+`Cairo\World` (PHP 8.2+) gives a booted app its own values for every static
+property of the app's classes inside `$world->run($fn)`. `World::keep($objects)`
+(outside every world) also gives each world its own values for the declared
+properties of a booted app's objects, so one booted app serves every request
+of a thread, each in its own world. cairophp/laravel is built on this; you
+rarely write it by hand. What stays shared in every world: function
+`static` variables, globals, dynamic properties, the contents of PHP's own
+collections (`ArrayObject`, `SplObjectStorage`, `WeakMap`), and what code did
+to the thread (included files, declared functions/constants). Code that
+guards a `require` with a static flag re-runs it in the next world: guard
+with `require_once`, `function_exists()`, `defined()` instead.
+
+## offload(): CPU work off the request thread
+
+```php
+final class Thumbnail implements Cairo\OffloadTask
+{
+    public function __construct(private readonly string $path, private readonly int $width) {}
+
+    public function run(): string { /* gd work */ }
+}
+
+$jpeg = offload(new Thumbnail($upload->path, 300));     // the fiber waits; the thread serves others
+$hash = offload('hash', 'sha256', $data);                // a function name
+$rows = offload([Report::class, 'build'], $id);          // a static method
+```
+
+- Never a closure: the job is serialized to another PHP thread. Its class
+  or function must be loaded by `server.php`.
+- Pass small inputs (a path, an id), not megabytes.
+- An exception comes back as `Cairo\OffloadException` naming the original.
+- ~35 µs round trip: offload work of milliseconds. Do not offload waits
+  (queries, HTTP): they already free the thread.
+- `offloadThreads()` defaults to one per core; more does not help.
+- A PDO transaction left open by a job is rolled back when the job ends.
+
+## Pool: one connection per fiber
+
+```php
+$db = new Cairo\Pool(
+    fn () => new PDO($dsn, $user, $pass),
+    max: 10,                       // per thread
+    acquireTimeout: 2.0,           // throws Cairo\PoolTimeout (map to 503)
+    maxLifetime: 1800,             // below the server's wait_timeout
+    maxIdleTime: 300,
+    reset: fn (PDO $pdo) => $pdo->exec('DISCARD ALL'),
+);
+
+$pdo = $db->get();                                       // this fiber's; returned when the fiber ends
+$n = $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1')->fetchColumn());   // borrowed for the callback
+$db->put();      // give it back early
+$db->discard();  // after a connection error
+$db->stats();    // open, idle, waiting, max
+```
+
+- Build pools in `server.php` (each thread gets its own pool).
+- A connection is dropped instead of returned when its request was
+  canceled or passed its deadline, or a `with()` callback threw.
+- An open PDO transaction is rolled back before reuse, then `reset` runs.
+- Database connections per server = threads × `max`.

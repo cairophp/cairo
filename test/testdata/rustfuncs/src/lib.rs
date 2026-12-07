@@ -1,16 +1,20 @@
 //! The Rust functions of the end-to-end tests: those of
 //! examples/native-rust, under the names the example gives them, and the
-//! probes of test/native_rust_test.go. A library registers its functions
+//! probes of test/native_rust_test.go and test/native_rust_calls_test.go. A library registers its functions
 //! in one place, so the example's are listed here again.
 
+mod calls;
 #[path = "../../../../examples/native-rust/src/monitor.rs"]
 mod monitor;
 mod probe;
+#[path = "../../../../examples/native-rust/src/watch.rs"]
+mod watch;
 
 cairo::module! {
     quick "monitor.uptime" => monitor::uptime,
     quick "monitor.summary" => monitor::summary,
     waits "monitor.check" => monitor::check,
+    start "monitor.watch" => watch::watch,
 
     quick "rprobe.same" => probe::same,
     waits "rprobe.same_later" => probe::same_later,
@@ -29,4 +33,7 @@ cairo::module! {
     waits "rprobe.wait" => probe::wait,
     waits "rprobe.stubborn" => probe::stubborn,
     waits "rprobe.context" => probe::context,
+
+    waits "rprobe.callback" => calls::callback,
+    start "rprobe.announce" => calls::announce,
 }

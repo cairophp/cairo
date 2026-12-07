@@ -1,7 +1,9 @@
 <?php
 
-// For test/handlers_test.go: handlers that the tests' Go code calls
-// (test/probe/calls.go), and routes that have it call them.
+// For test/handlers_test.go and test/native_rust_calls_test.go: handlers
+// that the tests' Go code (test/probe/calls.go) and Rust code
+// (test/testdata/rustfuncs/src/calls.rs) call, and routes that have them
+// call.
 
 declare(strict_types=1);
 
@@ -42,6 +44,8 @@ $app->handle('probe.note', function (array $args): int {
     Seen::$log['notes'][] = $args['from'] ?? '?';
     return count(Seen::$log['notes']);
 });
+// Calls a native function itself.
+$app->handle('probe.calls', fn (array $args): mixed => Native::call($args['fn'], $args['with'] ?? []));
 // Ends with its caller's context, and says how.
 $app->handle('probe.long', function (array $args, Context $ctx): string {
     try {
@@ -67,6 +71,17 @@ $native = function (string $name, Request $req): Response {
 foreach (['kick', 'kicked', 'callback', 'quickback'] as $name) {
     $http->get("/$name", fn (Request $req): Response => $native("probe.$name", $req));
 }
+// The same from inside a function in Rust, and under a context that PHP
+// ends while the handler runs.
+$http->get('/rcallback', fn (Request $req): Response => $native('rprobe.callback', $req));
+$http->get('/rdeadline', function (): Response {
+    try {
+        Context::current()->withTimeout(0.1)->run(fn () => Native::call('rprobe.callback', ['handler' => 'probe.long']));
+    } catch (Context\ContextException $e) {
+        return Response::text(get_class($e));
+    }
+    return Response::text('the call returned');
+});
 $http->get('/seen', function (): Response {
     $long = (string) getenv('CAIRO_SEEN');
     return Response::json(Seen::$log + (is_file($long) ? ['long' => file_get_contents($long)] : []));

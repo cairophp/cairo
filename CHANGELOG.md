@@ -69,6 +69,23 @@ change the PHP API; patch versions do not.
   vulnerabilities before anything is built: they are reported, and with
   `--strict` nothing is built. As for Go modules, such a binary has no
   Mercure hub unless `--mercure` asks for it.
+- Rust calls PHP: `cairo::call(ctx, "orders.paid", &order)` runs the
+  handler that `server.php` declared with `$app->handle()` and returns
+  what it returned, read into a type of the caller's, as `cairo.Call`
+  does for Go. A function that waits can call, under its own context: the
+  handler runs as a request does, in a fiber of a PHP thread, and ends
+  with the call that asked. A failure is an `Err` with its kind: the
+  handler's own, `php`, `unknown_handler`, `result`, `canceled` or
+  `deadline_exceeded` when the context ended first, and `reentrant` for a
+  call that could only wait for itself. And `start "name" => function` in
+  `cairo::module!` is a function that the server runs beside its requests
+  once it has started (a consumer, a timer), under a context that ends
+  when the server stops, as `cairo.OnStart` has it; PHP gets no function
+  for it. A Rust function that waits and is called from a handler that
+  another one is waiting for is refused as `reentrant`: it would wait for
+  one of the places that the first holds. The example
+  (`examples/native-rust`) has a watcher that asks PHP which services to
+  check and tells PHP when one changes.
 
 ### Changed
 

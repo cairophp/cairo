@@ -12,6 +12,12 @@
 // writes the functions as stubs for an IDE.
 //
 // MONITOR_SERVICES names what is checked: "db=10.0.0.5:5432,cache=10.0.0.6:6379".
+//
+// The other direction: with MONITOR_WATCH_MS set (30000 is every half
+// minute), src/watch.rs checks the services beside the requests, from the
+// server's start to its stop, and calls the two handlers that this file
+// declares with $app->handle(): one tells it what to watch, and one is
+// told when a service goes down or comes back.
 
 declare(strict_types=1);
 
@@ -46,6 +52,23 @@ function services(): array
 
 $services = services();
 $app = new App();
+
+// What the watcher in Rust calls. Each runs as a request does, in a fiber
+// of a PHP thread, so it can use whatever the app's PHP uses.
+$app->handle('monitor.services', function () use ($services): array {
+    $list = [];
+    foreach ($services as $name => $service) {
+        $list[] = ['name' => $name] + $service;
+    }
+    return $list;
+});
+$app->handle('monitor.changed', function (array $change) use ($services): void {
+    if (isset($services[$change['service'] ?? ''])) {
+        // Where a real app sends a mail or a message.
+        error_log(sprintf('monitor: %s is %s', $change['service'], ($change['up'] ?? false) === true ? 'up' : 'down'));
+    }
+});
+
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
     ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
 

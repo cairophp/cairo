@@ -99,6 +99,14 @@ where
     );
 }
 
+/// Registers a function that the server runs once it has started.
+pub fn register_start<E, F>(name: &'static str, _function: &F, run: sys::Run)
+where
+    F: Fn(&Context<'_>) -> Result<(), E>,
+{
+    enroll(name, sys::START, "", "", &[], run, None);
+}
+
 fn register<In, Out>(
     name: &'static str,
     flags: u32,
@@ -107,13 +115,25 @@ fn register<In, Out>(
     run: sys::Run,
     scalars: Option<sys::Run>,
 ) {
-    let Some(host) = host() else {
-        return;
-    };
     // Cairo keeps what the record points to: it is the process's from here.
     let params: &'static [u8] =
         Box::leak(describe::encode(params.as_deref(), result).into_boxed_slice());
     let (input, output) = (short(type_name::<In>()), short(type_name::<Out>()));
+    enroll(name, flags, input, output, params, run, scalars);
+}
+
+fn enroll(
+    name: &'static str,
+    flags: u32,
+    input: &'static str,
+    output: &'static str,
+    params: &'static [u8],
+    run: sys::Run,
+    scalars: Option<sys::Run>,
+) {
+    let Some(host) = host() else {
+        return;
+    };
     let function = sys::Function {
         name: name.as_ptr(),
         name_len: name.len(),
@@ -319,6 +339,25 @@ where
             let context = Context::new(host, call);
             let output = function(&context, input).map_err(Into::into)?;
             wire::to_writer(reply, &output).map_err(internal)
+        })
+    }
+}
+
+/// The one run of a function that the server starts.
+///
+/// # Safety
+///
+/// `call` is a call of Cairo's that is running.
+pub unsafe fn start<E, F>(call: *mut sys::Call, name: &'static str, function: F)
+where
+    E: Into<Error>,
+    F: FnOnce(&Context<'_>) -> Result<(), E>,
+{
+    // SAFETY: the caller's.
+    unsafe {
+        answer(call, name, |host, _| {
+            let context = Context::new(host, call);
+            function(&context).map_err(Into::into)
         })
     }
 }

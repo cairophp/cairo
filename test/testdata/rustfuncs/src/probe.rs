@@ -142,7 +142,10 @@ pub struct Counted {
 }
 
 pub fn blob(blob: Blob) -> Result<Counted, Error> {
-    Ok(Counted { bytes: blob.data.len(), data: blob.data })
+    Ok(Counted {
+        bytes: blob.data.len(),
+        data: blob.data,
+    })
 }
 
 pub fn nothing(_: ()) -> Result<(), Error> {

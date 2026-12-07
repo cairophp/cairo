@@ -16,7 +16,7 @@ import (
 )
 
 // needsRust skips a test where the binary has no native functions in Rust
-// (test/testdata/rustfuncs): one built without the tag rustfuncs.
+// (test/testdata/rustfuncs): one built without the tag rust.
 // CAIRO_TEST_RUST=1 has the tests build them in, and a binary without is
 // then a failure.
 func needsRust(t *testing.T) {

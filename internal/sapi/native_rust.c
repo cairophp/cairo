@@ -11,6 +11,8 @@
 
 #include "native_rust.h"
 
+void goRustCall(int64_t ctx, char *name, size_t name_len, char *args, size_t args_len, cairo_rust_take take, void *into);
+
 #define MAX_NAME 64          // funcs.MaxName
 #define MAX_KIND 64          // the longest kind of a failure
 #define MAX_TYPE 256         // what is kept of a Rust type's name
@@ -28,6 +30,7 @@ struct cairo_call {
 	int answered;
 	int64_t deadline_ns;
 	const int32_t *done;
+	int64_t ctx;
 };
 
 // Written while the library's init runs, before any thread calls, and
@@ -41,8 +44,12 @@ static int host_enroll(const cairo_rust_fn *f)
 	if (!loading) {
 		return -1; // the table is read by every thread from here on
 	}
-	if (f == NULL || f->run == NULL || f->name == NULL || f->name_len == 0 || f->name_len > MAX_NAME ||
-	    f->params == NULL || f->params_len < 2 || f->params_len > MAX_DESCRIPTION || count == MAX_FUNCTIONS) {
+	// A function that the server starts is none of PHP's: it has no parameters.
+	int described = f != NULL && (f->flags & CAIRO_RUST_START
+	                                  ? f->flags == CAIRO_RUST_START && f->scalars == NULL
+	                                  : f->params != NULL && f->params_len >= 2 && f->params_len <= MAX_DESCRIPTION);
+	if (!described || f->run == NULL || f->name == NULL || f->name_len == 0 || f->name_len > MAX_NAME ||
+	    count == MAX_FUNCTIONS) {
 		refused++;
 		return -1;
 	}
@@ -138,10 +145,35 @@ static int host_done(cairo_call *c)
 	return c->done != NULL && __atomic_load_n(c->done, __ATOMIC_RELAXED) != 0;
 }
 
+// A call of a PHP handler from inside a call: Go makes it, under the
+// context that it finds by the call's number, and answers every call.
+static void host_call(cairo_call *c, const uint8_t *name, size_t name_len, const uint8_t *args, size_t args_len,
+                      cairo_rust_take take, void *into)
+{
+	static const char unnamed[] = "unknown_handler\0no handler has a name of that length";
+	static const char longer[] = "arguments\0the arguments of a handler are 2 GiB at most";
+	if (take == NULL) {
+		return;
+	}
+	if (name == NULL || name_len == 0 || name_len > MAX_NAME) {
+		take(into, 1, (const uint8_t *)unnamed, sizeof(unnamed) - 1);
+	} else if (args == NULL || args_len > INT_MAX) {
+		take(into, 1, (const uint8_t *)longer, sizeof(longer) - 1);
+	} else {
+		// A call with no context has the number 0, which Go refuses.
+		goRustCall(c != NULL ? c->ctx : 0, (char *)name, name_len, (char *)args, args_len, take, into);
+	}
+}
+
+void cairo_rust_taken(cairo_rust_take take, void *into, int failed, const char *bytes, size_t len)
+{
+	take(into, failed, (const uint8_t *)bytes, len);
+}
+
 uint32_t cairo_rust_load(cairo_rust_init_fn init, uint32_t wire, int *out_refused)
 {
 	static cairo_host host;
-	host = (cairo_host){CAIRO_RUST_ABI, wire, host_enroll, host_args, host_reply, host_fail, host_deadline, host_done};
+	host = (cairo_host){CAIRO_RUST_ABI, wire, host_enroll, host_args, host_reply, host_fail, host_deadline, host_done, host_call};
 	loading = 1;
 	uint32_t abi = init(&host);
 	loading = 0;
@@ -211,7 +243,7 @@ uint64_t cairo_rust_scalars(int i, const uint64_t *slots, int n, cairo_native_ca
 
 cairo_rust_out cairo_rust_call(int i, cairo_rust_in in)
 {
-	cairo_call c = {.args = in.args, .args_len = in.args_len, .room = in.room, .size = in.size, .deadline_ns = in.deadline_ns, .done = in.done};
+	cairo_call c = {.args = in.args, .args_len = in.args_len, .room = in.room, .size = in.size, .deadline_ns = in.deadline_ns, .done = in.done, .ctx = in.ctx};
 	run(i, in.scalars, &c);
 	return (cairo_rust_out){c.far, c.len, c.failed};
 }

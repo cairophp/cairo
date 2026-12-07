@@ -48,6 +48,10 @@ func RustModule(init unsafe.Pointer) {
 		panic(fmt.Sprintf("cairo: the Rust library registered %d functions that Cairo cannot take", refused))
 	}
 	for i := 0; i < int(C.cairo_rust_count()); i++ {
+		if r := C.cairo_rust_at(C.int(i)); r.flags&C.CAIRO_RUST_START != 0 {
+			rustStart(i, C.GoStringN(r.name, C.int(r.name_len)))
+			continue
+		}
 		f := rustFunc(i)
 		funcs.Register(f)
 		rust[f.Name] = i
@@ -153,6 +157,7 @@ type rustIn struct {
 	scalars  bool
 	deadline int64  // when the context ends, in nanoseconds since 1970: 0 for never
 	done     *int32 // set once the context has ended
+	ctx      int64  // the context's number (rustContext), 0 for a call with none
 }
 
 // rustRun is one call of function i from Go: the result appended to out,
@@ -167,6 +172,7 @@ func rustRun(i int, in rustIn, out []byte) ([]byte, *funcs.Failure) {
 		size:        rustRoom,
 		deadline_ns: C.int64_t(in.deadline),
 		done:        (*C.int32_t)(unsafe.Pointer(in.done)),
+		ctx:         C.int64_t(in.ctx),
 	}
 	if in.scalars {
 		call.scalars = 1
@@ -198,17 +204,29 @@ func rustScalars(i int, slots []uint64) (uint64, *funcs.Failure) {
 	return binary.NativeEndian.Uint64(res), nil
 }
 
-// rustWaits has a place for each call of a Rust function that may wait.
+// rustPlaces has a place for each call of a Rust function that may wait.
 // Such a call holds a thread for its length, where a goroutine of Go's
 // function holds a few kilobytes, so they are bounded: 64 at a time, or
 // what CAIRO_NATIVE_WAITS says (1 to 4096). A call beyond that waits for
 // a place, under its context.
-var rustWaits = sync.OnceValue(func() chan struct{} {
+type rustPlaces struct {
+	free chan int
+	// held has the context of the call in each place, for what the
+	// function asks Go under it (rustContext). A place is its call's
+	// alone: nobody else reads or writes its context meanwhile.
+	held []context.Context
+}
+
+var rustWaits = sync.OnceValue(func() *rustPlaces {
 	n := 64
 	if set, err := strconv.Atoi(os.Getenv("CAIRO_NATIVE_WAITS")); err == nil && set >= 1 && set <= 4096 {
 		n = set
 	}
-	return make(chan struct{}, n)
+	p := &rustPlaces{free: make(chan int, n), held: make([]context.Context, n)}
+	for place := range n {
+		p.free <- place
+	}
+	return p
 })
 
 // rustWait is one call of a function that may wait, on this goroutine's
@@ -216,14 +234,30 @@ var rustWaits = sync.OnceValue(func() chan struct{} {
 // has the context's exception by then, and the place is the call's until
 // the function returns.
 func rustWait(ctx context.Context, i int, args, out []byte) ([]byte, *funcs.Failure) {
+	if ctx.Value(inRust{}) != nil {
+		// With every place held by a call that waits for such a call, none
+		// would ever be free again.
+		return nil, &funcs.Failure{Kind: funcs.Reentrant, Message: "a Rust function that waits was called from a handler that a Rust function that waits is waiting for: the first holds a place that this one would wait for"}
+	}
 	places := rustWaits()
+	var place int
 	select {
-	case places <- struct{}{}:
+	case place = <-places.free:
 	case <-ctx.Done():
 		return nil, &funcs.Failure{Kind: funcs.Failed, Message: "the call ended before a thread was free for it"}
 	}
-	defer func() { <-places }()
-	in := rustIn{args: args, done: new(int32)}
+	places.held[place] = ctx
+	defer func() {
+		places.held[place] = nil
+		places.free <- place
+	}()
+	return rustUnder(ctx, i, int64(place)+1, args, out)
+}
+
+// rustUnder is one call of function i that is told of ctx: its deadline,
+// its end, and its number for what the function asks Go under it.
+func rustUnder(ctx context.Context, i int, number int64, args, out []byte) ([]byte, *funcs.Failure) {
+	in := rustIn{args: args, done: new(int32), ctx: number}
 	if at, has := ctx.Deadline(); has {
 		in.deadline = max(at.UnixNano(), 1)
 	}

@@ -11,28 +11,30 @@ use crate::{rt, sys, wire, Context, Error};
 /// What the stand-in has for a call, behind the pointer that the crate
 /// takes for a `sys::Call`.
 #[derive(Default)]
-struct Call {
-    args: Vec<u8>,
-    reply: Option<Vec<u8>>,
-    failure: Option<(String, String)>,
-    answers: usize,
-    deadline_ns: i64,
-    done: bool,
+pub(super) struct Call {
+    pub(super) args: Vec<u8>,
+    pub(super) reply: Option<Vec<u8>>,
+    pub(super) failure: Option<(String, String)>,
+    pub(super) answers: usize,
+    pub(super) deadline_ns: i64,
+    pub(super) done: bool,
+    /// The handlers that the function called, with their arguments.
+    pub(super) asked: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Registered {
-    name: String,
+pub(super) struct Registered {
+    pub(super) name: String,
     input: String,
     output: String,
-    params: Vec<u8>,
-    flags: u32,
+    pub(super) params: Vec<u8>,
+    pub(super) flags: u32,
     scalars: bool,
 }
 
-static REGISTERED: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
+pub(super) static REGISTERED: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 
-unsafe fn text(at: *const u8, len: usize) -> String {
+pub(super) unsafe fn text(at: *const u8, len: usize) -> String {
     String::from_utf8(unsafe { std::slice::from_raw_parts(at, len) }.to_vec()).unwrap()
 }
 
@@ -81,7 +83,7 @@ unsafe extern "C" fn done(call: *mut sys::Call) -> c_int {
     unsafe { &*call.cast::<Call>() }.done.into()
 }
 
-static HOST: sys::Host = sys::Host {
+pub(super) static HOST: sys::Host = sys::Host {
     abi: sys::ABI,
     wire: wire::VERSION,
     register,
@@ -90,9 +92,10 @@ static HOST: sys::Host = sys::Host {
     fail,
     deadline_ns,
     done,
+    call_php: super::php::call_php,
 };
 
-fn host() {
+pub(super) fn host() {
     assert!(unsafe { rt::init(&HOST) });
 }
 
@@ -164,11 +167,11 @@ where
     call
 }
 
-fn php(json: &str) -> Vec<u8> {
+pub(super) fn php(json: &str) -> Vec<u8> {
     wire::to_vec(&serde_json::from_str::<serde_json::Value>(json).unwrap()).unwrap()
 }
 
-fn failure(call: &Call) -> (&str, &str) {
+pub(super) fn failure(call: &Call) -> (&str, &str) {
     let (kind, message) = call.failure.as_ref().expect("the call failed");
     (kind, message)
 }
@@ -334,6 +337,7 @@ mod registered {
         quick "test.echo" => echo,
         quick "test.nothing" => nothing,
         waits "test.patient" => patient,
+        start "test.consumer" => crate::tests::php::consume,
     }
 
     #[test]
@@ -351,7 +355,8 @@ mod registered {
                 ("test.sum", sys::QUICK, true),
                 ("test.echo", sys::QUICK, false),
                 ("test.nothing", sys::QUICK, false),
-                ("test.patient", 0, false)
+                ("test.patient", 0, false),
+                ("test.consumer", sys::START, false)
             ]
         );
         assert_eq!(
@@ -364,6 +369,8 @@ mod registered {
             registered[0]
         );
         assert_eq!(registered[3].params, [0x80, 0xff]);
+        // What the server starts is no function of PHP's.
+        assert!(registered[4].params.is_empty());
 
         // A table of another version: nothing is read behind the number,
         // nothing registered, and Cairo gets this crate's version to say so.

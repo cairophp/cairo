@@ -196,3 +196,6 @@ see [Docker: Laravel in the image](docker.md#laravel-in-the-image).
   [cairophp/laravel](https://github.com/cairophp/laravel),
   [Frameworks](frameworks.md), [Isolated mode](isolated-mode.md),
   [Request-local statics](request-local.md#laravel).
+- Working with a coding agent: `cairo skills publish --laravel` gives it
+  what it needs to know about Cairo and the Laravel packages
+  ([Command line](command-line.md#cairo-skills-publish)).

@@ -7,6 +7,12 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-07
+
+One new command, for the coding agents that help build apps on Cairo. No
+change to the PHP API or to how a binary serves: an app on the image tag
+`0.15` and the stubs `^0.15` has nothing to change.
+
 ### Added
 
 - `cairo skills publish` writes skills for coding agents into the app in
@@ -18,7 +24,7 @@ change the PHP API; patch versions do not.
   Code, or to each `--dir` given. The `cairo` skill has the full
   documentation beside it as Markdown (`docs/`). The skills are in the
   binary and name its version, so publishing again after an upgrade brings
-  them up to date.
+  them up to date (#174).
 
 ## [0.15.1] - 2026-12-07
 
@@ -2094,7 +2100,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.2...HEAD
+[0.15.2]: https://github.com/cairophp/cairo/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/cairophp/cairo/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/cairophp/cairo/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/cairophp/cairo/compare/v0.13.4...v0.14.0

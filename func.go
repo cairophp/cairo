@@ -27,7 +27,6 @@ import (
 	"reflect"
 
 	"github.com/cairophp/cairo/internal/funcs"
-	"github.com/cairophp/cairo/internal/wire"
 )
 
 // Error is a failure that PHP code tells apart by its kind:
@@ -66,12 +65,9 @@ func (e Error) Error() string { return e.Message }
 // underscores joined by dots ("geo.distance"), 64 bytes at most; one that is
 // malformed or registered twice panics, as http.Handle does.
 func Func[In, Out any](name string, fn func(context.Context, In) (Out, error)) {
-	register[In, Out](name, false, func(ctx context.Context, args []byte) ([]byte, *funcs.Failure) {
-		var in In
-		if err := wire.Unmarshal(args, &in); err != nil {
-			return nil, &funcs.Failure{Kind: funcs.Arguments, Message: err.Error()}
-		}
-		return answer(fn(ctx, in))
+	c := newCodec[In, Out]()
+	register[In, Out](name, false, func(ctx context.Context, args, out []byte) ([]byte, *funcs.Failure) {
+		return c.call(args, out, func(in In) (Out, error) { return fn(ctx, in) })
 	})
 }
 
@@ -82,12 +78,9 @@ func Func[In, Out any](name string, fn func(context.Context, In) (Out, error)) {
 // to wait for that a context could end. A function that locks, reads a
 // file or talks to anything belongs to Func.
 func QuickFunc[In, Out any](name string, fn func(In) (Out, error)) {
-	register[In, Out](name, true, func(_ context.Context, args []byte) ([]byte, *funcs.Failure) {
-		var in In
-		if err := wire.Unmarshal(args, &in); err != nil {
-			return nil, &funcs.Failure{Kind: funcs.Arguments, Message: err.Error()}
-		}
-		return answer(fn(in))
+	c := newCodec[In, Out]()
+	register[In, Out](name, true, func(_ context.Context, args, out []byte) ([]byte, *funcs.Failure) {
+		return c.call(args, out, fn)
 	})
 }
 
@@ -109,19 +102,6 @@ func takesArray(t reflect.Type) bool {
 		return true
 	}
 	return false
-}
-
-// answer is what a call ends with: the result in wire's form, or the
-// failure that PHP throws.
-func answer[Out any](out Out, err error) ([]byte, *funcs.Failure) {
-	if err != nil {
-		return nil, failure(err)
-	}
-	b, err := wire.Marshal(out)
-	if err != nil {
-		return nil, &funcs.Failure{Kind: funcs.Internal, Message: err.Error()}
-	}
-	return b, nil
 }
 
 func failure(err error) *funcs.Failure {

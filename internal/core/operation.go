@@ -107,6 +107,11 @@ func (e *Engine) perform(o operation) (res any, failed string) {
 	return res, ""
 }
 
+// Panicked is what PHP is told of a call into Go named op that panicked
+// with r, for an extension that takes calls of PHP's on a way of its own:
+// what an operation's panic gets here.
+func Panicked(op string, r any) string { return panicked(Logger(), op, r) }
+
 // panicked is what PHP is told of an operation whose handler panicked with
 // r. A panic on a goroutine of Go's ends the process, with the requests of
 // every thread: one operation fails instead, and the log has the panic and

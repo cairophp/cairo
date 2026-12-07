@@ -7,6 +7,25 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- A call of a quick native function (`cairo.QuickFunc`) costs less than
+  half. `Cairo\Native::call()` is written in C for it: it knows the
+  function by a number, Go reads the arguments where the PHP thread packed
+  them and writes the result into room on that thread's stack, and what the
+  function's argument and result types need is found once, when the
+  function is registered, with the memory for the two kept between calls
+  and zeroed after each. Measured on one thread of a cloud VM, PHP 8.6: a
+  function with no arguments 0.34 µs to 0.14 µs, with two points of two
+  floats 0.86 µs to 0.37 µs, with an order of nine fields and two items in
+  and out 3.5 µs to 1.8 µs. A request that makes 10 calls: 20,700 to
+  22,900 requests per second on four threads, and one that makes 100:
+  7,600 to 13,500. Nothing changes in how a function is written or called.
+- Reading the arguments of a Go operation costs less for a struct of two
+  fields or more (four floats 140 ns to 80 ns): the decoder of a type is
+  made once, as its encoder is. This is in every operation that PHP calls,
+  and in a native function that waits (`cairo.Func`).
+
 ## [0.14.0] - 2026-12-06
 
 Native functions: Go code of your app, compiled into the binary, that PHP

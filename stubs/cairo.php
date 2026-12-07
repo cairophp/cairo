@@ -2750,34 +2750,30 @@ namespace Cairo {
      *
      * Only the functions the binary registered can be called, by the names
      * they were registered under: `cairo funcs` lists them.
+     *
+     * call() gives the function $args and returns its result. $args is read
+     * into the function's argument type by key, as JSON would be, and the
+     * result comes back as PHP values: a struct or a map is an array with
+     * string keys, a slice a list, bytes a string. No JSON text is made on
+     * the way, so a string may hold any bytes.
+     *
+     * A function that may wait runs in Go while this fiber is suspended,
+     * and the thread serves other requests meanwhile; it ends with the
+     * current context (a deadline, a client that left, cancel()), which
+     * then throws its own exception here. A quick function runs on this
+     * thread, which runs nothing else meanwhile: a call with a few values
+     * in and one out takes about a third of a microsecond.
+     *
+     * It throws a NativeException when the function failed (its `kind`
+     * says how), when the arguments do not fit it (`arguments`) and when
+     * no function has the name (`unknown`), and the context's
+     * Context\ContextException when the context ended while the function
+     * ran.
+     *
+     * @method static mixed call(string $name, array<int|string, mixed> $args = []) Call the native function $name with $args and return its result.
      */
     final class Native
     {
-        /**
-         * Call the native function $name with $args and return its result.
-         *
-         * $args is read into the function's argument type by key, as JSON
-         * would be, and the result comes back as PHP values: a struct or a
-         * map is an array with string keys, a slice a list, bytes a string.
-         * No JSON text is made on the way, so a string may hold any bytes.
-         *
-         * A function that may wait runs in Go while this fiber is suspended,
-         * and the thread serves other requests meanwhile; it ends with the
-         * current context (a deadline, a client that left, cancel()), which
-         * then throws its own exception here. A quick function runs on this
-         * thread, which runs nothing else meanwhile: a call costs about half
-         * a microsecond around the function's own time and what its
-         * arguments take to cross.
-         *
-         * @param array<int|string, mixed> $args
-         *
-         * @throws NativeException the function failed (its `kind` says how), the arguments do not
-         *                         fit it (`arguments`), or no function has the name (`unknown`)
-         * @throws Context\ContextException the context ended while the function ran
-         */
-        public static function call(string $name, array $args = []): mixed
-        {
-        }
     }
 
     /**

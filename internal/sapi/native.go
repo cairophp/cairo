@@ -16,44 +16,40 @@ func init() {
 	registerPHP("native.php", `Cairo\Native`, `Cairo\NativeException`)
 }
 
-// nativeOp is the prefix of the operation that a native function runs as. A
-// function's name has no colon, so no function can take the name of
-// another operation, and Cairo\Native asks for a name of this table only.
+// nativeOp is the prefix of the operation that a native function which
+// waits runs as, and of the name a quick one has in the log. A function's
+// name has no colon, so no function can take the name of another
+// operation, and Cairo\Native asks for a name of its tables only.
 const nativeOp = "fn:"
 
-// RegisterFuncs makes an operation of each registered native function: one
-// of its own, and not one that all share, so that the slow log and a panic
-// name the function, and a call pays for no envelope (303 to 345 ns for a
-// shared operation with the name among its arguments against 155 to 198).
-// Call it from an init() of package main, which Go runs after that of
-// every package that registers functions.
+// RegisterFuncs gives each registered native function its way from PHP. A
+// function that waits is an operation, one of its own and not one that all
+// share, so that the slow log and a panic name the function, and a call
+// pays for no envelope (303 to 345 ns for a shared operation with the name
+// among its arguments against 155 to 198). A quick one is called from C by
+// its number (native_quick.go). Call it from an init() of package main,
+// which Go runs after that of every package that registers functions.
 func RegisterFuncs() {
-	quick, waits := map[string]string{}, map[string]string{}
+	waits := map[string]string{}
 	for _, f := range funcs.All() {
-		op := nativeOp + f.Name
-		call := f.Call
-		if !f.Quick {
-			// A handler call from inside the function is told by its context (handlers.go).
-			call = func(ctx context.Context, args []byte) ([]byte, *funcs.Failure) {
-				return f.Call(context.WithValue(ctx, inFunc{}, true), args)
-			}
+		if f.Quick {
+			quick = append(quick, f)
+			continue
 		}
+		op := nativeOp + f.Name
 		core.RegisterOp(op, func(ctx context.Context, args []byte) (any, error) {
-			res, failed := call(ctx, args)
+			// A handler call from inside the function is told by its context (handlers.go).
+			res, failed := f.Call(context.WithValue(ctx, inFunc{}, true), args, nil)
 			if failed != nil {
 				return nil, (*nativeFailure)(failed)
 			}
 			return wire.Raw(res), nil
 		})
-		if f.Quick {
-			quick[f.Name] = op
-		} else {
-			waits[f.Name] = op
-		}
+		waits[f.Name] = op
 	}
-	// What a PHP thread asks for once: the names PHP code may call, each
-	// with its operation and how to run it.
-	table := wire.Raw(wire.Encode(map[string]any{"quick": quick, "waits": waits}))
+	// What a PHP thread asks for once: the functions that a fiber waits
+	// for, each with its operation.
+	table := wire.Raw(wire.Encode(waits))
 	core.RegisterOp("native.funcs", func(context.Context, []byte) (any, error) { return table, nil })
 }
 

@@ -13,8 +13,12 @@ import (
 )
 
 // Call runs a function. args is what PHP passed, in internal/wire's form;
-// the answer is the result in the same form, or what failed.
-type Call func(ctx context.Context, args []byte) ([]byte, *Failure)
+// the answer is the result in the same form, appended to out (which may be
+// nil), or what failed. args is the caller's, and only for the length of
+// the call: a quick function reads what its PHP thread packed where that
+// is, and the thread packs its next call into the same memory. So a Call
+// keeps no slice of args, and no string that shares its bytes.
+type Call func(ctx context.Context, args, out []byte) ([]byte, *Failure)
 
 // Failure is why a call has no result. PHP code tells failures apart by
 // their kind.

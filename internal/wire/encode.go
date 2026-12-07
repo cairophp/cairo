@@ -281,7 +281,7 @@ func structEncoder(t reflect.Type) encoder {
 }
 
 // writtenFields is the fields of a struct type in the order they are
-// declared, under the names that fieldsOf reads them by.
+// declared, under the names that planOf reads them by.
 func writtenFields(t reflect.Type) []writtenField {
 	var fields []writtenField
 	seen := map[string]bool{}

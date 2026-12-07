@@ -96,7 +96,7 @@ geo.geocode   waits  geo.Query -> geo.Place  Native\Geo\geocode($q)
 
 ## `cairo skills publish`
 
-New in the release after 0.15.1. Writes skills for coding agents
+New in 0.15.2. Writes skills for coding agents
 (Claude Code, Codex, Copilot, Cursor, Gemini CLI and others) into the app in
 the working directory, so an agent that works on the app knows how to build
 on Cairo: the modes, HTTP and gRPC, the concurrency API, non-blocking

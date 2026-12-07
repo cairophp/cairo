@@ -253,3 +253,6 @@ are written) and calls `terminate()` afterwards.
 - The details: [Frameworks](frameworks.md),
   [Isolated mode](isolated-mode.md),
   [cairophp/symfony-runtime](https://github.com/cairophp/symfony-runtime).
+- Working with a coding agent: `cairo skills publish --symfony` gives it
+  what it needs to know about Cairo and the Symfony runtime
+  ([Command line](command-line.md#cairo-skills-publish)).

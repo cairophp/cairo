@@ -14,6 +14,13 @@ First, the versions: the image tag `ghcr.io/cairophp/cairo:0.15`, the stubs
 minor version), and for an app with native functions the builder image
 `ghcr.io/cairophp/cairo-builder:0.15`.
 
+## From 0.15.0 or 0.15.1
+
+Nothing to change: the image tag `0.15` and the stubs `^0.15` bring
+0.15.2. It adds [`cairo skills publish`](command-line.md#cairo-skills-publish),
+which writes skills for coding agents into your app; run it again after each
+upgrade, so they describe the release you serve.
+
 ## From 0.14
 
 An app with no native functions has nothing to change: move the image tag

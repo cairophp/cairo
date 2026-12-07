@@ -68,6 +68,7 @@ compile_error!(
     "the crate `cairo` needs `panic = \"unwind\"`: with `panic = \"abort\"` a panic in one function would end the server and every request in it. Take `panic = \"abort\"` out of the profile."
 );
 
+mod call;
 mod context;
 mod de;
 mod describe;
@@ -85,6 +86,7 @@ pub mod sys;
 #[cfg(test)]
 mod tests;
 
+pub use call::call;
 pub use context::Context;
 pub use error::Error;
 
@@ -105,6 +107,26 @@ pub use error::Error;
 /// `quick` is for `fn(In) -> Result<Out, E>`, which runs on the PHP
 /// thread, and `waits` for `fn(&cairo::Context, In) -> Result<Out, E>`,
 /// which a fiber waits for. `E` is [`Error`] or any `std::error::Error`.
+///
+/// `start` is for what lives beside the requests, a consumer of a queue or
+/// a timer, which calls PHP with [`call`]: a `fn(&cairo::Context) ->
+/// Result<(), E>` that the server runs once it has started, on a thread
+/// of its own, under a name for the log. Its context ends when the server
+/// stops: return then. `cairo php` starts no server and runs none.
+///
+/// ```
+/// fn consume(ctx: &cairo::Context) -> Result<(), cairo::Error> {
+///     while !ctx.done() {
+///         let seen: i64 = cairo::call(ctx, "jobs.next", &())?;
+///         # let _ = seen;
+///     }
+///     Ok(())
+/// }
+///
+/// cairo::module! {
+///     start "jobs.consumer" => consume,
+/// }
+/// ```
 ///
 /// The macro defines the one symbol that Cairo looks for,
 /// `cairo_rust_init`, so a crate that has it cannot `forbid(unsafe_code)`
@@ -153,5 +175,13 @@ macro_rules! __function {
             unsafe { $crate::rt::waits(call, $name, $function) }
         }
         $crate::rt::register_waits($name, &$function, run);
+    }};
+    (start $name:literal, $function:expr) => {{
+        #[allow(unsafe_code)]
+        extern "C" fn run(call: *mut $crate::sys::Call) {
+            // SAFETY: Cairo calls this with a call of its own.
+            unsafe { $crate::rt::start(call, $name, $function) }
+        }
+        $crate::rt::register_start($name, &$function, run);
     }};
 }

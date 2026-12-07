@@ -28,7 +28,7 @@ namespace Cairo\Internal {
                 $handler = $this->scheduler->resolve((int) $event['handler']);
                 $args = $event['args'] ?? null;
                 if (!is_array($args)) {
-                    throw new NativeException('arguments', 'a handler takes an array, and Go passed ' . get_debug_type($args));
+                    throw new NativeException('arguments', 'a handler takes an array, and its caller passed ' . get_debug_type($args));
                 }
                 $result = \cairo_guard(static fn (): mixed => $handler($args, Context::current()));
                 $ok = true;

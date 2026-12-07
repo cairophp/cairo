@@ -64,16 +64,16 @@ func startHandlers(e *core.Engine) error {
 	return nil
 }
 
-// runStart runs one OnStart function to its end. Its failure is the app's
+// runStart runs one function of OnStart, or of a Rust library's `start`, to its end. Its failure is the app's
 // and not the server's: it is logged, a panic too, and the server goes on.
 func runStart(ctx context.Context, fn func(context.Context) error) {
 	defer func() {
 		if r := recover(); r != nil {
-			core.Logger().Error("a function started with cairo.OnStart panicked", "panic", r, "stack", string(debug.Stack()))
+			core.Logger().Error("a function that the server started panicked", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
 	if err := fn(ctx); err != nil && ctx.Err() == nil {
-		core.Logger().Error("a function started with cairo.OnStart failed", "err", err)
+		core.Logger().Error("a function that the server started failed", "err", err)
 	}
 }
 

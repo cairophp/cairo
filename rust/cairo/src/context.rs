@@ -6,7 +6,9 @@ use crate::sys;
 /// The context of a call of a function that may wait: when the request
 /// that called it must be answered, and whether it still waits for the
 /// answer. It ends at the request's deadline, when its client leaves, and
-/// when the PHP context of the call is canceled or times out.
+/// when the PHP context of the call is canceled or times out. A function
+/// that the server starts (`start` in [`module!`](crate::module)) has one
+/// too, with no deadline, which ends when the server stops.
 ///
 /// A function that waits (for a socket, a query, a lock) gives what it
 /// waits for no more time than [`remaining`](Context::remaining), and a
@@ -30,6 +32,14 @@ impl Context<'_> {
             call,
             during: PhantomData,
         }
+    }
+
+    pub(crate) fn host(&self) -> &'static sys::Host {
+        self.host
+    }
+
+    pub(crate) fn raw(&self) -> *mut sys::Call {
+        self.call
     }
 
     /// When the context ends, if it has an end.

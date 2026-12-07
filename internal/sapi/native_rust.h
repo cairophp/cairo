@@ -9,16 +9,24 @@
 // The boundary to a library in Rust that is linked into the binary: the
 // crate in rust/cairo, whose src/sys.rs has these types as Rust sees
 // them. Keep the two in sync, and raise the number with every change.
-#define CAIRO_RUST_ABI 1
+#define CAIRO_RUST_ABI 2
 
 // A function runs on the PHP thread that calls it.
 #define CAIRO_RUST_QUICK 1
+
+// No function of PHP's: the server runs it once it has started, with no
+// arguments and no result.
+#define CAIRO_RUST_START 2
 
 // One call, as the library sees it: a name for what it hands back to the
 // host's functions.
 typedef struct cairo_call cairo_call;
 
 typedef void (*cairo_rust_run)(cairo_call *);
+
+// What takes the answer of a PHP handler: a result, or a failure as its
+// kind, a zero byte and its message. The bytes are read before it returns.
+typedef void (*cairo_rust_take)(void *into, int failed, const uint8_t *bytes, size_t len);
 
 // A function as the library registers it. What it points to lives as
 // long as the process.
@@ -31,7 +39,7 @@ typedef struct cairo_rust_fn {
 	size_t output_len;
 	const uint8_t *params; // the PHP function's parameters and result
 	size_t params_len;
-	uint32_t flags;         // CAIRO_RUST_QUICK
+	uint32_t flags;         // CAIRO_RUST_QUICK, CAIRO_RUST_START, or 0 for one that waits
 	cairo_rust_run run;     // a call with its arguments in internal/wire's form
 	cairo_rust_run scalars; // a call with numbers alone, or NULL
 } cairo_rust_fn;
@@ -48,6 +56,10 @@ typedef struct cairo_host {
 	void (*fail)(cairo_call *, const uint8_t *kind, size_t kind_len, const uint8_t *message, size_t message_len);
 	int64_t (*deadline_ns)(cairo_call *);
 	int (*done)(cairo_call *);
+	// Calls the PHP handler of a name under the call's context and hands
+	// its answer to take, once, before it returns.
+	void (*call_php)(cairo_call *, const uint8_t *name, size_t name_len, const uint8_t *args, size_t args_len,
+	                 cairo_rust_take take, void *into);
 } cairo_host;
 
 // The one symbol of a library: it registers its functions with the
@@ -77,6 +89,7 @@ typedef struct cairo_rust_in {
 	size_t size;
 	int64_t deadline_ns;  // when the call's context ends, 0 for never
 	const int32_t *done;  // set once the context has ended, or NULL
+	int64_t ctx;          // how Go finds the call's context again (rustContext), 0 for none
 	int scalars;          // the arguments are numbers alone, eight bytes each
 } cairo_rust_in;
 
@@ -87,5 +100,8 @@ typedef struct cairo_rust_out {
 } cairo_rust_out;
 
 cairo_rust_out cairo_rust_call(int i, cairo_rust_in in);
+
+// Hands an answer that Go has to the library's take.
+void cairo_rust_taken(cairo_rust_take take, void *into, int failed, const char *bytes, size_t len);
 
 #endif

@@ -88,20 +88,28 @@ pub struct Check {
 /// connect is given no more time than the request has left, and the PHP
 /// thread serves other requests meanwhile.
 pub fn check(ctx: &cairo::Context, target: Target) -> Result<Check, cairo::Error> {
-    // An address, not a name: looking a name up can wait with no limit.
-    let ip: IpAddr = target
-        .host
-        .parse()
-        .map_err(|_| cairo::Error::new("invalid", "host is an IP address"))?;
     let asked = Duration::from_millis(target.timeout_ms.unwrap_or(2000).clamp(1, 10_000));
     let limit = ctx.remaining().map_or(asked, |left| left.min(asked));
     if limit.is_zero() {
-        return Err(cairo::Error::new("too_late", "the request has no time left"));
+        return Err(cairo::Error::new(
+            "too_late",
+            "the request has no time left",
+        ));
     }
     let started = Instant::now();
-    let up = TcpStream::connect_timeout(&SocketAddr::new(ip, target.port), limit).is_ok();
+    let up = connects(&target.host, target.port, limit)?;
     Ok(Check {
         up,
         ms: started.elapsed().as_secs_f64() * 1000.0,
     })
+}
+
+/// Whether something accepts a TCP connection at host and port within
+/// the limit.
+pub fn connects(host: &str, port: u16, limit: Duration) -> Result<bool, cairo::Error> {
+    // An address, not a name: looking a name up can wait with no limit.
+    let ip: IpAddr = host
+        .parse()
+        .map_err(|_| cairo::Error::new("invalid", "host is an IP address"))?;
+    Ok(TcpStream::connect_timeout(&SocketAddr::new(ip, port), limit).is_ok())
 }

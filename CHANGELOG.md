@@ -7,6 +7,34 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- A native function is a PHP function of its own: `geo.distance` is
+  `Native\Geo\distance()`, in the namespace `Native\`, with the words
+  before the last as PSR-4 writes a namespace (`user_profile.get` is
+  `Native\UserProfile\get()`). The fields of the function's argument are
+  its parameters, by their `json` names and in the struct's order, so a
+  call is `distance(from: $a, to: $b)` or `distance($a, $b)`, and PHP
+  checks the count, the names and the types of the arguments as it does
+  for any function. The last fields that are pointers or `omitempty` may
+  be left out. An argument that is no struct is the one parameter, an
+  array. The binary makes the functions when it starts, from the functions
+  that were registered and from nothing else; two names that PHP would
+  take for one stop the binary at start. `Cairo\Native::call()` stays as
+  it is, and the two answer alike.
+  A quick function whose parameters and result are numbers and bools gets
+  them with nothing packed. Measured on one thread of a cloud VM, PHP 8.6,
+  `Native::call()` against the function itself: four floats to a float
+  230 ns to 114 ns, two points to a float 407 ns to 355 ns, an order of
+  nine fields 2.0 µs either way. A request on four threads that makes 100
+  calls with numbers: 47,100 to 62,700 requests per second; with 10 calls,
+  or with arrays in the arguments, the difference is within the noise of
+  the measurement.
+- `cairo funcs --stubs DIR` writes the native functions as PHP stubs for
+  editors and static analysis, a file for each namespace
+  (`DIR/Native/Geo/functions.php`), and `cairo funcs` shows the PHP
+  function of each.
+
 ### Changed
 
 - A call of a quick native function (`cairo.QuickFunc`) costs less than

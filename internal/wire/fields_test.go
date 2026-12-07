@@ -16,7 +16,7 @@ func TestFields(t *testing.T) {
 		Empty  *int    `json:"empty,omitempty"`
 		Zero   bool    `json:",omitzero"`
 		Hidden string  `json:"-"`
-		Twice  int     `json:"named"`
+		Twice  int     `json:"Plain"` // the second field of a key does not count
 		lower  int
 		inner
 	}

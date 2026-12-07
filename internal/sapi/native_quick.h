@@ -1,6 +1,9 @@
 #ifndef CAIRO_NATIVE_QUICK_H
 #define CAIRO_NATIVE_QUICK_H
 
+#include <php.h>
+#include <zend_smart_str.h>
+
 #include "extension.h"
 
 // Cairo\Native::call() for the native functions that run on the calling
@@ -16,5 +19,29 @@ typedef struct cairo_native_call {
 	int len;    // out: the answer's length
 	int failed; // out: the answer is a failure: its kind, a zero byte, its message
 } cairo_native_call;
+
+// Most results are a few bytes: one that fits in this much room on the
+// caller's stack costs no memory of its own.
+#define CAIRO_NATIVE_ROOM 4096
+
+// What the two ways into a native function share: Cairo\Native::call()
+// and the function's own PHP function (native_direct.c).
+
+// The buffer this thread keeps for a call's arguments, taken out of the
+// thread's slot for the length of the call, and given back.
+smart_str cairo_native_take(void);
+void cairo_native_give(smart_str *buf);
+
+// Runs quick function id with the arguments packed in buf and makes
+// return_value of its answer, or throws.
+void cairo_native_run(int id, smart_str *buf, zval *return_value);
+
+// Calls Cairo\Native::later($name, $args): a function that a fiber waits
+// for. native is the class that call() was called on, or NULL.
+void cairo_native_later(zend_class_entry *native, zend_string *name, zval *args, zval *return_value);
+
+// Throws the Cairo\NativeException of a failure: its kind, a zero byte
+// and its message, len bytes.
+void cairo_native_throw(const char *text, size_t len);
 
 #endif

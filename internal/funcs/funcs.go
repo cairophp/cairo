@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync/atomic"
 )
 
@@ -46,11 +47,24 @@ type Func struct {
 	// `cairo funcs`.
 	In, Out string
 	Call    Call
+
+	// Params are the parameters of the function's own PHP function
+	// (direct.go). With none it takes one array, the one Call reads.
+	Params []Param
+	// Result is what the PHP function returns, and ResultDoc that for
+	// PHP's tools.
+	Result     Kind
+	ResultNull bool
+	ResultDoc  string
+	// Scalars is the call with numbers alone, for a quick function whose
+	// parameters and result are all Bool, Int or Float.
+	Scalars Scalars
 }
 
 var (
-	all    = map[string]Func{}
-	sealed atomic.Bool
+	all      = map[string]Func{}
+	phpNames = map[string]string{} // a PHP function's name in lowercase to the function that has it
+	sealed   atomic.Bool
 )
 
 // MaxName is the most bytes a function's name has.
@@ -93,6 +107,12 @@ func Register(f Func) {
 	if _, taken := all[f.Name]; taken {
 		panic("cairo: function " + f.Name + " registered twice")
 	}
+	// PHP knows a function without regard to case.
+	php := strings.ToLower(PHPName(f.Name))
+	if other, taken := phpNames[php]; taken {
+		panic("cairo: functions " + other + " and " + f.Name + " are the same PHP function, " + PHPName(f.Name) + "()")
+	}
+	phpNames[php] = f.Name
 	all[f.Name] = f
 }
 

@@ -14,7 +14,9 @@ name: image
 # builder stage of Dockerfile.static and Dockerfile.gnu at the tag: what
 # builds a binary with an app's Go modules in it), for each PHP on musl and
 # on glibc: 0.6.0-php8.4 and 0.6-php8.4, with -gnu behind for glibc, and
-# 0.6.0 and 0.6 for the newest PHP.
+# 0.6.0 and 0.6 for the newest PHP. Each also with Rust in it (the
+# builder-rust stage, for an app's library in Rust), with -rust behind:
+# 0.6-php8.4-rust, 0.6-php8.4-gnu-rust, 0.6-rust.
 on:
   workflow_call:
     inputs:
@@ -218,6 +220,21 @@ jobs:
           push: true
           tags: ${{ steps.name.outputs.image }}-${{ matrix.arch }}
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
+      # The same with Rust on top: the stages above come from this build's
+      # own cache.
+      - uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder-rust
+          build-args: |
+            PHP_VERSION=${{ steps.name.outputs.php }}
+            CAIRO_VERSION=${{ inputs.tag }}
+          push: true
+          tags: ${{ steps.name.outputs.image }}-rust-${{ matrix.arch }}
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
 
   builder-tags:
     needs: [versions, builder]
@@ -240,17 +257,20 @@ jobs:
           password: ${{ github.token }}
       # For v0.6.0 and PHP 8.4: 0.6.0-php8.4 and 0.6-php8.4, and 0.6.0 and
       # 0.6 when 8.4 is the newest. A prerelease gets only its full version.
+      # Then the same for the image with Rust, with -rust behind each.
       - name: Name the two architectures as one image
         run: |
           image=ghcr.io/cairophp/cairo-builder
           version="${TAG#v}"
           names=("$version")
           case "$version" in *-*) ;; *) names+=("${version%.*}") ;; esac
-          tags=()
-          for name in "${names[@]}"; do
-            tags+=(--tag "$image:$name-php$PHP$SUFFIX")
-            if [ "$NEWEST" = true ]; then tags+=(--tag "$image:$name$SUFFIX"); fi
+          for rust in "" -rust; do
+            tags=()
+            for name in "${names[@]}"; do
+              tags+=(--tag "$image:$name-php$PHP$SUFFIX$rust")
+              if [ "$NEWEST" = true ]; then tags+=(--tag "$image:$name$SUFFIX$rust"); fi
+            done
+            docker buildx imagetools create "${tags[@]}" \
+              "$image:$version-php$PHP$SUFFIX$rust-amd64" "$image:$version-php$PHP$SUFFIX$rust-arm64"
+            docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust"
           done
-          docker buildx imagetools create "${tags[@]}" \
-            "$image:$version-php$PHP$SUFFIX-amd64" "$image:$version-php$PHP$SUFFIX-arm64"
-          docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX"

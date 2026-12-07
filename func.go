@@ -66,7 +66,7 @@ func (e Error) Error() string { return e.Message }
 // malformed or registered twice panics, as http.Handle does.
 func Func[In, Out any](name string, fn func(context.Context, In) (Out, error)) {
 	c := newCodec[In, Out]()
-	register[In, Out](name, false, func(ctx context.Context, args, out []byte) ([]byte, *funcs.Failure) {
+	register[In, Out](name, false, nil, func(ctx context.Context, args, out []byte) ([]byte, *funcs.Failure) {
 		return c.call(args, out, func(in In) (Out, error) { return fn(ctx, in) })
 	})
 }
@@ -79,17 +79,19 @@ func Func[In, Out any](name string, fn func(context.Context, In) (Out, error)) {
 // file or talks to anything belongs to Func.
 func QuickFunc[In, Out any](name string, fn func(In) (Out, error)) {
 	c := newCodec[In, Out]()
-	register[In, Out](name, true, func(_ context.Context, args, out []byte) ([]byte, *funcs.Failure) {
+	register[In, Out](name, true, scalars(fn), func(_ context.Context, args, out []byte) ([]byte, *funcs.Failure) {
 		return c.call(args, out, fn)
 	})
 }
 
-func register[In, Out any](name string, quick bool, call funcs.Call) {
-	in := reflect.TypeFor[In]()
+func register[In, Out any](name string, quick bool, scalars funcs.Scalars, call funcs.Call) {
+	in, out := reflect.TypeFor[In](), reflect.TypeFor[Out]()
 	if !takesArray(in) {
 		panic("cairo: function " + name + " takes a " + in.String() + ": PHP passes an array, which fills a struct, a map or a slice")
 	}
-	funcs.Register(funcs.Func{Name: name, Quick: quick, In: in.String(), Out: reflect.TypeFor[Out]().String(), Call: call})
+	f := funcs.Func{Name: name, Quick: quick, In: in.String(), Out: out.String(), Call: call, Scalars: scalars}
+	describe(&f, in, out)
+	funcs.Register(f)
 }
 
 // takesArray is whether the array that PHP passes can fill a t.

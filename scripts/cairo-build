@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # The entry point of the builder image (ghcr.io/cairophp/cairo-builder): a
-# static Cairo binary with an app's Go modules compiled in, the code that
-# registers its native functions (cairo.Func).
+# static Cairo binary with an app's native functions compiled in: its Go
+# modules (cairo.Func) and its library in Rust (the crate cairo).
 #
-#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.14-php8.6 \
+#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.15-php8.6 \
 #     --with github.com/acme/geo@v1.2.0 --with /app/go/billing -o /app/bin/cairo
+#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.15-php8.6-rust \
+#     --with-rust /app/rust -o /app/bin/cairo
 #
 #   --with MODULE   a module to add, as module@version with a full version, or
 #                   the absolute path of the directory that has its go.mod
 #                   (scripts/go-modules checks each before anything runs)
+#   --with-rust DIR the app's Rust package, a staticlib built on the crate
+#                   cairo: the absolute path of the directory that has its
+#                   Cargo.toml and its Cargo.lock. One for a binary. Needs
+#                   the image that has Rust (its tag ends in -rust)
 #   -o FILE         where the binary is written
-#   --strict        fail when a module that the build reaches has a known
-#                   vulnerability (govulncheck); without it they are reported
+#   --strict        fail when a Go module that the build reaches, or a crate
+#                   of the Rust package's Cargo.lock, has a known
+#                   vulnerability (govulncheck, cargo audit); without it they
+#                   are reported
 #   --mercure       link the Mercure hub in, which is AGPL-3.0
 #
 # The image has the libraries, PHP and Cairo's source of its release, so the
@@ -20,11 +28,12 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: cairo-build [--with module@version|directory]... [--strict] [--mercure] -o FILE" >&2
+  echo "usage: cairo-build [--with module@version|directory]... [--with-rust directory] [--strict] [--mercure] -o FILE" >&2
   exit 2
 }
 
 modules=()
+rust=""
 out=""
 check=report
 tags=nomercure
@@ -33,6 +42,15 @@ while [ $# -gt 0 ]; do
     --with | -o)
       [ $# -ge 2 ] || usage
       if [ "$1" = -o ]; then out="$2"; else modules+=("$2"); fi
+      shift 2 ;;
+    --with-rust)
+      [ $# -ge 2 ] || usage
+      if [ -n "$rust" ]; then
+        # A library has the one symbol that Cairo calls.
+        echo "cairo-build: --with-rust was given twice: a binary takes one Rust library" >&2
+        exit 2
+      fi
+      rust="$2"
       shift 2 ;;
     --strict) check=strict; shift ;;
     --mercure) tags=deprecated_topic,deprecated_claim; shift ;;
@@ -46,10 +64,25 @@ for module in ${modules[@]+"${modules[@]}"}; do
     "" | *[[:space:]]*) echo "cairo-build: --with '$module' is not a module" >&2; exit 2 ;;
   esac
 done
+if [ -n "$rust" ]; then
+  # The value reaches cargo as one argument, the path of a file in it.
+  case "$rust" in
+    /*) ;;
+    *) echo "cairo-build: --with-rust '$rust' is not the absolute path of a directory" >&2; exit 2 ;;
+  esac
+  if [ ! -f "$rust/Cargo.toml" ] || [ ! -f "$rust/Cargo.lock" ]; then
+    echo "cairo-build: --with-rust '$rust' has no Cargo.toml with its Cargo.lock" >&2
+    exit 2
+  fi
+  if ! command -v cargo > /dev/null; then
+    echo "cairo-build: this image has no Rust: --with-rust needs the image whose tag ends in -rust" >&2
+    exit 2
+  fi
+fi
 : "${CAIRO_PHP_VERSION:?cairo-build runs in the builder image, which names its PHP}"
 
 if [ "$tags" != nomercure ]; then
   echo "cairo-build: the Mercure hub (AGPL-3.0) is linked in: read its license before you give this binary, or a service that it runs, to others (third_party/NOTICES)" >&2
 fi
-GO_MODULES="${modules[*]-}" GO_VULNCHECK="$check" CAIRO_TAGS="$tags" \
+GO_MODULES="${modules[*]-}" RUST_MODULE="$rust" GO_VULNCHECK="$check" CAIRO_TAGS="$tags" \
   exec "$(dirname "$0")/build-static.sh" "$CAIRO_PHP_VERSION" "$out"

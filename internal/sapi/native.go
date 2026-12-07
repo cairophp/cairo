@@ -33,9 +33,11 @@ func RegisterFuncs() {
 	waits := map[string]string{}
 	for _, f := range funcs.All() {
 		if f.Quick {
+			direct = append(direct, directFn{f, len(quick)})
 			quick = append(quick, f)
 			continue
 		}
+		direct = append(direct, directFn{f, -1})
 		op := nativeOp + f.Name
 		core.RegisterOp(op, func(ctx context.Context, args []byte) (any, error) {
 			// A handler call from inside the function is told by its context (handlers.go).

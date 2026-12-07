@@ -85,7 +85,8 @@ func TestNativeFunctionsAreListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"geo.distance  ", "quick  geo.Points -> float64", "geo.geocode  ", "waits  geo.Query -> geo.Place"} {
+	for _, want := range []string{"geo.distance  ", "quick  geo.Points -> float64", "geo.geocode  ", "waits  geo.Query -> geo.Place",
+		`Native\Geo\distance($from, $to)`, `Native\Geo\geocode($q)`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}

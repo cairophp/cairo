@@ -1,0 +1,14 @@
+# The Rust code of this example: a library that is linked into the cairo
+# binary. `cairo` is the crate in rust/cairo of Cairo's repository.
+[package]
+name = "monitor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+cairo = { path = "../../rust/cairo" }
+serde = { version = "1.0", features = ["derive"] }

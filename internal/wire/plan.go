@@ -210,21 +210,9 @@ func planOf(t reflect.Type) *structPlan {
 		return p.(*structPlan)
 	}
 	p := &structPlan{at: map[string]int{}}
-	for _, f := range reflect.VisibleFields(t) {
-		if !f.IsExported() || f.Anonymous {
-			continue
-		}
-		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if key == "-" {
-			continue
-		}
-		if key == "" {
-			key = f.Name
-		}
-		if _, taken := p.at[key]; !taken {
-			p.at[key] = len(p.fields)
-			p.fields = append(p.fields, planField{key: key, index: f.Index, dec: decoderOf(f.Type)})
-		}
+	for _, f := range Fields(t) {
+		p.at[f.Key] = len(p.fields)
+		p.fields = append(p.fields, planField{key: f.Key, index: f.Index, dec: decoderOf(f.Type)})
 	}
 	structPlans.Store(t, p)
 	return p

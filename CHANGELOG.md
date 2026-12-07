@@ -7,6 +7,69 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- A native function is a PHP function of its own: `geo.distance` is
+  `Native\Geo\distance()`, in the namespace `Native\`, with the words
+  before the last as PSR-4 writes a namespace (`user_profile.get` is
+  `Native\UserProfile\get()`). The fields of the function's argument are
+  its parameters, by their `json` names and in the struct's order, so a
+  call is `distance(from: $a, to: $b)` or `distance($a, $b)`, and PHP
+  checks the count, the names and the types of the arguments as it does
+  for any function. The last fields that are pointers or `omitempty` may
+  be left out. An argument that is no struct is the one parameter, an
+  array. The binary makes the functions when it starts, from the functions
+  that were registered and from nothing else; two names that PHP would
+  take for one stop the binary at start. `Cairo\Native::call()` stays as
+  it is, and the two answer alike.
+  A quick function whose parameters and result are numbers and bools gets
+  them with nothing packed. Measured on one thread of a cloud VM, PHP 8.6,
+  `Native::call()` against the function itself: four floats to a float
+  220 ns to 115 ns, two points to a float 415 ns to 370 ns, an order of
+  nine fields 2.1 µs either way. A request on four threads that makes 100
+  calls with numbers: 47,100 to 62,700 requests per second; with 10 calls,
+  or with arrays in the arguments, the difference is within the noise of
+  the measurement.
+- `cairo funcs --stubs DIR` writes the native functions as PHP stubs for
+  editors and static analysis, a file for each namespace
+  (`DIR/Native/Geo/functions.php`), and `cairo funcs` shows the PHP
+  function of each.
+- Native functions written in Rust. An app's library (a `staticlib`) is
+  built on the crate `cairo`, in `rust/cairo` of this repository, and
+  linked into the binary: a function takes a type that serde reads and
+  returns a `Result` of one that serde writes, and `cairo::module!`
+  registers each under its name, as `quick` (on the PHP thread) or `waits`
+  (with a `cairo::Context` that has the deadline and tells when the
+  request ended, while only the fiber is suspended). PHP calls them as it
+  calls Go's: `Native::call()`, and each as its own PHP function, whose
+  parameters are the fields of the argument's type (the last fields that
+  are `Option` may be left out); `cairo funcs` and the stubs list them.
+  A failure is an `Err` with a kind, a panic fails its own call as
+  `internal`, and a call that waits holds a thread for its length, so 64
+  run at a time (`CAIRO_NATIVE_WAITS`). The crate has two dependencies,
+  serde and serde_json, and builds from Rust 1.82 on.
+  A quick function in Rust is called from C with no Go on the way.
+  Measured on one thread of a cloud VM, PHP 8.6, the same function in Go
+  and in Rust as its own PHP function: two ints 95 ns and 32 ns, four
+  floats to a float 113 ns and 55 ns, two points to a float 355 ns and
+  238 ns, an order of nine fields 2.2 µs and 1.6 µs. Requests on four
+  threads, medians of five runs: with 100 calls of the order, 10,700 and
+  15,400 requests per second, and with 100 calls on two points, 38,500
+  and 48,600; with 10 calls, or with 100 calls on numbers alone, the two
+  are within the noise of the measurement. A function that waits costs
+  more in Rust than in Go: 1.3 µs against 0.8 µs for one that returns at
+  once.
+- The builder takes an app's library in Rust: `cairo-build --with-rust
+  /app/rust -o /app/bin/cairo`, in the images whose tag ends in `-rust`
+  (`ghcr.io/cairophp/cairo-builder:0.15-php8.6-rust`, and `-gnu-rust` for
+  glibc), which have Rust 1.97 in them. The directory has the package with
+  its `Cargo.toml` and its `Cargo.lock`, and cargo builds what the lock
+  file says and nothing newer; Go modules (`--with`) go into the same
+  binary. `cargo audit` looks up the lock file's crates among the known
+  vulnerabilities before anything is built: they are reported, and with
+  `--strict` nothing is built. As for Go modules, such a binary has no
+  Mercure hub unless `--mercure` asks for it.
+
 ### Changed
 
 - A call of a quick native function (`cairo.QuickFunc`) costs less than

@@ -1,0 +1,17 @@
+[package]
+name = "cairo"
+version = "0.15.0"
+edition = "2021"
+rust-version = "1.82"
+license = "Apache-2.0"
+description = "Native functions for the Cairo PHP application server, written in Rust"
+repository = "https://github.com/cairophp/cairo"
+publish = false
+
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["std"] }
+# PHP passes an object as the JSON text that json_encode() makes of it.
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+serde = { version = "1.0", features = ["derive"] }

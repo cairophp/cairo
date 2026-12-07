@@ -362,3 +362,8 @@ int cairo_wire_encode_value(zval *value, smart_str *out)
 {
 	return encoded(encode_value(out, value, 0));
 }
+
+int cairo_wire_encode_member(zval *value, smart_str *out)
+{
+	return encoded(encode_value(out, value, 1));
+}

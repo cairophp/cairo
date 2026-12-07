@@ -37,4 +37,9 @@ int cairo_wire_encode(HashTable *args, smart_str *out);
 // The same for one value of any type that can cross.
 int cairo_wire_encode_value(zval *value, smart_str *out);
 
+// The same for a value inside a map that the caller writes itself: one
+// level down, so what is nested too deep is the same as for the value in
+// an array that cairo_wire_encode() takes.
+int cairo_wire_encode_member(zval *value, smart_str *out);
+
 #endif

@@ -2,3 +2,5 @@
 *.test
 dist/
 /cmd/cairo/zz_modules.go
+# cargo's output, for the crate in rust/cairo and the libraries built on it
+target/

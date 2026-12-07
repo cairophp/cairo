@@ -34,6 +34,29 @@ change the PHP API; patch versions do not.
   editors and static analysis, a file for each namespace
   (`DIR/Native/Geo/functions.php`), and `cairo funcs` shows the PHP
   function of each.
+- Native functions written in Rust. An app's library (a `staticlib`) is
+  built on the crate `cairo`, in `rust/cairo` of this repository, and
+  linked into the binary: a function takes a type that serde reads and
+  returns a `Result` of one that serde writes, and `cairo::module!`
+  registers each under its name, as `quick` (on the PHP thread) or `waits`
+  (with a `cairo::Context` that has the deadline and tells when the
+  request ended, while only the fiber is suspended). PHP calls them as it
+  calls Go's: `Native::call()`, and each as its own PHP function, whose
+  parameters are the fields of the argument's type (the last fields that
+  are `Option` may be left out); `cairo funcs` and the stubs list them.
+  A failure is an `Err` with a kind, a panic fails its own call as
+  `internal`, and a call that waits holds a thread for its length, so 64
+  run at a time (`CAIRO_NATIVE_WAITS`). The crate has two dependencies,
+  serde and serde_json, and builds from Rust 1.82 on.
+  A quick function in Rust is called from C with no Go on the way.
+  Measured on one thread of a cloud VM, PHP 8.6, the same function in Go
+  and in Rust as its own PHP function: two ints 95 ns and 32 ns, four
+  floats to a float 113 ns and 55 ns, two points to a float 355 ns and
+  238 ns, an order of nine fields 2.2 µs and 1.6 µs. Requests on four
+  threads, medians of five runs: with 100 calls of the order, 10,700 and
+  15,400 requests per second, and with 100 calls on two points, 38,500
+  and 48,600; with 10 calls, or with 100 calls on numbers alone, the two
+  are within the noise of the measurement.
 
 ### Changed
 

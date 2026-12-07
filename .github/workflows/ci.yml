@@ -83,8 +83,21 @@ jobs:
         with:
           path: /opt/php-zts
           key: ${{ steps.php-cache.outputs.cache-primary-key }}
+      # The crate that native functions in Rust are built on, with the Rust
+      # of rust-toolchain.toml, and the example's library. Once: PHP has no
+      # part in it.
+      - name: Test the Rust crate
+        if: matrix.php == needs.versions.outputs.newest
+        run: |
+          cargo fmt --manifest-path rust/cairo/Cargo.toml --check
+          cargo clippy --manifest-path rust/cairo/Cargo.toml --locked --all-targets -- -D warnings
+          cargo test --manifest-path rust/cairo/Cargo.toml --locked
+          scripts/rust-lib.sh examples/native-rust
+      # CAIRO_TEST_RUST: the tests' binary has the Rust functions too
+      # (test/native_rust_test.go).
       - name: Test
         env:
+          CAIRO_TEST_RUST: "1"
           CAIRO_TEST_MYSQL: "mysql:host=127.0.0.1;port=3306"
           CAIRO_TEST_MYSQL_USER: root
           CAIRO_TEST_MYSQL_PASSWORD: cairo

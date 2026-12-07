@@ -1,0 +1,16 @@
+# The Rust functions of the end-to-end tests (test/native_rust_test.go): a
+# binary built with the tag rustfuncs has them (cmd/cairo/rustfuncs.go).
+[package]
+name = "cairo-test-rustfuncs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "cairo_test_rustfuncs"
+crate-type = ["staticlib"]
+
+[dependencies]
+cairo = { path = "../../../rust/cairo" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

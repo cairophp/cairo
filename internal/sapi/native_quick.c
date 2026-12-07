@@ -11,9 +11,11 @@
 
 #include "extension.h"
 #include "native_quick.h"
+#include "native_rust.h"
 #include "wire.h"
 
 int goNativeName(int i, char *buf, int size);
+int goNativeRust(int id);
 char *goNativeQuick(int id, cairo_native_call *call);
 
 // The longest name a function has (funcs.MaxName).
@@ -24,6 +26,11 @@ char *goNativeQuick(int id, cairo_native_call *call);
 // A quick function's name to its number plus one. Made at module startup
 // and only read afterwards, by every thread.
 static HashTable quick;
+
+// A quick function's number to its number among the functions of a
+// library in Rust, which are called from here, or -1 for one of Go's.
+// Made with the table above.
+static int *rust_of;
 
 // The buffer this thread packed its last call's arguments into, kept for
 // the next: memory of the PHP request. A call takes it out of here while
@@ -96,7 +103,7 @@ void cairo_native_throw(const char *text, size_t len)
 // The answer of a call as the PHP value it stands for, or its exception.
 static void answer(const cairo_native_call *call, const char *res, zval *return_value)
 {
-	static const char malformed[] = "internal\0cairo: malformed answer from Go";
+	static const char malformed[] = "internal\0cairo: malformed answer from a native function";
 	if (call->len < 0 || (res == call->room && call->len > call->size)) {
 		cairo_native_throw(malformed, sizeof(malformed) - 1);
 	} else if (call->failed) {
@@ -140,7 +147,7 @@ void cairo_native_run(int id, smart_str *buf, zval *return_value)
 	}
 	char room[CAIRO_NATIVE_ROOM];
 	cairo_native_call call = {ZSTR_VAL(buf->s), (int)ZSTR_LEN(buf->s), room, (int)sizeof(room), 0, 0, NULL};
-	char *far = goNativeQuick(id, &call);
+	char *far = rust_of[id] >= 0 ? cairo_rust_quick(rust_of[id], &call) : goNativeQuick(id, &call);
 	if (far == NULL) {
 		answer(&call, room, return_value);
 		return;
@@ -222,6 +229,8 @@ static void native_startup(void)
 			break;
 		}
 		zend_hash_str_add_ptr(&quick, name, (size_t)len, (void *)(uintptr_t)(i + 1));
+		rust_of = perealloc(rust_of, ((size_t)i + 1) * sizeof(*rust_of), 1);
+		rust_of[i] = goNativeRust(i);
 	}
 }
 

@@ -10,9 +10,11 @@
 #include "extension.h"
 #include "native_direct.h"
 #include "native_quick.h"
+#include "native_rust.h"
 #include "wire.h"
 
 int goNativeDirect(int i, char *buf, int size);
+int goNativeRust(int id);
 uint64_t goNativeScalars(int id, uint64_t *slots, int n, cairo_native_call *call);
 
 // What PHP passes for a parameter. Keep in sync with internal/funcs/direct.go.
@@ -39,6 +41,7 @@ typedef struct direct_param {
 typedef struct direct_fn {
 	zend_string *name; // as it was registered: what Cairo\Native::later() is asked for
 	int quick;         // its number among the quick functions, or -1 for one that a fiber waits for
+	int rust;          // a quick function of a library in Rust: its number there, or -1
 	uint8_t call;      // CALL_*
 	uint8_t result;    // KIND_* of the result, with KIND_NULL where it may be null
 	uint8_t n, required;
@@ -170,7 +173,7 @@ static void call_scalars(const direct_fn *f, const direct_arg *args, uint32_t ar
 	}
 	char room[512]; // for a failure: its kind, a zero byte and its message
 	cairo_native_call call = {NULL, 0, room, (int)sizeof(room), 0, 0, NULL};
-	uint64_t bits = goNativeScalars(f->quick, slots, f->n, &call);
+	uint64_t bits = f->rust >= 0 ? cairo_rust_scalars(f->rust, slots, f->n, &call) : goNativeScalars(f->quick, slots, f->n, &call);
 	if (call.failed) {
 		throw_failure(&call);
 		return;
@@ -419,6 +422,7 @@ static void make(reader *r)
 	direct_fn *f = pecalloc(1, sizeof(*f) + n * sizeof(direct_param), 1);
 	f->name = zend_string_init_interned(name, name_len, 1);
 	f->quick = quick;
+	f->rust = quick >= 0 ? goNativeRust(quick) : -1;
 	f->call = (uint8_t)call;
 	f->result = (uint8_t)result;
 	f->n = (uint8_t)n;

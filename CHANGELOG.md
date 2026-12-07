@@ -7,6 +7,19 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `cairo skills publish` writes skills for coding agents into the app in
+  the working directory: `cairo` (the modes, HTTP and gRPC, the concurrency
+  API, non-blocking extensions, native functions in Go and Rust,
+  deployment, pitfalls), and with `--laravel` or `--symfony` the skill of
+  that framework's package. They go to `.agents/skills`, which Codex,
+  Copilot, Cursor and Gemini CLI read, and `.claude/skills` for Claude
+  Code, or to each `--dir` given. The `cairo` skill has the full
+  documentation beside it as Markdown (`docs/`). The skills are in the
+  binary and name its version, so publishing again after an upgrade brings
+  them up to date.
+
 ## [0.15.1] - 2026-12-07
 
 One change, to the lock files of the Rust code: serde_json is 1.0.157,

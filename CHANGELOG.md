@@ -25,8 +25,8 @@ change the PHP API; patch versions do not.
   A quick function whose parameters and result are numbers and bools gets
   them with nothing packed. Measured on one thread of a cloud VM, PHP 8.6,
   `Native::call()` against the function itself: four floats to a float
-  230 ns to 114 ns, two points to a float 407 ns to 355 ns, an order of
-  nine fields 2.0 µs either way. A request on four threads that makes 100
+  220 ns to 115 ns, two points to a float 415 ns to 370 ns, an order of
+  nine fields 2.1 µs either way. A request on four threads that makes 100
   calls with numbers: 47,100 to 62,700 requests per second; with 10 calls,
   or with arrays in the arguments, the difference is within the noise of
   the measurement.

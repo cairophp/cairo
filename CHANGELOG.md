@@ -59,6 +59,16 @@ change the PHP API; patch versions do not.
   are within the noise of the measurement. A function that waits costs
   more in Rust than in Go: 1.3 µs against 0.8 µs for one that returns at
   once.
+- The builder takes an app's library in Rust: `cairo-build --with-rust
+  /app/rust -o /app/bin/cairo`, in the images whose tag ends in `-rust`
+  (`ghcr.io/cairophp/cairo-builder:0.15-php8.6-rust`, and `-gnu-rust` for
+  glibc), which have Rust 1.97 in them. The directory has the package with
+  its `Cargo.toml` and its `Cargo.lock`, and cargo builds what the lock
+  file says and nothing newer; Go modules (`--with`) go into the same
+  binary. `cargo audit` looks up the lock file's crates among the known
+  vulnerabilities before anything is built: they are reported, and with
+  `--strict` nothing is built. As for Go modules, such a binary has no
+  Mercure hub unless `--mercure` asks for it.
 
 ### Changed
 

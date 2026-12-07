@@ -129,6 +129,22 @@ pub fn half(h: Halved) -> Result<Option<i64>, Error> {
 }
 
 /// No parameter and no result.
+/// Bytes that need not be text, in and out.
+#[derive(Deserialize)]
+pub struct Blob {
+    data: serde_bytes::ByteBuf,
+}
+
+#[derive(Serialize)]
+pub struct Counted {
+    bytes: usize,
+    data: serde_bytes::ByteBuf,
+}
+
+pub fn blob(blob: Blob) -> Result<Counted, Error> {
+    Ok(Counted { bytes: blob.data.len(), data: blob.data })
+}
+
 pub fn nothing(_: ()) -> Result<(), Error> {
     Ok(())
 }

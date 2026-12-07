@@ -37,10 +37,15 @@
 #                       native functions: each as module@version or the
 #                       absolute path of its directory, separated by spaces
 #                       (scripts/go-modules checks and adds them)
+#   RUST_MODULE         the directory of a Rust package built in, the library of
+#                       an app that registers native functions with the crate
+#                       in rust/cairo (scripts/rust-lib.sh builds it with cargo,
+#                       as its Cargo.lock says)
 #   GO_VULNCHECK        report or strict: look for known vulnerabilities in the
-#                       Go modules the build reaches (govulncheck) before it is
-#                       built. strict fails the build on a finding, and when
-#                       the check could not be made
+#                       Go modules the build reaches (govulncheck) and in the
+#                       crates of RUST_MODULE's Cargo.lock (cargo audit) before
+#                       anything is built. strict fails the build on a finding,
+#                       and when a check could not be made
 set -euo pipefail
 
 PHP_VERSION="${1:-8.6.0}"
@@ -377,6 +382,33 @@ if [ -n "${GO_MODULES:-}" ]; then
   read -r -a modules <<< "$GO_MODULES"
   go run ./scripts/go-modules "${modules[@]}"
 fi
+if [ -n "${RUST_MODULE:-}" ]; then
+  # cmd/cairo/rust.go links the library, which is built below.
+  TAGS="$TAGS,rust"
+  export CGO_LDFLAGS="$CGO_LDFLAGS -L$WORK/rust"
+  if [ -z "$GLIBC" ]; then
+    # A function that waits runs on a thread of Go's, and musl gives a
+    # thread 128 KiB of stack unless the program asks for more: 8 MiB, as
+    # glibc does. And a static link leaves out the header by which the
+    # unwinder finds a frame unless it is asked for: without it a panic is
+    # not caught and ends the process.
+    EXTLDFLAGS="$EXTLDFLAGS -Wl,-z,stack-size=8388608 -Wl,--eh-frame-hdr"
+  fi
+fi
+# What a look for known vulnerabilities came to: $3 is the status with
+# which the tool says that it found some.
+looked() {
+  local tool="$1" status="$2" found="$3"
+  if [ "$status" != 0 ] && [ "$GO_VULNCHECK" = strict ]; then
+    echo "$tool found a known vulnerability, or could not look for one (status $status): nothing was built" >&2
+    exit 1
+  fi
+  case "$status" in
+    0) ;;
+    "$found") echo "$tool found the vulnerabilities above; the build goes on (--strict would stop it)" >&2 ;;
+    *) echo "$tool could not look for known vulnerabilities (status $status); the build goes on" >&2 ;;
+  esac
+}
 if [ -n "${GO_VULNCHECK:-}" ]; then
   # The version of the Makefile's vuln target, built with this Go. Without
   # the linker flags, which are the binary's: the tool itself would be
@@ -384,20 +416,26 @@ if [ -n "${GO_VULNCHECK:-}" ]; then
   # source needs only the compiler's.
   status=0
   CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$TAGS" ./cmd/cairo || status=$?
-  if [ "$status" != 0 ] && [ "$GO_VULNCHECK" = strict ]; then
-    echo "govulncheck found a known vulnerability, or could not look for one (status $status): nothing was built" >&2
-    exit 1
+  looked govulncheck "$status" 3
+  if [ -n "${RUST_MODULE:-}" ]; then
+    # Before cargo builds, which runs the build scripts of the crates.
+    status=0
+    cargo audit --file "$RUST_MODULE/Cargo.lock" || status=$?
+    looked "cargo audit" "$status" 1
   fi
-  case "$status" in
-    0) ;;
-    3) echo "govulncheck found the vulnerabilities above; the build goes on (--strict would stop it)" >&2 ;;
-    *) echo "govulncheck could not look for known vulnerabilities (status $status); the build goes on" >&2 ;;
-  esac
+fi
+if [ -n "${RUST_MODULE:-}" ]; then
+  scripts/rust-lib.sh "$RUST_MODULE" "$WORK/rust"
 fi
 go build -trimpath -tags "$TAGS" \
   -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -linkmode external -extldflags '$EXTLDFLAGS'" \
   -o "$OUT" ./cmd/cairo
 echo "cairo ${CAIRO_VERSION:-dev} with PHP $PHP_VERSION: $OUT"
+if [ -n "${RUST_MODULE:-}" ]; then
+  # A library built on the crate of another release of Cairo stops the
+  # binary when it starts: better here than on a server.
+  "$OUT" funcs > /dev/null
+fi
 
 # The linker lists each member it took from an archive: libc's own routine
 # among them means the binary's was not linked, and nothing else would tell.

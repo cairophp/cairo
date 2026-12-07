@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Installs Rust into the builder image, for an app's library in Rust
+# (cairo-build --with-rust): the compiler, cargo and the standard library
+# of this machine, from Rust's own release, and cargo-audit, which looks up
+# the crates of a Cargo.lock among the known vulnerabilities.
+#
+#   scripts/install-rust.sh [prefix]     (default: /usr/local)
+#
+# The release is pinned as the C libraries of scripts/build-static.sh are,
+# with the SHA-256 of each archive: another version needs its own four.
+# cargo-audit is built from the lock file of its release.
+set -euo pipefail
+
+RUST_VERSION=1.97.0
+CARGO_AUDIT_VERSION=0.23.0
+PREFIX="${1:-/usr/local}"
+
+libc=musl
+if getconf GNU_LIBC_VERSION > /dev/null 2>&1; then libc=gnu; fi
+target="$(uname -m)-unknown-linux-$libc"
+case "$target" in
+  x86_64-unknown-linux-gnu) sha256=1cf17e4905b841d4c8e3f76467ac148d55fb3f54bf213c86f0d287a36471d904 ;;
+  aarch64-unknown-linux-gnu) sha256=4c88fe30a748a8853c19f4e8876a64b32005bc4cbcde48e93732d06a430e808a ;;
+  x86_64-unknown-linux-musl) sha256=4cebf1c593fcdccf40adb8bc5ef187c3e0dd99f465f9dab48d1a45310ba0de63 ;;
+  aarch64-unknown-linux-musl) sha256=dd9a8cc2d12ee790629143b22e6b83b0bd54b46b61356033f02fcafa944c5190 ;;
+  *) echo "install-rust: no release of Rust is pinned for $target" >&2; exit 1 ;;
+esac
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+name="rust-$RUST_VERSION-$target"
+curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$work/$name.tar.xz" "https://static.rust-lang.org/dist/$name.tar.xz"
+sum="$(sha256sum "$work/$name.tar.xz" | cut -d' ' -f1)"
+[ "$sum" = "$sha256" ] || { echo "$name.tar.xz has SHA-256 $sum, expected $sha256" >&2; exit 1; }
+tar -xf "$work/$name.tar.xz" -C "$work"
+"$work/$name/install.sh" --prefix="$PREFIX" --components="rustc,cargo,rust-std-$target" --disable-ldconfig
+
+# cargo runs the rustc that is first in the path.
+export PATH="$PREFIX/bin:$PATH"
+cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION" --root "$PREFIX" --target-dir "$work/audit"
+rustc --version
+cargo audit --version

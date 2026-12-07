@@ -1,0 +1,2 @@
+# cargo's output: a build of the image compiles what it needs itself.
+**/target

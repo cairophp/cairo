@@ -23,6 +23,7 @@ cairo::module! {
     quick "rprobe.small" => probe::small,
     quick "rprobe.half" => probe::half,
     quick "rprobe.nothing" => probe::nothing,
+    quick "rprobe.blob" => probe::blob,
     quick "rprobe.big" => probe::big,
     waits "rprobe.big_later" => probe::big_later,
     waits "rprobe.wait" => probe::wait,

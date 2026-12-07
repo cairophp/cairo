@@ -69,6 +69,9 @@ function rust_functions(): array
     // A function to everything that takes one.
     $out['a closure'] = rust_is(add(...)(20, 22), 42);
     $out['a callable string'] = rust_is(array_map('Native\Rprobe\add', [1, 2], [10, 20]), [11, 22]);
+    // Bytes that are no UTF-8, for a type that asks serde for bytes.
+    $out['bytes'] = rust_is(\Native\Rprobe\blob("\xff\x00\xfe"), ['bytes' => 3, 'data' => "\xff\x00\xfe"]);
+    $out['bytes by name'] = rust_is(Native::call('rprobe.blob', ['data' => "\x80"]), ['bytes' => 1, 'data' => "\x80"]);
     $out['call_user_func'] = rust_is(call_user_func_array('Native\Rprobe\half', ['n' => 8, 'by' => 4]), 2);
     $signatures = [
         'sum' => 'float $a, float $b, float $c, float $d: float',
@@ -76,6 +79,7 @@ function rust_functions(): array
         'small' => 'int $n, bool $on: bool',
         'half' => 'int $n, ?int $by = null: ?int',
         'nothing' => ': mixed',
+        'blob' => 'string $data: mixed',
         'big' => 'int $bytes: string',
         'fail_later' => 'string $how: string',
         'typed' => 'int $id, float $total, bool $paid, string $note, mixed $status, object|array $tags, object|array $labels, object|array $lines, ?string $coupon = null: mixed',

@@ -69,16 +69,23 @@ func run(m *testing.M) (int, error) {
 		// native functions of the tests (native_test.go). CAIRO_TEST_RUST
 		// adds those written in Rust (native_rust_test.go), whose library
 		// cargo builds first.
-		tags := "deprecated_topic,deprecated_claim,examplefuncs"
+		tags, env := "deprecated_topic,deprecated_claim,examplefuncs", os.Environ()
 		if os.Getenv("CAIRO_TEST_RUST") != "" {
-			lib := exec.Command("../scripts/rust-lib.sh", "testdata/rustfuncs")
+			target, err := filepath.Abs("testdata/rustfuncs/target")
+			if err != nil {
+				return 0, err
+			}
+			lib := exec.Command("../scripts/rust-lib.sh", "testdata/rustfuncs", target)
 			lib.Stdout, lib.Stderr = os.Stderr, os.Stderr
 			if err := lib.Run(); err != nil {
 				return 0, fmt.Errorf("build the Rust functions of the tests: %w", err)
 			}
-			tags += ",rustfuncs"
+			// cmd/cairo/rust.go links the library; the linker is told where it is.
+			tags += ",rust"
+			env = append(env, "CGO_LDFLAGS="+os.Getenv("CGO_LDFLAGS")+" -L"+target)
 		}
 		build := exec.Command("go", "build", "-tags", tags, "-o", bin, "../cmd/cairo")
+		build.Env = env
 		build.Stdout, build.Stderr = os.Stderr, os.Stderr
 		if err := build.Run(); err != nil {
 			return 0, fmt.Errorf("build cairo: %w", err)

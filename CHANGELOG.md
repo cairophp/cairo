@@ -26,6 +26,20 @@ change the PHP API; patch versions do not.
   made once, as its encoder is. This is in every operation that PHP calls,
   and in a native function that waits (`cairo.Func`).
 
+### Fixed
+
+- A server that crashed in `malloc()` or did not come up, once in a few
+  hundred starts of a binary that showed it at all. With its JIT on,
+  opcache reads the map of the process for free room near PHP's code and
+  then maps its shared memory there at a fixed address, which replaces
+  whatever is mapped at that address: PHP counts on being the only thread
+  while it starts. A thread of Go's that mapped memory between the two
+  steps (its allocator's arena, its stack) had it turned into zeroes. While
+  PHP starts, that one kind of mapping now refuses an address that is
+  taken, and opcache maps its memory where there is room, as it does when
+  it finds none near the code. Nothing was written over in 3,000 starts
+  that crashed 1 time in 200 before.
+
 ## [0.14.0] - 2026-12-06
 
 Native functions: Go code of your app, compiled into the binary, that PHP

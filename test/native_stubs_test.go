@@ -38,7 +38,9 @@ func TestNativeStubsDeclareWhatTheBinaryMade(t *testing.T) {
 
 	// The binary has the functions: PHP code cannot declare one of them.
 	run := runCLI(t, cliRun{args: []string{"php", filepath.Join(dir, "Native", "Geo", "functions.php")}})
-	if run.status == 0 || !strings.Contains(run.stdout+run.stderr, `Cannot redeclare function Native\Geo\distance()`) {
+	// PHP words it "Cannot redeclare function ..." from 8.4 on.
+	said := run.stdout + run.stderr
+	if run.status == 0 || !strings.Contains(said, "Cannot redeclare") || !strings.Contains(said, `Native\Geo\distance()`) {
 		t.Errorf("a file that declares a native function's name: status %d\n%s%s", run.status, run.stdout, run.stderr)
 	}
 

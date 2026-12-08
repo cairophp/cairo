@@ -172,7 +172,8 @@ scheduler:
   to wait with its thread (one fiber).
 - Name the binary `php` (`ln -s /usr/local/bin/cairo /usr/local/bin/php`;
   the image has it) for shebangs and Composer scripts. `PHP_BINARY` is the
-  Cairo binary, so Laravel's scheduler and Symfony's `Process` work.
+  Cairo binary, so Laravel's scheduler, Symfony's `Process` and PHPUnit's
+  process isolation (`PHP_BINARY` alone, the test on stdin) work.
 - `CAIRO_PHP_CLI=/usr/bin/php` hands every `cairo php` command to another PHP.
 
 ## Mixing modes

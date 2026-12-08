@@ -53,8 +53,10 @@ const phpStdinName = "Standard input code"
 // with which arguments: `cairo php ...`, cairo under the name php (a link),
 // or cairo with PHP's own arguments. The last is how PHP code starts PHP
 // again: PHP_BINARY is this binary, and `PHP_BINARY artisan queue:work` or
-// `PHP_BINARY -d memory_limit=-1 script.php` must run the script.
-func phpCommand(argv []string) ([]string, bool) {
+// `PHP_BINARY -d memory_limit=-1 script.php` must run the script. So must
+// `PHP_BINARY` alone with the script on stdin, which is how PHPUnit runs a
+// test in its own process: with no argument, stdin tells the two apart.
+func phpCommand(argv []string, stdin *os.File) ([]string, bool) {
 	if len(argv) == 0 {
 		return nil, false
 	}
@@ -62,7 +64,7 @@ func phpCommand(argv []string) ([]string, bool) {
 		return argv[1:], true
 	}
 	if len(argv) < 2 {
-		return nil, false
+		return []string{}, scriptOnStdin(stdin)
 	}
 	switch first := argv[1]; {
 	case first == "php":
@@ -75,6 +77,22 @@ func phpCommand(argv []string) ([]string, bool) {
 		info, err := os.Stat(first)
 		return argv[1:], err == nil && info.Mode().IsRegular()
 	}
+}
+
+// scriptOnStdin says whether a program that started the binary with no
+// argument put a script on its standard input: a pipe, a file or a socket,
+// as PHPUnit, Symfony's Process and a shell's redirection give it. At a
+// terminal, and with nothing (/dev/null), the binary prints Cairo's usage
+// instead of waiting for a script, which is what `cairo` alone is typed for.
+func scriptOnStdin(stdin *os.File) bool {
+	if stdin == nil {
+		return false
+	}
+	info, err := stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular() || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0
 }
 
 // phpOption is an option of PHP's command line that Cairo takes: its long

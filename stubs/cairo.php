@@ -2671,11 +2671,10 @@ namespace Cairo {
      *
      * Build pools in server.php: every PHP thread runs it, so every thread
      * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned. A request past its deadline is skipped
-     * when a connection comes back (a Cairo\Context\ContextException). With
-     * $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout) and the moment the request is cancelled; that wait goes
-     * through Go, which costs a little on a pool that is always full.
+     * fiber until one is returned, or until its request ends: at its
+     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
+     * With $acquireTimeout the wait also ends after that many seconds (a
+     * PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as

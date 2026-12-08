@@ -136,3 +136,24 @@ func TestPoolKeepsCountUnderDeadlines(t *testing.T) {
 		t.Fatalf("the pool afterwards: %v", err)
 	}
 }
+
+// A request that keeps a pool's one connection while a task of its own waits
+// for one gets none back. The wait has no time of its own: it ends at the
+// request's deadline, and the connection and the waiter's place are free.
+func TestPoolWaitEndsWithItsRequest(t *testing.T) {
+	s := startStoppedPool(t)
+	for i := 1; i <= 3; i++ {
+		if status := s.status(t, "/circle"); status != 504 {
+			t.Fatalf("request %d: status %d, want 504\n%s", i, status, s.logs.String())
+		}
+		var stats stoppedStats
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if stats = s.stats(t, "patient"); stats.Open == 0 && stats.Waiting == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("after request %d: %+v, want no connection out and nobody waiting\n%s", i, stats, s.logs.String())
+			}
+		}
+	}
+}

@@ -24,6 +24,19 @@ change the PHP API; patch versions do not.
   a test in its own process that way, `PHP_BINARY` alone with the code on
   stdin, and got Cairo's usage instead. At a terminal, or with nothing on
   stdin, `cairo` alone still prints the usage.
+- A fiber that waits for a connection of a `Cairo\Pool` with no
+  `acquireTimeout` stops waiting when its request ends: at its deadline, or
+  when it is cancelled. The wait ended only when a connection came back, so
+  a request that kept the pool's last connection while a task of its own
+  waited for one (`async()`, Laravel's `Concurrency::run()`) never ended: its
+  client got the 504, and the request stayed on the thread with its
+  connection and its place of `maxInFlight()`. A thread whose requests all
+  did so served nothing more until the server was restarted.
+- `Cairo\Pool::get()` has the fiber's context give the connection back
+  once. It did so again at every `get()` that followed a `put()`, and each
+  was kept until the fiber ended: over 400 bytes and 0.4 µs for each statement of
+  a request that gives its connection back after every one (Laravel's
+  `--pool=statement`, and each Redis command there).
 
 ## [0.15.2] - 2026-12-07
 

@@ -183,7 +183,9 @@ namespace Cairo\Internal {
                 $start($this);
             }
             while (true) {
-                $event = \cairo_next_event(true);   // null: woken for nothing
+                // The job a thread waited for before it ran server.php comes first.
+                $event = Runtime::$first ?? \cairo_next_event(true);   // null: woken for nothing
+                Runtime::$first = null;
                 $type = $event['type'] ?? null;
                 if ($type === 'shutdown') {
                     return;

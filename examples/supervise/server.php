@@ -32,6 +32,11 @@ final class Boot
 }
 Boot::$id = bin2hex(random_bytes(6));
 usleep((int) getenv('CAIRO_BOOT_MS') * 1000);
+// A line for each run of this file, so a test can count them: an offload
+// thread runs it at its first job unless the server was told how many to start.
+if (($log = getenv('CAIRO_BOOT_LOG')) !== false) {
+    file_put_contents($log, Boot::$id . "\n", FILE_APPEND | LOCK_EX);
+}
 
 /** For offload(): which run of server.php the offload thread is. */
 function boot_id(): string

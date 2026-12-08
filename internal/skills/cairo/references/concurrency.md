@@ -163,7 +163,9 @@ $rows = offload([Report::class, 'build'], $id);          // a static method
 - An exception comes back as `Cairo\OffloadException` naming the original.
 - ~35 µs round trip: offload work of milliseconds. Do not offload waits
   (queries, HTTP): they already free the thread.
-- `offloadThreads()` defaults to one per core; more does not help.
+- `offloadThreads()` defaults to one per core; more does not help. By
+  default each runs `server.php` at its first job, which then waits for
+  the app's boot there; with a number named they boot as the server starts.
 - A PDO transaction left open by a job is rolled back when the job ends.
 
 ## Pool: one connection per fiber

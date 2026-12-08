@@ -17,6 +17,14 @@ change the PHP API; patch versions do not.
   booted 9, and held 8 MB less. The first job of each offload thread waits
   for the app's boot on it (25 ms for that app).
 
+### Fixed
+
+- The binary started with no argument and a script on its standard input
+  (a pipe, a file or a socket) runs the script, as `php` does: PHPUnit runs
+  a test in its own process that way, `PHP_BINARY` alone with the code on
+  stdin, and got Cairo's usage instead. At a terminal, or with nothing on
+  stdin, `cairo` alone still prints the usage.
+
 ## [0.15.2] - 2026-12-07
 
 One new command, for the coding agents that help build apps on Cairo. No

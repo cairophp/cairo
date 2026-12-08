@@ -33,9 +33,50 @@ func TestPHPCommand(t *testing.T) {
 		"no program name, at all": {nil, nil, false},
 	}
 	for name, c := range cases {
-		args, ok := phpCommand(c.argv)
+		args, ok := phpCommand(c.argv, nil)
 		if ok != c.ok || (ok && !reflect.DeepEqual(args, c.args)) {
 			t.Errorf("%s: %q, %v; want %q, %v", name, args, ok, c.args, c.ok)
+		}
+	}
+}
+
+// The binary with no argument at all is PHP's command line when a script
+// waits on its standard input (PHPUnit runs a test in its own process so:
+// `PHP_BINARY` alone, the code on stdin), and Cairo's usage otherwise.
+func TestPHPCommandWithTheScriptOnStdin(t *testing.T) {
+	pipeOut, pipeIn, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeOut.Close()
+	defer pipeIn.Close()
+	file, err := os.CreateTemp(t.TempDir(), "script.php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	cases := map[string]struct {
+		stdin *os.File
+		ok    bool
+	}{
+		"a pipe":    {pipeOut, true},
+		"a file":    {file, true},
+		"/dev/null": {null, false},
+		"closed":    {nil, false},
+	}
+	for name, c := range cases {
+		args, ok := phpCommand([]string{"cairo"}, c.stdin)
+		if ok != c.ok || (ok && len(args) != 0) {
+			t.Errorf("%s: %q, %v; want no arguments, %v", name, args, ok, c.ok)
+		}
+		// With the name php the script on stdin is PHP's whatever stdin is.
+		if _, ok := phpCommand([]string{"php"}, c.stdin); !ok {
+			t.Errorf("%s: php alone is not PHP's command line", name)
 		}
 	}
 }

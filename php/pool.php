@@ -47,6 +47,8 @@ namespace Cairo {
         private int $open = 0;
         /** @var \WeakMap<Context, ?PoolEntry> a fiber's own context => its connection (null: it gave it back, and release() is deferred there once) */
         private \WeakMap $held;
+        /** @var \WeakMap<Context, true> the contexts whose end gives their connection back: asked of $held, one that gave it back (null) would defer again */
+        private \WeakMap $releases;
         /** @var array<int, PoolWaiter> fibers waiting for a connection, oldest first */
         private array $waiters = [];
         /** @var \Closure(): mixed */
@@ -74,6 +76,7 @@ namespace Cairo {
             $this->reset = $reset === null ? null : \Closure::fromCallable($reset);
             $this->ages = $maxLifetime > 0 || $maxIdleTime > 0;
             $this->held = new \WeakMap();
+            $this->releases = new \WeakMap();
         }
 
         /**
@@ -100,7 +103,8 @@ namespace Cairo {
             }
             $taken = $this->acquire();
             $taken->cut = $own->cut();
-            if (!$this->held->offsetExists($own)) {
+            if (!isset($this->releases[$own])) {
+                $this->releases[$own] = true;
                 // Weak, so that a context nobody finished (its code was
                 // unwound) is freed, and its connection's place with it.
                 $ref = \WeakReference::create($own);

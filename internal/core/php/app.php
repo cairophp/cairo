@@ -47,7 +47,13 @@ namespace Cairo {
             return $this;
         }
 
-        /** Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number. */
+        /**
+         * Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU
+         * core) or a number. With 'auto', the default, an offload thread
+         * runs server.php when its first job comes, so an app that never
+         * calls offload() does not boot on them. Name a number and they run
+         * it as the server starts, as the request threads do.
+         */
         public function offloadThreads(int|string $threads): static
         {
             $this->offloadThreads = self::count($threads);

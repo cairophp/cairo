@@ -78,6 +78,10 @@ type Engine struct {
 	table   [maxThreads]atomic.Pointer[thread] // live PHP threads by thread id
 	workers []atomic.Pointer[thread]           // run requests as fibers; a slot's thread is replaced on recycle
 	offload []atomic.Pointer[thread]           // run Cairo\offload() jobs, one at a time each
+	// lateOffload: nobody named a number of offload threads, so each runs
+	// server.php when its first job comes, not at its start: an app that
+	// never calls offload() boots on its request threads alone.
+	lateOffload bool
 
 	drainMu  sync.Mutex
 	draining int // request threads replaced at a limit that have not ended (drain.go)
@@ -254,6 +258,7 @@ func Start(opts Options) (*Engine, error) {
 
 	nw := pick(opts.Threads, e.spec.Threads)
 	no := pick(opts.OffloadThreads, e.spec.OffloadThreads)
+	e.lateOffload = opts.OffloadThreads <= 0 && e.spec.OffloadThreads <= 0
 	if nw+no > maxThreads/2 {
 		return nil, fmt.Errorf("too many PHP threads: %d (at most %d)", nw+no, maxThreads/2)
 	}
@@ -486,6 +491,7 @@ func goCairoInfo(tid C.int) *C.char {
 	info := map[string]any{
 		"mode": mode, "server": e.serverFile, "thread": int(tid), "script": e.script, "php": phpAtStart, "classes": phpOnUse,
 		"reloaded": e.reloads.Load() > 0,
+		"late":     mode == "offload" && e.lateOffload,
 	}
 	if e.entry != "" && (mode == "declare" || e.spec.Entry) {
 		info["entry"], info["args"] = e.entry, e.entryArgs

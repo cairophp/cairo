@@ -15,8 +15,14 @@ import (
 // startSupervise runs examples/supervise on one PHP thread.
 func startSupervise(t *testing.T, env ...string) (fetch func(path string) (int, string)) {
 	t.Helper()
+	return serveSupervise(t, []string{"--threads", "1", "--offload-threads", "1"}, env...)
+}
+
+// serveSupervise serves examples/supervise with the flags given.
+func serveSupervise(t *testing.T, flags []string, env ...string) (fetch func(path string) (int, string)) {
+	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/supervise/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, append([]string{"serve", "../examples/supervise/server.php"}, flags...)...)
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

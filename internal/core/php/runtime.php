@@ -49,6 +49,9 @@ namespace Cairo\Internal {
             // threads that run (startgate.h): this thread compiles for itself.
             ini_set('opcache.enable', '0');
         }
+        if ($info['late'] && !firstJob()) {
+            return;
+        }
         $entry = $info['entry'] ?? null;
         if ($entry !== null && $info['mode'] !== 'declare') {
             // The entry serves this thread's requests itself and loads what
@@ -71,6 +74,24 @@ namespace Cairo\Internal {
             throw new \RuntimeException($info['server'] . ' must return a Cairo\App');
         }
         serve($app);
+    }
+
+    /**
+     * An offload thread of an app that named no number of them
+     * (App::offloadThreads(), --offload-threads) waits here for its first
+     * job before it runs server.php: the app boots on a thread that has a
+     * job to run, and on none when the app never calls offload(). The job is
+     * left for OffloadWorker::run(). False when the thread was told to end
+     * first.
+     */
+    function firstJob(): bool
+    {
+        do {
+            $event = \cairo_next_event(true);   // null: woken for nothing
+            $type = $event['type'] ?? null;
+        } while ($type !== 'offload' && $type !== 'shutdown');
+        Runtime::$first = $event;
+        return $type === 'offload';
     }
 
     /**

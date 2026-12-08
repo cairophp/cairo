@@ -16,7 +16,7 @@ namespace Cairo\Internal {
         public static array $files = [];
         /** declare, serve or offload until serve() has run; '' after */
         public static string $mode = '';
-        /** @var ?array<string, mixed> an event the entry took and left to the scheduler */
+        /** @var ?array<string, mixed> an event that was taken before the loop that runs it: the entry's, or the job an offload thread waited for */
         public static ?array $first = null;
 
         /**

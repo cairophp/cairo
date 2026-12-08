@@ -86,7 +86,8 @@ opcache; `opcache.jit = disable` turns the JIT off.
   Fiber mode: follow CPUs (1 to 1.5 per core). Isolated/classic: threads =
   concurrent requests; start at ~4 per core for I/O-heavy apps and watch
   p99.
-- `$app->offloadThreads(n)`: CPU jobs, one per core.
+- `$app->offloadThreads(n)`: CPU jobs, one per core. Named, they boot the
+  app at the start; unnamed, each boots it at its first job.
 - Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
   memory) ends the whole thread: its in-flight requests get 500, the thread
   is replaced.

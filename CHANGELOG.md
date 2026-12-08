@@ -7,6 +7,16 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- An offload thread runs `server.php` when its first job comes, where it ran
+  it as the server started, unless the app names a number of offload threads
+  (`$app->offloadThreads(n)`, `--offload-threads N`), which then boot at the
+  start as before. An app that never calls `offload()` no longer boots once
+  more for each CPU core: a Laravel app on four cores booted 5 times where it
+  booted 9, and held 8 MB less. The first job of each offload thread waits
+  for the app's boot on it (25 ms for that app).
+
 ## [0.15.2] - 2026-12-07
 
 One new command, for the coding agents that help build apps on Cairo. No

@@ -173,7 +173,7 @@ func (d *declarations) metrics() bool {
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	threads := fs.Int("threads", 0, "PHP request threads (overrides server.php; default: one per CPU core)")
-	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs (overrides server.php; default: one per CPU core)")
+	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs, which then load the app at the start (overrides server.php; default: one per CPU core, each loading the app at its first job)")
 	grace := fs.Duration("grace", 30*time.Second, "how long to wait for in-flight requests on shutdown")
 	drain := fs.Duration("drain", 0, "how long to keep serving after a stop signal while the readiness endpoint answers 503")
 	phpIni := fs.String("php-ini", os.Getenv("CAIRO_PHP_INI"), "php.ini file or directory (default: $PHPRC, then PHP's own search; also CAIRO_PHP_INI)")

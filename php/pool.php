@@ -28,11 +28,10 @@ namespace Cairo {
      *
      * Build pools in server.php: every PHP thread runs it, so every thread
      * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned. A request past its deadline is skipped
-     * when a connection comes back (a Cairo\Context\ContextException). With
-     * $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout) and the moment the request is cancelled; that wait goes
-     * through Go, which costs a little on a pool that is always full.
+     * fiber until one is returned, or until its request ends: at its
+     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
+     * With $acquireTimeout the wait also ends after that many seconds (a
+     * PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
@@ -187,10 +186,11 @@ namespace Cairo {
         /**
          * Wait for a returned connection, or null when a slot was freed.
          *
-         * Without an acquireTimeout the fiber waits in PHP alone, which costs
-         * nothing but only ends when the pool has something for it. With one
-         * it parks through Go, which also ends the wait at the timeout and
-         * the moment the request is cancelled.
+         * The fiber parks on its thread under its context, so the wait ends
+         * with the request (its deadline, a client that left) whether the
+         * pool has something for it or not: a request that keeps a connection
+         * while a task of its own waits for one gets none back, ever. With an
+         * acquireTimeout the wait ends after that time as well.
          */
         private function wait(): ?PoolEntry
         {
@@ -202,16 +202,11 @@ namespace Cairo {
                 }
                 throw new \LogicException('the pool is exhausted and there is no request fiber to wait in');
             }
-            $waiter = new PoolWaiter($fiber, $ctx, $this->acquireTimeout === null ? null : new Waiter());
+            $waiter = new PoolWaiter($ctx, new Waiter());
             $id = spl_object_id($waiter);
             $this->waiters[$id] = $waiter;
-            $ended = null;
             try {
-                if ($waiter->park === null) {
-                    \Fiber::suspend();
-                } else {
-                    $ended = Scheduler::instance()->waits->park($ctx, $this->acquireTimeout, $waiter->park, Internal\Waits::PARKED);
-                }
+                $ended = Scheduler::instance()->waits->park($ctx, $this->acquireTimeout ?? -1.0, $waiter->park, Internal\Waits::PARKED);
             } finally {
                 unset($this->waiters[$id]);
             }
@@ -367,20 +362,13 @@ namespace Cairo\Internal {
         /** A connection was dropped: it may open a new one. */
         public bool $slot = false;
 
-        public function __construct(
-            public readonly \Fiber $fiber,
-            public readonly Context $ctx,
-            public readonly ?Waiter $park,
-        ) {
+        public function __construct(public readonly Context $ctx, public readonly Waiter $park)
+        {
         }
 
         public function wake(): void
         {
-            if ($this->park === null) {
-                Scheduler::instance()->ready($this->fiber);
-            } else {
-                $this->park->wake(0, null, true);
-            }
+            $this->park->wake(0, null, true);
         }
     }
 }

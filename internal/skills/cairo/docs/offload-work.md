@@ -157,6 +157,11 @@ runs there; its result comes back serialized. So:
 - **Size the pool to the CPU.** Offload threads compute, so more of them
   than cores only makes each job slower. `offloadThreads('auto')`, the
   default, is one per core.
+- **When the threads load your app.** With the default, an offload thread
+  runs `server.php` when its first job comes: the first job on each thread
+  waits for that, which is the time your app takes to boot. With a number
+  (`offloadThreads(2)`, `--offload-threads 2`) they run it as the server
+  starts, and no job waits.
 
 ## 3. What belongs in offload()
 

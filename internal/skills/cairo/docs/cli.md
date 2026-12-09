@@ -182,6 +182,18 @@ Symfony's `Process` with `PhpExecutableFinder` work as they are:
 /usr/local/bin/cairo -d memory_limit=-1 artisan package:discover
 ```
 
+The binary with no argument at all runs a
+script that waits on its standard input (a pipe, a file or a socket), which
+is how PHPUnit runs a test in its own process (`#[RunInSeparateProcess]`,
+`--process-isolation`):
+
+```sh
+echo '<?php echo PHP_SAPI;' | /usr/local/bin/cairo   # cli
+```
+
+At a terminal, or with nothing on its standard input, `cairo` alone prints
+its usage.
+
 `serve`, `php`, `gen`, `version` and `help` are always Cairo's own commands,
 also next to a file of that name.
 

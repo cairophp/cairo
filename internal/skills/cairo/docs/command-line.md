@@ -22,7 +22,7 @@ What `cairo serve` does with its argument:
 | Option | Default | What it does |
 |---|---|---|
 | `--threads N` | one per CPU core | PHP request threads. Overrides `$app->threads()` |
-| `--offload-threads N` | one per CPU core | PHP threads for `Cairo\offload()` jobs. Overrides `$app->offloadThreads()` |
+| `--offload-threads N` | one per CPU core | PHP threads for `Cairo\offload()` jobs. Overrides `$app->offloadThreads()`. With a number they load the app as the server starts; by default each loads it at its first job |
 | `--php-ini FILE` | `$CAIRO_PHP_INI`, then `$PHPRC`, then PHP's own search | A `php.ini` file, or a directory that holds one. Never the current directory |
 | `--grace 30s` | 30 s | How long a stop waits for the requests in flight ([Thread supervision](supervision.md)) |
 | `--drain 5s` | 0 | After a stop signal, how long to keep serving while `/readyz` answers 503 ([Health probes](observability.md#health-and-readiness-probes)) |

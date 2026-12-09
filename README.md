@@ -5,7 +5,7 @@ servers in PHP; Go does the serving. Every request runs in its own PHP Fiber,
 and a fiber that waits on I/O parks while its thread runs the others, so one
 PHP thread can hold thousands of requests at once.
 
-> Status: v0.15.2. The PHP API may still change before 1.0:
+> Status: v0.15.3. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
 > [CHANGELOG.md](CHANGELOG.md) lists what changed. The documentation is at
 > [cairophp.github.io/docs](https://cairophp.github.io/docs/), and

@@ -1,4 +1,4 @@
-# Cairo v0.15.2 documentation
+# Cairo v0.15.3 documentation
 
 > Cairo is a PHP application server in one Go binary: HTTP and gRPC servers are declared in PHP, Go does the networking, and every request runs in its own PHP fiber, so a wait suspends only its fiber.
 

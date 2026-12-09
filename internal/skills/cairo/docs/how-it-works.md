@@ -37,6 +37,9 @@ return $app;
 2. **Serve.** Go opens the listeners, builds the router and compiles the
    `.proto` files (no `protoc` needed). It starts the PHP request threads and
    the offload threads; each runs `server.php` again to build its own handlers.
+   An offload thread does so when its first job comes, unless the app names
+   how many it wants: an app that never calls `offload()` boots on its
+   request threads alone.
 3. **One request, one fiber.** Go accepts a request and sends it to a request
    thread: one that is running PHP and will take it within microseconds when
    there is one, else the least busy (the fewest requests in flight, passing

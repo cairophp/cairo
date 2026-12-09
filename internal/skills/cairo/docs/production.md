@@ -130,6 +130,10 @@ the default is one per CPU core.
   requests (the p99 of the metrics) as you raise it.
 
 `$app->offloadThreads()` is for `offload()` jobs, one per core by default.
+By default an offload thread loads your app when its first job comes, so an
+app without `offload()` pays nothing for them, and the first job on each
+thread waits for the app's boot there. Name a number and they load the app
+as the server starts, as the request threads do.
 Each thread has its own `memory_limit`, so the machine needs about
 threads times `memory_limit` at the worst.
 

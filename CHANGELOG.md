@@ -7,6 +7,12 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-09
+
+Fixes for pools and for the command line, and offload threads that boot
+only when they are used. No change to the PHP API: an app on the image tag
+`0.15` and the stubs `^0.15` has nothing to change.
+
 ### Changed
 
 - An offload thread runs `server.php` when its first job comes, where it ran
@@ -15,7 +21,7 @@ change the PHP API; patch versions do not.
   start as before. An app that never calls `offload()` no longer boots once
   more for each CPU core: a Laravel app on four cores booted 5 times where it
   booted 9, and held 8 MB less. The first job of each offload thread waits
-  for the app's boot on it (25 ms for that app).
+  for the app's boot on it (25 ms for that app) (#176).
 
 ### Fixed
 
@@ -23,7 +29,7 @@ change the PHP API; patch versions do not.
   (a pipe, a file or a socket) runs the script, as `php` does: PHPUnit runs
   a test in its own process that way, `PHP_BINARY` alone with the code on
   stdin, and got Cairo's usage instead. At a terminal, or with nothing on
-  stdin, `cairo` alone still prints the usage.
+  stdin, `cairo` alone still prints the usage (#177).
 - A fiber that waits for a connection of a `Cairo\Pool` with no
   `acquireTimeout` stops waiting when its request ends: at its deadline, or
   when it is cancelled. The wait ended only when a connection came back, so
@@ -31,12 +37,12 @@ change the PHP API; patch versions do not.
   waited for one (`async()`, Laravel's `Concurrency::run()`) never ended: its
   client got the 504, and the request stayed on the thread with its
   connection and its place of `maxInFlight()`. A thread whose requests all
-  did so served nothing more until the server was restarted.
+  did so served nothing more until the server was restarted (#178).
 - `Cairo\Pool::get()` has the fiber's context give the connection back
   once. It did so again at every `get()` that followed a `put()`, and each
   was kept until the fiber ended: over 400 bytes and 0.4 µs for each statement of
   a request that gives its connection back after every one (Laravel's
-  `--pool=statement`, and each Redis command there).
+  `--pool=statement`, and each Redis command there) (#178).
 
 ## [0.15.2] - 2026-12-07
 
@@ -2131,7 +2137,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.2...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.3...HEAD
+[0.15.3]: https://github.com/cairophp/cairo/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/cairophp/cairo/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/cairophp/cairo/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/cairophp/cairo/compare/v0.14.0...v0.15.0

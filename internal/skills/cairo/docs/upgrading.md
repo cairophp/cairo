@@ -14,10 +14,21 @@ First, the versions: the image tag `ghcr.io/cairophp/cairo:0.15`, the stubs
 minor version), and for an app with native functions the builder image
 `ghcr.io/cairophp/cairo-builder:0.15`.
 
-## From 0.15.0 or 0.15.1
+## From 0.15.0, 0.15.1 or 0.15.2
 
 Nothing to change: the image tag `0.15` and the stubs `^0.15` bring
-0.15.2. It adds [`cairo skills publish`](command-line.md#cairo-skills-publish),
+0.15.3. Two things are different once you run it:
+
+- An [offload thread](offload-work.md) runs `server.php` when its first job
+  comes, not when the server starts, so an app that never calls `offload()`
+  boots once for each request thread and no more. Name a number of offload
+  threads (`$app->offloadThreads(n)`, `--offload-threads N`) to have them
+  boot at the start as before.
+- A request that waits for a connection of a [pool](pools.md) stops waiting
+  when it ends, at its deadline or when it is cancelled. Before, it waited
+  until a connection came back, also after its client had the 504.
+
+0.15.2 added [`cairo skills publish`](command-line.md#cairo-skills-publish),
 which writes skills for coding agents into your app; run it again after each
 upgrade, so they describe the release you serve.
 

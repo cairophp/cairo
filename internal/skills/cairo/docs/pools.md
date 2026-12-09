@@ -41,13 +41,20 @@ try {
 $db = new Cairo\Pool($factory, max: 10, acquireTimeout: 2.0);
 ```
 
-- Without `acquireTimeout`, a request waits until a connection comes back.
-  A request past its deadline (`Middleware::timeout()`) is skipped then, and
-  its `get()` throws a `Cairo\Context\ContextException`.
-- With `acquireTimeout`, `get()` throws a `Cairo\PoolTimeout` after that many
-  seconds, and a request whose client went away stops waiting at once. The
-  PHP thread keeps a timer for this wait, which costs a little on a pool that
-  is always full.
+- Without `acquireTimeout`, a request waits until a connection comes back,
+  or until the request ends: at its deadline (`Middleware::timeout()`), or
+  when its client went away. Its `get()` throws a
+  `Cairo\Context\ContextException` then.
+- With `acquireTimeout`, `get()` also throws a `Cairo\PoolTimeout` after
+  that many seconds.
+
+A request that keeps its connection while it waits for tasks that take
+connections of the same pool (`async()`, each with its own `get()`) needs a
+pool with room for both: when every connection is held by a request that
+waits for its tasks, none comes back for them, and they wait until the
+deadline. Give such a pool more connections than the thread has requests in
+flight, or give the request's connection back before the tasks start
+(`put()`, or `with()` instead of `get()`).
 
 Turn a `PoolTimeout` into a 503: it means the pool is too small for the
 load, or a query is slow. `stats()` returns `open`, `idle`, `waiting` and

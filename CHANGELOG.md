@@ -7,6 +7,16 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- An answer of 2 KiB or more leaves for its client from the memory PHP's
+  thread handed over, with no copy in Go, where that began at 32 KiB. A copy
+  was garbage for Go's collector besides its own time: with answers of
+  16 KiB it ran 36 times a second, and runs 10 times now. A route that only
+  answers serves 5 to 6% more requests a second at 2 to 4 KiB, 15% more at
+  8 KiB, 25% more at 16 KiB and 44% more at 30 KB, on two cores. Smaller
+  answers are copied as before (#180).
+
 ## [0.15.3] - 2026-12-09
 
 Fixes for pools and for the command line, and offload threads that boot

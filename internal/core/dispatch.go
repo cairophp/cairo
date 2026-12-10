@@ -45,19 +45,22 @@ type call struct {
 }
 
 // reply is PHP's answer to a call: its metadata (JSON) and, for an HTTP
-// response, the body as raw bytes. A large body is not copied for it: it is
-// the memory of the message it came in (lent), which whoever takes the reply
-// frees.
+// response, the body as raw bytes. A body of lendMin bytes or more is not
+// copied for it: it is the memory of the message it came in (lent), which
+// whoever takes the reply frees.
 type reply struct {
 	meta []byte
 	body []byte
 	lent unsafe.Pointer
 }
 
-// lendMin is the size from which a body stays in C's memory. Go gives every
-// allocation past 32 KiB spans of its own, under the heap's lock, and a copy
-// of that size is no longer small beside what else a request costs.
-const lendMin = 32 << 10
+// lendMin is the size from which a body stays in C's memory. A copy is
+// garbage for Go's collector besides its own time: with answers of 16 KiB
+// copied the collector ran 36 times a second, with them lent 10 times, and
+// a request took 11 µs of CPU less. From 2 KiB the lent body measured
+// faster, and below it the same as the copy, which needs no call to free
+// it (cairophp/benchmarks, IMPROVEMENTS.md, step 43).
+const lendMin = 2 << 10
 
 // free frees the body that the reply was lent, if any. Nothing may read the
 // body afterwards.

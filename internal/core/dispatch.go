@@ -383,13 +383,19 @@ func (e *Engine) InterruptThread(tid int) {
 // acquire picks the least busy thread that still takes work and returns it
 // with sendMu held for reading: the caller queues its event, then unlocks
 // (begin). While that thread's inbox is full, it waits, holding nothing,
-// for as long as ctx lasts.
+// for as long as ctx lasts. The calls that wait stand in a line
+// (inboxLine), and only the first of them looks again, every inboxRetry.
 func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) {
+	first := false // this call is the one that looks
+	defer func() {
+		if first {
+			<-inboxLine
+		}
+	}()
 	for {
 		t := leastBusy(ts, time.Now().UnixNano())
 		t.sendMu.RLock()
-		full := t.queued() >= inboxSize
-		if !t.retired && !full {
+		if !t.retired && t.queued() < inboxSize {
 			return t, nil
 		}
 		retired := t.retired
@@ -398,13 +404,31 @@ func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) 
 			runtime.Gosched() // its replacement is being put in place
 			continue
 		}
+		// A nil channel is never ready: the first in line waits for its
+		// next look, and the others for the place of the first.
+		var look <-chan time.Time
+		var line chan<- struct{}
+		if first {
+			look = time.After(inboxRetry)
+		} else {
+			line = inboxLine
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(inboxRetry):
+		case line <- struct{}{}:
+			first = true
+		case <-look:
 		}
 	}
 }
+
+// inboxLine is held by the one call that looks for room while every inbox
+// it could use is full. When each call that waited looked for itself, a
+// server with more requests than its inboxes take spent more than a CPU on
+// their timers (cairophp/benchmarks, IMPROVEMENTS.md, step 45). The process
+// has one engine, so it has one line.
+var inboxLine = make(chan struct{}, 1)
 
 // begin queues the event that begins call c on thread t, which the caller
 // holds as acquire returned it, and lets go of the thread. The call is in

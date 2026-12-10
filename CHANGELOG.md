@@ -22,6 +22,12 @@ change the PHP API; patch versions do not.
   sent that way is served 25 to 60% faster, and a client that sends its head
   and then waits holds 8 KiB of the server's body budget (`maxBodies()`),
   not 64. A body with a `Content-Length` is read as before (#180).
+- When every PHP thread's inbox is full (4,096 events each), the requests
+  that wait stand in a line and the first of them looks for room every
+  millisecond, where each looked for itself. With 10,000 requests waiting
+  for one thread, Go's threads took 6% of a CPU for it, where they took 158%
+  and left the PHP thread 42% of its own: 49 requests a second against 43
+  (#180).
 
 ## [0.15.3] - 2026-12-09
 

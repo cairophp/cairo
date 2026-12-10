@@ -14,16 +14,21 @@ import (
 	"time"
 )
 
-// A large answer is written to its client from the memory PHP's thread
-// handed over, without a copy in Go, and freed after the write: every client
-// gets its own bytes, whatever the others do at the same time.
+// An answer of 2 KiB or more is written to its client from the memory PHP's
+// thread handed over, without a copy in Go, and freed after the write: every
+// client gets its own bytes, whatever the others do at the same time.
 func TestLargeAnswersStayApart(t *testing.T) {
+	// Around the size from which an answer is lent, then up to 900 KB.
+	sizes := []int{1, 2<<10 - 1, 2 << 10, 2<<10 + 1}
+	for i := range 20 {
+		sizes = append(sizes, 5_000+i*47_123)
+	}
 	var wg sync.WaitGroup
-	for i := range 24 {
+	for _, size := range sizes {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			body := make([]byte, 40_000+i*37_123) // from just past the size that is lent to 900 KB
+			body := make([]byte, size)
 			if _, err := rand.Read(body); err != nil {
 				t.Error(err)
 				return

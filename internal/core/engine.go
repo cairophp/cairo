@@ -51,10 +51,10 @@ import (
 )
 
 // inboxSize bounds how many events can queue for one PHP thread before a
-// call for it waits, and looks again every inboxRetry (acquire). It does
-// not limit requests in flight. What Go has for a fiber that already runs
-// (the result of an operation, the end of its context) is queued
-// regardless: a fiber waits for one result at most.
+// call for it waits, and the first that waits looks again every inboxRetry
+// (acquire). It does not limit requests in flight. What Go has for a fiber
+// that already runs (the result of an operation, the end of its context) is
+// queued regardless: a fiber waits for one result at most.
 const (
 	inboxSize  = 4096
 	inboxRetry = time.Millisecond

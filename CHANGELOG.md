@@ -7,6 +7,31 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- An answer of 2 KiB or more leaves for its client from the memory PHP's
+  thread handed over, with no copy in Go, where that began at 32 KiB. A copy
+  was garbage for Go's collector besides its own time: with answers of
+  16 KiB it ran 36 times a second, and runs 10 times now. A route that only
+  answers serves 5 to 6% more requests a second at 2 to 4 KiB, 15% more at
+  8 KiB, 25% more at 16 KiB and 44% more at 30 KB, on two cores. Smaller
+  answers are copied as before (#180).
+- A request body that comes without its length (`Transfer-Encoding:
+  chunked`) is read into 8 KiB first, where it began with 64 KiB, and that
+  buffer doubles as the body fills it. A JSON POST of 270 bytes sent that
+  way is served 25 to 60% faster, and such a body holds at most twice its
+  size of the server's body budget (`maxBodies()`), or 8 KiB, where each
+  held 64 KiB from before its first byte. A body of 12 KB sent that way is
+  served 4% faster, one of 50 KB 3% slower and one of 100 KB 2% slower: its
+  buffer is allocated once or twice more on the way. A body with a
+  `Content-Length` is read as before (#180).
+- When every PHP thread's inbox is full (4,096 events each), the requests
+  that wait stand in a line and the first of them looks for room every
+  millisecond, where each looked for itself. With 10,000 requests waiting
+  for one thread, Go's threads took 6% of a CPU for it, where they took 158%
+  and left the PHP thread 42% of its own: 49 requests a second against 43
+  (#180).
+
 ## [0.15.3] - 2026-12-09
 
 Fixes for pools and for the command line, and offload threads that boot

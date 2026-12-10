@@ -7,6 +7,12 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.15.4] - 2026-12-10
+
+Faster answers, bodies and overload, and idle fibers that follow the load.
+No change to the PHP API: an app on the image tag `0.15` and the stubs
+`^0.15` has nothing to change.
+
 ### Changed
 
 - An answer of 2 KiB or more leaves for its client from the memory PHP's
@@ -2171,7 +2177,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.3...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.4...HEAD
+[0.15.4]: https://github.com/cairophp/cairo/compare/v0.15.3...v0.15.4
 [0.15.3]: https://github.com/cairophp/cairo/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/cairophp/cairo/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/cairophp/cairo/compare/v0.15.0...v0.15.1

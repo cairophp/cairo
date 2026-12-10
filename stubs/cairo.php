@@ -8,8 +8,49 @@
 declare(strict_types=1);
 
 namespace Cairo {
+    /** @internal declare the limits on Cairo\App, which uses this */
+    trait AppLimits
+    {
+        /**
+         * Backpressure: at most $n requests in flight per request thread (0,
+         * the default, means no cap). Further requests wait in Go, which costs
+         * a goroutine, not PHP memory, until one finishes or their context
+         * ends. Use it when each request holds a lot of memory.
+         */
+        public function maxInFlight(int $n): static
+        {
+        }
+
+        /**
+         * Replace a request thread with a fresh one after it has served $n
+         * requests (0, the default, never). The old thread finishes the
+         * requests it holds first, so none fail. Use it to bound slow leaks.
+         */
+        public function maxRequests(int $n): static
+        {
+        }
+
+        /**
+         * Replace a request thread with a fresh one once, after a request, its
+         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
+         * string such as '256M' (0, the default, never).
+         */
+        public function maxMemory(int|string $limit): static
+        {
+        }
+
+        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
+        public function recycleLimits(): array
+        {
+        }
+    }
+}
+
+namespace Cairo {
     final class App
     {
+        use AppLimits;
+
         /** Number of PHP threads: 'auto' (one per CPU core) or a number. */
         public function threads(int|string $threads): static
         {
@@ -175,39 +216,6 @@ namespace Cairo {
          * @param ?float  $sample   the share of traces that start here to record, 0 to 1
          */
         public function tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static
-        {
-        }
-
-        /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
-         */
-        public function maxInFlight(int $n): static
-        {
-        }
-
-        /**
-         * Replace a request thread with a fresh one after it has served $n
-         * requests (0, the default, never). The old thread finishes the
-         * requests it holds first, so none fail. Use it to bound slow leaks.
-         */
-        public function maxRequests(int $n): static
-        {
-        }
-
-        /**
-         * Replace a request thread with a fresh one once, after a request, its
-         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
-         * string such as '256M' (0, the default, never).
-         */
-        public function maxMemory(int|string $limit): static
-        {
-        }
-
-        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
-        public function recycleLimits(): array
         {
         }
 

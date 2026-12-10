@@ -471,6 +471,12 @@ PHP_FUNCTION(cairo_next_event)
 	int64_t now = unix_ns();
 	int handed = came_back(box, tid, now);
 	int64_t wait = turn ? cairo_parked_tick() : 0;
+	if (turn && EG(active_fiber) == NULL) {
+		int64_t trim = cairo_fibers_trim(now);
+		if (trim >= 0 && (wait < 0 || trim < wait)) {
+			wait = trim;
+		}
+	}
 	if (!idle || cairo_fibers_queued() > 0) {
 		wait = 0;
 	}

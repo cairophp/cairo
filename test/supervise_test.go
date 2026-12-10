@@ -322,7 +322,7 @@ func TestCrashedThreadFreesItsFiberStacks(t *testing.T) {
 		wg.Wait()
 	}
 
-	// Each fiber is two mappings, and a thread keeps 64 fibers for reuse.
+	// Each fiber is two mappings, and a thread keeps a few fibers for reuse.
 	if after := count("/mappings"); after > before+waiting {
 		t.Fatalf("%d memory mappings after the crashes, %d before: the fiber stacks of the dead threads are still there", after, before)
 	}

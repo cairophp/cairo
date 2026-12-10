@@ -40,6 +40,12 @@ zend_fiber_context *cairo_fiber_owner(void);
 void cairo_fibers_queue(zend_fiber *fiber);
 uint32_t cairo_fibers_queued(void);
 
+// Ends the idle fibers that the thread did not need lately (see
+// CAIRO_IDLE_PERIOD in fibers.c), from the thread's loop and outside every
+// fiber. Returns in how many nanoseconds it has more to do, which is the
+// longest the thread may sleep, or -1.
+int64_t cairo_fibers_trim(int64_t now);
+
 // At module startup.
 zend_result cairo_fibers_startup(void);
 

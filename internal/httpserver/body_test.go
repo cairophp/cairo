@@ -24,7 +24,7 @@ func pattern(n int) []byte {
 
 func TestReadBody(t *testing.T) {
 	in := newIntake(defaultInputs, 0, 0)
-	for _, n := range []int{0, 1, chunkedStep - 1, chunkedStep, chunkedStep + 1, bodyStep - 1, bodyStep, bodyStep + 1, 3*bodyStep + 5} {
+	for _, n := range []int{0, 1, chunkedStep - 1, chunkedStep, chunkedStep + 1, bodyStep - 1, bodyStep, bodyStep + 1, 3*bodyStep + 5, 4 * bodyStep} {
 		want := pattern(n)
 		// With the length declared, and without (chunked).
 		for _, body := range []io.Reader{bytes.NewReader(want), io.MultiReader(bytes.NewReader(want))} {
@@ -64,13 +64,33 @@ func TestBodyWithoutLengthStartsSmall(t *testing.T) {
 	if _, _, err := in.readBody(httptest.NewRecorder(), req); err != errBodiesFull {
 		t.Fatalf("a body past the budget: %v", err)
 	}
-	// One that does not fit the first buffer goes on with bodyStep.
-	in = newIntake(defaultInputs, 0, 0)
-	want = pattern(chunkedStep + 1)
-	req = httptest.NewRequest("POST", "/", io.MultiReader(bytes.NewReader(want)))
-	got, held, err := in.readBody(httptest.NewRecorder(), req)
-	if err != nil || !bytes.Equal(got, want) || held != bodyStep {
-		t.Fatalf("got %d bytes, %d from the budget (want %d), %v", len(got), held, bodyStep, err)
+}
+
+// A body without a length takes from the budget what it fills, doubled as
+// it grows: at most twice what the client sent, and no more than its size
+// when it ends where a buffer does.
+func TestBodyWithoutLengthHoldsAtMostTwiceItsSize(t *testing.T) {
+	for _, c := range []struct{ sent, held int }{
+		{1, chunkedStep},
+		{chunkedStep - 1, chunkedStep},
+		{chunkedStep, chunkedStep},
+		{chunkedStep + 1, 2 * chunkedStep},
+		{2 * chunkedStep, 2 * chunkedStep},
+		{2*chunkedStep + 1, 4 * chunkedStep},
+		{bodyStep - 1, bodyStep},
+		{bodyStep, bodyStep},
+		{bodyStep + 1, 2 * bodyStep},
+	} {
+		in := newIntake(defaultInputs, 0, 0)
+		want := pattern(c.sent)
+		req := httptest.NewRequest("POST", "/", io.MultiReader(bytes.NewReader(want)))
+		got, held, err := in.readBody(httptest.NewRecorder(), req)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%d bytes: got %d bytes, %v", c.sent, len(got), err)
+		}
+		if held != int64(c.held) {
+			t.Errorf("%d bytes without a length took %d from the budget, want %d", c.sent, held, c.held)
+		}
 	}
 }
 

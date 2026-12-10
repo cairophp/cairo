@@ -17,11 +17,14 @@ change the PHP API; patch versions do not.
   8 KiB, 25% more at 16 KiB and 44% more at 30 KB, on two cores. Smaller
   answers are copied as before (#180).
 - A request body that comes without its length (`Transfer-Encoding:
-  chunked`) is read into 8 KiB first, where it began with 64 KiB, and one
-  that does not fit goes on with 64 KiB as before. A JSON POST of 270 bytes
-  sent that way is served 25 to 60% faster, and a client that sends its head
-  and then waits holds 8 KiB of the server's body budget (`maxBodies()`),
-  not 64. A body with a `Content-Length` is read as before (#180).
+  chunked`) is read into 8 KiB first, where it began with 64 KiB, and that
+  buffer doubles as the body fills it. A JSON POST of 270 bytes sent that
+  way is served 25 to 60% faster, and such a body holds at most twice its
+  size of the server's body budget (`maxBodies()`), or 8 KiB, where each
+  held 64 KiB from before its first byte. A body of 12 KB sent that way is
+  served 4% faster, one of 50 KB 3% slower and one of 100 KB 2% slower: its
+  buffer is allocated once or twice more on the way. A body with a
+  `Content-Length` is read as before (#180).
 - When every PHP thread's inbox is full (4,096 events each), the requests
   that wait stand in a line and the first of them looks for room every
   millisecond, where each looked for itself. With 10,000 requests waiting

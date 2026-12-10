@@ -1,7 +1,8 @@
 <?php
 /**
  * The limits of an app's declaration: how much a request thread holds and
- * serves before it is replaced. A part of Cairo\App, in a file of its own.
+ * serves before it is replaced, and what a request does while none has room
+ * for it. A part of Cairo\App, in a file of its own.
  */
 
 declare(strict_types=1);
@@ -14,6 +15,8 @@ namespace Cairo {
         private int $maxInFlight = 0;
         private int $maxRequests = 0;
         private int $maxMemory = 0;
+        private float $newestFirstAfter = 0.1;
+        private float $maxQueueWait = 0.0;
 
         /**
          * Backpressure: at most $n requests in flight per request thread (0,
@@ -28,6 +31,43 @@ namespace Cairo {
             }
             $this->maxInFlight = $n;
             return $this;
+        }
+
+        /**
+         * Overload: which request goes next while more of them wait than the
+         * server can run. Requests wait for a PHP thread in isolated and
+         * classic mode, and for a place of maxInFlight() in fiber mode, and
+         * the one that has waited longest goes first. Once that one has
+         * waited $seconds (0.1 by default), the newest goes first instead,
+         * until the oldest is younger again: under overload the oldest is the
+         * one closest to its client's own timeout, and a server that serves
+         * them in order answers nobody in time. 0 keeps the order of arrival.
+         */
+        public function newestFirstAfter(float $seconds): static
+        {
+            $this->newestFirstAfter = self::wait('newestFirstAfter', $seconds);
+            return $this;
+        }
+
+        /**
+         * Overload: a request that has waited $seconds for a PHP thread
+         * (isolated and classic mode) or for a place of maxInFlight() is not
+         * run. Its client gets a 503 with Retry-After, a gRPC call
+         * UNAVAILABLE, right then. 0, the default, lets it wait until its
+         * deadline, or until its client leaves.
+         */
+        public function maxQueueWait(float $seconds): static
+        {
+            $this->maxQueueWait = self::wait('maxQueueWait', $seconds);
+            return $this;
+        }
+
+        private static function wait(string $setting, float $seconds): float
+        {
+            if (!($seconds >= 0 && $seconds <= 86400)) {
+                throw new \InvalidArgumentException("$setting must be between 0 and 86400 seconds");
+            }
+            return $seconds;
         }
 
         /**

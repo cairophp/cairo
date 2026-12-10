@@ -22,6 +22,31 @@ namespace Cairo {
         }
 
         /**
+         * Overload: which request goes next while more of them wait than the
+         * server can run. Requests wait for a PHP thread in isolated and
+         * classic mode, and for a place of maxInFlight() in fiber mode, and
+         * the one that has waited longest goes first. Once that one has
+         * waited $seconds (0.1 by default), the newest goes first instead,
+         * until the oldest is younger again: under overload the oldest is the
+         * one closest to its client's own timeout, and a server that serves
+         * them in order answers nobody in time. 0 keeps the order of arrival.
+         */
+        public function newestFirstAfter(float $seconds): static
+        {
+        }
+
+        /**
+         * Overload: a request that has waited $seconds for a PHP thread
+         * (isolated and classic mode) or for a place of maxInFlight() is not
+         * run. Its client gets a 503 with Retry-After, a gRPC call
+         * UNAVAILABLE, right then. 0, the default, lets it wait until its
+         * deadline, or until its client leaves.
+         */
+        public function maxQueueWait(float $seconds): static
+        {
+        }
+
+        /**
          * Replace a request thread with a fresh one after it has served $n
          * requests (0, the default, never). The old thread finishes the
          * requests it holds first, so none fail. Use it to bound slow leaks.

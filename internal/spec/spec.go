@@ -16,6 +16,13 @@ type Spec struct {
 	// MaxInFlight caps the requests each PHP request thread holds at once
 	// (0: no cap). Requests over it wait in Go until one finishes.
 	MaxInFlight int `json:"max_in_flight"`
+	// NewestFirstAfter: once the request that has waited longest for a PHP
+	// thread (isolated mode) or for a place of MaxInFlight has waited this
+	// many seconds, the newest one goes first (0: always the oldest).
+	NewestFirstAfter float64 `json:"newest_first_after"`
+	// MaxQueueWait: a request that has waited this many seconds there is
+	// refused instead of run (0: it waits for as long as its context lasts).
+	MaxQueueWait float64 `json:"max_queue_wait"`
 	// Isolated is App::concurrency('isolated'): each request thread runs one
 	// request at a time.
 	Isolated bool `json:"isolated"`
@@ -35,6 +42,10 @@ type Spec struct {
 	Extensions map[string]json.RawMessage `json:"extensions"`
 }
 
+// maxWait bounds the waits of the queue, in seconds: a day, far below what a
+// time.Duration holds.
+const maxWait = 86400
+
 // Parse decodes a spec sent by PHP and validates the core's part of it.
 func Parse(b []byte) (*Spec, error) {
 	var s Spec
@@ -48,6 +59,11 @@ func Parse(b []byte) (*Spec, error) {
 func (s *Spec) Validate() error {
 	if s.Threads < 0 || s.OffloadThreads < 0 || s.MaxInFlight < 0 {
 		return fmt.Errorf("threads must be 'auto' or a positive number")
+	}
+	for _, wait := range []float64{s.NewestFirstAfter, s.MaxQueueWait} {
+		if !(wait >= 0 && wait <= maxWait) { // not NaN either
+			return fmt.Errorf("a queue wait must be between 0 and %d seconds", maxWait)
+		}
 	}
 	return nil
 }

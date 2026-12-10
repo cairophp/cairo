@@ -11,6 +11,9 @@ func TestParse(t *testing.T) {
 		"core settings":      {`{"threads":4,"offload_threads":2,"max_in_flight":100,"isolated":true}`, true},
 		"negative threads":   {`{"threads":-1}`, false},
 		"negative in flight": {`{"max_in_flight":-1}`, false},
+		"queue waits":        {`{"newest_first_after":0.1,"max_queue_wait":2}`, true},
+		"negative wait":      {`{"max_queue_wait":-1}`, false},
+		"a wait of years":    {`{"newest_first_after":1e9}`, false},
 		"not an object":      {`[]`, false},
 	}
 	for name, c := range cases {

@@ -37,5 +37,6 @@
 | `Request` has no host | No host accessor in 0.15; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
 | amphp/Revolt script hangs or exits 255 under `cairo php` | Its own event loop expects to resume fibers | `CAIRO_SCHEDULER=off cairo php worker.php` |
 | Uploads > 2 MB fail | PHP defaults `upload_max_filesize=2M`, `post_max_size=8M` | A `php.ini` via `--php-ini` |
+| Under overload every request times out, CPU at 100% | Requests served in arrival order are all as old as the client's timeout | Keep `newestFirstAfter()` on (default); cap fiber mode with `maxInFlight()`; shed with `maxQueueWait()` |
 | `503` with `Retry-After` under upload load | `maxBodies()` budget (256 MiB) used up | Raise `maxBodies()` to what memory allows |
 | Laravel served via `$http->fallback($kernel)` leaks state | Nothing resets the app between requests | `cairophp/laravel` or the Octane driver |

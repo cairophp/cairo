@@ -36,10 +36,11 @@ type call struct {
 	// so that the next request does not wait for this one's goroutine.
 	// Calling it again does nothing.
 	release func()
-	// In isolated mode, the call's id while it waits in C's queue (0 once a
-	// thread takes it, or it left), its event meanwhile, and whether it has
-	// its thread.
-	queued     atomic.Int64
+	// In isolated mode: whether the call's id is, or was, in C's queue
+	// (isolated.go), its number there, its event while it waits, and
+	// whether it has its thread.
+	waited     bool
+	ref        int32
 	data, tail []byte
 	placed     atomic.Bool
 }
@@ -162,13 +163,11 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 	release := func() {}
 	if e.slots != nil {
 		// Backpressure: wait here, in Go, for a free slot.
-		select {
-		case e.slots <- struct{}{}:
-			var once sync.Once
-			release = func() { once.Do(func() { <-e.slots }) }
-		case <-ctx.Done():
-			return reply{}, ctx.Err()
+		if err := e.slots.acquire(ctx); err != nil {
+			return reply{}, err
 		}
+		var once sync.Once
+		release = func() { once.Do(e.slots.release) }
 	}
 	// The event is encoded before the wait for a thread (isolated mode), so
 	// that a thread that frees up gets it at once.
@@ -190,33 +189,58 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 		r.free()
 		return reply{}, err
 	}
-	select {
-	case answer := <-c.resp:
-		release()
-		if answer == nil {
+	return e.await(ctx, r, ev)
+}
+
+// await waits for PHP's answer to the call of r, which a thread has or
+// which waits in the queue of isolated mode, and gives back what the call
+// holds. A call that still waits in that queue when ctx ends, or after the
+// longest wait of the app's (App::maxQueueWait()), leaves it and was never
+// run. One that a thread has when ctx ends is seen through by abandon.
+func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, error) {
+	c := &r.call
+	var limit <-chan time.Time
+	if c.waited && e.policy.maxWait > 0 {
+		t := time.NewTimer(e.policy.maxWait)
+		defer t.Stop()
+		limit = t.C
+	}
+	for {
+		select {
+		case <-limit:
+			limit = nil
+			if unqueue(c) {
+				c.release()
+				r.free()
+				return reply{}, ErrOverloaded
+			}
+			// A thread has it: its answer comes.
+		case answer := <-c.resp:
+			c.release()
+			if answer == nil {
+				r.free()
+				return reply{}, ErrThreadStopped
+			}
+			a, p := *answer, c.probe
 			r.free()
-			return reply{}, ErrThreadStopped
-		}
-		a := *answer
-		r.free()
-		if p != nil {
-			p.Done(ev, "")
-		}
-		return a, nil
-	case <-ctx.Done():
-		if e.isolated && unqueue(c) {
-			release()
-			r.free()
+			if p != nil {
+				p.Done(ev, "")
+			}
+			return a, nil
+		case <-ctx.Done():
+			p, release := c.probe, c.release
+			if unqueue(c) {
+				release()
+				r.free()
+			} else {
+				c.thread.box.gone.Add(1)
+				go e.abandon(ctx, r, release)
+			}
 			if p != nil {
 				p.Done(ev, CtxError(ctx))
 			}
 			return reply{}, ctx.Err()
 		}
-		go e.abandon(ctx, r, release)
-		if p != nil {
-			p.Done(ev, CtxError(ctx))
-		}
-		return reply{}, ctx.Err()
 	}
 }
 
@@ -238,50 +262,6 @@ func (e *Engine) place(ctx context.Context, c *call, data, tail []byte) error {
 	}
 	return nil
 }
-
-// abandon sees a request through whose context ended before PHP answered:
-// Dispatch has returned, and PHP still runs. The operations of its fibers
-// end with ctx by themselves; the fibers that wait on the thread itself (a
-// sleep, a channel) have no goroutine that sees it end, so PHP ends them.
-// Past the deadline it also interrupts the thread until PHP answers: PHP
-// code that never waits is stopped where it runs. A context that was
-// cancelled first (its client left) still has its deadline, and the code
-// is stopped there all the same.
-func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
-	c := &r.call
-	t := c.thread
-	e.post(t, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
-	var late <-chan time.Time
-	if at, ok := ctx.Deadline(); ok {
-		timer := time.NewTimer(time.Until(at))
-		defer timer.Stop()
-		late = timer.C
-	}
-	var tick <-chan time.Time
-	for {
-		select {
-		case a := <-c.resp:
-			if a != nil {
-				a.free() // nobody waits for the answer any more
-			}
-			release() // the slot is free once PHP is done with the request
-			r.free()
-			return
-		case <-late:
-			late = nil
-			C.cairo_interrupt(C.int(t.id))
-			ticker := time.NewTicker(interruptEvery)
-			defer ticker.Stop()
-			tick = ticker.C
-		case <-tick:
-			C.cairo_interrupt(C.int(t.id))
-		}
-	}
-}
-
-// interruptEvery is how often a request past its deadline interrupts its
-// PHP thread until PHP answers.
-const interruptEvery = 50 * time.Millisecond
 
 // stuckAfter is how long a thread's PHP may run without coming back for an
 // event before dispatch passes it over: it is running one fiber that does

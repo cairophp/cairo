@@ -23,15 +23,27 @@ void cairo_isolated_place(int tid, int slot);
 
 // A request for a free thread: returns the slot that is now the request's,
 // for the caller to queue it to that slot's thread; or -1 when no slot is
-// free and the request's id waits in the queue until a thread takes it
-// (goIsolatedTake, which copies its event then); or -2 when there is no
-// memory for it.
-int cairo_isolated_dispatch(int64_t id);
+// free and the request's id waits in the queue, with the number ref that the
+// caller knows it by, until a thread takes it (goIsolatedTake, which copies
+// its event then) or the caller takes it out; or -2 when there is no memory
+// for it.
+int cairo_isolated_dispatch(int64_t id, int32_t ref);
+
+// Takes request id out of the queue, wherever it is in it: its caller gave
+// it up. Returns 1 when it was there, and no thread will take it; 0 when a
+// thread has it, or is being given it just now.
+int cairo_isolated_remove(int64_t id);
 
 // The request that held slot is over: the slot takes the next request that
 // waits, or else is free. The calling thread answered it, or Go knows that
 // the thread that held it ended.
 void cairo_isolated_release(int slot);
+
+// Which request a slot takes next: the one that has waited longest, and
+// once that one has waited more than newest_after_ns, the newest (0: always
+// the oldest). Under overload the oldest is the one closest to its client's
+// own timeout. Before the PHP threads start.
+void cairo_isolated_policy(int64_t newest_after_ns);
 
 // The calling thread tid answered a call: in the request pool, its slot is
 // free for the next request.

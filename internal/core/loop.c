@@ -440,6 +440,18 @@ static int fail_alone(const cairo_msg *m, int why, zval *event)
 	return FAILURE;
 }
 
+// A call whose caller left while its event waited here is not begun: it is
+// answered with nothing, for the goroutine that sees it through (abandon in
+// gone.go), and PHP gets no event of it. Go is asked only while the thread
+// has a call that is gone, so a thread with none pays one load for it.
+static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m)
+{
+	return m->kind == CAIRO_EVENT_CALL
+		&& __atomic_load_n(&box->gone, __ATOMIC_RELAXED) > 0
+		&& goCallGone(tid, (long long)m->id)
+		&& cairo_answer(m->id, "", 0, NULL, 0) == 0;
+}
+
 // cairo_next_event(bool $idle, bool $turn = true): ?array
 // The thread comes back to its loop. Returns the next event Go has for the
 // thread (a request, a finished operation, shutdown), which Go encodes in
@@ -487,6 +499,10 @@ PHP_FUNCTION(cairo_next_event)
 	// what the blocking detector reads it as.
 	int woke = cairo_sockets_take(!idle) || (turn && sockets_ready(box, wait) && cairo_sockets_take(!idle));
 	cairo_msg *m = woke && idle ? NULL : next_msg(box, woke ? 0 : wait, handed, &now);
+	while (m != NULL && left_before(box, tid, m)) {
+		event_done(tid, m);
+		m = next_msg(box, 0, 0, &now);
+	}
 	if (m == NULL && !woke) {
 		cairo_sockets_take(!idle);   // what ended the thread's sleep
 	}

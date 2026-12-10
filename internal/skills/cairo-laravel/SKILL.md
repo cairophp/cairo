@@ -64,6 +64,8 @@ config):
 | `in_flight` | `--in-flight` | 8 | requests a thread runs at once, each in its own world |
 | `max_requests` | `--max-requests` | 500 | requests for each in-flight place before the thread is replaced; 0 never |
 | `timeout` | `--timeout` | 30 | seconds a request may take |
+| `stop_when_client_leaves` | `--stop-when-client-leaves` | off | end a request at its next wait once its client is gone (runtime 0.3+) |
+| `max_queue_wait` | `--max-queue-wait` | 0 | seconds a request may wait for a place before it gets a 503; 0 no limit (runtime 0.3+, Cairo 0.16+) |
 | `pool` | `--pool` | `request` | database and Redis connections from the thread's pools: `request`, `statement` or `off` |
 | `pool_max` | `--pool-max` | `in_flight` | connections a thread opens to one server |
 | `warm` | `--warm` | none | paths each thread requests once before it serves |
@@ -186,6 +188,11 @@ A client that leaves does **not** stop the request (as under PHP-FPM), so a
 request that writes in several steps finishes; streamed responses
 (`response()->stream()`, `eventStream()`, downloads) are the exception and
 stop at their next wait.
+`stop_when_client_leaves` (off by default) ends every request at its next
+wait once its client is gone, with `Cairo\Context\Canceled`: its
+transaction is rolled back and nothing is logged. Turn it on for an app
+whose requests wait on slow dependencies while clients give up; leave it
+off when a request writes in steps that are not one transaction.
 
 ### Packages that follow Octane
 
@@ -212,6 +219,8 @@ cairo php artisan octane:reload --server=cairo           # after a deploy
 | `--workers` | CPUs | PHP threads |
 | `--concurrency` | 8 | fiber mode: requests per thread at once |
 | `--max-requests` | 500 | per booted app (fiber mode: times `--concurrency`) before the thread is replaced |
+| `--max-queue-wait` | none | seconds a request may wait for its turn before it gets a 503 (Cairo 0.16+) |
+| `--stop-when-client-leaves` | off | fiber mode: end a request at its next wait once its client is gone (isolated mode always does) |
 | `--detect-leaks` | off | log what a request leaves behind (development) |
 | `--binary` | `cairo` on `PATH` | the binary |
 

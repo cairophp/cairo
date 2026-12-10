@@ -25,6 +25,15 @@ change the PHP API; patch versions do not.
   served 4% faster, one of 50 KB 3% slower and one of 100 KB 2% slower: its
   buffer is allocated once or twice more on the way. A body with a
   `Content-Length` is read as before (#180).
+- A PHP thread keeps as many idle fibers as its load used (1,024 at most),
+  where it kept 64, and gives them back after it: every second half of those
+  that nothing took are ended, down to 8. A fiber that ends unmaps its
+  stack, which interrupts every CPU that runs a thread of the process, so a
+  thread with more than 64 requests waiting at once paid that for each of
+  the others: with 1,024 requests waiting 20 ms each on two threads and two
+  cores, 38,100 requests a second against 28,300, and a p99 of 40 ms against
+  60. With 64 or fewer waiting nothing changes. A quiet thread holds 8 idle
+  stacks, not 64 (#181).
 - When every PHP thread's inbox is full (4,096 events each), the requests
   that wait stand in a line and the first of them looks for room every
   millisecond, where each looked for itself. With 10,000 requests waiting

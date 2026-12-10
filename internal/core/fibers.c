@@ -14,9 +14,19 @@
 #include "loop.h"
 #include "worlds.h"
 
-// How many fibers wait for their next job: a new one costs a stack mmap
-// and, when it is freed, a TLB shootdown on every CPU.
-#define CAIRO_IDLE_FIBERS 64
+// The fibers that wait for their next job. A new one costs a stack mmap
+// and, when it is freed, a TLB shootdown on every CPU that runs a thread of
+// the process: with a fixed 64, a thread that had more requests waiting
+// than that mapped and unmapped a stack for each of the others, and served
+// a quarter fewer on two CPUs. So a thread keeps as many as its load used,
+// CAIRO_IDLE_MAX at most, and gives back those it did not need: every
+// CAIRO_IDLE_PERIOD, half of the ones above CAIRO_IDLE_FLOOR that nothing
+// took since the last time, the oldest first. A burst's fibers are gone
+// some ten seconds after it, and never more are kept than the burst itself
+// had (cairophp/benchmarks, IMPROVEMENTS.md, step 46).
+#define CAIRO_IDLE_MAX 1024
+#define CAIRO_IDLE_FLOOR 8
+#define CAIRO_IDLE_PERIOD 1000000000  // ns
 
 // Where a fiber's context is, among the reserved pointers of its
 // zend_fiber_context: a reference to the Cairo\Context object, or NULL.
@@ -24,8 +34,10 @@ static int slot = -1;
 
 // All per thread, in the memory of its PHP request (cairo_fibers_request_end()
 // forgets them once it has ended). Each list holds a reference to its fibers.
-static __thread zend_fiber *idle[CAIRO_IDLE_FIBERS];
-static __thread uint32_t nidle;
+static __thread zend_fiber **idle;  // the last to idle is the first taken
+static __thread uint32_t nidle, idle_cap;
+static __thread uint32_t idle_low;  // the fewest that were idle since trim_at was set
+static __thread int64_t trim_at;    // when cairo_fibers_trim() frees next; 0: nothing to free
 static __thread zend_fiber **ready;  // a ring: the next to resume is at head
 static __thread uint32_t ready_head, ready_len, ready_cap;
 static __thread zend_object **orphans;  // contexts of destroyed fibers, until release_orphans()
@@ -315,6 +327,56 @@ void cairo_stack_set_deadline(int64_t tick)
 	stack_deadline = tick;
 }
 
+// Whether the list has room for one more fiber, growing it when it is full.
+static bool idle_room(void)
+{
+	if (nidle < idle_cap) {
+		return true;
+	}
+	if (idle_cap >= CAIRO_IDLE_MAX) {
+		return false;
+	}
+	uint32_t cap = idle_cap == 0 ? 64 : 2 * idle_cap;
+	idle = safe_erealloc(idle, cap, sizeof(*idle), 0);
+	idle_cap = cap;
+	return true;
+}
+
+int64_t cairo_fibers_trim(int64_t now)
+{
+	if (nidle <= CAIRO_IDLE_FLOOR || zend_fiber_switch_blocked()) {
+		trim_at = 0;
+		return -1;
+	}
+	if (trim_at == 0 || trim_at - now > CAIRO_IDLE_PERIOD) {  // or the clock was set back
+		idle_low = nidle;
+		trim_at = now + CAIRO_IDLE_PERIOD;
+	}
+	if (now < trim_at) {
+		return trim_at - now;
+	}
+	// Those below idle_low sat here for the whole period. Ending a fiber
+	// switches to it, so that its stack unwinds.
+	uint32_t n = idle_low > CAIRO_IDLE_FLOOR ? (idle_low - CAIRO_IDLE_FLOOR + 1) / 2 : 0;
+	zend_fiber **gone = n > 0 ? safe_emalloc(n, sizeof(*gone), 0) : NULL;
+	if (n > 0) {
+		memcpy(gone, idle, n * sizeof(*gone));
+		nidle -= n;
+		memmove(idle, idle + n, nidle * sizeof(*idle));
+		for (uint32_t i = 0; i < n; i++) {
+			OBJ_RELEASE(&gone[i]->std);
+		}
+		efree(gone);
+	}
+	if (nidle <= CAIRO_IDLE_FLOOR) {
+		trim_at = 0;
+		return -1;
+	}
+	idle_low = nidle;
+	trim_at = now + CAIRO_IDLE_PERIOD;
+	return CAIRO_IDLE_PERIOD;
+}
+
 // cairo_fiber_reuse(object $context, int $request, mixed $job): bool
 // Hands $job to an idle fiber, bound to $context and request $request as
 // by cairo_fiber_bind(), and returns once that fiber suspends or is idle
@@ -335,6 +397,9 @@ PHP_FUNCTION(cairo_fiber_reuse)
 	}
 	while (nidle > 0) {
 		zend_fiber *fiber = idle[--nidle];  // with the list's reference
+		if (nidle < idle_low) {
+			idle_low = nidle;
+		}
 		if (EXPECTED(suspended(fiber))) {
 			zval ret;
 			set_context(&fiber->context, context);
@@ -368,7 +433,7 @@ PHP_FUNCTION(cairo_fiber_idle)
 	set_context(&fiber->context, NULL);
 	cairo_local_bind_fiber(&fiber->context, 0);
 	cairo_world_bind_fiber(&fiber->context, false);
-	if (EG(exception) != NULL || nidle >= CAIRO_IDLE_FIBERS || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED)) {
+	if (EG(exception) != NULL || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED) || !idle_room()) {
 		return;
 	}
 	GC_ADDREF(&fiber->std);
@@ -489,6 +554,9 @@ void cairo_fibers_shutdown(void)
 		ready_head = (ready_head + 1) & (ready_cap - 1);
 	}
 	release_orphans();
+	if (idle != NULL) {
+		efree(idle);
+	}
 	if (ready != NULL) {
 		efree(ready);
 	}
@@ -500,7 +568,9 @@ void cairo_fibers_shutdown(void)
 
 void cairo_fibers_request_end(void)
 {
-	nidle = 0;
+	idle = NULL;
+	nidle = idle_cap = idle_low = 0;
+	trim_at = 0;
 	ready = NULL;
 	ready_head = ready_len = ready_cap = 0;
 	orphans = NULL;

@@ -10,9 +10,19 @@ import (
 )
 
 // bodyStep is the first buffer of a body: it then doubles as it fills, so
-// a client makes Cairo reserve at most twice what it has sent, whatever
-// length it declared.
+// a client makes Cairo reserve at most twice what it has sent, or bodyStep,
+// whatever length it declared.
 const bodyStep = 64 << 10
+
+// chunkedStep is the first buffer of a body that came without its length
+// (chunked): nothing says how much will come, and most such bodies are
+// small. With bodyStep there, a JSON POST of 270 bytes allocated 64 KiB and
+// measured a third slower, and each client that sent its head and then
+// waited held 64 KiB of the budget. A body that fills it goes on with
+// bodyStep, as it began before: one that went on doubling from here was up
+// to twice as slow to read at 20 to 200 KB (cairophp/benchmarks,
+// IMPROVEMENTS.md, step 44).
+const chunkedStep = 8 << 10
 
 // bodyWait is how long a body may take to arrive on a server that declared
 // no read timeout: without one, a client that sends its head and then
@@ -101,6 +111,7 @@ func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte
 	size := int64(bodyStep)
 	if n < 0 { // chunked: the length is not known
 		r = http.MaxBytesReader(w, req.Body, limit)
+		size = chunkedStep
 	} else {
 		size = min(n, size)
 	}
@@ -129,6 +140,8 @@ func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte
 		size = 2 * int64(len(buf))
 		if n >= 0 {
 			size = min(n, size)
+		} else {
+			size = max(size, bodyStep)
 		}
 		if !t.bodies.take(size - held) {
 			return nil, held, errBodiesFull

@@ -16,6 +16,12 @@ change the PHP API; patch versions do not.
   answers serves 5 to 6% more requests a second at 2 to 4 KiB, 15% more at
   8 KiB, 25% more at 16 KiB and 44% more at 30 KB, on two cores. Smaller
   answers are copied as before (#180).
+- A request body that comes without its length (`Transfer-Encoding:
+  chunked`) is read into 8 KiB first, where it began with 64 KiB, and one
+  that does not fit goes on with 64 KiB as before. A JSON POST of 270 bytes
+  sent that way is served 25 to 60% faster, and a client that sends its head
+  and then waits holds 8 KiB of the server's body budget (`maxBodies()`),
+  not 64. A body with a `Content-Length` is read as before (#180).
 
 ## [0.15.3] - 2026-12-09
 

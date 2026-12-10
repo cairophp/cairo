@@ -24,7 +24,7 @@ func pattern(n int) []byte {
 
 func TestReadBody(t *testing.T) {
 	in := newIntake(defaultInputs, 0, 0)
-	for _, n := range []int{0, 1, 4096, bodyStep - 1, bodyStep, bodyStep + 1, 3*bodyStep + 5} {
+	for _, n := range []int{0, 1, chunkedStep - 1, chunkedStep, chunkedStep + 1, bodyStep - 1, bodyStep, bodyStep + 1, 3*bodyStep + 5} {
 		want := pattern(n)
 		// With the length declared, and without (chunked).
 		for _, body := range []io.Reader{bytes.NewReader(want), io.MultiReader(bytes.NewReader(want))} {
@@ -41,6 +41,36 @@ func TestReadBody(t *testing.T) {
 	}
 	if left := in.bodies.held.Load(); left != 0 {
 		t.Fatalf("%d bytes are still counted after every body was given back", left)
+	}
+}
+
+// A body that came without its length starts small: as many short ones as
+// the budget has room for at chunkedStep each are held at once.
+func TestBodyWithoutLengthStartsSmall(t *testing.T) {
+	const bodies = 8
+	in := newIntake(defaultInputs, bodies*chunkedStep, 0)
+	want := pattern(300)
+	for range bodies {
+		req := httptest.NewRequest("POST", "/", io.MultiReader(bytes.NewReader(want)))
+		got, held, err := in.readBody(httptest.NewRecorder(), req)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("got %d bytes, %v", len(got), err)
+		}
+		if held != chunkedStep {
+			t.Fatalf("%d bytes without a length took %d from the budget, want %d", len(want), held, chunkedStep)
+		}
+	}
+	req := httptest.NewRequest("POST", "/", io.MultiReader(bytes.NewReader(want)))
+	if _, _, err := in.readBody(httptest.NewRecorder(), req); err != errBodiesFull {
+		t.Fatalf("a body past the budget: %v", err)
+	}
+	// One that does not fit the first buffer goes on with bodyStep.
+	in = newIntake(defaultInputs, 0, 0)
+	want = pattern(chunkedStep + 1)
+	req = httptest.NewRequest("POST", "/", io.MultiReader(bytes.NewReader(want)))
+	got, held, err := in.readBody(httptest.NewRecorder(), req)
+	if err != nil || !bytes.Equal(got, want) || held != bodyStep {
+		t.Fatalf("got %d bytes, %d from the budget (want %d), %v", len(got), held, bodyStep, err)
 	}
 }
 

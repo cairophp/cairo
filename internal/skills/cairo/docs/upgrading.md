@@ -14,10 +14,21 @@ First, the versions: the image tag `ghcr.io/cairophp/cairo:0.15`, the stubs
 minor version), and for an app with native functions the builder image
 `ghcr.io/cairophp/cairo-builder:0.15`.
 
-## From 0.15.0, 0.15.1 or 0.15.2
+## From 0.15.0 to 0.15.3
 
 Nothing to change: the image tag `0.15` and the stubs `^0.15` bring
-0.15.3. Two things are different once you run it:
+0.15.4, which serves faster with nothing to set: answers of 2 KiB and more
+leave with no copy in Go, a body sent without its length starts with a
+buffer of 8 KiB, and a server whose threads are all full spends far less
+CPU on the requests that wait. One thing is different once you run it:
+
+- A PHP thread keeps as many idle fibers as its load used, up to 1,024
+  (it kept 64), and gives them back in the seconds after the load ends,
+  down to 8. For a few seconds after a burst of requests that wait, the
+  process holds more memory: an idle fiber keeps the stack pages its last
+  request touched.
+
+0.15.3 changed two things:
 
 - An [offload thread](offload-work.md) runs `server.php` when its first job
   comes, not when the server starts, so an app that never calls `offload()`

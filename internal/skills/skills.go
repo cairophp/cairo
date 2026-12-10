@@ -66,7 +66,7 @@ func Files(frameworks []Framework, version string) (map[string]string, error) {
 
 var release = regexp.MustCompile(`^v?(([0-9]+\.[0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?)$`)
 
-// versions is the version a release's skills name (0.15.3) and its minor
+// versions is the version a release's skills name (0.15.4) and its minor
 // (0.15). A build that is not a release names itself, as `cairo version`
 // does.
 func versions(version string) (full, minor string) {

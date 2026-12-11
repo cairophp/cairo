@@ -54,8 +54,8 @@ OUT="${2:-dist/cairo}"
 # another version needs its own.
 CURL_VERSION="${CURL_VERSION:-8.23.0}"
 CURL_SHA256="${CURL_SHA256:-8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5}"
-LIBZIP_VERSION="${LIBZIP_VERSION:-1.11.2}"
-LIBZIP_SHA256="${LIBZIP_SHA256:-5d471308cef4c4752bbcf973d9cd37ba4cb53739116c30349d4764ba1410dfc1}"
+LIBZIP_VERSION="${LIBZIP_VERSION:-1.11.4}"
+LIBZIP_SHA256="${LIBZIP_SHA256:-8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b}"
 ICU_VERSION="${ICU_VERSION:-74.2}"
 ICU_SHA256="${ICU_SHA256:-68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c}"
 ONIG_VERSION="${ONIG_VERSION:-6.9.10}"
@@ -415,7 +415,7 @@ if [ -n "${GO_VULNCHECK:-}" ]; then
   # linked with them (--wrap of functions it calls), and reading the
   # source needs only the compiler's.
   status=0
-  CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$TAGS" ./cmd/cairo || status=$?
+  CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "$TAGS" ./cmd/cairo || status=$?
   looked govulncheck "$status" 3
   if [ -n "${RUST_MODULE:-}" ]; then
     # Before cargo builds, which runs the build scripts of the crates.

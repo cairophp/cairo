@@ -30,7 +30,7 @@ test:
 # The tool is built with this module's Go, not the older one its own go.mod
 # asks for: it reads the standard library of the Go it was built with.
 vuln:
-	GOTOOLCHAIN=$(shell go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags "$(TAGS)" ./...
+	GOTOOLCHAIN=$(shell go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "$(TAGS)" ./...
 
 run: build
 	./bin/cairo serve examples/greeter/server.php

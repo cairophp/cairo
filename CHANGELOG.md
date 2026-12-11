@@ -34,10 +34,15 @@ change the PHP API; patch versions do not.
 ### Security
 
 - Cairo builds with Go 1.27.5 or newer (`go.mod`), and golang.org/x/net is
-  0.64.0, with golang.org/x/crypto 0.60.0. Six advisories name Go 1.27.4's
-  net/http, its HTTP/2, mime/multipart and encoding/json, and x/net 0.63.0
-  (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051,
-  GO-2026-7052), which `govulncheck` reports for a build with them.
+  0.65.0. Six advisories name Go 1.27.4's net/http, its HTTP/2,
+  mime/multipart and encoding/json, and x/net 0.63.0 (GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052),
+  which `govulncheck` reports for a build with them.
+- Every Go module is at its newest version, among them grpc-go 1.86.0,
+  OpenTelemetry 1.48.0, coder/websocket 1.8.16, the Mercure hub 1.1.8,
+  golang.org/x/crypto 0.61.0 and golang.org/x/sys 0.51.0. The lock files
+  of the Rust code take serde 1.0.230, the static binary is built with
+  libzip 1.11.4, and the builds check with govulncheck 1.11.0.
 
 ## [0.15.4] - 2026-12-10
 

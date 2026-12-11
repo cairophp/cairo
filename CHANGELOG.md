@@ -31,6 +31,14 @@ change the PHP API; patch versions do not.
   kept in a linked hash map, so one whose client left is out of the queue
   at once, wherever it is in it.
 
+### Security
+
+- Cairo builds with Go 1.27.5 or newer (`go.mod`), and golang.org/x/net is
+  0.64.0, with golang.org/x/crypto 0.60.0. Six advisories name Go 1.27.4's
+  net/http, its HTTP/2, mime/multipart and encoding/json, and x/net 0.63.0
+  (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051,
+  GO-2026-7052), which `govulncheck` reports for a build with them.
+
 ## [0.15.4] - 2026-12-10
 
 Faster answers, bodies and overload, and idle fibers that follow the load.

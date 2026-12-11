@@ -1,22 +1,49 @@
-# Upgrading to 0.15
+# Upgrading to 0.16
 
-0.15 makes each [native function](native-functions.md) a PHP function of
-its own (`geo.distance` is `Native\Geo\distance()`), lets you write native
-functions [in Rust](native-functions-rust.md), and fixes a crash at start
-that came once in a few hundred starts. Nothing changes for an app that
-has no native functions. This page lists, release by release, what to
-change when you upgrade; the
+0.16 changes what a server does with more requests than it can run: once
+the request that has waited longest has waited 0.1 s, the newest goes
+first, so a server under [overload](overload.md) keeps answering the
+clients that are still there. It adds `App::maxQueueWait()`, which refuses
+a request that has waited too long with a 503, and it is built with Go
+1.27.5 and the newest versions of its dependencies, which six security
+advisories named. Nothing changes in an app's code. This page lists,
+release by release, what to change when you upgrade; the
 [CHANGELOG](https://github.com/cairophp/cairo/blob/main/CHANGELOG.md) has
 every change.
 
-First, the versions: the image tag `ghcr.io/cairophp/cairo:0.15`, the stubs
-`cairophp/stubs:^0.15` ([Stability](stability.md) says why to pin the
+First, the versions: the image tag `ghcr.io/cairophp/cairo:0.16`, the stubs
+`cairophp/stubs:^0.16` ([Stability](stability.md) says why to pin the
 minor version), and for an app with native functions the builder image
-`ghcr.io/cairophp/cairo-builder:0.15`.
+`ghcr.io/cairophp/cairo-builder:0.16`, with which it builds its binary
+again. A Laravel app takes `cairophp/laravel` `^0.3` and, through Octane,
+`cairophp/laravel-octane` `^0.5` for the settings of
+[Overload](overload.md#laravel).
 
-## From 0.15.0 to 0.15.3
+## From 0.15
 
-Nothing to change: the image tag `0.15` and the stubs `^0.15` bring
+Nothing to change. Two things are different once you run it:
+
+- **Requests that wait are not always served in the order they came.**
+  Requests wait for a PHP thread in isolated and classic mode, and for a
+  place of `maxInFlight()` in fiber mode. They are handed out oldest first
+  until the oldest has waited 0.1 s, so a server that keeps up serves in
+  order as before, and newest first from then on.
+  `$app->newestFirstAfter(0)` keeps the order of arrival always
+  ([The newest first, once the oldest is old](overload.md#the-newest-first-once-the-oldest-is-old)).
+- **In fiber mode a request whose client left while it waited is never
+  begun.** Before, it began once its thread was free and ended at its
+  first wait with `Cairo\Context\Canceled`, or ran to its end when it
+  never waited. Isolated and classic mode dropped such a request already
+  ([A client that leaves](overload.md#a-client-that-leaves)).
+
+New, and off until you set it: `$app->maxQueueWait(seconds)` answers a
+request that has waited that long with a 503 and `Retry-After`, a gRPC call
+with UNAVAILABLE
+([A longest wait, and a 503](overload.md#a-longest-wait-and-a-503)).
+
+## 0.15.1 to 0.15.4
+
+Nothing to change: the image tag `0.15` and the stubs `^0.15` brought
 0.15.4, which serves faster with nothing to set: answers of 2 KiB and more
 leave with no copy in Go, a body sent without its length starts with a
 buffer of 8 KiB, and a server whose threads are all full spends far less
@@ -45,11 +72,10 @@ upgrade, so they describe the release you serve.
 
 ## From 0.14
 
-An app with no native functions has nothing to change: move the image tag
-to `0.15` and the stubs to `^0.15`.
+An app with no native functions had nothing to change for 0.15.
 
-An app with native functions builds its binary again with the builder of
-0.15, and has two things to check:
+An app with native functions builds its binary again with the builder, and
+has two things to check since 0.15:
 
 - **The namespace `Native\` is for native functions.** The binary makes a
   PHP function of each function you registered, when it starts:

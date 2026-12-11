@@ -236,7 +236,7 @@ that thread: end transactions in the script.
 A PHP thread runs one request at a time, as a PHP-FPM worker does, so
 `threads()` is the number of requests served at once: size it as you would
 `pm.max_children`. Requests that arrive while every thread is busy wait in
-Go, in one first-in, first-out queue. Turn on opcache (it is on in the
+Go, in one queue ([overload](overload.md) says in which order). Turn on opcache (it is on in the
 official image): each request loads the app's files again, as under PHP-FPM.
 
 Each request starts a PHP request on the same system thread, which keeps its

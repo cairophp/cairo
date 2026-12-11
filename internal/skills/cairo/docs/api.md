@@ -1,12 +1,12 @@
 # PHP API
 
-Every class and function of Cairo's PHP API in v0.15.0, with the first
+Every class and function of Cairo's PHP API in v0.16.0, with the first
 line of its documentation. The same text is in your IDE once
 [the stubs](ide.md) are installed (`composer require --dev cairophp/stubs`),
 with the examples and the exceptions each one throws. The pages of this
 reference show them at work.
 
-This page is generated from the stubs: `python3 site/api.py cairo.php v0.15.0 > api.md`.
+This page is generated from the stubs: `python3 site/api.py cairo.php v0.16.0 > api.md`.
 
 ## Cairo
 
@@ -29,10 +29,21 @@ Functions:
 
 `class App`
 
+- `maxInFlight(int $n): static`  
+  Backpressure: at most $n requests in flight per request thread (0, the default, means no cap). Further requests wait in Go, which costs a goroutine, not PHP memory, until one finishes or their context ends. Use it when each request holds a lot of memory.
+- `newestFirstAfter(float $seconds): static`  
+  Overload: which request goes next while more of them wait than the server can run. Requests wait for a PHP thread in isolated and classic mode, and for a place of maxInFlight() in fiber mode, and the one that has waited longest goes first. Once that one has waited $seconds (0.1 by default), the newest goes first instead, until the oldest is younger again: under overload the oldest is the one closest to its client's own timeout, and a server that serves them in order answers nobody in time. 0 keeps the order of arrival.
+- `maxQueueWait(float $seconds): static`  
+  Overload: a request that has waited $seconds for a PHP thread (isolated and classic mode) or for a place of maxInFlight() is not run. Its client gets a 503 with Retry-After, a gRPC call UNAVAILABLE, right then. 0, the default, lets it wait until its deadline, or until its client leaves.
+- `maxRequests(int $n): static`  
+  Replace a request thread with a fresh one after it has served $n requests (0, the default, never). The old thread finishes the requests it holds first, so none fail. Use it to bound slow leaks.
+- `maxMemory(int|string $limit): static`  
+  Replace a request thread with a fresh one once, after a request, its PHP memory use (memory_get_usage()) is at least $limit: bytes, or a string such as '256M' (0, the default, never).
+- `recycleLimits(): array`
 - `threads(int|string $threads): static`  
   Number of PHP threads: 'auto' (one per CPU core) or a number.
 - `offloadThreads(int|string $threads): static`  
-  Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number.
+  Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number. With 'auto', the default, an offload thread runs server.php when its first job comes, so an app that never calls offload() does not boot on them. Name a number and they run it as the server starts, as the request threads do.
 - `concurrency(string $mode): static`  
   'fibers' (the default): each PHP thread runs many requests at once. 'isolated': each thread runs one request at a time, for apps that keep request state in globals or singletons. Isolated requests also get $_GET, $_POST, $_COOKIE, $_SERVER and $_REQUEST, and may echo their output and call header() instead of returning a Response. 'classic': isolated, and each request also has a PHP request of its own, as under PHP-FPM: what a request defines (functions, classes, constants, globals, included files) is gone for the next one. For apps that are a set of scripts, such as WordPress (see Http\Server::scripts()).
 - `serve(): void`  
@@ -47,13 +58,6 @@ Functions:
   Log a warning for each route that runs PHP for longer than $seconds without yielding (a CPU loop, a big json_encode, image work), since every other request on its thread waits meanwhile.
 - `tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static`  
   Trace every request and gRPC call with OpenTelemetry and send the spans to a collector with OTLP over HTTP. A request that arrives with a W3C traceparent header continues that trace. PHP gets the request's span as $ctx->value('traceparent') in its handler, and as the traceparent header of an HTTP request, to pass on in its own calls or to continue with an OpenTelemetry SDK of its own; calls through Cairo\Grpc\Client carry it by themselves.
-- `maxInFlight(int $n): static`  
-  Backpressure: at most $n requests in flight per request thread (0, the default, means no cap). Further requests wait in Go, which costs a goroutine, not PHP memory, until one finishes or their context ends. Use it when each request holds a lot of memory.
-- `maxRequests(int $n): static`  
-  Replace a request thread with a fresh one after it has served $n requests (0, the default, never). The old thread finishes the requests it holds first, so none fail. Use it to bound slow leaks.
-- `maxMemory(int|string $limit): static`  
-  Replace a request thread with a fresh one once, after a request, its PHP memory use (memory_get_usage()) is at least $limit: bytes, or a string such as '256M' (0, the default, never).
-- `recycleLimits(): array`
 - `resetAfterRequest(object|callable ...$things): static`  
   Things to reset after every request in isolated mode: objects with a reset() method (Cairo\Resettable, Symfony's ResetInterface) or callables. Use it for services that keep per-request state.
 - `hooks(int $flags): static`  

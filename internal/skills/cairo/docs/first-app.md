@@ -25,7 +25,7 @@ On macOS or Windows, run each `cairo` command of this guide in the official
 image instead, from the directory of your app:
 
 ```sh
-docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.15 serve server.php
+docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.16 serve server.php
 ```
 
 ## 2. A server in one file

@@ -32,7 +32,7 @@ FROM source AS build
 ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 RUN --mount=type=cache,target=/root/.cache/go-build scripts/build-static.sh "$CAIRO_PHP_VERSION" /out/cairo
 
-# The builder, ghcr.io/cairophp/cairo-builder:0.15-php8.6-gnu: this build's
+# The builder, ghcr.io/cairophp/cairo-builder:0.16-php8.6-gnu: this build's
 # libraries, PHP and source, for a binary with an app's Go modules in it
 # (scripts/cairo-build, its entry point). One build here leaves Go's caches
 # of Cairo's packages and of govulncheck in the image, so a build of an
@@ -42,7 +42,7 @@ FROM source AS builder
 RUN scripts/cairo-build -o /tmp/cairo && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
 ENTRYPOINT ["/src/scripts/cairo-build"]
 
-# The builder with Rust, ghcr.io/cairophp/cairo-builder:0.15-php8.6-gnu-rust: the
+# The builder with Rust, ghcr.io/cairophp/cairo-builder:0.16-php8.6-gnu-rust: the
 # builder and Rust's own release for this machine (scripts/install-rust.sh),
 # for an app's library in Rust (cairo-build --with-rust). The build of the
 # example's library shows that one links here, and leaves the crates that

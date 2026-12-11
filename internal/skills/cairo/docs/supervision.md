@@ -63,7 +63,9 @@ tries again after 1 s, 2 s, 4 s and so on, a minute at most. The log says
 `$app->maxInFlight(100)` caps the requests each request thread holds at once.
 Requests over the cap wait in Go until one finishes, or until their own
 deadline. A waiting request costs a goroutine, not PHP memory.
-`examples/supervise` shows both.
+`examples/supervise` shows both. Which waiting request goes next when there
+are more of them than the server can run, and for how long one waits, is on
+the [overload](overload.md) page.
 
 ## When opcache has to restart
 

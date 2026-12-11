@@ -31,7 +31,7 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [How it works](how-it-works.md)
 - [How Cairo works, animated: a request through the whole process](https://cairophp.github.io/docs/how-cairo-works.html)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.15](upgrading.md)
+- [Upgrading to 0.16](upgrading.md)
 
 ## API
 
@@ -88,6 +88,7 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [Compatibility: the apps and frameworks tested on Cairo](compatibility.md)
 - [Reloading the code: `--watch` and the reload signal](reload.md)
 - [Thread supervision](supervision.md)
+- [Overload: more requests than the server can run](overload.md)
 - [Metrics, health probes and tracing](observability.md)
 
 ## Tooling

@@ -450,18 +450,18 @@ and Cairo's source of a release, which adds your Go modules and writes the
 same static binary the release has, with them inside.
 
 ```sh
-docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.15-php8.6 \
+docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.16-php8.6 \
   --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /app/bin/cairo
 ```
 
 Or as a stage of your app's image:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo-builder:0.15-php8.6 AS build
+FROM ghcr.io/cairophp/cairo-builder:0.16-php8.6 AS build
 COPY go/ /app/go/
 RUN cairo-build --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /out/cairo
 
-FROM ghcr.io/cairophp/cairo:0.15-php8.6
+FROM ghcr.io/cairophp/cairo:0.16-php8.6
 COPY --from=build /out/cairo /usr/local/bin/cairo
 COPY --chown=cairo:cairo . /app
 ```
@@ -478,7 +478,7 @@ COPY --chown=cairo:cairo . /app
 The package at the root of each module is what the binary imports: its
 `init()` registers the functions, and it imports the module's other
 packages itself. There is an image for each PHP that a release ships, on
-musl (`0.15-php8.6`: a fully static binary) and on glibc (`0.15-php8.6-gnu`:
+musl (`0.16-php8.6`: a fully static binary) and on glibc (`0.16-php8.6-gnu`:
 the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
 - **The builder's Cairo is the one you get.** Cairo is the main module of
@@ -501,7 +501,7 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
   ```console
   $ cairo version
-  cairo v0.15.0
+  cairo v0.16.0
     github.com/acme/geo v1.4.0 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=
     example.com/billing => /app/go/billing
   ```

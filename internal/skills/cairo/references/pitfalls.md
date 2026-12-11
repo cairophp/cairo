@@ -34,7 +34,7 @@
 | `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
 | Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |
 | `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` | Test for `cli` only where a terminal is meant |
-| `Request` has no host | No host accessor in 0.15; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
+| `Request` has no host | No host accessor in 0.16; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
 | amphp/Revolt script hangs or exits 255 under `cairo php` | Its own event loop expects to resume fibers | `CAIRO_SCHEDULER=off cairo php worker.php` |
 | Uploads > 2 MB fail | PHP defaults `upload_max_filesize=2M`, `post_max_size=8M` | A `php.ini` via `--php-ini` |
 | Under overload every request times out, CPU at 100% | Requests served in arrival order are all as old as the client's timeout | Keep `newestFirstAfter()` on (default); cap fiber mode with `maxInFlight()`; shed with `maxQueueWait()` |

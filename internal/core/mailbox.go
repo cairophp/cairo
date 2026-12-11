@@ -47,7 +47,12 @@ type mailbox struct {
 	inbox unsafe.Pointer
 	// How many events were ever queued for the thread.
 	pushed atomic.Int64
-	_      [48]byte // how the thread sleeps and is woken, and who has its own message for a short event, which are C's (loop.h)
+	_      [12]byte // how the thread sleeps and is woken, and who has its own message for a short event, which are C's (loop.h)
+	// How many of the thread's calls are gone: their context ended before
+	// PHP answered (abandon). While it is not 0, the loop asks Go about each
+	// call it is about to begin (goCallGone).
+	gone atomic.Int32
+	_    [32]byte
 }
 
 // The two layouts are one: neither size, and neither place of the inbox, may

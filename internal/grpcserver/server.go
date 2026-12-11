@@ -303,6 +303,12 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 	}
 	meta, body, err := s.php.Dispatch(ctx, ev)
 	if err != nil {
+		var o interface{ Overloaded() bool }
+		if errors.As(err, &o) && o.Overloaded() {
+			// It waited its longest for a PHP thread and was not run
+			// (core.ErrOverloaded).
+			return status.Error(codes.Unavailable, "the server is overloaded")
+		}
 		if ctx.Err() == nil {
 			// The PHP thread died with the call (a fatal error).
 			return status.Error(codes.Internal, err.Error())

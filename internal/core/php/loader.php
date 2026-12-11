@@ -70,7 +70,7 @@ namespace Cairo\Internal {
      */
     function load(array $info): void
     {
-        foreach (['app', 'context', 'channel', 'async', 'offload', 'waits', 'scheduler', 'go'] as $file) {
+        foreach (['app_limits', 'app', 'context', 'channel', 'async', 'offload', 'waits', 'scheduler', 'go'] as $file) {
             require_once __DIR__ . '/' . $file . '.php';
         }
         foreach ($info['php'] as $file) {

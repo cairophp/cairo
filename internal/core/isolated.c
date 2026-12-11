@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "extension.h"
 #include "isolated.h"
@@ -16,19 +17,101 @@
 // until that request is over; a free slot is in the ring, oldest first, and
 // is never free while a request waits.
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static cairo_msg *head, **tailp = &head;  // the requests that wait, oldest first
-static int *ring;                         // the free slots, first in, first out
+// The requests that wait are a linked hash map: a hash table by id whose
+// entries are also in a list, oldest first. The list says which request runs
+// next, from either end, and the table finds one by its id, so that a
+// request whose caller gave it up is taken out at once, from wherever it is
+// in the list: nothing that nobody waits for stays in the queue. By id and
+// not by a pointer that Go would keep: an id that a thread took meanwhile is
+// simply not found. The table doubles once there is an entry for each
+// bucket and does not shrink: a pointer for each of the most requests that
+// ever waited at once.
+typedef struct waiting {
+	struct waiting *prev, *next;   // the list
+	struct waiting *chain;         // the next entry of its bucket
+	int64_t id;
+	int64_t at;                    // since when it waits
+	int32_t ref;                   // Go's number for the request
+} waiting;
+static waiting *head, *tail;
+static waiting **buckets;
+static size_t nbuckets;           // a power of two, or 0
+static size_t nwaiting;
+static int64_t newest_after;      // cairo_isolated_policy()
+static int *ring;                 // the free slots, first in, first out
 static int nslots, first, nfree;
 static bool *busy;
 // Written before the thread runs (Go starts it after), read by the thread.
 static int slot_of[CAIRO_MAX_THREADS];
 
+static size_t bucket_of(int64_t id, size_t n)
+{
+	return (size_t)(((uint64_t)id * 0x9E3779B97F4A7C15ull) >> 32) & (n - 1);
+}
+
+// Makes room in the table for one more entry: twice the buckets once there
+// is an entry for each. With mu held. Returns false when there is no memory.
+static bool table_room(void)
+{
+	if (nwaiting < nbuckets) {
+		return true;
+	}
+	size_t n = nbuckets ? nbuckets * 2 : 256;
+	waiting **nb = calloc(n, sizeof(*nb));
+	if (nb == NULL) {
+		return nbuckets > 0;   // the chains get longer, nothing is lost
+	}
+	for (waiting *w = head; w != NULL; w = w->next) {
+		size_t b = bucket_of(w->id, n);
+		w->chain = nb[b];
+		nb[b] = w;
+	}
+	free(buckets);
+	buckets = nb;
+	nbuckets = n;
+	return true;
+}
+
+// With mu held.
+static void list_unlink(waiting *w)
+{
+	if (w->prev != NULL) {
+		w->prev->next = w->next;
+	} else {
+		head = w->next;
+	}
+	if (w->next != NULL) {
+		w->next->prev = w->prev;
+	} else {
+		tail = w->prev;
+	}
+}
+
+// Takes w out of the table and the list. With mu held.
+static void take_out(waiting *w)
+{
+	waiting **p = &buckets[bucket_of(w->id, nbuckets)];
+	while (*p != w) {
+		p = &(*p)->chain;
+	}
+	*p = w->chain;
+	list_unlink(w);
+	nwaiting--;
+}
+
 int cairo_isolated_start(int n)
 {
 	pthread_mutex_lock(&mu);
-	cairo_msg_free(head);   // of an engine before this one in the process
-	head = NULL;
-	tailp = &head;
+	while (head != NULL) {   // of an engine before this one in the process
+		waiting *w = head;
+		head = w->next;
+		free(w);
+	}
+	tail = NULL;
+	free(buckets);
+	buckets = NULL;
+	nbuckets = 0;
+	nwaiting = 0;
 	free(ring);
 	free(busy);
 	ring = n > 0 ? calloc((size_t)n, sizeof(*ring)) : NULL;
@@ -47,6 +130,50 @@ int cairo_isolated_start(int n)
 	return failed ? -1 : 0;
 }
 
+void cairo_isolated_policy(int64_t newest_after_ns)
+{
+	pthread_mutex_lock(&mu);
+	newest_after = newest_after_ns;
+	pthread_mutex_unlock(&mu);
+}
+
+static int64_t now_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+// Takes the request that is to run next out of the queue: the oldest, or
+// the newest once the oldest has waited past newest_after. With mu held.
+static waiting *take_waiting(void)
+{
+	waiting *w = head;
+	if (w == NULL) {
+		return NULL;
+	}
+	if (newest_after > 0 && now_ns() - w->at > newest_after) {
+		w = tail;
+	}
+	take_out(w);
+	return w;
+}
+
+int cairo_isolated_remove(int64_t id)
+{
+	pthread_mutex_lock(&mu);
+	waiting *w = nbuckets ? buckets[bucket_of(id, nbuckets)] : NULL;
+	while (w != NULL && w->id != id) {
+		w = w->chain;
+	}
+	if (w != NULL) {
+		take_out(w);
+	}
+	pthread_mutex_unlock(&mu);
+	free(w);
+	return w != NULL;
+}
+
 void cairo_isolated_place(int tid, int slot)
 {
 	slot_of[tid] = slot;
@@ -62,7 +189,7 @@ static int take_slot(void)
 	return s;
 }
 
-int cairo_isolated_dispatch(int64_t id)
+int cairo_isolated_dispatch(int64_t id, int32_t ref)
 {
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {
@@ -71,12 +198,13 @@ int cairo_isolated_dispatch(int64_t id)
 		return s;
 	}
 	pthread_mutex_unlock(&mu);
-	cairo_msg *m = malloc(sizeof(*m));   // the id alone: Go keeps the event
+	waiting *m = calloc(1, sizeof(*m));   // the id alone: Go keeps the event
 	if (m == NULL) {
 		return -2;
 	}
-	memset(m, 0, sizeof(*m));
 	m->id = id;
+	m->ref = ref;
+	m->at = now_ns();
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {   // a slot came free meanwhile
 		int s = take_slot();
@@ -84,8 +212,22 @@ int cairo_isolated_dispatch(int64_t id)
 		free(m);
 		return s;
 	}
-	*tailp = m;
-	tailp = &m->next;
+	if (!table_room()) {
+		pthread_mutex_unlock(&mu);
+		free(m);
+		return -2;
+	}
+	size_t b = bucket_of(id, nbuckets);
+	m->chain = buckets[b];
+	buckets[b] = m;
+	m->prev = tail;
+	if (tail != NULL) {
+		tail->next = m;
+	} else {
+		head = m;
+	}
+	tail = m;
+	nwaiting++;
 	pthread_mutex_unlock(&mu);
 	return -1;
 }
@@ -101,26 +243,22 @@ void cairo_isolated_release(int slot)
 		return;   // already over: a slot is in the ring once at most
 	}
 	for (;;) {
-		cairo_msg *m = head;
+		waiting *m = take_waiting();
 		if (m == NULL) {
 			busy[slot] = false;
 			ring[(first + nfree) % nslots] = slot;
 			nfree++;
 			break;
 		}
-		head = m->next;
-		if (head == NULL) {
-			tailp = &head;
-		}
-		m->next = NULL;
 		// The slot stays busy while Go is asked, so nothing else takes it.
 		pthread_mutex_unlock(&mu);
 		int64_t id = m->id;
+		int32_t ref = m->ref;
 		free(m);
-		if (goIsolatedTake(slot, id)) {
+		if (goIsolatedTake(slot, id, ref)) {
 			return;
 		}
-		pthread_mutex_lock(&mu);   // its request ended while it waited
+		pthread_mutex_lock(&mu);   // no memory for its event
 	}
 	pthread_mutex_unlock(&mu);
 }

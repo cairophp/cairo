@@ -92,6 +92,14 @@ opcache; `opcache.jit = disable` turns the JIT off.
   memory) ends the whole thread: its in-flight requests get 500, the thread
   is replaced.
 - `$app->maxInFlight(n)`: cap requests per thread; extra requests wait in Go.
+- Overload (more requests than the server can run): requests wait for a
+  thread (isolated/classic) or for a place of `maxInFlight()` (fiber mode).
+  `$app->newestFirstAfter(0.1)` (the default): once the oldest has waited
+  that long, the newest goes first, so the clients that are still there get
+  answers; `0` keeps arrival order. `$app->maxQueueWait(2.0)` (off by
+  default): a request that waited that long gets a 503 with `Retry-After`
+  (gRPC: UNAVAILABLE) and is not run. In fiber mode set `maxInFlight()` for
+  both to apply. A request whose client left while it waited is never run.
 - `$app->maxRequests(10_000)->maxMemory('256M')`: recycle a thread after n
   requests or when `memory_get_usage()` passes the limit; no request is
   cut. Frequent `php thread not recycled yet` logs mean very long requests

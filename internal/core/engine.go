@@ -95,7 +95,10 @@ type Engine struct {
 
 	// slots caps requests in flight (App::maxInFlight() per request thread);
 	// nil when there is no cap.
-	slots chan struct{}
+	slots *gate
+	// policy is which waiting request goes next, and for how long one waits
+	// (overload.go).
+	policy queuePolicy
 	// isolated: a request thread runs one request at a time (isolated.go).
 	isolated bool
 
@@ -274,8 +277,10 @@ func Start(opts Options) (*Engine, error) {
 		// about 10% more requests per second for about 12 MiB more memory.
 		debug.SetGCPercent(400)
 	}
+	e.policy = policyOf(e.spec)
+	setIsolatedPolicy(e.policy)
 	if e.spec.MaxInFlight > 0 {
-		e.slots = make(chan struct{}, e.spec.MaxInFlight*nw)
+		e.slots = newGate(e.spec.MaxInFlight*nw, e.policy)
 	}
 	e.isolated = e.spec.Isolated
 	isolatedSlots := 0

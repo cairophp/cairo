@@ -7,6 +7,30 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `App::newestFirstAfter()` and `App::maxQueueWait()`: what a server does
+  with more requests than it can run. Requests wait for a PHP thread in
+  isolated and classic mode, and for a place of `maxInFlight()` in fiber
+  mode. Once the one that has waited longest has waited 0.1 s (the default
+  of `newestFirstAfter()`; 0 keeps the order of arrival), the newest goes
+  first: under overload the oldest is the one closest to its client's own
+  timeout, and a server that kept the order answered nobody in time. At 3
+  times its capacity, with clients that give up after 5 s, a server of 250
+  requests a second gave 95 good answers a second and gives 252.
+  `maxQueueWait()` (off by default) refuses a request that has waited that
+  long, right then: a 503 with `Retry-After`, a gRPC call UNAVAILABLE.
+
+### Changed
+
+- A request whose client left while it waited is never begun, in fiber mode
+  too. There it waits in its thread's inbox, and it used to begin once the
+  thread was free and end at its first wait with `Cairo\Context\Canceled`,
+  or run to its end when it never waited.
+- The requests that wait for a PHP thread in isolated and classic mode are
+  kept in a linked hash map, so one whose client left is out of the queue
+  at once, wherever it is in it.
+
 ## [0.15.4] - 2026-12-10
 
 Faster answers, bodies and overload, and idle fibers that follow the load.

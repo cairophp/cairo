@@ -10,16 +10,15 @@ namespace Cairo {
 
     final class App
     {
+        use AppLimits;
+
         /** @var array<string, list<Http\Server|Grpc\Server>> the name of an extension => the servers declared with it */
         private array $servers = ['http' => [], 'grpc' => []];
         private int $threads = 0;
         private int $offloadThreads = 0;
-        private int $maxRequests = 0;
-        private int $maxMemory = 0;
         private float $detectBlocking = 0.0;
         private float $slowRequests = 0.0;
         private float $heavyRoutes = 0.0;
-        private int $maxInFlight = 0;
         /** @var array{on: bool, service: string, endpoint: string, sample: ?float} */
         private array $tracing = ['on' => false, 'service' => '', 'endpoint' => '', 'sample' => null];
         private bool $detectLeaks = false;
@@ -257,69 +256,6 @@ namespace Cairo {
             }
             $this->tracing = ['on' => true, 'service' => $service ?? '', 'endpoint' => $endpoint ?? '', 'sample' => $sample];
             return $this;
-        }
-
-        /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
-         */
-        public function maxInFlight(int $n): static
-        {
-            if ($n < 0) {
-                throw new \InvalidArgumentException('maxInFlight must be 0 or more');
-            }
-            $this->maxInFlight = $n;
-            return $this;
-        }
-
-        /**
-         * Replace a request thread with a fresh one after it has served $n
-         * requests (0, the default, never). The old thread finishes the
-         * requests it holds first, so none fail. Use it to bound slow leaks.
-         */
-        public function maxRequests(int $n): static
-        {
-            if ($n < 0) {
-                throw new \InvalidArgumentException('maxRequests must be 0 or more');
-            }
-            $this->maxRequests = $n;
-            return $this;
-        }
-
-        /**
-         * Replace a request thread with a fresh one once, after a request, its
-         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
-         * string such as '256M' (0, the default, never).
-         */
-        public function maxMemory(int|string $limit): static
-        {
-            $bytes = is_int($limit) ? $limit : self::bytes($limit);
-            if ($bytes < 0) {
-                throw new \InvalidArgumentException('maxMemory must be 0 or more');
-            }
-            $this->maxMemory = $bytes;
-            return $this;
-        }
-
-        private static function bytes(string $size): int
-        {
-            if (!preg_match('/^\s*(\d+)\s*([KMG]?)B?\s*$/i', $size, $m)) {
-                throw new \InvalidArgumentException("invalid memory size '$size'; use bytes or a number with K, M or G");
-            }
-            return (int) $m[1] * match (strtoupper($m[2])) {
-                'K' => 1024,
-                'M' => 1024 ** 2,
-                'G' => 1024 ** 3,
-                default => 1,
-            };
-        }
-
-        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
-        public function recycleLimits(): array
-        {
-            return [$this->maxRequests, $this->maxMemory];
         }
 
         /**
@@ -575,7 +511,7 @@ namespace Cairo {
         {
             // Go's core reads the settings; what an extension declared goes
             // under its name, for the extension's Go half to read.
-            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'extensions' => []];
+            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'extensions' => []];
             foreach ($this->servers as $extension => $servers) {
                 $spec['extensions'][$extension] = array_map(static fn (Http\Server|Grpc\Server $server): array => $server->spec(), $servers);
             }

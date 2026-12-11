@@ -24,18 +24,51 @@ import (
 // answer went to the collector, which freed the slot for a goroutine that
 // waited for one and then woke the thread, and the thread had gone to sleep
 // meanwhile. That trip was 13% of a real request's CPU time. Free slots are
-// taken first in, first out, as requests are. The queue in C holds the ids
-// of the requests: each event stays with its call in Go, which a request
-// whose client leaves takes along, and is copied for the thread that takes
-// it.
+// taken first in, first out, and so are requests until the oldest has
+// waited for too long (queuePolicy). The queue in C holds the ids of the
+// requests: each event stays with its call in Go, which a request whose
+// client leaves, or which has waited its longest, takes along, and is
+// copied for the thread that takes it.
 //
 // A slot is a place in the pool, not a thread: recycling and reloads give it
 // to the replacement (swap), and a request taken for a slot goes to the
 // thread that has it then (acquireSlot).
 
-// queuedCalls holds the calls whose events wait in C's queue, by id. C has
-// their events; Go has what waits for the answer.
-var queuedCalls sync.Map
+// waitingCalls is the calls whose ids wait in C's queue, by a number that
+// C keeps with the id: C's memory holds no pointer of Go's. Whether a call
+// still waits is C's to say (its queue, under its lock): the thread that
+// takes an id out of the queue, or the caller that removes it, is the one
+// that reads the call here.
+var waitingCalls struct {
+	sync.Mutex
+	calls []*call
+	free  []int32
+}
+
+func keepWaiting(c *call) int32 {
+	w := &waitingCalls
+	w.Lock()
+	defer w.Unlock()
+	if n := len(w.free); n > 0 {
+		ref := w.free[n-1]
+		w.free = w.free[:n-1]
+		w.calls[ref] = c
+		return ref
+	}
+	w.calls = append(w.calls, c)
+	return int32(len(w.calls) - 1)
+}
+
+// doneWaiting returns the call kept under ref and gives the number back.
+func doneWaiting(ref int32) *call {
+	w := &waitingCalls
+	w.Lock()
+	defer w.Unlock()
+	c := w.calls[ref]
+	w.calls[ref] = nil
+	w.free = append(w.free, ref)
+	return c
+}
 
 // startIsolated readies C's queue for n request threads; 0 in fiber mode.
 func startIsolated(n int) error {
@@ -43,6 +76,12 @@ func startIsolated(n int) error {
 		return errNoMemory
 	}
 	return nil
+}
+
+// setIsolatedPolicy tells C's queue from when on the newest request goes
+// first. Before the PHP threads start.
+func setIsolatedPolicy(p queuePolicy) {
+	C.cairo_isolated_policy(C.int64_t(p.newestAfter))
 }
 
 // placeIsolated tells C which slot thread t answers for, before it starts.
@@ -59,14 +98,16 @@ func placeIsolated(t *thread) {
 // once a thread has it (c.placed).
 func (e *Engine) queueIsolated(c *call, data, tail []byte) error {
 	c.data, c.tail = data, tail
-	c.queued.Store(c.id)
-	queuedCalls.Store(c.id, c)
-	s := C.cairo_isolated_dispatch(C.int64_t(c.id))
+	c.placed.Store(false)
+	c.waited = false
+	ref := keepWaiting(c)
+	c.ref = ref
+	s := C.cairo_isolated_dispatch(C.int64_t(c.id), C.int32_t(ref))
 	if s == -1 {
+		c.waited = true
 		return nil // a thread that answers takes it (goIsolatedTake)
 	}
-	queuedCalls.Delete(c.id)
-	c.queued.Store(0)
+	doneWaiting(ref)
 	c.data, c.tail = nil, nil
 	if s < -1 {
 		return errNoMemory
@@ -86,9 +127,14 @@ func (e *Engine) queueIsolated(c *call, data, tail []byte) error {
 // unqueue takes call c, whose context ended, out of the queue. It reports
 // false when a thread has it: c.thread is set then.
 func unqueue(c *call) bool {
-	if c.queued.CompareAndSwap(c.id, 0) {
-		queuedCalls.Delete(c.id)
-		return true // C's queue holds only its id, which the next take skips
+	if !c.waited {
+		return false // it never waited: a thread had it at once
+	}
+	if C.cairo_isolated_remove(C.int64_t(c.id)) == 1 {
+		c.waited = false
+		doneWaiting(c.ref) // no thread will: the id is out of the queue
+		c.data, c.tail = nil, nil
+		return true
 	}
 	for !c.placed.Load() {
 		runtime.Gosched() // a thread is taking it just now
@@ -102,24 +148,16 @@ func releaseSlot(slot int) {
 	C.cairo_isolated_release(C.int(slot))
 }
 
-// goIsolatedTake gives call id, which waited in C's queue, to the thread in
-// slot, and reports whether it did: 0 for a call whose context ended
-// meanwhile, or whose event found no memory (its caller gets
-// ErrThreadStopped). The event is copied for the thread only now: what
+// goIsolatedTake gives call id, which waited in C's queue under ref, to the
+// thread in slot, and reports whether it did: 0 when its event found no
+// memory (its caller gets ErrThreadStopped). C took the id out of its queue
+// first, so the call is this thread's alone: a caller whose context ended
+// finds it gone there. The event is copied for the thread only now: what
 // waits in the queue is Go's, and a request that leaves takes it along.
 //
 //export goIsolatedTake
-func goIsolatedTake(slot C.int, id C.int64_t) C.int {
-	v, ok := queuedCalls.Load(int64(id))
-	if !ok {
-		return 0
-	}
-	c := v.(*call)
-	// The id, not a flag: c may be another request's by now (requests).
-	if !c.queued.CompareAndSwap(int64(id), 0) {
-		return 0
-	}
-	queuedCalls.Delete(int64(id))
+func goIsolatedTake(slot C.int, id C.int64_t, ref C.int32_t) C.int {
+	c := doneWaiting(int32(ref))
 	data, tail := c.data, c.tail
 	c.data, c.tail = nil, nil
 	t := acquireSlot(engine.workers, int(slot))

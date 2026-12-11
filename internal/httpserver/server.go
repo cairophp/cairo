@@ -553,20 +553,6 @@ func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
 	return response{status: status, header: header, body: body, release: release}, nil
 }
 
-func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.Logger) {
-	switch {
-	case errors.Is(err, errBadResponse):
-		log.Error("decode php response", "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-	case errors.Is(err, context.DeadlineExceeded):
-		http.Error(w, "gateway timeout", http.StatusGatewayTimeout)
-	case req.Context().Err() == nil:
-		// The PHP thread died with the request (a fatal error).
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-	}
-	// Otherwise the client went away; there is nobody to answer.
-}
-
 // write sends the response. Its header may be the cache's, so the map is
 // never handed over; a value slice is, because decodeAnswer left it no room
 // to be appended to in place.

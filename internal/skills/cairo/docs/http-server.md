@@ -144,7 +144,7 @@ nginx and Apache do the same before PHP-FPM. Two more never reach PHP:
   in HTTP/1's `Host` or HTTP/2's `:authority`: `HTTP_HOST` and
   `SERVER_NAME` have it (isolated and classic mode, and the Symfony,
   Laravel and PSR-7 requests). `$req->header('Host')` is `null`, and in
-  0.15 `Cairo\Http\Request` has no method that gives the host.
+  0.16 `Cairo\Http\Request` has no method that gives the host.
 
 A client or a proxy of your own that sends a header with `_` in its name has
 to send it with `-`.

@@ -60,7 +60,7 @@ $http->fallback($handler);                                           // anything
   params" method. Validate every value: types, lengths, ranges.
 - Header names reach PHP only if made of letters, digits and `-`
   (`X_Forwarded_For` is dropped). `Proxy` never reaches PHP.
-- **There is no host accessor in 0.15:** `$req->header('Host')` is null.
+- **There is no host accessor in 0.16:** `$req->header('Host')` is null.
   The host is in `HTTP_HOST`/`SERVER_NAME` in isolated and classic mode and
   in framework requests.
 - `secure()` is false behind a proxy that ends TLS: read the proxy's header.

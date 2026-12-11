@@ -13,7 +13,7 @@ IP and a domain name pointing at it.
 
 ```dockerfile
 # Dockerfile
-FROM ghcr.io/cairophp/cairo:0.15
+FROM ghcr.io/cairophp/cairo:0.16
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -36,12 +36,12 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --prefer-dist --optimize-autoloader
 
-FROM ghcr.io/cairophp/cairo:0.15
+FROM ghcr.io/cairophp/cairo:0.16
 COPY --chown=cairo:cairo . /app
 COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 ```
 
-Pin the minor version (`0.15`): before 1.0 a minor release may change the
+Pin the minor version (`0.16`): before 1.0 a minor release may change the
 PHP API ([Stability](stability.md)). An app that needs a PHP extension
 the binary lacks (phpredis, imagick, mongodb) builds on the native image
 instead: [Adding PHP extensions](extensions.md).
@@ -77,7 +77,7 @@ return $app;
 
 ```dockerfile
 # Dockerfile
-FROM ghcr.io/cairophp/cairo:0.15
+FROM ghcr.io/cairophp/cairo:0.16
 USER root
 RUN mkdir -p /var/lib/cairo/certs && chown cairo:cairo /var/lib/cairo/certs
 COPY --chown=cairo:cairo . /app

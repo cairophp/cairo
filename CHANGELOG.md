@@ -7,6 +7,23 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-11
+
+A server that gets more requests than it can run keeps answering. The
+requests that wait are handed out newest first once the oldest has waited
+0.1 s, and `App::maxQueueWait()` can refuse one that has waited too long
+with a 503. The binary is built with Go 1.27.5 and the newest versions of
+its dependencies, which six security advisories named.
+
+**Upgrading from 0.15.** Nothing changes in an app's code. Two things are
+different once it runs: requests that wait are no longer always served in
+the order they came (`$app->newestFirstAfter(0)` keeps that order), and in
+fiber mode a request whose client left while it waited is never begun.
+Update the stubs package to `^0.16`, and the tags of the image and of the
+builder image to `0.16`; an app with native functions builds its binary
+again with that builder. A Laravel app takes `cairophp/laravel` `^0.3` and
+`cairophp/laravel-octane` `^0.5` for the two settings.
+
 ### Added
 
 - `App::newestFirstAfter()` and `App::maxQueueWait()`: what a server does
@@ -2214,7 +2231,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.15.4...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/cairophp/cairo/compare/v0.15.4...v0.16.0
 [0.15.4]: https://github.com/cairophp/cairo/compare/v0.15.3...v0.15.4
 [0.15.3]: https://github.com/cairophp/cairo/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/cairophp/cairo/compare/v0.15.1...v0.15.2

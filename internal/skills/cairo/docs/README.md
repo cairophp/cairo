@@ -1,4 +1,4 @@
-# Cairo v0.15.4 documentation
+# Cairo v0.16.0 documentation
 
 > Cairo is a PHP application server in one Go binary: HTTP and gRPC servers are declared in PHP, Go does the networking, and every request runs in its own PHP fiber, so a wait suspends only its fiber.
 
@@ -49,7 +49,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Adding PHP extensions: the native image and static builds](extensions.md)
 - [How it works](how-it-works.md)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.15](upgrading.md)
+- [Upgrading to 0.16](upgrading.md)
 
 ## Reference: API
 
@@ -106,6 +106,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Compatibility: the apps and frameworks tested on Cairo](compatibility.md)
 - [Reloading the code: `--watch` and the reload signal](reload.md)
 - [Thread supervision](supervision.md)
+- [Overload: more requests than the server can run](overload.md)
 - [Metrics, health probes and tracing](observability.md)
 
 ## Reference: Tooling

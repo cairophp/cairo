@@ -32,9 +32,10 @@ work as under other PHP servers: see [Streamed answers](streaming.md). After eac
 clears the superglobals and calls `reset()` on everything given to
 `resetAfterRequest()` (any object with a `reset()` method, such as
 `Cairo\Resettable` or Symfony's `ResetInterface`, or a callable). Requests that
-arrive while every thread is busy wait in one first-in, first-out queue, and
-go to the next thread that is free, so a slow request never holds up the ones
-behind it while another thread is idle.
+arrive while every thread is busy wait in one queue, and go to the next
+thread that is free, so a slow request never holds up the ones behind it
+while another thread is idle. They go in the order they came, until the
+server has more of them than it can run: see [overload](overload.md).
 
 **Illustration: Isolated mode: one request per thread, parallel tasks inside it.** On the site this is animated; these are its code and its steps.
 

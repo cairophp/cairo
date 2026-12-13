@@ -3,6 +3,8 @@
 
 #include <php.h>
 
+#include "fiber_data.h"
+
 // Output buffers of a fiber's own. PHP keeps one stack of output buffers
 // (ob_start()) for a thread. Where the requests of a thread run side by
 // side (fiber mode), a fiber that waits with a buffer open would leave it to
@@ -28,6 +30,11 @@ void cairo_fiber_output_idle(void);
 // only, never inside a fiber switch: what a handler holds may have a
 // destructor, which is PHP code.
 void cairo_fiber_output_release(void);
+
+// PHP destroys the fiber that d is of, which never ran again: the buffers
+// it left open (d->output) are dropped at the next
+// cairo_fiber_output_release().
+void cairo_fiber_output_destroyed(cairo_fiber_data *d);
 
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_output_startup(void);

@@ -6,6 +6,7 @@
 #include <zend_fibers.h>
 #include <zend_observer.h>
 
+#include "fiber_data.h"
 #include "fiber_output.h"
 #include "fibers.h"
 
@@ -19,9 +20,8 @@ typedef struct buffers {
 	struct buffers *next;  // among the orphans
 } buffers;
 
-// Where a fiber's buffers wait while it does not run, among the reserved
-// pointers of its context: NULL when it left none open.
-static int slot = -1;
+// A fiber's buffers wait in what Cairo keeps for it while it does not run
+// (`output` of its cairo_fiber_data): NULL when it left none open.
 static __thread bool apart;                 // cairo_fiber_buffers() was called
 static __thread zend_fiber_context *owner;  // whose buffers PHP has now: the scheduler's fiber that ran last, or PHP's main context
 static __thread buffers *orphans;           // of fibers that ended with buffers open
@@ -41,17 +41,19 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 		*b = (buffers){OG(handlers), OG(active), OG(running), NULL};
 		zend_stack_init(&OG(handlers), sizeof(php_output_handler *));
 		OG(active) = OG(running) = NULL;
-		if (owner->status == ZEND_FIBER_STATUS_DEAD) {
+		cairo_fiber_data *d = owner->status == ZEND_FIBER_STATUS_DEAD ? NULL : cairo_fiber_data_for(owner);
+		if (d == NULL) {
 			b->next = orphans;
 			orphans = b;
 		} else {
-			owner->reserved[slot] = b;
+			d->output = b;
 		}
 	}
 	owner = to;
-	buffers *b = to->reserved[slot];
+	cairo_fiber_data *d = cairo_fiber_data_of(to);
+	buffers *b = d != NULL ? d->output : NULL;
 	if (b != NULL) {
-		to->reserved[slot] = NULL;
+		d->output = NULL;
 		zend_stack_destroy(&OG(handlers));  // empty: the fiber that left had none open
 		OG(handlers) = b->handlers;
 		OG(active) = b->active;
@@ -63,10 +65,8 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 PHP_FUNCTION(cairo_fiber_buffers)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	if (slot >= 0) {
-		apart = true;
-		owner = EG(current_fiber_context);
-	}
+	apart = true;
+	owner = EG(current_fiber_context);
 }
 
 // Frees the handlers of a stack that nobody will close, without calling
@@ -101,12 +101,19 @@ void cairo_fiber_output_release(void)
 	}
 }
 
+void cairo_fiber_output_destroyed(cairo_fiber_data *d)
+{
+	buffers *b = d->output;
+	if (b != NULL) {
+		d->output = NULL;
+		b->next = orphans;
+		orphans = b;
+	}
+}
+
 void cairo_fiber_output_startup(void)
 {
-	slot = zend_get_resource_handle("cairo output");
-	if (slot >= 0) {
-		zend_observer_fiber_switch_register(output_switch);
-	}
+	zend_observer_fiber_switch_register(output_switch);
 }
 
 void cairo_fiber_output_request_end(void)

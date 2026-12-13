@@ -7,6 +7,31 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- A loaded phpredis is on the list of extensions that fibers wait in with
+  no line of the app (`Hook::LOADED`), one fiber at a time on each
+  connection, as memcached and mongodb are: tasks that share a client each
+  get their own replies, and fibers with a client each are inside the
+  extension together. A call costs the same as before (1,077 requests a
+  second of 50 commands each against 1,074). `$app->blocking(['redis'])`
+  takes it off the list.
+- `'auto'` threads, the default of `threads()` and `offloadThreads()`, are
+  one for each CPU the process may use: in a container with a CPU limit
+  that is the limit (2 at least), where it was the CPUs of the machine.
+  Each thread boots the app, so a container limited to 2 CPUs of a 12-CPU
+  host started 12 request threads and 12 offload threads. With
+  `GOMAXPROCS` set, `'auto'` counts the machine's CPUs as before.
+
+### Fixed
+
+- Cairo takes one of PHP's reserved pointers, where it took five. PHP has
+  six for the whole process, and an extension that keeps something of its
+  own for each fiber or function asks for one as it starts: a tracer
+  (Datadog's ddtrace), a profiler, a debugger. With opcache's one and
+  Cairo's five none was left for it. What Cairo keeps for a fiber is now
+  one block behind its one pointer.
+
 ## [0.16.0] - 2026-12-11
 
 A server that gets more requests than it can run keeps answering. The

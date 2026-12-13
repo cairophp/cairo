@@ -4,6 +4,8 @@
 #include <php.h>
 #include <zend_fibers.h>
 
+#include "fiber_data.h"
+
 // Request-local statics (Cairo\RequestLocal): static properties that hold
 // one request's state. Each request on a thread keeps its own value, swapped
 // into the property when one of its fibers runs. A registered ini setting
@@ -40,6 +42,10 @@ bool cairo_local_has(const zval *slot);
 // being so when the store it waits in is freed: whoever else holds it may
 // assign it any type from then on.
 void cairo_leave_property(zval *value, const zend_property_info *info);
+
+// PHP destroys the fiber that d is of: its store (d->local, NULL: the boot
+// store) loses the fiber's reference.
+void cairo_local_fiber_destroyed(cairo_fiber_data *d);
 
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_local_startup(void);

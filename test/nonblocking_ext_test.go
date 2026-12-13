@@ -17,6 +17,12 @@ import (
 // no extension (the static one).
 func waitsExtension(t *testing.T) []string {
 	t.Helper()
+	return testExtension(t, "waits")
+}
+
+// testExtension does that for the extension name, of testdata/<name>-ext/<name>.c.
+func testExtension(t *testing.T, name string) []string {
+	t.Helper()
 	config := ""
 	for _, dir := range []string{filepath.Dir(os.Getenv("PHP_BIN")), "/opt/php-zts/bin"} {
 		if _, err := os.Stat(filepath.Join(dir, "php-config")); err == nil {
@@ -33,17 +39,17 @@ func waitsExtension(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	args := append([]string{"-shared", "-fPIC", "-O2", "-o", filepath.Join(dir, "waits.so"), "testdata/waits-ext/waits.c"},
+	args := append([]string{"-shared", "-fPIC", "-O2", "-o", filepath.Join(dir, name+".so"), "testdata/" + name + "-ext/" + name + ".c"},
 		strings.Fields(string(includes))...)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	ini := "extension=" + filepath.Join(dir, "waits.so") + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "waits.ini"), []byte(ini), 0o600); err != nil {
+	ini := "extension=" + filepath.Join(dir, name+".so") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, name+".ini"), []byte(ini), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"PHP_INI_SCAN_DIR=" + dir}
-	loaded := exec.Command(cairoBin, "php", "-r", `exit(extension_loaded("waits") ? 0 : 1);`)
+	loaded := exec.Command(cairoBin, "php", "-r", `exit(extension_loaded("`+name+`") ? 0 : 1);`)
 	loaded.Env = append(os.Environ(), env...)
 	if err := loaded.Run(); err != nil {
 		t.Skip("the binary under test does not load the test extension")

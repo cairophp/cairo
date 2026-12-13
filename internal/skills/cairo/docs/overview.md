@@ -90,6 +90,7 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [Thread supervision](supervision.md)
 - [Overload: more requests than the server can run](overload.md)
 - [Metrics, health probes and tracing](observability.md)
+- [Datadog and other tracing extensions](datadog.md)
 
 ## Tooling
 

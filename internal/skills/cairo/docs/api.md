@@ -1,12 +1,12 @@
 # PHP API
 
-Every class and function of Cairo's PHP API in v0.16.0, with the first
+Every class and function of Cairo's PHP API in v0.16.1, with the first
 line of its documentation. The same text is in your IDE once
 [the stubs](ide.md) are installed (`composer require --dev cairophp/stubs`),
 with the examples and the exceptions each one throws. The pages of this
 reference show them at work.
 
-This page is generated from the stubs: `python3 site/api.py cairo.php v0.16.0 > api.md`.
+This page is generated from the stubs: `python3 site/api.py cairo.php v0.16.1 > api.md`.
 
 ## Cairo
 
@@ -41,9 +41,9 @@ Functions:
   Replace a request thread with a fresh one once, after a request, its PHP memory use (memory_get_usage()) is at least $limit: bytes, or a string such as '256M' (0, the default, never).
 - `recycleLimits(): array`
 - `threads(int|string $threads): static`  
-  Number of PHP threads: 'auto' (one per CPU core) or a number.
+  Number of PHP threads: 'auto' or a number. 'auto', the default, is one for each CPU the process may use: the machine's CPUs, or in a container with a CPU limit the limit, rounded up (2 at least). Each thread boots the app, so name a number where memory is the limit.
 - `offloadThreads(int|string $threads): static`  
-  Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number. With 'auto', the default, an offload thread runs server.php when its first job comes, so an app that never calls offload() does not boot on them. Name a number and they run it as the server starts, as the request threads do.
+  Number of PHP threads for Cairo\offload() jobs: 'auto' (one for each CPU the process may use, as threads() counts them) or a number. With 'auto', the default, an offload thread runs server.php when its first job comes, so an app that never calls offload() does not boot on them. Name a number and they run it as the server starts, as the request threads do.
 - `concurrency(string $mode): static`  
   'fibers' (the default): each PHP thread runs many requests at once. 'isolated': each thread runs one request at a time, for apps that keep request state in globals or singletons. Isolated requests also get $_GET, $_POST, $_COOKIE, $_SERVER and $_REQUEST, and may echo their output and call header() instead of returning a Response. 'classic': isolated, and each request also has a PHP request of its own, as under PHP-FPM: what a request defines (functions, classes, constants, globals, included files) is gone for the next one. For apps that are a set of scripts, such as WordPress (see Http\Server::scripts()).
 - `serve(): void`  

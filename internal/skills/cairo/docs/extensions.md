@@ -24,7 +24,8 @@ ones (memcached, the MongoDB driver, amqp and more) are
 [listed once they are loaded](nonblocking.md#extensions-that-are-listed-once-they-are-loaded),
 and the app lists any other with [`nonBlocking()`](nonblocking.md).
 [Which level each extension can take](extension-levels.md) goes through
-them one by one.
+them one by one. A tracer or a profiler has a page of its own:
+[Datadog and other tracing extensions](datadog.md).
 
 ## The native image
 
@@ -50,7 +51,7 @@ threads load the same.
 
 | Tag | What it follows |
 |---|---|
-| `0.16.0-php8.4-trixie` | That release with PHP 8.4, never moved |
+| `0.16.1-php8.4-trixie` | That release with PHP 8.4, never moved |
 | `0.16-php8.4-trixie` | The newest `0.16.x` with PHP 8.4 |
 | `php8.4-trixie` | The newest release with PHP 8.4 |
 | `0.16-trixie`, `trixie` | The same, with the newest PHP |

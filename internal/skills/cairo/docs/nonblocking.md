@@ -137,7 +137,7 @@ share:
 
 | Level with no line of yours | Extensions |
 |---|---|
-| [A gate for each connection](#a-gate-for-each-connection) | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, ssh2, sqlsrv, odbc, amqp, and PDO's dblib, odbc, sqlsrv and firebird drivers |
+| [A gate for each connection](#a-gate-for-each-connection) | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, redis (phpredis), ssh2, sqlsrv, odbc, amqp, and PDO's dblib, odbc, sqlsrv and firebird drivers |
 | [Taking turns](#taking-turns) | imap, oci8, PDO's oci driver, snmp, grpc, smbclient, gnupg |
 
 So a request that waits inside memcached, or in a query through
@@ -151,6 +151,10 @@ own for instance, blocks the thread as before until
   says.
 - **Cairo's own [hooks](runtime-hooks.md) are not part of it.** Sleeps,
   streams, curl, PDO MySQL and PDO PostgreSQL wait as they did.
+- **phpredis is on it for its gate alone.** Its waits are those of PHP's
+  streams and never held the thread. Listed, a client that the tasks of a
+  request share gives each task its own reply
+  ([measured](extension-levels.md#phpredis-on-a-client-that-tasks-share)).
 - **SQLite and dba are not on it.** Their waits are for a file: the disk,
   and a lock that another connection holds. No level made them faster. List
   them [yourself](extension-levels.md#extensions-with-waits-of-their-own)

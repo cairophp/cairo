@@ -13,10 +13,10 @@ image, in `/usr/share/licenses/cairo`.
 
 | Tag | What it follows |
 |---|---|
-| `0.16.0` | That release with the newest PHP, never moved |
+| `0.16.1` | That release with the newest PHP, never moved |
 | `0.16` | The newest `0.16.x` with the newest PHP |
 | `latest` | The newest release with the newest PHP |
-| `0.16.0-php8.4` | That release with PHP 8.4, never moved |
+| `0.16.1-php8.4` | That release with PHP 8.4, never moved |
 | `0.16-php8.4` | The newest `0.16.x` with PHP 8.4 |
 | `php8.4` | The newest release with PHP 8.4 |
 
@@ -108,13 +108,33 @@ Kubernetes send: it finishes the requests in flight for up to `--grace`
 (30 s). Give the container at least that long (`docker stop -t 35`,
 `terminationGracePeriodSeconds`).
 
-A CPU limit (`docker run --cpus=2`, a limit in Kubernetes) does not set the
-number of PHP threads: Cairo starts one for each CPU of the machine, and
-as many for `offload()`, unless you say how many (`$app->threads(4)`,
-`$app->offloadThreads(2)`, or `--threads` and `--offload-threads`). On a
-large machine with a small limit, say it, or the threads share the little
-CPU time the limit gives. Go's side of Cairo counts the CPUs of the limit
-itself.
+A CPU limit (`docker run --cpus=2`, a limit in Kubernetes) sets the number
+of PHP threads of an app that names none: Cairo starts one request thread
+for each CPU of the limit, rounded up and 2 at least, and as many for
+`offload()`. With `--cpus=2` on a 12-CPU host that is 2 and 2. Up to Cairo
+0.16.0 it was one for each CPU of the machine, 12 and 12 there, each with
+the app booted in it.
+
+| Container | Request threads | Offload threads |
+|---|---|---|
+| No limit, 4 CPUs | 4 | 4 |
+| `--cpus=2` | 2 | 2 |
+| `--cpus=1.5` | 2 | 2 |
+| `--cpus=1` or less | 2 | 2 |
+
+Three things the limit does not tell Cairo:
+
+- A CPU *request* in Kubernetes with no limit, and CPU shares
+  (`--cpu-shares`): the container may use every CPU, so that is what is
+  counted. Name the number (`$app->threads(4)`, `--threads 4`).
+- Memory. Each thread boots the app and has its own `memory_limit`: where
+  memory is what is short, name fewer threads than CPUs.
+- [Isolated and classic mode](modes.md), where a thread runs one request at
+  a time and an app that waits on its database wants more threads than
+  CPUs: name the number there in any case.
+
+With `GOMAXPROCS` set in the environment, Cairo leaves Go's processors as
+you set them and counts the machine's CPUs for the threads, as before.
 
 ## Laravel in the image
 

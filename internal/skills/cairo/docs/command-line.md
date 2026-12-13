@@ -21,8 +21,8 @@ What `cairo serve` does with its argument:
 
 | Option | Default | What it does |
 |---|---|---|
-| `--threads N` | one per CPU core | PHP request threads. Overrides `$app->threads()` |
-| `--offload-threads N` | one per CPU core | PHP threads for `Cairo\offload()` jobs. Overrides `$app->offloadThreads()`. With a number they load the app as the server starts; by default each loads it at its first job |
+| `--threads N` | one per CPU the process may use: the machine's, or [a container's CPU limit](docker.md) | PHP request threads. Overrides `$app->threads()` |
+| `--offload-threads N` | as `--threads` | PHP threads for `Cairo\offload()` jobs. Overrides `$app->offloadThreads()`. With a number they load the app as the server starts; by default each loads it at its first job |
 | `--php-ini FILE` | `$CAIRO_PHP_INI`, then `$PHPRC`, then PHP's own search | A `php.ini` file, or a directory that holds one. Never the current directory |
 | `--grace 30s` | 30 s | How long a stop waits for the requests in flight ([Thread supervision](supervision.md)) |
 | `--drain 5s` | 0 | After a stop signal, how long to keep serving while `/readyz` answers 503 ([Health probes](observability.md#health-and-readiness-probes)) |
@@ -124,7 +124,7 @@ publish again after the app moves to another Cairo release.
 
 ## `cairo version`
 
-Prints the version: `cairo v0.16.0`. From 0.14, a binary that the
+Prints the version: `cairo v0.16.1`. From 0.14, a binary that the
 [builder](native-functions.md#building-a-binary-with-your-functions) made
 also lists the Go modules that were added to it, each with its version and
 checksum.
@@ -137,7 +137,7 @@ checksum.
 | `PHPRC` | `serve`, `php` | PHP's own: where to look for `php.ini` when neither of the above is set |
 | `CAIRO_SCHEDULER=off` | `php` | Run the script with no fiber scheduler, for a program with an event loop of its own ([PHP command line](cli.md#programs-with-their-own-event-loop)) |
 | `CAIRO_PHP_CLI` | `php` | Hand every `cairo php` command to another PHP binary ([PHP command line](cli.md)) |
-| `GOMAXPROCS` | `serve` | Unset, Cairo gives Go one processor per CPU core plus one per PHP thread, so a PHP thread never waits for Go. Set, it is used as it is |
+| `GOMAXPROCS` | `serve` | Unset, Cairo gives Go one processor per CPU the process may use (a container's CPU limit counts) plus one per PHP thread, so a PHP thread never waits for Go. Set, it is used as it is, and the default number of PHP threads is one per CPU of the machine |
 | `GOGC` | `serve` | Unset, Cairo sets Go's collector to 400: Go's heap is small, since request data lives in PHP. Set, it is used as it is |
 | `OTEL_*` | `serve` | The OpenTelemetry settings of `$app->tracing()` ([Tracing](observability.md#tracing)) |
 

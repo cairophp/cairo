@@ -60,7 +60,7 @@ config):
 | Key | Option | Default | Meaning |
 |---|---|---|---|
 | `host`, `port` | `--host`, `--port` | 127.0.0.1, 8000 | listen address |
-| `threads` | `--threads` | `auto` | PHP threads, one booted app each (`auto`: one per CPU the process may use; a container's CPU limit counts, on a Cairo after 0.16.0) |
+| `threads` | `--threads` | `auto` | PHP threads, one booted app each (`auto`: one per CPU the process may use; a container's CPU limit counts, from Cairo 0.16.1) |
 | `in_flight` | `--in-flight` | 8 | requests a thread runs at once, each in its own world |
 | `max_requests` | `--max-requests` | 500 | requests for each in-flight place before the thread is replaced; 0 never |
 | `timeout` | `--timeout` | 30 | seconds a request may take |
@@ -159,7 +159,7 @@ closed.
 
 **phpredis** (`REDIS_CLIENT=phpredis`) is one connection for each
 request's app, so only the tasks of one request share it
-(`Concurrency::run()`, `Cairo\async()`). On a Cairo after 0.16.0 their
+(`Concurrency::run()`, `Cairo\async()`). From Cairo 0.16.1 their
 commands take turns on it with nothing to set. On 0.16.0 and older they
 read each other's replies: add
 `$app->nonBlocking(['redis'], perConnection: true)` to the app's
@@ -169,11 +169,11 @@ own connection.
 
 **The runtime does not boot on Laravel 11 or 12** up to 0.3.0 with the
 pools on (`Cannot bind an instance to a static closure`, from
-`RedisManager`): upgrade the runtime. `pool` set to `off` boots meanwhile.
+`RedisManager`): upgrade the runtime to 0.3.1. `pool` set to `off` boots meanwhile.
 
 ### Datadog and other tracers
 
-Datadog's tracer (`ddtrace`) needs a Cairo after 0.16.0. The runtime and
+Datadog's tracer (`ddtrace`) needs Cairo 0.16.1 or newer. The runtime and
 the driver's fiber mode serve every request of a thread in one PHP request,
 and so does the driver's isolated mode, so the tracer's own root span would
 be the thread's. Set `datadog.trace.generate_root_span = 0` and

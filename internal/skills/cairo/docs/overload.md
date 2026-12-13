@@ -64,6 +64,43 @@ In the same test with `maxQueueWait(1.0)`: 247 good answers a second, and
 the other 500 a second were refused after one second each, not left to time
 out after five.
 
+### Which value, and why set one
+
+Newest first keeps the answers of the many quick. The few requests that
+lose their place wait on, and a client that never gives up waits for as
+long as the overload lasts: that is a long tail in a latency graph (a p99
+of many seconds), beside a median that is as good as on a quiet server.
+`maxQueueWait()` is what ends that tail. Set it on every server that can be
+overloaded:
+
+- **1 to 3 s** for pages and APIs. Nobody is helped by an answer that
+  comes later, and a `503` in time can be retried or sent elsewhere.
+- **Below the shortest timeout in front of the server**: the client's, the
+  load balancer's, the proxy's. A request that waits longer than that is
+  work for nobody.
+- **Not below a burst.** A queue that empties in half a second is not
+  overload. Under about ten times the time of a usual request, the limit
+  refuses requests that would have been answered.
+
+Measured with clients that wait for their answer before they send the next
+request, which is how most load tests and many real callers behave: 100 of
+them for 30 s against 2 PHP threads with `maxInFlight(8)`, a page of 10 ms
+of CPU and a wait of 0.2 s:
+
+| | Good answers a second | Median | 99th percentile |
+|---|---|---|---|
+| Newest first after 0.1 s (the default) | 78.9 | 0.22 s | 31.0 s |
+| Order of arrival (`newestFirstAfter(0)`) | 78.9 | 1.29 s | 1.42 s |
+| The default with `maxQueueWait(2.0)` | 77.0, and 41 refused a second | 0.22 s | 0.51 s |
+
+The server answers as many either way. With such clients the order of
+arrival looks fine, because a client that waits sends nothing new and the
+queue cannot grow past the number of clients. Callers that keep coming
+whatever the server does (browsers, other services, a queue's consumers)
+are the case the first table of this page shows, and there the order of
+arrival answers almost nobody. The default with a longest wait is right
+for both.
+
 ## A client that leaves
 
 A request whose client left while it waited is never run, in any mode. In

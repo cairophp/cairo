@@ -367,8 +367,21 @@ func pick(override, declared int) int {
 	if declared > 0 {
 		return declared
 	}
-	return runtime.NumCPU()
+	return autoThreads
 }
+
+// autoThreads is what 'auto' means: the CPUs the process may use. Go's own
+// default for GOMAXPROCS counts a container's CPU limit (cgroup quota),
+// which runtime.NumCPU() does not: in a container limited to 2 CPUs of a
+// 12-CPU host that was 12 threads, each with its booted app. Read before
+// New() raises GOMAXPROCS, and only where no GOMAXPROCS was set, which
+// would say how many Go threads, not PHP threads, to run.
+var autoThreads = func() int {
+	if os.Getenv("GOMAXPROCS") != "" {
+		return runtime.NumCPU()
+	}
+	return runtime.GOMAXPROCS(0)
+}()
 
 // Errors reports a PHP thread that could not be restarted, and
 // ErrRestartNeeded (see supervise.go). The engine serves on with the threads

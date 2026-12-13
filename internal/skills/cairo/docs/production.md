@@ -119,7 +119,9 @@ Everything about bodies, paths and headers that reaches PHP:
 ## 4. How many threads
 
 `$app->threads()` (or `--threads`) is the number of PHP request threads;
-the default is one per CPU core.
+the default is one per CPU that the process may use. In a container with a
+CPU limit that is the limit, not the host's CPUs
+([Docker](docker.md)).
 
 - **Fiber mode**: one thread holds many requests, so threads follow the
   CPU, not the traffic. The default is right; a little more (1.5 per core)
@@ -129,7 +131,8 @@ the default is one per CPU core.
   database use no CPU, so start at about 4 per core and watch the slowest
   requests (the p99 of the metrics) as you raise it.
 
-`$app->offloadThreads()` is for `offload()` jobs, one per core by default.
+`$app->offloadThreads()` is for `offload()` jobs, as many as the request
+threads by default.
 By default an offload thread loads your app when its first job comes, so an
 app without `offload()` pays nothing for them, and the first job on each
 thread waits for the app's boot there. Name a number and they load the app

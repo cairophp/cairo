@@ -136,7 +136,10 @@ The ten requests now take 0.52 seconds together, on one thread.
 
 - **Each fiber needs a connection of its own**: one per request, or one
   from a [pool](pools.md). Two fibers that wait on one socket fail with
-  `socket is already in use by another fiber`.
+  `socket is already in use by another fiber`. phpredis is the one client
+  on PHP's streams that Cairo gives a gate by itself, so a shared `Redis`
+  object is safe for single commands
+  ([measured](extension-levels.md#phpredis-on-a-client-that-tasks-share)).
 - **The extension must not hold a lock or state of the thread across a
   wait.** If you do not know, leave it taking turns.
   [Which level each extension can take](extension-levels.md) has the

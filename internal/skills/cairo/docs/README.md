@@ -1,4 +1,4 @@
-# Cairo v0.16.0 documentation
+# Cairo v0.16.1 documentation
 
 > Cairo is a PHP application server in one Go binary: HTTP and gRPC servers are declared in PHP, Go does the networking, and every request runs in its own PHP fiber, so a wait suspends only its fiber.
 
@@ -108,6 +108,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Thread supervision](supervision.md)
 - [Overload: more requests than the server can run](overload.md)
 - [Metrics, health probes and tracing](observability.md)
+- [Datadog and other tracing extensions](datadog.md)
 
 ## Reference: Tooling
 

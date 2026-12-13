@@ -41,6 +41,32 @@ request that has waited that long with a 503 and `Retry-After`, a gRPC call
 with UNAVAILABLE
 ([A longest wait, and a 503](overload.md#a-longest-wait-and-a-503)).
 
+## 0.16.1
+
+Nothing to change: the image tag `0.16` and the stubs `^0.16` bring it.
+Three things are different once you run it:
+
+- **A tracing extension can run.** Cairo takes one of PHP's six reserved
+  pointers, where it took five, so Datadog's tracer and its kind find one
+  ([Datadog and other tracing extensions](datadog.md), which also says what
+  to set so that each request is a trace of its own).
+- **A loaded phpredis is listed, with a gate for each connection.** Tasks
+  that share a `Redis` object each get their own replies, and fibers with a
+  client each are inside the extension together as before
+  ([phpredis on a client that tasks share](extension-levels.md#phpredis-on-a-client-that-tasks-share)).
+  An app that listed it itself can drop the line;
+  `$app->blocking(['redis'])` takes it off the list.
+- **`'auto'` threads count a container's CPU limit.** A container limited
+  to 2 CPUs of a 12-CPU host starts 2 request threads and 2 offload
+  threads, where it started 12 and 12. An app that was sized by the
+  machine's CPUs inside such a container names its number
+  (`$app->threads(n)`, `--threads N`); with `GOMAXPROCS` set, `'auto'`
+  counts the machine's CPUs as before
+  ([Docker](docker.md)).
+
+A Laravel app on Laravel 11 or 12 takes `cairophp/laravel` 0.3.1, which
+boots there with the connection pools on.
+
 ## 0.15.1 to 0.15.4
 
 Nothing to change: the image tag `0.15` and the stubs `^0.15` brought

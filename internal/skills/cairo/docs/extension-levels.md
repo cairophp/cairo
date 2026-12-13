@@ -64,7 +64,7 @@ them at the same time from the start.
 | oauth, solr | libcurl, through the curl hook | yes, each fiber on an object of its own | measured |
 | mysqli, PDO MySQL | mysqlnd, on PHP's streams | yes, each fiber on a connection of its own | measured |
 | pgsql, PDO PostgreSQL | the libpq hook | yes, each fiber on a connection of its own | measured |
-| redis (phpredis) | PHP's streams | yes, each fiber on a connection of its own | measured |
+| redis (phpredis) | PHP's streams, and a [gate for each connection](#phpredis-on-a-client-that-tasks-share) once it is loaded | yes, each fiber on a connection of its own; fibers that share a client take turns on it | measured |
 | `shell_exec()`, `exec()`, `system()`, `proc_open()` with its pipes | Cairo's own list | yes | measured |
 | `gethostbyname()`, `gethostbynamel()` | the DNS hook | yes | measured |
 | `dns_get_record()`, `checkdnsrr()`, `getmxrr()`, `gethostbyaddr()` | Cairo's own list | yes | measured |
@@ -88,10 +88,12 @@ With five fibers on one connection:
 - mysqli threw `Commands out of sync` for four of them, and PDO MySQL threw
   error 2014 for two.
 - With pgsql and PDO PostgreSQL the request hung until its deadline.
-- With redis the fibers read each other's replies. The request ended only
-  with the extension's read timeout of 60 s, in errors such as
-  `protocol error, got 'v' as reply type byte`. The thread stayed free
-  meanwhile.
+- With redis, up to Cairo 0.16.0, the fibers read each other's replies.
+  The request ended only with the extension's read timeout of 60 s, in
+  errors such as `protocol error, got 'v' as reply type byte`. The thread
+  stayed free meanwhile. A loaded phpredis now has a gate for each
+  connection with no line of yours, and each fiber gets its own reply:
+  [phpredis on a client that tasks share](#phpredis-on-a-client-that-tasks-share).
 - A curl handle that a second fiber used failed with `easy handle already
   used in multi handle`, and a socket of `fsockopen()` with `socket is
   already in use by another fiber`.
@@ -104,11 +106,57 @@ static property is such a connection. Listed, the driver takes turns, and
 the same five fibers on one connection each got their own answer:
 
 ```php
-$app->nonBlocking(['redis']);   // or 'pdo:mysql', 'mysqli', 'pdo:pgsql', 'pgsql'
+$app->nonBlocking(['pdo:mysql']);   // or 'mysqli', 'pdo:pgsql', 'pgsql'
 ```
 
 Requests that share a connection share its transaction too. Taking turns
 orders their calls and nothing more.
+
+### phpredis on a client that tasks share
+
+phpredis keeps its connection in a PHP stream, so its waits suspend the
+fiber with nothing listed. That is also how a shared client went wrong: one
+task sent its command and waited for the reply, another task of the same
+thread sent its own on the same connection, and each read what was meant
+for the other. A framework hands every caller the same client, so six
+`async()` tasks in one request are enough.
+
+So a loaded phpredis is on [Cairo's list](nonblocking.md#extensions-that-are-listed-once-they-are-loaded)
+with a gate for each connection: a call on a client waits while another
+fiber is inside a call on the same client, and clients of their own are
+used at the same time. There is nothing to write in `server.php`.
+
+Measured with phpredis 6.2.0, Redis 7 and PHP 8.4. Forty requests at once,
+each with six tasks on one client that read a key of their own, 240 values
+in all:
+
+| phpredis | Values that were the task's own, fiber mode | Isolated mode |
+|---|---|---|
+| Not listed (Cairo up to 0.16.0) | 6 to 35 of 240, and requests that hung for 30 s | 39 to 49 of 240 |
+| A gate for each connection (now, with no line) | 240 of 240 | 240 of 240 |
+| Taking turns (`nonBlocking(['redis'])`) | 240 of 240 | 240 of 240 |
+| `concurrent: true` | 33 to 40 of 240 | 25 to 30 of 240 |
+
+The gate costs a call nothing that could be measured. Requests a second on
+2 PHP threads, 32 clients, 50 commands a request:
+
+| phpredis | A client for each request | One client that six tasks share |
+|---|---|---|
+| Not listed | 1,074 and 1,141 | 206 to 240, with wrong values |
+| A gate for each connection | 1,077 and 1,113 | 422 and 455 |
+| Taking turns | 355 and 383 | 415 and 426 |
+
+Taking turns is slower with a client for each request because every call of
+the thread waits for every other, whichever client it is on. Leave phpredis
+at its gate.
+
+A gate orders calls and nothing more. `MULTI` to `EXEC`, a pipeline and a
+subscription are several calls that belong together: on a client that
+fibers share, another fiber's command lands in the middle. Give such code a
+client of its own. Predis is PHP code on a stream and has no gate: two
+fibers on one Predis client fail with `socket is already in use by another
+fiber`, so each fiber takes its own, from a [pool](pools.md) for instance
+(the Laravel runtime pools Predis by itself).
 
 ## Extensions with waits of their own
 

@@ -121,7 +121,9 @@ own and have it check what you need.
 
 `$app->tracing()` makes every HTTP request and every gRPC call a span, and
 sends the spans in batches to a collector with OTLP over HTTP. It is the
-OpenTelemetry Go SDK, set up by Cairo.
+OpenTelemetry Go SDK, set up by Cairo. A tracer that is a PHP extension,
+such as Datadog's, is another thing:
+[Datadog and other tracing extensions](datadog.md).
 
 ```php
 $app->tracing(service: 'orders', endpoint: 'http://otel-collector:4318', sample: 0.1);

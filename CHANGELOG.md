@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-13
+
+Tracing extensions can run, a shared phpredis client is safe with nothing
+to set, and `'auto'` threads follow a container's CPU limit. No change to
+the PHP API: an app on the image tag `0.16` and the stubs `^0.16` has
+nothing to change. An app that was sized by the machine's CPUs inside a
+container with a CPU limit names its number of threads.
+
 ### Changed
 
 - A loaded phpredis is on the list of extensions that fibers wait in with
@@ -2256,7 +2264,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/cairophp/cairo/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/cairophp/cairo/compare/v0.15.4...v0.16.0
 [0.15.4]: https://github.com/cairophp/cairo/compare/v0.15.3...v0.15.4
 [0.15.3]: https://github.com/cairophp/cairo/compare/v0.15.2...v0.15.3

@@ -60,12 +60,12 @@ config):
 | Key | Option | Default | Meaning |
 |---|---|---|---|
 | `host`, `port` | `--host`, `--port` | 127.0.0.1, 8000 | listen address |
-| `threads` | `--threads` | `auto` | PHP threads, one booted app each (`auto`: one per CPU) |
+| `threads` | `--threads` | `auto` | PHP threads, one booted app each (`auto`: one per CPU the process may use; a container's CPU limit counts, on a Cairo after 0.16.0) |
 | `in_flight` | `--in-flight` | 8 | requests a thread runs at once, each in its own world |
 | `max_requests` | `--max-requests` | 500 | requests for each in-flight place before the thread is replaced; 0 never |
 | `timeout` | `--timeout` | 30 | seconds a request may take |
 | `stop_when_client_leaves` | `--stop-when-client-leaves` | off | end a request at its next wait once its client is gone (runtime 0.3+) |
-| `max_queue_wait` | `--max-queue-wait` | 0 | seconds a request may wait for a place before it gets a 503; 0 no limit (runtime 0.3+, Cairo 0.16+) |
+| `max_queue_wait` | `--max-queue-wait` | 0 | seconds a request may wait for a place before it gets a 503; 0 no limit (runtime 0.3+, Cairo 0.16+). Set 1 to 3 in production: without it the requests that lose their place under overload wait as long as the overload lasts |
 | `pool` | `--pool` | `request` | database and Redis connections from the thread's pools: `request`, `statement` or `off` |
 | `pool_max` | `--pool-max` | `in_flight` | connections a thread opens to one server |
 | `warm` | `--warm` | none | paths each thread requests once before it serves |
@@ -156,6 +156,51 @@ clusters. Size the database for `threads × pool max` connections. A
 transaction a request left open is rolled back when its connection goes
 back; a Redis client between `MULTI` and `EXEC` at the end of a request is
 closed.
+
+**phpredis** (`REDIS_CLIENT=phpredis`) is one connection for each
+request's app, so only the tasks of one request share it
+(`Concurrency::run()`, `Cairo\async()`). On a Cairo after 0.16.0 their
+commands take turns on it with nothing to set. On 0.16.0 and older they
+read each other's replies: add
+`$app->nonBlocking(['redis'], perConnection: true)` to the app's
+`server.php`, or use Predis. A `MULTI`/`EXEC`, a pipeline or a
+subscription that tasks share is wrong on any client: give each task its
+own connection.
+
+**The runtime does not boot on Laravel 11 or 12** up to 0.3.0 with the
+pools on (`Cannot bind an instance to a static closure`, from
+`RedisManager`): upgrade the runtime. `pool` set to `off` boots meanwhile.
+
+### Datadog and other tracers
+
+Datadog's tracer (`ddtrace`) needs a Cairo after 0.16.0. The runtime and
+the driver's fiber mode serve every request of a thread in one PHP request,
+and so does the driver's isolated mode, so the tracer's own root span would
+be the thread's. Set `datadog.trace.generate_root_span = 0` and
+`datadog.trace.auto_flush_enabled = 1` in `php.ini` and open a span for
+each request in a middleware that is first in the stack:
+
+```php
+public function handle(Request $request, Closure $next): Response
+{
+    $span = \DDTrace\start_span();
+    $span->name = 'web.request';
+    try {
+        return $next($request);
+    } finally {
+        // The route is known once the router has run.
+        $span->resource = $request->method() . ' ' . ($request->route()?->uri() ?? 'unmatched');
+        \DDTrace\close_span();
+    }
+}
+```
+
+Name the resource by the route's pattern, never the path (one resource for
+each id otherwise). The `cairo` skill's `references/deploy.md` has the
+table by mode and how a task joins its request's trace. What Datadog's own
+Laravel integration adds on Cairo was not measured: check the first traces
+before you rely on them. For a span per request with nothing to write,
+`$app->tracing()` exports OTLP, which a Datadog Agent takes.
 
 ### Concurrency inside a request
 

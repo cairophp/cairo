@@ -44,6 +44,7 @@
 #include "sockets.h"
 #include "offload.h"
 #include "waitops.h"
+#include "fiber_data.h"
 #include "fiber_local.h"
 #include "worlds.h"
 #include "fiber_output.h"
@@ -260,39 +261,22 @@ static const zend_function_entry cairo_functions[] = {
 // PDO's constructor turns warnings into PDOException while it connects. With
 // hooks, that call can suspend its fiber, and the mode, a per-thread global,
 // would leak into whichever fiber runs next (and be "restored" wrongly
-// later). Cairo keeps the mode per fiber and swaps it on every fiber switch.
-
-typedef struct {
-	zend_error_handling_t error_handling;
-	zend_class_entry *exception_class;
-	int guards;       // cairo_guard() calls running in this fiber
-	int64_t told;     // when Context\DeadlineExceeded was last thrown here, on hrtime()'s clock
-	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
-	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
-} cairo_fiber_state;
-
-static int cairo_fiber_slot = -1;
+// later). Cairo keeps the mode per fiber (cairo_fiber_state in fiber_data.h)
+// and swaps it on every fiber switch.
 
 static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
-	cairo_fiber_state *st = from->reserved[cairo_fiber_slot];
-	if (from->status == ZEND_FIBER_STATUS_DEAD) {
-		free(st);
-		from->reserved[cairo_fiber_slot] = NULL;
-	} else {
-		if (st == NULL) {
-			st = calloc(1, sizeof(*st));
-			from->reserved[cairo_fiber_slot] = st;
-		}
-		if (st != NULL) {
-			st->error_handling = EG(error_handling);
-			st->exception_class = EG(exception_class);
+	if (from->status != ZEND_FIBER_STATUS_DEAD) {
+		cairo_fiber_data *d = cairo_fiber_data_for(from);
+		if (d != NULL) {
+			d->state.error_handling = EG(error_handling);
+			d->state.exception_class = EG(exception_class);
 		}
 	}
-	cairo_fiber_state *next = to->reserved[cairo_fiber_slot];
+	cairo_fiber_data *next = cairo_fiber_data_of(to);
 	if (next != NULL) {
-		EG(error_handling) = next->error_handling;
-		EG(exception_class) = next->exception_class;
+		EG(error_handling) = next->state.error_handling;
+		EG(exception_class) = next->state.exception_class;
 	} else if (to->status == ZEND_FIBER_STATUS_INIT) {
 		// A new fiber starts with PHP's normal error handling.
 		EG(error_handling) = EH_NORMAL;
@@ -423,20 +407,11 @@ void cairo_interrupt(int tid)
 // a classic request runs; created when missing.
 static cairo_fiber_state *cairo_current_fiber_state(void)
 {
-	if (cairo_fiber_slot < 0 || EG(current_fiber_context) == NULL) {
+	if (EG(current_fiber_context) == NULL) {
 		return NULL;
 	}
-	zend_fiber_context *ctx = EG(current_fiber_context);
-	cairo_fiber_state *st = ctx->reserved[cairo_fiber_slot];
-	if (st == NULL) {
-		st = calloc(1, sizeof(*st));
-		if (st != NULL) {
-			st->error_handling = EG(error_handling);
-			st->exception_class = EG(exception_class);
-		}
-		ctx->reserved[cairo_fiber_slot] = st;
-	}
-	return st;
+	cairo_fiber_data *d = cairo_fiber_data_for(EG(current_fiber_context));
+	return d != NULL ? &d->state : NULL;
 }
 
 // The state of the fiber whose request the running code belongs to
@@ -449,7 +424,8 @@ static cairo_fiber_state *cairo_owner_state(void)
 	if (owner == NULL || owner == EG(current_fiber_context)) {
 		return cairo_current_fiber_state();
 	}
-	return cairo_fiber_slot < 0 ? NULL : owner->reserved[cairo_fiber_slot];
+	cairo_fiber_data *d = cairo_fiber_data_of(owner);
+	return d != NULL ? &d->state : NULL;
 }
 
 void cairo_throw_deadline(void)
@@ -608,19 +584,20 @@ static void cairo_opcache_disguise(void);
 static PHP_MINIT_FUNCTION(cairo)
 {
 	cairo_opcache_disguise();
+	// First: the extensions and the core's files below all use the one
+	// reserved pointer it takes.
+	if (cairo_fiber_data_startup() == FAILURE) {
+		zend_error(E_CORE_WARNING, "cairo: the %d reserved pointers of PHP are all taken by extensions that started before", ZEND_MAX_RESERVED_RESOURCES);
+		return FAILURE;
+	}
 	if (cairo_extensions_startup() == FAILURE) {
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
-	if (cairo_fibers_startup() == FAILURE) {
-		return FAILURE;
-	}
-	cairo_fiber_slot = zend_get_resource_handle("cairo");
-	if (cairo_fiber_slot >= 0) {
-		zend_observer_fiber_switch_register(cairo_fiber_switch);
-	}
+	cairo_fibers_startup();
+	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
 	cairo_prev_throw = zend_throw_exception_hook;
@@ -630,11 +607,6 @@ static PHP_MINIT_FUNCTION(cairo)
 
 static PHP_RSHUTDOWN_FUNCTION(cairo)
 {
-	// PHP's main context never ends as a fiber does: its state goes here.
-	if (cairo_fiber_slot >= 0 && EG(main_fiber_context) != NULL) {
-		free(EG(main_fiber_context)->reserved[cairo_fiber_slot]);
-		EG(main_fiber_context)->reserved[cairo_fiber_slot] = NULL;
-	}
 	cairo_fibers_shutdown();
 	cairo_sockets_forget_waits();
 	cairo_extensions_request_shutdown();

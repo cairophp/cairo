@@ -27,7 +27,7 @@ is done by Go and suspends only the fiber, also without ext/openssl.
 
 | Level | Extensions |
 |---|---|
-| A gate for each connection | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, ssh2, sqlsrv, odbc, amqp; PDO dblib, odbc, sqlsrv, firebird |
+| A gate for each connection | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, redis (phpredis), ssh2, sqlsrv, odbc, amqp; PDO dblib, odbc, sqlsrv, firebird |
 | Taking turns | imap, oci8, PDO oci (max 16 at once), snmp, grpc, smbclient, gnupg |
 
 Not listed: SQLite and dba (file waits; list them yourself if locks are held
@@ -66,6 +66,21 @@ client (a static Redis/Memcached client): each call gets its own answer,
 but a multi-step sequence (a transaction, a pipeline, `MULTI`/`EXEC`) needs
 a connection of its own, from a `Cairo\Pool`.
 
+What is safe to share between fibers (two requests, or the `async()` tasks
+of one request), for single calls:
+
+| Client | Shared by fibers | Why |
+|---|---|---|
+| phpredis (`Redis`), memcached, mongodb, the others of the table above | yes | a gate for each connection: one fiber at a time on a client, with no line of yours |
+| Predis, a raw `fsockopen()`/`stream_socket_client()` stream | no: `socket is already in use by another fiber` | PHP code on a stream has no gate; one client per fiber, or a `Cairo\Pool` |
+| PDO MySQL/PostgreSQL, mysqli, pgsql | no: `Commands out of sync`, error 2014, or a hang until the deadline | one connection per fiber (`Cairo\Pool`), or list the driver (`nonBlocking(['pdo:mysql'])`) to make a shared one take turns |
+| A curl handle | no: `easy handle already used in multi handle` | one handle per fiber |
+
+Cairo 0.16.0 and older did not list phpredis: tasks that shared a `Redis`
+object read each other's replies. On such a binary add
+`$app->nonBlocking(['redis'], perConnection: true)`. Never give phpredis
+`concurrent: true` with a shared client.
+
 A deadline or a client that leaves, during a wait, **closes that
 connection**. Its next use fails; reconnect.
 
@@ -92,7 +107,11 @@ connection**. Its next use fails; reconnect.
   another fiber`; a second PDO gets a non-persistent connection. Use them in
   isolated/classic mode; use `Cairo\Pool` in fiber mode.
 - **Redis**: Predis and phpredis go over hooked streams. phpredis needs the
-  native image or glibc binary (not in the static binary).
+  native image or glibc binary (not in the static binary), and is listed
+  with a gate for each connection once loaded: a shared `Redis` object
+  gives each fiber its own reply; `MULTI`/`EXEC`, pipelines and
+  subscriptions still need a client of their own. Predis: one client per
+  fiber (a pool).
 
 ## Finding what still blocks
 

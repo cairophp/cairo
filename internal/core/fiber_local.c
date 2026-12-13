@@ -27,6 +27,7 @@
 #include <zend_ini.h>
 #include <zend_observer.h>
 
+#include "fiber_data.h"
 #include "fiber_local.h"
 #include "worlds.h"
 
@@ -56,9 +57,6 @@ static __thread cairo_local_store *cairo_dead;  // unreferenced, freed at the ne
 static __thread zend_ini_entry *cairo_inis[CAIRO_LOCAL_INI_MAX];  // the registered ini settings
 static __thread uint32_t cairo_ini_count;
 static __thread cairo_local_store *cairo_ini_live;  // whose settings PHP has now; NULL: nobody's that still runs
-
-// A fiber's store, in a reserved slot of its context (NULL: the boot store).
-static int cairo_local_slot = -1;
 
 static cairo_local_store *cairo_running(void)
 {
@@ -223,7 +221,8 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (cairo_slot_count == 0 && cairo_ini_count == 0) {
 		return;
 	}
-	cairo_local_store *next = to->reserved[cairo_local_slot];
+	cairo_fiber_data *d = cairo_fiber_data_of(to);
+	cairo_local_store *next = d != NULL ? d->local : NULL;
 	// A fiber that no request was bound to is one that the app's code made
 	// (new Fiber): it runs with the values of the code that resumed it, as
 	// a function it called would. With the boot values instead, what it
@@ -234,10 +233,10 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 	cairo_local_move(next);
 }
 
-static void cairo_local_destroy(zend_fiber_context *ctx)
+void cairo_local_fiber_destroyed(cairo_fiber_data *d)
 {
-	cairo_release(ctx->reserved[cairo_local_slot]);
-	ctx->reserved[cairo_local_slot] = NULL;
+	cairo_release(d->local);
+	d->local = NULL;
 }
 
 bool cairo_local_has(const zval *slot)
@@ -280,7 +279,7 @@ PHP_FUNCTION(cairo_local_ini)
 		RETURN_THROWS();
 	}
 	zend_ini_entry *e = zend_hash_find_ptr(EG(ini_directives), name);
-	if (cairo_local_slot < 0 || e == NULL || (e->modifiable & ZEND_INI_USER) == 0) {
+	if (e == NULL || (e->modifiable & ZEND_INI_USER) == 0) {
 		RETURN_FALSE;
 	}
 	for (uint32_t i = 0; i < cairo_ini_count; i++) {
@@ -345,8 +344,12 @@ PHP_FUNCTION(cairo_local_register)
 
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 {
-	if (cairo_local_slot < 0 || (cairo_slot_count == 0 && cairo_ini_count == 0)) {
+	if (cairo_slot_count == 0 && cairo_ini_count == 0) {
 		return;
+	}
+	cairo_fiber_data *d = cairo_fiber_data_for(ctx);
+	if (d == NULL) {
+		return;  // no memory: the fiber runs with the values of whoever resumes it
 	}
 	cairo_free_dead();
 	cairo_local_store *s = NULL;
@@ -358,8 +361,8 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 		}
 		s->refs++;  // the fiber's
 	}
-	cairo_local_store *old = ctx->reserved[cairo_local_slot];
-	ctx->reserved[cairo_local_slot] = s;
+	cairo_local_store *old = d->local;
+	d->local = s;
 	if (ctx == EG(current_fiber_context)) {
 		// Rebinding the running fiber: move the slots to the new store now.
 		cairo_local_move(s);
@@ -397,10 +400,9 @@ void cairo_local_shutdown(void)
 		return;  // no slot, or after a fatal error, when PHP drops the memory as it is
 	}
 	// PHP's main context is not destroyed as a fiber's is.
-	zend_fiber_context *main_ctx = EG(main_fiber_context);
-	if (main_ctx != NULL) {
-		cairo_release(main_ctx->reserved[cairo_local_slot]);
-		main_ctx->reserved[cairo_local_slot] = NULL;
+	cairo_fiber_data *d = EG(main_fiber_context) != NULL ? cairo_fiber_data_of(EG(main_fiber_context)) : NULL;
+	if (d != NULL) {
+		cairo_local_fiber_destroyed(d);
 	}
 	cairo_local_store *s;
 	ZEND_HASH_FOREACH_PTR(&cairo_requests, s) {
@@ -439,9 +441,5 @@ void cairo_local_request_end(void)
 
 void cairo_fiber_local_startup(void)
 {
-	cairo_local_slot = zend_get_resource_handle("cairo request-local");
-	if (cairo_local_slot >= 0) {
-		zend_observer_fiber_switch_register(cairo_local_switch);
-		zend_observer_fiber_destroy_register(cairo_local_destroy);
-	}
+	zend_observer_fiber_switch_register(cairo_local_switch);
 }

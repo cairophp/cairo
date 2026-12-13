@@ -102,6 +102,14 @@ int64_t cairo_stack_deadline(void);
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
 
+// The one index that Cairo has among PHP's reserved pointers, which PHP has
+// six of for the whole process and every tracer and profiler wants one of
+// (fiber_data.h). The core uses it on fiber contexts; an extension may use
+// it on what the core keeps nothing for: a function's reserved pointers
+// (internal_function.reserved[]), which only one extension can, so name
+// the user here. Set before any extension starts, never below 0.
+int cairo_reserved_pointer(void);
+
 // Whether the PHP request of the calling thread is the request's own, and
 // ends with it (classic mode): what PHP keeps for a PHP request is then
 // that request's, as under PHP-FPM. Everywhere else the PHP request is the

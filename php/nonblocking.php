@@ -73,12 +73,18 @@ namespace Cairo\Internal {
          * whole thread, or failed with many connecting at once, and take
          * turns, which was right for every one of them. Not SQLite or dba:
          * a listed sync is a Go operation, and no level made them faster.
+         * redis (phpredis) is here for its gate alone: its waits are those
+         * of PHP's streams, which suspend the fiber listed or not, so a
+         * client that fibers share was read by one while another had sent
+         * its command, and each got the other's reply. The gate measured
+         * no cost for a call (1,077 requests a second of 50 commands each
+         * against 1,074).
          */
         public const LOADED = [
             'sockets' => self::EACH, 'ftp' => self::EACH, 'ldap' => self::EACH, 'gearman' => self::EACH,
             'http' => self::EACH, 'pdo:dblib' => self::EACH, 'pdo:odbc' => self::EACH,
             'pdo:sqlsrv' => self::EACH, 'pdo:firebird' => self::EACH,
-            'memcached' => self::EACH, 'mongodb' => self::EACH, 'ssh2' => self::EACH,
+            'memcached' => self::EACH, 'mongodb' => self::EACH, 'redis' => self::EACH, 'ssh2' => self::EACH,
             'sqlsrv' => self::EACH, 'odbc' => self::EACH, 'amqp' => self::EACH,
             'imap' => self::TURNS, 'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS,
             'grpc' => self::TURNS, 'smbclient' => self::TURNS, 'gnupg' => self::TURNS,

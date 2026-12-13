@@ -8,6 +8,7 @@
 #include <zend_observer.h>
 
 #include "extension.h"
+#include "fiber_data.h"
 #include "fiber_local.h"
 #include "fiber_output.h"
 #include "fibers.h"
@@ -28,9 +29,13 @@
 #define CAIRO_IDLE_FLOOR 8
 #define CAIRO_IDLE_PERIOD 1000000000  // ns
 
-// Where a fiber's context is, among the reserved pointers of its
-// zend_fiber_context: a reference to the Cairo\Context object, or NULL.
-static int slot = -1;
+// The Cairo\Context that a fiber is bound to, or NULL: a reference, in what
+// Cairo keeps for the fiber (fiber_data.h).
+static zend_always_inline zend_object *bound_to(const zend_fiber_context *ctx)
+{
+	const cairo_fiber_data *d = cairo_fiber_data_of(ctx);
+	return d != NULL ? d->context : NULL;
+}
 
 // All per thread, in the memory of its PHP request (cairo_fibers_request_end()
 // forgets them once it has ended). Each list holds a reference to its fibers.
@@ -148,13 +153,13 @@ zend_result cairo_fiber_suspend(zval *ret)
 // A fiber's context is released only from PHP functions, never while a
 // fiber is destroyed: what the context holds may have destructors, and PHP
 // code must not run inside a fiber switch.
-static void fiber_destroyed(zend_fiber_context *ctx)
+void cairo_fiber_context_destroyed(cairo_fiber_data *d)
 {
-	zend_object *context = ctx->reserved[slot];
+	zend_object *context = d->context;
 	if (context == NULL) {
 		return;
 	}
-	ctx->reserved[slot] = NULL;
+	d->context = NULL;
 	if (norphans == orphans_cap) {
 		orphans_cap = orphans_cap == 0 ? 16 : orphans_cap * 2;
 		orphans = safe_erealloc(orphans, orphans_cap, sizeof(*orphans), 0);
@@ -172,11 +177,15 @@ static void release_orphans(void)
 
 static void set_context(zend_fiber_context *ctx, zend_object *context)
 {
-	zend_object *old = ctx->reserved[slot];
+	cairo_fiber_data *d = context != NULL ? cairo_fiber_data_for(ctx) : cairo_fiber_data_of(ctx);
+	if (d == NULL) {
+		return;  // nothing to take off, or no memory: the fiber stays bound to none
+	}
+	zend_object *old = d->context;
 	if (context != NULL) {
 		GC_ADDREF(context);
 	}
-	ctx->reserved[slot] = context;
+	d->context = context;
 	if (old != NULL) {
 		OBJ_RELEASE(old);
 	}
@@ -184,13 +193,13 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 
 bool cairo_fiber_bound(const zend_fiber_context *ctx)
 {
-	return ctx->reserved[slot] != NULL;
+	return bound_to(ctx) != NULL;
 }
 
 zend_fiber_context *cairo_fiber_owner(void)
 {
 	zend_fiber_context *ctx = EG(current_fiber_context);
-	while (ctx != NULL && ctx->reserved[slot] == NULL && ctx != EG(main_fiber_context) && ctx->kind == zend_ce_fiber) {
+	while (ctx != NULL && bound_to(ctx) == NULL && ctx != EG(main_fiber_context) && ctx->kind == zend_ce_fiber) {
 		ctx = zend_fiber_from_context(ctx)->caller;
 	}
 	return ctx;
@@ -198,7 +207,7 @@ zend_fiber_context *cairo_fiber_owner(void)
 
 bool cairo_fiber_parks(void)
 {
-	return EG(active_fiber) != NULL && EG(current_fiber_context)->reserved[slot] != NULL;
+	return EG(active_fiber) != NULL && bound_to(EG(current_fiber_context)) != NULL;
 }
 
 // cairo_fiber_context(bool $owner = false): ?object
@@ -214,7 +223,7 @@ PHP_FUNCTION(cairo_fiber_context)
 		Z_PARAM_BOOL(owner)
 	ZEND_PARSE_PARAMETERS_END();
 	zend_fiber_context *ctx = owner ? cairo_fiber_owner() : EG(current_fiber_context);
-	zend_object *context = ctx != NULL ? ctx->reserved[slot] : NULL;
+	zend_object *context = ctx != NULL ? bound_to(ctx) : NULL;
 	if (context == NULL) {
 		RETURN_NULL();
 	}
@@ -248,7 +257,7 @@ static ZEND_METHOD(Cairo_Internal_CurrentContext, current)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	zend_fiber_context *ctx = EG(current_fiber_context);
-	zend_object *context = ctx != NULL ? ctx->reserved[slot] : NULL;
+	zend_object *context = ctx != NULL ? bound_to(ctx) : NULL;
 	if (context == NULL) {
 		zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context"), 0);
 		zend_class_entry *ce = zend_lookup_class(name);
@@ -310,7 +319,7 @@ int64_t cairo_stack_deadline(void)
 	if (owner == NULL || owner == EG(main_fiber_context)) {
 		return stack_deadline;
 	}
-	zend_object *context = owner->reserved[slot];
+	zend_object *context = bound_to(owner);
 	if (owner == EG(current_fiber_context) || context == NULL) {
 		return 0;   // a fiber of the scheduler's parks, and its wait ends with its context
 	}
@@ -578,13 +587,8 @@ void cairo_fibers_request_end(void)
 	stack_deadline = 0;
 }
 
-zend_result cairo_fibers_startup(void)
+void cairo_fibers_startup(void)
 {
-	slot = zend_get_resource_handle("cairo fibers");
-	if (slot < 0) {
-		return FAILURE;  // every reserved pointer of a fiber is taken
-	}
-	zend_observer_fiber_destroy_register(fiber_destroyed);
 	// A class declared in PHP gets a method written in C only from a
 	// parent: Context::current() is called at every wait and by the app,
 	// and written in PHP it cost a PHP call around the lines above.
@@ -592,5 +596,4 @@ zend_result cairo_fibers_startup(void)
 	INIT_CLASS_ENTRY(ce, "Cairo\\Internal\\CurrentContext", current_context_methods);
 	zend_class_entry *registered = zend_register_internal_class(&ce);
 	registered->ce_flags |= ZEND_ACC_EXPLICIT_ABSTRACT_CLASS;
-	return SUCCESS;
 }

@@ -4,6 +4,8 @@
 #include <php.h>
 #include <zend_fibers.h>
 
+#include "fiber_data.h"
+
 // The fibers of a PHP thread, as its scheduler keeps them (fibers.c): the
 // context each one runs under, the idle ones that wait for their next job,
 // and the queue of those to resume. scheduler.php decides what runs; this
@@ -46,8 +48,12 @@ uint32_t cairo_fibers_queued(void);
 // longest the thread may sleep, or -1.
 int64_t cairo_fibers_trim(int64_t now);
 
+// PHP destroys the fiber that d is of: the context it was bound to
+// (d->context) is released at the next call of a PHP function of this file.
+void cairo_fiber_context_destroyed(cairo_fiber_data *d);
+
 // At module startup.
-zend_result cairo_fibers_startup(void);
+void cairo_fibers_startup(void);
 
 // At request shutdown, after the destructors: frees the stacks of the
 // fibers that a fatal error left suspended, and otherwise what the lists

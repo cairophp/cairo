@@ -49,8 +49,9 @@ typedef struct direct_fn {
 } direct_fn;
 
 // A PHP function to its direct_fn. PHP has six reserved pointers for a
-// function and the engine's own extensions use them up, so the function
-// is found by its address: one lookup with no hashing of a string. The
+// function, which every extension of the process shares, and the one that
+// Cairo has is the non-blocking list's (nonblock.c), so the function is
+// found by its address: one lookup with no hashing of a string. The
 // low bits of an address are zero and would put every key in a few
 // chains of the table, so they are shifted out.
 static HashTable functions;

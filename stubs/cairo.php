@@ -76,17 +76,24 @@ namespace Cairo {
     {
         use AppLimits;
 
-        /** Number of PHP threads: 'auto' (one per CPU core) or a number. */
+        /**
+         * Number of PHP threads: 'auto' or a number. 'auto', the default,
+         * is one for each CPU the process may use: the machine's CPUs, or
+         * in a container with a CPU limit the limit, rounded up (2 at
+         * least). Each thread boots the app, so name a number where memory
+         * is the limit.
+         */
         public function threads(int|string $threads): static
         {
         }
 
         /**
-         * Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU
-         * core) or a number. With 'auto', the default, an offload thread
-         * runs server.php when its first job comes, so an app that never
-         * calls offload() does not boot on them. Name a number and they run
-         * it as the server starts, as the request threads do.
+         * Number of PHP threads for Cairo\offload() jobs: 'auto' (one for
+         * each CPU the process may use, as threads() counts them) or a
+         * number. With 'auto', the default, an offload thread runs
+         * server.php when its first job comes, so an app that never calls
+         * offload() does not boot on them. Name a number and they run it as
+         * the server starts, as the request threads do.
          */
         public function offloadThreads(int|string $threads): static
         {

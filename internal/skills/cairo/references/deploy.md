@@ -56,8 +56,13 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 - `server.php` must listen on `:8080`, not `127.0.0.1`.
 - Ports below 1024 need `USER root`; `-p 80:8080` does not.
 - `/usr/local/bin/php` links to cairo: `docker run --rm my-app php artisan migrate --force`.
-- A CPU limit does not set the PHP thread count (it counts the machine's
-  CPUs): set `threads()`/`--threads` and `offloadThreads()` when limited.
+- A CPU limit (`--cpus=2`, a Kubernetes CPU limit) sets the default thread
+  count: one request thread and one offload thread per CPU of the limit,
+  rounded up, 2 at least (`--cpus=2` on a 12-CPU host: 2 + 2). Not seen: a
+  Kubernetes CPU *request* without a limit, CPU shares, and memory. Each
+  thread boots the app, so where memory is short set `threads()`/`--threads`
+  lower. Cairo 0.16.0 and older counted the machine's CPUs: set the number
+  there. Do not read `/sys/fs/cgroup/cpu.max` yourself.
 - Stop timeout ≥ `--drain` + `--grace` (30 s default):
   `docker stop -t 35`, `terminationGracePeriodSeconds`.
 
@@ -82,11 +87,12 @@ opcache; `opcache.jit = disable` turns the JIT off.
 
 ## Threads and memory
 
-- `$app->threads(n)` / `--threads`: request threads (default one per core).
+- `$app->threads(n)` / `--threads`: request threads (default one per CPU
+  the process may use: the machine's, or a container's CPU limit).
   Fiber mode: follow CPUs (1 to 1.5 per core). Isolated/classic: threads =
   concurrent requests; start at ~4 per core for I/O-heavy apps and watch
   p99.
-- `$app->offloadThreads(n)`: CPU jobs, one per core. Named, they boot the
+- `$app->offloadThreads(n)`: CPU jobs, as many as the request threads by default. Named, they boot the
   app at the start; unnamed, each boots it at its first job.
 - Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
   memory) ends the whole thread: its in-flight requests get 500, the thread
@@ -100,6 +106,13 @@ opcache; `opcache.jit = disable` turns the JIT off.
   default): a request that waited that long gets a 503 with `Retry-After`
   (gRPC: UNAVAILABLE) and is not run. In fiber mode set `maxInFlight()` for
   both to apply. A request whose client left while it waited is never run.
+  **Set `maxQueueWait()` in production**: 1 to 3 s for pages and APIs,
+  below the shortest timeout in front of the server (client, load balancer,
+  proxy), not below about ten times a usual request. Without it the few
+  requests that lose their place under overload wait as long as the
+  overload lasts (a p99 of many seconds beside a fine median); with it they
+  get a 503 in time. Do not turn newest-first off to fix a p99: with
+  clients that keep coming, arrival order answers almost nobody.
 - `$app->maxRequests(10_000)->maxMemory('256M')`: recycle a thread after n
   requests or when `memory_get_usage()` passes the limit; no request is
   cut. Frequent `php thread not recycled yet` logs mean very long requests
@@ -138,6 +151,40 @@ $http->use(Middleware::accessLog());                  // or log in the proxy
 Metrics: `cairo_http_request_duration_seconds` (method, route, status),
 `cairo_grpc_call_duration_seconds`, `cairo_php_*`, Go runtime, process.
 Logs: structured `time=... level=... msg=...` lines on stderr.
+
+### Datadog and other tracing extensions (ddtrace, Xdebug, Blackfire...)
+
+They load like any extension (native image or glibc binary, ZTS build).
+Cairo 0.16.0 and older could not run Datadog's tracer with tracing on
+(Cairo held 5 of PHP's 6 reserved pointers): upgrade, do not work around.
+For a span per request only, prefer `$app->tracing()` (OTLP; a Datadog
+Agent takes OTLP).
+
+ddtrace by mode (checked with 1.27.2, PHP 8.4):
+
+| Mode | Setup | What arrives |
+|---|---|---|
+| classic | none | one trace per request, as under PHP-FPM (`web.request`, `GET /index.php`, URL, status, PDO spans) |
+| fibers, isolated | `datadog.trace.generate_root_span = 0` and `datadog.trace.auto_flush_enabled = 1` in `php.ini`, **and** a span around each request | one trace per request; requests side by side on a thread do not mix |
+
+Without the two settings in fiber/isolated mode the tracer's root span is
+the thread's: every request's spans pile under it until the thread ends.
+
+```php
+// around each handler (a middleware in a framework)
+$span = \DDTrace\start_span();
+$span->name = 'web.request';
+$span->resource = $req->method() . ' ' . $req->path();
+try { return $handler($req, $ctx); } finally { \DDTrace\close_span(); }
+
+// at the start of an async() task, to put its spans in the request's trace
+$span = \DDTrace\active_span();
+async(function () use ($span) { \DDTrace\switch_stack($span); \DDTrace\create_stack(); /* ... */ });
+```
+
+Known gaps: ddtrace's own `curl_exec` span came for few calls; its
+profiler and appsec were not run; other tracers were not run (they see one
+PHP request per thread outside classic mode).
 
 ## Commands and workers
 

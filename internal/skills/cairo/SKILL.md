@@ -44,10 +44,10 @@ minors. Check before you write.
 ## The mental model
 
 - `cairo serve server.php` runs `server.php` once to read the declaration
-  (servers, routes, settings), then starts the PHP threads (one per CPU core
-  by default), and **every thread runs `server.php` again** to get its own
-  handlers. So `server.php` must be cheap, deterministic and side-effect
-  free per thread: build pools, clients and config there, never connect or
+  (servers, routes, settings), then starts the PHP threads (one per CPU the
+  process may use by default: a container's CPU limit counts), and **every
+  thread runs `server.php` again** to get its own handlers. So `server.php`
+  must be cheap, deterministic and side-effect free per thread: build pools, clients and config there, never connect or
   do I/O at the top level unless every thread should.
 - `server.php` returns the `Cairo\App`. `http()`, `get()`, `grpc()` describe
   servers; they serve nothing themselves.

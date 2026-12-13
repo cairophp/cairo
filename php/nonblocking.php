@@ -78,7 +78,7 @@ namespace Cairo\Internal {
             'sockets' => self::EACH, 'ftp' => self::EACH, 'ldap' => self::EACH, 'gearman' => self::EACH,
             'http' => self::EACH, 'pdo:dblib' => self::EACH, 'pdo:odbc' => self::EACH,
             'pdo:sqlsrv' => self::EACH, 'pdo:firebird' => self::EACH,
-            'memcached' => self::EACH, 'mongodb' => self::EACH, 'ssh2' => self::EACH,
+            'memcached' => self::EACH, 'mongodb' => self::EACH, 'redis' => self::EACH, 'ssh2' => self::EACH,
             'sqlsrv' => self::EACH, 'odbc' => self::EACH, 'amqp' => self::EACH,
             'imap' => self::TURNS, 'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS,
             'grpc' => self::TURNS, 'smbclient' => self::TURNS, 'gnupg' => self::TURNS,

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -91,7 +92,9 @@ func sharedHuge(t *testing.T, pid int) int {
 
 // A server asks the kernel for huge pages for opcache's memory once it is
 // in use: within a few seconds a part of the process's shared memory is
-// mapped that way. --huge-pages=false leaves every page as it was.
+// mapped that way. Without the JIT too, where opcache asks for its memory
+// with no address and the kernel would put it where no huge page fits.
+// --huge-pages=false leaves every page as it was.
 func TestOpcacheMemoryOnHugePages(t *testing.T) {
 	if os.Getenv("CAIRO_TEST_NO_OPCACHE") != "" {
 		t.Skip("a binary without opcache has no shared memory")
@@ -99,11 +102,20 @@ func TestOpcacheMemoryOnHugePages(t *testing.T) {
 	if !canCollapseShared(t) {
 		t.Skip("this kernel makes no huge pages of shared memory when asked (before Linux 6.1, or transparent huge pages are off)")
 	}
-	on := startHugePages(t)
+	noJIT := filepath.Join(t.TempDir(), "php.ini")
+	if err := os.WriteFile(noJIT, []byte("opcache.jit_buffer_size=0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	servers := map[string]int{
+		"a server":                 startHugePages(t),
+		"a server without the JIT": startHugePages(t, "--php-ini", noJIT),
+	}
 	off := startHugePages(t, "--huge-pages=false")
-	for deadline := time.Now().Add(15 * time.Second); sharedHuge(t, on) == 0; time.Sleep(100 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no shared memory of the server is on huge pages after 15s")
+	for name, pid := range servers {
+		for deadline := time.Now().Add(15 * time.Second); sharedHuge(t, pid) == 0; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no shared memory of %s is on huge pages after 15s", name)
+			}
 		}
 	}
 	if kb := sharedHuge(t, off); kb != 0 {

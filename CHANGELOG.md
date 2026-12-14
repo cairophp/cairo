@@ -13,7 +13,9 @@ change the PHP API; patch versions do not.
   opcache's memory that is in use, the compiled scripts and the JIT's code,
   which every request walks through: the kernel collapses it into huge pages
   while the server runs (Linux 6.1 and newer; an older kernel, or one with
-  transparent huge pages off, changes nothing). PHP's own
+  transparent huge pages off, changes nothing). It does so with the JIT
+  and without it: opcache's memory is put at an address where huge pages
+  fit, which without the JIT the kernel does not do by itself. PHP's own
   `opcache.huge_code_pages` does nothing under Cairo. Measured with both
   servers side by side on one CPU: a Laravel request costs 6% less CPU (7.5%
   on a page with no query, 5.3% on one that reads a row), a Symfony page 2

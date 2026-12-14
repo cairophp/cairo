@@ -87,9 +87,9 @@ connection**. Its next use fails; reconnect.
 ## Databases
 
 - **MySQL/MariaDB**: PDO MySQL and mysqli, hooked. One connection per fiber
-  (`Cairo\Pool`). Put `mysqlnd.collect_statistics = 0` in `php.ini`
-  (measured +9% to +27% requests/s: the counters take a process-wide lock
-  under ZTS).
+  (`Cairo\Pool`). `mysqlnd.collect_statistics` is off under `cairo serve`
+  (its counters take a process-wide lock under ZTS: +9% to +27% requests/s
+  without them); leave it off.
 - **PostgreSQL**: PHP's `pdo_pgsql` on libpq, hooked. New connections have
   `PDO::PGSQL_ATTR_DISABLE_PREPARES` on (one round trip per statement;
   placeholders are still parameters). Pass

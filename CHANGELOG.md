@@ -24,6 +24,24 @@ change the PHP API; patch versions do not.
   on huge pages (`USE_ZEND_ALLOC_HUGE_PAGES=1`, PHP's own switch) they
   measured nothing more.
 
+### Changed
+
+- A Symfony or Laravel request is made as a front controller under PHP-FPM
+  makes it (`Request::createFromGlobals()`): from what the superglobals
+  would hold, by the request class's constructor or the factory the app
+  gave Symfony (`Request::setFactory()`). It was made with
+  `Request::create()`, which is for tests: it parsed a URL built for it,
+  wrote the query string anew and gave the request headers its client did
+  not send. So a request whose client sent no `User-Agent`, `Accept`,
+  `Accept-Language` or `Accept-Charset` now has none (it had `Symfony`,
+  `text/html,...`, `en-us,en;q=0.5` and `ISO-8859-1,...`), a `POST` with no
+  `Content-Type` has none (it had the form's), and `getRequestUri()` and
+  `QUERY_STRING` are the client's own text (`?a[]=1`, not
+  `?a%5B0%5D=1`). Measured side by side: a Symfony hello costs 6% less CPU
+  and a page that reads the database and renders a template 3% less, with
+  the Symfony runtime that sends its response once; a Laravel hello 3%
+  less and a page that reads a row 1%.
+
 ## [0.16.1] - 2026-12-13
 
 Tracing extensions can run, a shared phpredis client is safe with nothing

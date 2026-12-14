@@ -1922,7 +1922,16 @@ namespace Cairo\Http {
         {
         }
 
-        /** A Symfony (or Laravel) Request for $req; route parameters become attributes. */
+        /**
+         * A Symfony (or Laravel) Request for $req; route parameters become
+         * attributes. It is made as a front controller under PHP-FPM makes
+         * it (Request::createFromGlobals()): from what the superglobals
+         * would hold, by the factory the app set (Request::setFactory()) or
+         * the class's constructor. Not with Request::create(), which is for
+         * tests: it parses a URL made for it, builds the query string anew
+         * and gives the request headers its client did not send
+         * (User-Agent, Accept, Accept-Language, Accept-Charset).
+         */
         public static function toSymfony(Request $req, string $class = 'Symfony\Component\HttpFoundation\Request'): object
         {
         }

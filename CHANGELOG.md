@@ -41,6 +41,14 @@ change the PHP API; patch versions do not.
   and a page that reads the database and renders a template 3% less, with
   the Symfony runtime that sends its response once; a Laravel hello 3%
   less and a page that reads a row 1%.
+- A request's headers are written for PHP in one pass over what Go read:
+  which names reach PHP (letters, digits and `-`, as before), their order
+  and the bytes PHP reads are made together. Before, a handler in front of
+  the routes walked the headers and deleted the names that are left out,
+  and the encoder collected, sorted and wrote them. PHP gets the same headers
+  in the same order. A plain PHP page with a browser's 13 headers costs 3%
+  less CPU (45 to 44 us); a Laravel or Symfony page, which is ten times
+  that, measures the same.
 
 ## [0.16.1] - 2026-12-13
 

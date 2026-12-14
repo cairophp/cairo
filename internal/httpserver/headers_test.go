@@ -1,18 +1,20 @@
 package httpserver
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // PHP gets the headers whose names are letters, digits and "-", and
 // neither Proxy nor a Host field: no other name can take the place of one
 // that a proxy or Go set.
 func TestHeadersThatReachPHP(t *testing.T) {
-	var got http.Header
-	h := cleanHeaders(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { got = req.Header }))
 	req := httptest.NewRequest("GET", "/", nil)
 	for name, value := range map[string]string{
 		"X-Forwarded-For":  "10.0.0.1",
@@ -32,7 +34,10 @@ func TestHeadersThatReachPHP(t *testing.T) {
 		req.Header[http.CanonicalHeaderKey(name)] = []string{value}
 	}
 	req.Header["proxy"] = []string{"http://proxy.example:8080"} // HTTP/2 has names in lower case until Go spells them
-	h.ServeHTTP(httptest.NewRecorder(), req)
+	var got http.Header
+	if err := wire.Unmarshal(appendHeaders(nil, req.Header), &got); err != nil {
+		t.Fatal(err)
+	}
 	names := make([]string, 0, len(got))
 	for name := range got {
 		names = append(names, name)
@@ -46,11 +51,36 @@ func TestHeadersThatReachPHP(t *testing.T) {
 	}
 }
 
-func BenchmarkCleanHeaders(b *testing.B) {
-	h := cleanHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+// A request with more headers than anyone sends has them sorted all the
+// same, and each once.
+func TestManyHeadersReachPHPSorted(t *testing.T) {
+	h := http.Header{}
+	for i := range 2000 {
+		h[fmt.Sprintf("X-Field-%04d", i)] = []string{"v"}
+	}
+	b := appendHeaders(nil, h)
+	var got http.Header
+	if err := wire.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(h) {
+		t.Fatalf("PHP got %d of %d headers", len(got), len(h))
+	}
+	last := -1
+	for i := range 2000 {
+		at := bytes.Index(b, []byte(fmt.Sprintf("X-Field-%04d", i)))
+		if at <= last {
+			t.Fatalf("header %d is not after header %d", i, i-1)
+		}
+		last = at
+	}
+}
+
+func BenchmarkAppendHeaders(b *testing.B) {
 	req := browserRequest()
+	buf := make([]byte, 0, 4096)
 	b.ReportAllocs()
 	for b.Loop() {
-		h.ServeHTTP(nil, req)
+		buf = appendHeaders(buf[:0], req.Header)
 	}
 }

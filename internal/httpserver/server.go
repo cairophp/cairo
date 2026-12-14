@@ -177,7 +177,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		hub.Stop()
 		return nil, nil, err
 	}
-	return refuseControls(cleanHeaders(handler)), hub, nil
+	return refuseControls(handler), hub, nil
 }
 
 // Addr is the address the server listens on.
@@ -300,7 +300,7 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 		b = wire.AppendString(wire.AppendKey(b, "raw_path"), ev.rawPath)
 	}
 	b = wire.AppendString(wire.AppendKey(b, "query"), ev.query)
-	b = wire.AppendHeader(wire.AppendKey(b, "headers"), ev.headers)
+	b = appendHeaders(wire.AppendKey(b, "headers"), ev.headers)
 	b = wire.AppendValue(wire.AppendKey(b, "params"), ev.params)
 	b = wire.AppendString(wire.AppendKey(b, "remote"), ev.remote)
 	b = wire.AppendString(wire.AppendKey(b, "host"), ev.host)

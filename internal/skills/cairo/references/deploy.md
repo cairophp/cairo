@@ -117,6 +117,13 @@ opcache; `opcache.jit = disable` turns the JIT off.
   requests or when `memory_get_usage()` passes the limit; no request is
   cut. Frequent `php thread not recycled yet` logs mean very long requests
   (streams, sockets) outlive the limits.
+- Huge pages: `cairo serve` asks the kernel for 2 MiB pages for opcache's
+  memory, the compiled scripts and the JIT's code (6% less CPU for a
+  Laravel request, 2 to 3% for Symfony), at a few MiB more memory in
+  use. It needs transparent huge pages at `madvise` or `always` on the
+  host (`/sys/kernel/mm/transparent_hugepage/enabled`; a container has its
+  host's setting) and Linux 6.1; otherwise nothing changes. Off:
+  `--huge-pages=false` or `CAIRO_HUGE_PAGES=off`.
 - `GOMAXPROCS` and `GOGC` (400) are tuned automatically when unset.
 
 ## Reload and stop

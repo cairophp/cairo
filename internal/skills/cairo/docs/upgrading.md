@@ -1,50 +1,64 @@
-# Upgrading to 0.16
+# Upgrading to 0.17
 
-0.16 changes what a server does with more requests than it can run: once
-the request that has waited longest has waited 0.1 s, the newest goes
-first, so a server under [overload](overload.md) keeps answering the
-clients that are still there. It adds `App::maxQueueWait()`, which refuses
-a request that has waited too long with a 503, and it is built with Go
-1.27.5 and the newest versions of its dependencies, which six security
-advisories named. Nothing changes in an app's code. This page lists,
-release by release, what to change when you upgrade; the
+0.17 makes a request cost less CPU with nothing to set: `cairo serve` asks
+the kernel for [huge pages](docker.md#huge-pages) for opcache's memory, a
+Symfony or Laravel request is made as a front controller under PHP-FPM
+makes it, and mysqlnd's statistics are off. Measured on one machine against
+0.16.1, each with the Laravel and Symfony runtimes of its day: a Laravel
+page 10% less CPU, a Symfony page 5 to 7% less, a plain PHP page 3 to 6%
+less. The static binaries and the image have curl 8.24.0, which fixes 19
+flaws of curl's. Nothing changes in an app's code, and three things are
+different once you run it. This page lists, release by release, what to
+change when you upgrade; the
 [CHANGELOG](https://github.com/cairophp/cairo/blob/main/CHANGELOG.md) has
 every change.
 
-First, the versions: the image tag `ghcr.io/cairophp/cairo:0.16`, the stubs
-`cairophp/stubs:^0.16` ([Stability](stability.md) says why to pin the
+First, the versions: the image tag `ghcr.io/cairophp/cairo:0.17`, the stubs
+`cairophp/stubs:^0.17` ([Stability](stability.md) says why to pin the
 minor version), and for an app with native functions the builder image
-`ghcr.io/cairophp/cairo-builder:0.16`, with which it builds its binary
-again. A Laravel app takes `cairophp/laravel` `^0.3` and, through Octane,
-`cairophp/laravel-octane` `^0.5` for the settings of
-[Overload](overload.md#laravel).
+`ghcr.io/cairophp/cairo-builder:0.17`, with which it builds its binary
+again. A Laravel app takes `cairophp/laravel` `^0.4`, whose threads ask for
+a page before they serve
+([what its README says of it](https://github.com/cairophp/laravel#warm-boot)),
+and a Symfony app `cairophp/symfony-runtime` 0.2.2, which `^0.2` brings.
 
-## From 0.15
+## From 0.16
 
-Nothing to change. Two things are different once you run it:
+Nothing to change. Three things are different once you run it:
 
-- **Requests that wait are not always served in the order they came.**
-  Requests wait for a PHP thread in isolated and classic mode, and for a
-  place of `maxInFlight()` in fiber mode. They are handed out oldest first
-  until the oldest has waited 0.1 s, so a server that keeps up serves in
-  order as before, and newest first from then on.
-  `$app->newestFirstAfter(0)` keeps the order of arrival always
-  ([The newest first, once the oldest is old](overload.md#the-newest-first-once-the-oldest-is-old)).
-- **In fiber mode a request whose client left while it waited is never
-  begun.** Before, it began once its thread was free and ended at its
-  first wait with `Cairo\Context\Canceled`, or ran to its end when it
-  never waited. Isolated and classic mode dropped such a request already
-  ([A client that leaves](overload.md#a-client-that-leaves)).
+- **A Symfony or Laravel request has the headers its client sent and no
+  others.** The request a kernel gets (`$http->symfony()`,
+  `Adapter::toSymfony()`, the Laravel and Symfony runtimes) was made with
+  `Request::create()`, which gives a request a `User-Agent` (`Symfony`), an
+  `Accept`, an `Accept-Language` and an `Accept-Charset` when its client
+  sent none, and a `Content-Type` of a form to a POST without one. It is
+  now made as `Request::createFromGlobals()` makes it, so those are absent
+  when the client did not send them, and `getRequestUri()` is the client's
+  own text, where it was built anew from the parsed query. Code that
+  counted on a header being there asks with a default
+  (`$request->headers->get('User-Agent', '')`)
+  ([Frameworks](frameworks.md)).
+- **`mysqli_get_client_stats()`, `mysqli_get_connection_stats()` and the
+  mysqlnd section of `phpinfo()` report zeros.** `cairo serve` starts with
+  `mysqlnd.collect_statistics` off. Queries and their results are as
+  before. A monitoring tool that reads those counters gets them back with
+  `mysqlnd.collect_statistics = 1` in the php.ini that Cairo loads
+  ([mysqlnd's statistics are off](mysql.md#mysqlnds-statistics-are-off)).
+- **curl no longer takes a certificate's common name for its host.** The
+  static binaries and the image have curl 8.24.0. A server whose
+  certificate has no subject alternative names, which browsers have
+  refused for years, now fails `curl_exec()`'s check of the host: issue
+  the certificate again with the name among its alternative names. The
+  `-trixie` images have their distribution's curl, as before.
 
-New, and off until you set it: `$app->maxQueueWait(seconds)` answers a
-request that has waited that long with a 503 and `Retry-After`, a gRPC call
-with UNAVAILABLE
-([A longest wait, and a 503](overload.md#a-longest-wait-and-a-503)).
+Huge pages need nothing: the server holds a few MiB more memory for them,
+and `--huge-pages=false` or `CAIRO_HUGE_PAGES=off` turns them off
+([Huge pages](docker.md#huge-pages)).
 
 ## 0.16.1
 
-Nothing to change: the image tag `0.16` and the stubs `^0.16` bring it.
-Three things are different once you run it:
+Nothing to change: the image tag `0.16` and the stubs `^0.16` brought it.
+Three things are different since 0.16.1:
 
 - **A tracing extension can run.** Cairo takes one of PHP's six reserved
   pointers, where it took five, so Datadog's tracer and its kind find one
@@ -66,6 +80,33 @@ Three things are different once you run it:
 
 A Laravel app on Laravel 11 or 12 takes `cairophp/laravel` 0.3.1, which
 boots there with the connection pools on.
+
+## From 0.15
+
+Nothing to change for 0.16, which changed what a server does with more
+requests than it can run ([Overload](overload.md)), and was built with Go
+1.27.5 and the newest versions of its dependencies, which six security
+advisories named. A Laravel app took `cairophp/laravel` `^0.3` and, through
+Octane, `cairophp/laravel-octane` `^0.5` for the settings of
+[Overload](overload.md#laravel). Two things are different since 0.16:
+
+- **Requests that wait are not always served in the order they came.**
+  Requests wait for a PHP thread in isolated and classic mode, and for a
+  place of `maxInFlight()` in fiber mode. They are handed out oldest first
+  until the oldest has waited 0.1 s, so a server that keeps up serves in
+  order as before, and newest first from then on.
+  `$app->newestFirstAfter(0)` keeps the order of arrival always
+  ([The newest first, once the oldest is old](overload.md#the-newest-first-once-the-oldest-is-old)).
+- **In fiber mode a request whose client left while it waited is never
+  begun.** Before, it began once its thread was free and ended at its
+  first wait with `Cairo\Context\Canceled`, or ran to its end when it
+  never waited. Isolated and classic mode dropped such a request already
+  ([A client that leaves](overload.md#a-client-that-leaves)).
+
+New, and off until you set it: `$app->maxQueueWait(seconds)` answers a
+request that has waited that long with a 503 and `Retry-After`, a gRPC call
+with UNAVAILABLE
+([A longest wait, and a 503](overload.md#a-longest-wait-and-a-503)).
 
 ## 0.15.1 to 0.15.4
 

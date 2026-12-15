@@ -7,6 +7,29 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+A request costs less CPU with nothing to set: `cairo serve` asks the
+kernel for huge pages for opcache's memory, a Symfony or Laravel request is
+made as a front controller under PHP-FPM makes it, a request's headers are
+written for PHP in one pass, and mysqlnd's statistics are off. Measured on
+one machine against 0.16.1, each with the Laravel and Symfony runtimes of
+its day: a Laravel page 10% less CPU, a Symfony page 5 to 7% less, a plain
+PHP page 3 to 6% less. The static binaries and the image have curl 8.24.0.
+
+**Upgrading from 0.16.** Nothing changes in an app's code. Three things are
+different once it runs: a Symfony or Laravel request has the headers its
+client sent and no others (no `User-Agent`, `Accept`, `Accept-Language` or
+`Accept-Charset` that Symfony made up), `mysqli_get_client_stats()` and its
+kin show zeroes unless `php.ini` says `mysqlnd.collect_statistics = 1`, and
+curl refuses a certificate that names its host in the common name alone.
+Update the stubs package to `^0.17`, and the tags of the image and of the
+builder image to `0.17`; an app with native functions builds its binary
+again with that builder. A Laravel app takes `cairophp/laravel` `^0.4`,
+whose threads request a page the app does not have before they serve, and
+a Symfony app `cairophp/symfony-runtime` 0.2.2, which sends its response
+once.
+
 ### Added
 
 - `cairo serve` asks the kernel for huge pages (2 MiB) for the part of
@@ -2331,7 +2354,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/cairophp/cairo/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/cairophp/cairo/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/cairophp/cairo/compare/v0.15.4...v0.16.0
 [0.15.4]: https://github.com/cairophp/cairo/compare/v0.15.3...v0.15.4

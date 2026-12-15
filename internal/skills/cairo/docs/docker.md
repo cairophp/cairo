@@ -13,19 +13,19 @@ image, in `/usr/share/licenses/cairo`.
 
 | Tag | What it follows |
 |---|---|
-| `0.16.1` | That release with the newest PHP, never moved |
-| `0.16` | The newest `0.16.x` with the newest PHP |
+| `0.17.0` | That release with the newest PHP, never moved |
+| `0.17` | The newest `0.17.x` with the newest PHP |
 | `latest` | The newest release with the newest PHP |
-| `0.16.1-php8.4` | That release with PHP 8.4, never moved |
-| `0.16-php8.4` | The newest `0.16.x` with PHP 8.4 |
+| `0.17.0-php8.4` | That release with PHP 8.4, never moved |
+| `0.17-php8.4` | The newest `0.17.x` with PHP 8.4 |
 | `php8.4` | The newest release with PHP 8.4 |
 
 The same goes for `php8.3`, `php8.5` and `php8.6`. Releases up to 0.6.0 have
 one image, with PHP 8.5, under the plain tags only.
 
 Before 1.0 a minor version may change the PHP API ([Stability](stability.md)),
-so build on `0.16`, not on `latest`. The plain tags move to a new PHP when
-Cairo adds one: to keep your PHP too, build on `0.16-php8.6`.
+so build on `0.17`, not on `latest`. The plain tags move to a new PHP when
+Cairo adds one: to keep your PHP too, build on `0.17-php8.6`.
 
 With PHP 8.3 the server [cannot see opcache's restart
 coming](supervision.md#when-opcache-has-to-restart) and the threads of a
@@ -42,7 +42,7 @@ calls, puts a binary of its own into this image, made by the builder image
 ## An image for your app
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.16
+FROM ghcr.io/cairophp/cairo:0.17
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -55,7 +55,7 @@ The image's working directory is `/app` and it runs `cairo serve server.php`
 there. Make `server.php` listen on all interfaces (`$app->http(':8080')`), not
 on `127.0.0.1`, or the published port reaches nothing. To serve another file
 or pass flags, give the command: `docker run my-app serve app/server.php
---threads 4`. `docker run ghcr.io/cairophp/cairo:0.16 version` prints the
+--threads 4`. `docker run ghcr.io/cairophp/cairo:0.17 version` prints the
 version.
 
 The process runs as the user `cairo` (uid 1000), not as root. Copy your files
@@ -81,7 +81,7 @@ script, so it runs on the image as well, with the extensions the app will
 have:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.16
+FROM ghcr.io/cairophp/cairo:0.17
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 COPY --chown=cairo:cairo . /app
 RUN php /usr/local/bin/composer install --no-dev --prefer-dist
@@ -98,7 +98,7 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --prefer-dist
 
-FROM ghcr.io/cairophp/cairo:0.16
+FROM ghcr.io/cairophp/cairo:0.17
 COPY --chown=cairo:cairo . /app
 COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 ```
@@ -136,6 +136,28 @@ Three things the limit does not tell Cairo:
 With `GOMAXPROCS` set in the environment, Cairo leaves Go's processors as
 you set them and counts the machine's CPUs for the threads, as before.
 
+## Huge pages
+
+`cairo serve` asks the kernel for pages of 2 MiB for the part of opcache's
+memory that is in use: the compiled scripts and the JIT's code, which every
+request walks through. The CPU finds memory through a small cache that
+covers 512 times more with such pages, and a framework's request runs
+through megabytes of code. Measured with two servers side by side: a
+Laravel request costs 6% less CPU, a Symfony page 2 to 3% less, and a plain
+PHP page the same as before.
+
+- It needs transparent huge pages on the host at `madvise` or `always`
+  (`cat /sys/kernel/mm/transparent_hugepage/enabled`), which is what most
+  distributions ship, and Linux 6.1. A container has its host's setting.
+  Otherwise nothing changes and nothing is logged.
+- It costs a few MiB of memory, because a huge page that is partly used is
+  wholly there. `--huge-pages=false` or `CAIRO_HUGE_PAGES=off` turns it off.
+- To see it: `grep ShmemPmdMapped /proc/$(pidof cairo)/smaps_rollup` shows
+  the memory of the server that is on huge pages.
+- PHP's heaps stay on small pages: on huge pages they measured nothing more
+  for a Laravel, a Symfony or a plain PHP page. PHP's own switch for them,
+  `USE_ZEND_ALLOC_HUGE_PAGES=1` in the server's environment, still works.
+
 ## Laravel in the image
 
 Laravel runs on Cairo through Octane and the
@@ -146,7 +168,7 @@ the server file that the command would start, with its settings in the
 environment:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.16
+FROM ghcr.io/cairophp/cairo:0.17
 COPY --chown=cairo:cairo . /app
 ENV LARAVEL_OCTANE=1 \
     APP_BASE_PATH=/app \
@@ -174,7 +196,7 @@ Cairo runs on Linux only ([supported platforms](install.md#supported-platforms))
 On macOS and Windows, develop in Docker with your project mounted:
 
 ```sh
-docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.16
+docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.17
 ```
 
 Docker Desktop runs the arm64 image on Apple silicon and the amd64 image on

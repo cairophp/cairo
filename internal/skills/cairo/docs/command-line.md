@@ -30,6 +30,7 @@ What `cairo serve` does with its argument:
 | `--watch-path PATH` | the server file's directory | What `--watch` looks at instead; repeatable, and implies `--watch` |
 | `--listen :8080` | `:8080` | The address, for a folder or a plain script. A declaration names its own addresses |
 | `--timeout 30s` | none | A deadline for each request, for a folder or a plain script: past it the script stops and the client gets 504 |
+| `--huge-pages=false` | on | Do not ask the kernel for [huge pages](docker.md#huge-pages) for opcache's memory |
 | `--compress` | off | [Compress](compression.md) what the scripts answer, for a folder or a plain script. A declaration calls `$http->compress()` |
 
 Signals:
@@ -124,7 +125,7 @@ publish again after the app moves to another Cairo release.
 
 ## `cairo version`
 
-Prints the version: `cairo v0.16.1`. From 0.14, a binary that the
+Prints the version: `cairo v0.17.0`. From 0.14, a binary that the
 [builder](native-functions.md#building-a-binary-with-your-functions) made
 also lists the Go modules that were added to it, each with its version and
 checksum.
@@ -134,6 +135,7 @@ checksum.
 | Variable | Read by | What it does |
 |---|---|---|
 | `CAIRO_PHP_INI` | `serve`, `php` | The `php.ini` file or directory, as `--php-ini` |
+| `CAIRO_HUGE_PAGES=off` | `serve` | As `--huge-pages=false` |
 | `PHPRC` | `serve`, `php` | PHP's own: where to look for `php.ini` when neither of the above is set |
 | `CAIRO_SCHEDULER=off` | `php` | Run the script with no fiber scheduler, for a program with an event loop of its own ([PHP command line](cli.md#programs-with-their-own-event-loop)) |
 | `CAIRO_PHP_CLI` | `php` | Hand every `cairo php` command to another PHP binary ([PHP command line](cli.md)) |

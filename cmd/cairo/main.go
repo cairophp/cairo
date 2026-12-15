@@ -25,7 +25,7 @@ import (
 	"github.com/cairophp/cairo/internal/filewatch"
 	"github.com/cairophp/cairo/internal/grpcserver"
 	"github.com/cairophp/cairo/internal/httpserver"
-	_ "github.com/cairophp/cairo/internal/sapi" // the extensions: each joins the core from its init()
+	"github.com/cairophp/cairo/internal/sapi" // the extensions: each joins the core from its init()
 	"github.com/cairophp/cairo/internal/spec"
 	"github.com/cairophp/cairo/internal/telemetry"
 )
@@ -181,6 +181,7 @@ func serve(args []string) error {
 	listen := fs.String("listen", "", "the address to serve a folder or a plain script on (default :8080; a declaration names its own)")
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
+	hugePages := fs.Bool("huge-pages", os.Getenv("CAIRO_HUGE_PAGES") != "off", "ask the kernel for 2 MiB pages for opcache's memory (also CAIRO_HUGE_PAGES=off)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
 	// Accept the server file before or after the flags.
@@ -224,6 +225,9 @@ func serve(args []string) error {
 		if seen, err = filewatch.Scan(watchRoots); err != nil {
 			return fmt.Errorf("watch: %w", err)
 		}
+	}
+	if *hugePages {
+		sapi.HugePages()
 	}
 	engine, err := core.Start(core.Options{
 		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, PHPIni: *phpIni, Logger: log, Validate: validate,

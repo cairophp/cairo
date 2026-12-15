@@ -7,6 +7,25 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `cairo serve` asks the kernel for huge pages (2 MiB) for the part of
+  opcache's memory that is in use, the compiled scripts and the JIT's code,
+  which every request walks through: the kernel collapses it into huge pages
+  while the server runs (Linux 6.1 and newer; an older kernel, or one with
+  transparent huge pages off, changes nothing). It does so with the JIT
+  and without it: opcache's memory is put at an address where huge pages
+  fit, which without the JIT the kernel does not do by itself. PHP's own
+  `opcache.huge_code_pages` does nothing under Cairo. Measured with both
+  servers side by side on one CPU: a Laravel request costs 6% less CPU (7.5%
+  on a page with no query, 5.3% on one that reads a row), a Symfony page 2
+  to 3% less, and a plain PHP page the same within 1%. A server has a few
+  MiB more memory in use (2 to 4 measured), because a huge page that is
+  partly used is wholly there. `--huge-pages=false` or
+  `CAIRO_HUGE_PAGES=off` turns it off. PHP's heaps are left on small pages:
+  on huge pages (`USE_ZEND_ALLOC_HUGE_PAGES=1`, PHP's own switch) they
+  measured nothing more.
+
 ## [0.16.1] - 2026-12-13
 
 Tracing extensions can run, a shared phpredis client is safe with nothing

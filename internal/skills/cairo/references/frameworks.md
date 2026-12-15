@@ -31,7 +31,10 @@ $http->post('/webhooks/{source}', new WebhookHandler());   // PSR-15 on one rout
 Route params become PSR-7 attributes; the request's `Cairo\Context` is the
 `cairo.context` attribute. `Cairo\Http\Adapter` converts by hand
 (`psr15()`, `symfony()`, `toPsr7()`, `fromPsr7()`, `toSymfony()`,
-`fromSymfony()`). Use isolated mode until the app is known fiber-safe.
+`fromSymfony()`). A Symfony or Laravel request is made as
+`createFromGlobals()` makes it under PHP-FPM (the app's
+`Request::setFactory()` counts): a header the client did not send is not
+there. Use isolated mode until the app is known fiber-safe.
 
 ## WordPress and script apps
 

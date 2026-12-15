@@ -84,6 +84,7 @@ func classicGet(t *testing.T, client *http.Client, url string) (*http.Response, 
 // Each request is a PHP request of its own: what a script declared and set
 // is gone for the next request, on the same thread.
 func TestClassicRequestsStartFresh(t *testing.T) {
+	hardLimit := hasHardLimit(t)
 	eachClassic(t, 1, func(t *testing.T, base string) {
 		for i := range 3 {
 			_, body := classicGet(t, http.DefaultClient, base+"/state.php")
@@ -97,7 +98,13 @@ func TestClassicRequestsStartFresh(t *testing.T) {
 			if script == "/hard.php" && noMemoryLimit() {
 				continue
 			}
-			if resp, body := classicGet(t, http.DefaultClient, base+script); resp.StatusCode != 500 || !strings.HasPrefix(body, "partial") {
+			// The answer has what the script wrote before the error. Not
+			// hard.php's on a PHP without the hard limit, which drops it.
+			wrote := "partial"
+			if script == "/hard.php" && !hardLimit {
+				wrote = ""
+			}
+			if resp, body := classicGet(t, http.DefaultClient, base+script); resp.StatusCode != 500 || !strings.HasPrefix(body, wrote) {
 				t.Fatalf("%s: %d %q", script, resp.StatusCode, body)
 			}
 			if _, body := classicGet(t, http.DefaultClient, base+"/state.php"); !strings.Contains(body, `"hits":1`) {

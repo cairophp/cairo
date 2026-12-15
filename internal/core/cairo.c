@@ -49,6 +49,7 @@
 #include "worlds.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "giveway.h"
 #include "hardlimit.h"
 #include "interrupt_throw.h"
 #include "parked.h"
@@ -244,6 +245,8 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
+	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
+	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)
 	PHP_FE(cairo_parked, arginfo_cairo_parked)
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
@@ -266,6 +269,9 @@ static const zend_function_entry cairo_functions[] = {
 
 static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
+	if (from == EG(main_fiber_context)) {
+		cairo_giveway_turn();
+	}
 	if (from->status != ZEND_FIBER_STATUS_DEAD) {
 		cairo_fiber_data *d = cairo_fiber_data_for(from);
 		if (d != NULL) {

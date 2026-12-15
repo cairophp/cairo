@@ -106,6 +106,30 @@ func TestLeastBusyPrefersAwakeThread(t *testing.T) {
 	}
 }
 
+// A fiber that gives way at the end of each time slice and computes on
+// visits its loop, so since is fresh: kept says since when it has the
+// thread, and a new call goes where it would go for a fiber that does not
+// give way.
+func TestLeastBusyKnowsAThreadThatAFiberKeeps(t *testing.T) {
+	now := time.Now().UnixNano()
+	sliced := &thread{id: 0, box: &mailbox{}}
+	other := &thread{id: 1, box: &mailbox{}}
+	sliced.box.since.Store(now - int64(time.Millisecond))
+	sliced.inflight.Store(1)
+	other.box.since.Store(now - int64(time.Millisecond))
+	other.inflight.Store(4)
+	ts := make([]atomic.Pointer[thread], 2)
+	ts[0].Store(sliced)
+	ts[1].Store(other)
+	if got := leastBusy(ts, now); got != sliced {
+		t.Fatalf("chose thread %d, want the one with fewer calls", got.id)
+	}
+	sliced.box.kept.Store(now - int64(4*stuckAfter))
+	if got := leastBusy(ts, now); got != other {
+		t.Fatalf("chose thread %d, which a fiber keeps", got.id)
+	}
+}
+
 // A call waits for a thread whose inbox is full, for as long as its context
 // lasts, and holds nothing of the thread meanwhile: the thread can still be
 // retired. With room, acquire returns the thread held for reading.

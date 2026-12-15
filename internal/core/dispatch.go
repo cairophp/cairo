@@ -294,6 +294,11 @@ func leastBusy(ts []atomic.Pointer[thread], now int64) *thread {
 		t := ts[i].Load()
 		n := t.inflight.Load()
 		since := t.box.since.Load()
+		// A fiber that gives way at the end of each time slice and
+		// computes on visits the loop and keeps the thread all the same.
+		if kept := t.box.kept.Load(); kept != 0 {
+			since = kept
+		}
 		if best == nil || n < min {
 			best, min = t, n
 		}

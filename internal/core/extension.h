@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 struct _zend_function_entry;
+struct _zend_string;
 struct _zval_struct;
 
 // An extension that serves a thread's requests in C, without Cairo's
@@ -87,6 +88,31 @@ int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_
 // in a fiber that the app made itself (new Fiber): the scheduler would
 // resume it in the place of the code that did.
 bool cairo_fiber_parks(void);
+
+// Whether the fiber that runs could give way to the others of its thread
+// right here, without having asked to wait: a fiber that a wait can park
+// (cairo_fiber_parks()), with nothing on its stack but PHP code that PHP
+// code called (giveway.c has what is in the way otherwise, and why). For
+// the interrupt of an extension. CAIRO_GIVES_WAY_SOON: not here, where an
+// internal function has just returned or an argument is about to be stored,
+// but at the next place PHP is interrupted, a few opcodes on. On CAIRO_GIVES_WAY, *file is the file of
+// the PHP code that runs, or NULL: Cairo's own files are for the caller to
+// leave alone (Runtime::$files), and Waits::giveWay() in PHP is what parks
+// the fiber.
+enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON };
+int cairo_fiber_may_give_way(struct _zend_string **file);
+
+// The fiber that runs keeps its turn until it waits: it is not made to give
+// way before (cairo_fiber_may_give_way()). For what begins something on a
+// thing that the thread's requests share and ends it in a later call, with
+// nothing to tell the two apart but that no other fiber ran between them: a
+// question on a persistent stream and the read of its answer.
+void cairo_fiber_keeps_turn(void);
+
+// For how long the calling PHP thread has run the fiber it is in, in
+// nanoseconds: since it left its loop, or went on to that fiber from
+// another that was ready with it.
+int64_t cairo_fiber_ran(void);
 
 // Code that no wait can park (cairo_fiber_parks()) waits with the whole
 // thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in

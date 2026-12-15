@@ -62,6 +62,24 @@ namespace Cairo\Internal {
             return $ctx->endedAs();
         }
 
+        /**
+         * @internal For a fiber that has more to run and lets the others of
+         * its thread go first: parks it under $ctx until the thread has
+         * nothing else to run, for $seconds at most (cairo_give_way() in
+         * parked.c). Its code did not ask to wait, so nothing is thrown: a
+         * context that ended ends the wait, and the code finds that out
+         * where it would have. Only where
+         * cairo_fiber_may_give_way() allows it (giveway.c).
+         */
+        public function giveWay(Context $ctx, float $seconds): void
+        {
+            if ($ctx->requestId === 0 || $ctx->endedAs() !== null) {
+                return;
+            }
+            $at = min($ctx->deadlineTick(), hrtime(true) + (int) ($seconds * 1e9));
+            \cairo_give_way(++self::$lastId, $ctx, $ctx->requestId, $at);
+        }
+
         /** Cairo\sleep() and the hooked sleep functions: throws when the fiber's context ends first. */
         public function sleep(float $seconds): void
         {

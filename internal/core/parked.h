@@ -9,7 +9,9 @@
 // select(), on a socket, for an offload job. A parked fiber runs again when
 // its time is up, when cairo_wake() names its wait, or when PHP ends the
 // context it waits under (Waits in waits.php, which decides all that; this
-// keeps the fibers and their timers). The PHP functions are included once,
+// keeps the fibers and their timers). A fiber that has more to run can give
+// way to the others the same way (cairo_give_way()): it is parked until the
+// thread has nothing else to run. The PHP functions are included once,
 // by cairo.c, for its function table.
 
 // Wakes the fibers of the calling thread whose time is up, and returns how
@@ -27,12 +29,26 @@ void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int
 // the loop's next turn.
 void cairo_parked_wake(zend_long id);
 
+// Whether a fiber of the calling thread gave way (cairo_give_way()) and has
+// not run again: the thread does not sleep meanwhile. And what its loop calls
+// when it has found nothing else to run: the first of them runs at the
+// loop's next turn.
+bool cairo_parked_behind(void);
+void cairo_parked_go_on(void);
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_park, 0, 0, 5)
 	ZEND_ARG_INFO(0, id)
 	ZEND_ARG_INFO(0, context)
 	ZEND_ARG_INFO(0, request)
 	ZEND_ARG_INFO(0, at)
 	ZEND_ARG_INFO(0, kind)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_give_way, 0, 0, 4)
+	ZEND_ARG_INFO(0, id)
+	ZEND_ARG_INFO(0, context)
+	ZEND_ARG_INFO(0, request)
+	ZEND_ARG_INFO(0, at)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_wake, 0, 0, 1)
@@ -47,6 +63,7 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_parked_under, 0, 0, 1)
 ZEND_END_ARG_INFO()
 
 PHP_FUNCTION(cairo_park);
+PHP_FUNCTION(cairo_give_way);
 PHP_FUNCTION(cairo_wake);
 PHP_FUNCTION(cairo_parked);
 PHP_FUNCTION(cairo_parked_under);

@@ -21,7 +21,9 @@ typedef struct parked {
 	zend_object *context;         // what it waits under; the fiber's own frame holds it
 	int64_t at;                   // when its time is up, on the monotonic clock; INT64_MAX: never
 	bool listed;
+	bool behind;                  // of a fiber that gave way: it also ends when the thread has nothing else to run
 	struct parked *prev, *next;   // the other waits of its request
+	struct parked *sooner, *later;  // the other waits behind, when it is one of them
 } parked;
 
 typedef struct {
@@ -38,6 +40,7 @@ static __thread HashTable requests;  // request id => the request's first parked
 static __thread timer *timers;       // a heap, the first one due on top
 static __thread uint32_t ntimers, timers_cap;
 static __thread uint32_t timed;      // listed waits that have a timer: the other timers are of waits that ended early
+static __thread parked *behind, *last_behind;  // the waits of the fibers that gave way, the first of them first
 
 static int64_t mono_ns(void)
 {
@@ -113,6 +116,15 @@ static void list(parked *p)
 		timed++;
 		add_timer(p->at, p->id);
 	}
+	if (p->behind) {
+		p->sooner = last_behind;
+		if (last_behind != NULL) {
+			last_behind->later = p;
+		} else {
+			behind = p;
+		}
+		last_behind = p;
+	}
 }
 
 static void unlist(parked *p)
@@ -130,6 +142,10 @@ static void unlist(parked *p)
 	}
 	if (p->at != INT64_MAX) {
 		timed--;
+	}
+	if (p->behind) {
+		*(p->sooner != NULL ? &p->sooner->later : &behind) = p->later;
+		*(p->later != NULL ? &p->later->sooner : &last_behind) = p->sooner;
 	}
 	p->listed = false;
 }
@@ -154,6 +170,7 @@ void cairo_parked_request_end(void)
 	tables = false;
 	timers = NULL;
 	ntimers = timers_cap = timed = 0;
+	behind = last_behind = NULL;
 }
 
 void cairo_parked_wake(zend_long id)
@@ -182,36 +199,66 @@ int64_t cairo_parked_tick(void)
 	return ntimers == 0 ? -1 : timers[0].at - now;
 }
 
-void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind)
+// Lists p, a wait of the running fiber, which the caller then suspends.
+// False with an exception thrown: there is no fiber to park, or the id is
+// taken.
+static bool begin(parked *p)
 {
-	zval ret;
-	zend_fiber *fiber = EG(active_fiber);
-	if (fiber == NULL) {
+	p->fiber = EG(active_fiber);
+	if (p->fiber == NULL) {
+		zval ret;
 		cairo_fiber_suspend(&ret);  // throws: there is no fiber to park
-		return;
+		return false;
 	}
 	if (!tables) {
 		zend_hash_init(&waits, 64, NULL, NULL, 0);
 		zend_hash_init(&requests, 64, NULL, NULL, 0);
 		tables = true;
 	}
-	parked p = {.id = id, .request = request, .fiber = fiber, .context = context, .at = at};
-	if (zend_hash_index_add_ptr(&waits, (zend_ulong)id, &p) == NULL) {
-		zend_throw_error(NULL, "cairo_park(): wait " ZEND_LONG_FMT " is taken", id);
+	if (zend_hash_index_add_ptr(&waits, (zend_ulong)p->id, p) == NULL) {
+		zend_throw_error(NULL, "cairo_park(): wait " ZEND_LONG_FMT " is taken", p->id);
+		return false;
+	}
+	list(p);
+	GC_ADDREF(&p->fiber->std);
+	return true;
+}
+
+// The fiber of p runs again.
+static void end(parked *p)
+{
+	if (p->listed) {
+		unlist(p);  // not woken: the fiber could not suspend, is being destroyed, or was resumed by other code
+	}
+	OBJ_RELEASE(&p->fiber->std);
+}
+
+void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind)
+{
+	zval ret;
+	parked p = {.id = id, .request = request, .context = context, .at = at};
+	if (!begin(&p)) {
 		return;
 	}
-	list(&p);
-	GC_ADDREF(&fiber->std);
 	int64_t began = cairo_wait_began(request);
 	cairo_fiber_suspend(&ret);
 	zval_ptr_dtor(&ret);
 	if (began != 0) {
 		cairo_wait_ended(request, kind, began);
 	}
-	if (p.listed) {
-		unlist(&p);  // not woken: the fiber could not suspend, is being destroyed, or was resumed by other code
+	end(&p);
+}
+
+bool cairo_parked_behind(void)
+{
+	return behind != NULL;
+}
+
+void cairo_parked_go_on(void)
+{
+	if (behind != NULL) {
+		cairo_parked_wake(behind->id);
 	}
-	OBJ_RELEASE(&fiber->std);
 }
 
 // cairo_park(int $id, object $context, int $request, int $at, int $kind): void
@@ -232,6 +279,33 @@ PHP_FUNCTION(cairo_park)
 		Z_PARAM_LONG(kind)
 	ZEND_PARSE_PARAMETERS_END();
 	cairo_park_fiber(id, context, request, at, (int)kind);
+}
+
+// cairo_give_way(int $id, object $context, int $request, int $at): void
+// Parks the running fiber as cairo_park() does, for a fiber that has more to
+// run and lets the others of its thread go first: it runs again once the
+// thread has nothing else to run, and at $at at the latest. The probe of
+// its request is told of no wait: its code is queued behind other fibers,
+// which is PHP's time, and the stretch it was in goes on (loop.h).
+PHP_FUNCTION(cairo_give_way)
+{
+	zend_long id, request, at;
+	zend_object *context;
+	ZEND_PARSE_PARAMETERS_START(4, 4)
+		Z_PARAM_LONG(id)
+		Z_PARAM_OBJ(context)
+		Z_PARAM_LONG(request)
+		Z_PARAM_LONG(at)
+	ZEND_PARSE_PARAMETERS_END();
+	zval ret;
+	parked p = {.id = id, .request = request, .context = context, .at = at, .behind = true};
+	if (begin(&p)) {
+		cairo_stretch stretch = cairo_loop_gave_way();
+		cairo_fiber_suspend(&ret);
+		zval_ptr_dtor(&ret);
+		cairo_loop_went_on(request, stretch);
+		end(&p);
+	}
 }
 
 // cairo_wake(int $id): void

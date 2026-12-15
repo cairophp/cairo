@@ -7,6 +7,54 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- Time slices, in fiber mode and on with nothing to set: a request whose
+  PHP code has had its thread for 5 ms gives way to the thread's other
+  requests and goes on when they have had their turn. Fibers do not
+  interrupt one another, so one request that computed for 200 ms kept every
+  request that had begun on its thread waiting that long. Measured on 2
+  CPUs and 2 PHP threads, 32 connections on a page that waits 2 ms beside
+  one request after another of 200 ms of PHP: the page's 90th percentile
+  was 184 to 197 ms and is 3.5 to 3.8, where Go's own server has 3.4 to
+  3.7, and the page is answered 86,000 to 88,000 times in 8 s where it was
+  48,000 to 50,000 (Go: 86,000 to 90,000). The heavy requests take as long
+  as before. With no such request beside them nothing changes that can be
+  measured: a hello, a page of 1 ms of PHP and a page that waits cost the
+  same CPU with slices on and off. `$app->timeSlice(0.01)` sets the length
+  in seconds (0.001 to 60) and `0` turns them off, as do
+  `cairo serve --time-slice 10ms` and `CAIRO_TIME_SLICE`. A fiber gives way only where nothing but its own PHP
+  code is under way: not inside one call of a C function or its callback
+  (`usort()`'s comparison; the callbacks of `array_map()` and its kin
+  are fine), an autoloader or an `include_once`, a method PHP calls by
+  itself, a destructor, an error or output handler, a `Fiber` of the app's
+  own, nor while an error handler is on that the code set since its last
+  wait. A slice is no second CPU: long work still belongs in `offload()`,
+  and `heavyRoutes()` and the slow request log still report what a request
+  computed between two waits of its own.
+- `Cairo\keepTurn()`: the calling fiber keeps its turn until it next waits,
+  so no time slice ends before. For the few statements that read a value
+  the thread's requests share, compute and write it back.
+
+### Changed
+
+- **Between two waits, another request of the thread can now run.** Before
+  time slices, code that did not wait ran alone on its thread until it did,
+  and code could count on that for what the thread's requests share (a
+  static, an object that outlives a request): read, compute, write back.
+  A slice can end between any two statements of such code. Most of it does
+  no harm twice (a cache is filled two times); where it does, call
+  `Cairo\keepTurn()` first, keep the state on the request instead, or turn
+  the slices off (`--time-slice 0`). What is one request's own (locals,
+  `Context` values, a request-local static, a world's statics) is not
+  touched by this. `cairophp/laravel` counted on it in one place, its
+  pooled Predis connection: the release after 0.4.0 keeps its turn there.
+- `detectBlocking()` reports what holds a thread: one long call of a C
+  function, a blocking wait, and PHP code where no fiber is switched (the
+  comparison of a `usort()`). A plain loop in PHP is no longer reported in
+  fiber mode, because it no longer holds its thread; `heavyRoutes()` names
+  the route that computes. `examples/blocking` has `/sort` for the report.
+
 ## [0.17.0] - 2026-12-15
 
 A request costs less CPU with nothing to set: `cairo serve` asks the

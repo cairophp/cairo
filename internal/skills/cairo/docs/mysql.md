@@ -26,20 +26,15 @@ A transaction that a request left open is rolled back when the request ends,
 and `rollBack()` still reaches the server after a deadline: see
 [A PDO transaction ends with its request](runtime-hooks.md#a-pdo-transaction-ends-with-its-request).
 
-## Recommended: turn off mysqlnd's statistics
+## mysqlnd's statistics are off
 
-Add this line to the php.ini that Cairo loads (`cairo serve --php-ini FILE`,
-see [Building](building.md) for how Cairo finds its php.ini):
+`cairo serve` starts with `mysqlnd.collect_statistics` off, so an app has
+nothing to set. `cairo php` keeps PHP's default, which is on.
 
-```ini
-mysqlnd.collect_statistics = 0
-```
-
-**What it turns off.** While it works, mysqlnd counts what it does in about 160
+**What that turns off.** While it works, mysqlnd counts what it does in about 160
 counters: bytes sent, packets received, rows fetched and so on. Only
 `mysqli_get_client_stats()`, `mysqli_get_connection_stats()` and the mysqlnd
-section of `phpinfo()` read them. PHP has the counters on by default, and
-Cairo leaves PHP's default as it is.
+section of `phpinfo()` read them.
 
 **Why it costs more on Cairo than on PHP-FPM.** The counters are one table
 for the whole process. Cairo runs PHP's thread-safe build, where every
@@ -63,7 +58,13 @@ sleep on the lock and be woken; with them off, fewer than one.
 **What you lose.** The three readers above report zeros. Queries, results,
 errors, transactions and the MySQL server's own statistics (`SHOW STATUS`,
 the slow query log, `performance_schema`) are not affected. If a monitoring
-tool of yours reads the client statistics, leave the setting on.
+tool of yours reads the client statistics, turn them on again in the php.ini
+that Cairo loads (`cairo serve --php-ini FILE`, see [Building](building.md)
+for how Cairo finds its php.ini):
+
+```ini
+mysqlnd.collect_statistics = 1
+```
 
 `mysqlnd.collect_memory_statistics` is a separate setting and is already off
 by default.

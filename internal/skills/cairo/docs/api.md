@@ -1,12 +1,12 @@
 # PHP API
 
-Every class and function of Cairo's PHP API in v0.16.1, with the first
+Every class and function of Cairo's PHP API in v0.17.0, with the first
 line of its documentation. The same text is in your IDE once
 [the stubs](ide.md) are installed (`composer require --dev cairophp/stubs`),
 with the examples and the exceptions each one throws. The pages of this
 reference show them at work.
 
-This page is generated from the stubs: `python3 site/api.py cairo.php v0.16.1 > api.md`.
+This page is generated from the stubs: `python3 site/api.py cairo.php v0.17.0 > api.md`.
 
 ## Cairo
 
@@ -543,7 +543,7 @@ Functions:
 - `static fromPsr7(object $response): Response`  
   A Cairo Response from a PSR-7 ResponseInterface. A body of unknown size, or a large one, is sent in pieces as it is read.
 - `static toSymfony(Request $req, string $class = 'Symfony\Component\HttpFoundation\Request'): object`  
-  A Symfony (or Laravel) Request for $req; route parameters become attributes.
+  A Symfony (or Laravel) Request for $req; route parameters become attributes. It is made as a front controller under PHP-FPM makes it (Request::createFromGlobals()): from what the superglobals would hold, by the factory the app set (Request::setFactory()) or the class's constructor. Not with Request::create(), which is for tests: it parses a URL made for it, builds the query string anew and gives the request headers its client did not send (User-Agent, Accept, Accept-Language, Accept-Charset).
 - `static fromSymfony(object $response, ?object $request = null): Response`  
   A Cairo Response from a Symfony (or Laravel) Response. A streamed response, and a file that no X-Sendfile header leaves to the server, is sent right here, while its callback writes it: the Response that comes back then only stands for it.
 

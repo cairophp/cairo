@@ -68,7 +68,8 @@ config):
 | `max_queue_wait` | `--max-queue-wait` | 0 | seconds a request may wait for a place before it gets a 503; 0 no limit (runtime 0.3+, Cairo 0.16+). Set 1 to 3 in production: without it the requests that lose their place under overload wait as long as the overload lasts |
 | `pool` | `--pool` | `request` | database and Redis connections from the thread's pools: `request`, `statement` or `off` |
 | `pool_max` | `--pool-max` | `in_flight` | connections a thread opens to one server |
-| `warm` | `--warm` | none | paths each thread requests once before it serves |
+| `warm_framework` | `--warm-framework=off` | on | each thread requests a page the app does not have (`GET /__cairo/warm`, answered 404 by the app's own handler) once before it serves (runtime 0.4+) |
+| `warm` | `--warm` | none | paths each thread requests once before it serves; from runtime 0.4 also `CAIRO_WARM=/,/login` in `.env` |
 | `leaks` | `--leaks` | off | log what requests still share (for test runs) |
 
 ### A new world for each request
@@ -80,11 +81,20 @@ no Octane listeners to register, and a package needs no Octane support.
 
 Before the first request each thread does what Laravel does at first use
 (the common services, the Eloquent models of `app/Models`, the default
-database connection's object), so no request pays for it. `warm` adds
-paths that each thread requests once through the HTTP kernel: name pages
-any visitor gets (`/`, `/login`), never a page that depends on a user,
-since what a warm request leaves in a static or a booted service is where
-every request starts. A warm path that fails is logged and skipped.
+database connection's object), so no request pays for it. From runtime
+0.4 each thread also requests `GET /__cairo/warm` once through the HTTP
+kernel: it passes the global middleware and is answered 404 by the app's
+exception handler, so what Laravel builds for every request is built (3 to
+10% less CPU for a request). An app with a fallback or catch-all route
+gets none, and `'warm_framework' => false` turns it off, for an app whose
+404 does something a booting thread should not do. `warm` adds paths that
+each thread requests the same way: name pages any visitor gets (`/`,
+`/login`), never a page that depends on a user, since what a warm request
+leaves in a static or a booted service is where every request starts. A
+warm path that fails is logged and skipped. A warm request has the header
+`X-Cairo-Warm: 1`: a global middleware that counts or logs requests leaves
+it out by that header, and never lets it open anything, because a client
+can send it too.
 
 ### What stays shared (and how to write for it)
 

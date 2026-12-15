@@ -14,7 +14,13 @@ any method. PSR-15 handlers get a PSR-7 request built with nyholm/psr7 or
 guzzlehttp/psr7, whichever is installed. It carries headers, query, cookies,
 the parsed form, uploaded files, and route parameters as attributes. Symfony
 and Laravel kernels get an HttpFoundation request, and `terminate()` runs
-after the response is sent and may use the database as a handler does.
+after the response is sent and may use the database as a handler does. That
+request is made as a front controller under PHP-FPM makes it
+(`Request::createFromGlobals()`): from what `$_GET`, `$_POST`, `$_COOKIE`,
+`$_FILES` and `$_SERVER` would hold, by the request class's constructor, or
+by the factory the app gave Symfony (`Request::setFactory()`). So it has the
+headers its client sent and no others, and `getRequestUri()` is the client's
+own text.
 Streamed responses (`StreamedResponse`, Laravel's `response()->stream()`
 and `eventStream()`) are sent while their callback writes them, and file
 responses are sent in pieces, or by Go once the app trusts `X-Sendfile`:

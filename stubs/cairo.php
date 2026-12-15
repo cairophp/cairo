@@ -65,10 +65,12 @@ namespace Cairo {
         }
 
         /**
-         * Time slices, in fiber mode: a request whose code has had its PHP
-         * thread for $seconds without waiting (0.005 by default, 0.001 at
-         * least) gives way to the other requests of that thread, and goes
-         * on once they have had their turn, after $seconds at the latest.
+         * Time slices, in fiber mode: a request whose code has computed for
+         * $seconds without waiting (0.005 by default, 0.001 at least; a
+         * thread that waits for its CPU or sits in one call does not count
+         * as computing) gives way to the other requests of that thread, and
+         * goes on once they have had their turn, after $seconds at the
+         * latest.
          * Without them a request that computes for a second keeps every
          * request that shares its thread waiting for that second. The code
          * is not told: it goes on where it was, as after a wait. It gives

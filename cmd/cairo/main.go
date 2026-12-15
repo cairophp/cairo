@@ -182,7 +182,7 @@ func serve(args []string) error {
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
 	hugePages := fs.Bool("huge-pages", os.Getenv("CAIRO_HUGE_PAGES") != "off", "ask the kernel for 2 MiB pages for opcache's memory (also CAIRO_HUGE_PAGES=off)")
-	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request has its PHP thread before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
+	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
 	// Accept the server file before or after the flags.

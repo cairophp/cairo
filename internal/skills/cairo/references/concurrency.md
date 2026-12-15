@@ -170,9 +170,11 @@ $rows = offload([Report::class, 'build'], $id);          // a static method
 
 ## Time slices: PHP code that computes
 
-In fiber mode a fiber that has had its thread for 5 ms of PHP code gives
-way to the thread's other fibers and goes on after them, so one request
-that computes does not keep the others of its thread waiting.
+In fiber mode a fiber that has computed for 5 ms of PHP code gives way to
+the thread's other fibers and goes on after them, so one request that
+computes does not keep the others of its thread waiting. The 5 ms are CPU
+time: a thread that waits for a CPU, or sits in one blocking call, has not
+computed.
 
 ```php
 $app->timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 seconds

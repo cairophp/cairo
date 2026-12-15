@@ -10,21 +10,28 @@ change the PHP API; patch versions do not.
 ### Added
 
 - Time slices, in fiber mode and on with nothing to set: a request whose
-  PHP code has had its thread for 5 ms gives way to the thread's other
+  PHP code has computed for 5 ms gives way to the thread's other
   requests and goes on when they have had their turn. Fibers do not
   interrupt one another, so one request that computed for 200 ms kept every
   request that had begun on its thread waiting that long. Measured on 2
   CPUs and 2 PHP threads, 32 connections on a page that waits 2 ms beside
   one request after another of 200 ms of PHP: the page's 90th percentile
-  was 184 to 197 ms and is 3.5 to 3.8, where Go's own server has 3.4 to
-  3.7, and the page is answered 86,000 to 88,000 times in 8 s where it was
-  48,000 to 50,000 (Go: 86,000 to 90,000). The heavy requests take as long
-  as before. With no such request beside them nothing changes that can be
-  measured: a hello, a page of 1 ms of PHP and a page that waits cost the
-  same CPU with slices on and off. `$app->timeSlice(0.01)` sets the length
-  in seconds (0.001 to 60) and `0` turns them off, as do
-  `cairo serve --time-slice 10ms` and `CAIRO_TIME_SLICE`. A fiber gives way only where nothing but its own PHP
-  code is under way: not inside one call of a C function or its callback
+  was 184 to 197 ms and is 3.9 to 4.2, where Go's own server has 3.7 to
+  3.8, and the page is answered 81,000 to 85,000 times in 8 s where it was
+  47,000 to 48,000 (Go: 85,000 to 86,000). The heavy requests take as long
+  as before. A slice is CPU time: a thread that the system keeps off its
+  CPU (more threads than CPUs, a container at its limit) or that one call
+  holds has not computed, so with no heavy request beside them the requests
+  of an ordinary app are not switched. What is left is the watcher, a
+  thread that looks at the PHP threads about 240 times a second while PHP
+  runs and 50 times while none does: 0.5% and 0.17% of one CPU where it
+  was measured, whatever the number of requests. Two servers side by side
+  on one CPU showed it as 0.8 to 1.6% more CPU for a Laravel request, with
+  every range around zero. `$app->timeSlice(0.01)` sets the
+  length in seconds (0.001 to 60) and `0` turns them off, as do
+  `cairo serve --time-slice 10ms` and `CAIRO_TIME_SLICE`. A fiber gives way
+  only where nothing but its own PHP code is under way: not inside one
+  call of a C function or its callback
   (`usort()`'s comparison; the callbacks of `array_map()` and its kin
   are fine), an autoloader or an `include_once`, a method PHP calls by
   itself, a destructor, an error or output handler, a `Fiber` of the app's

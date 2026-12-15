@@ -114,6 +114,11 @@ void cairo_fiber_keeps_turn(void);
 // another that was ready with it.
 int64_t cairo_fiber_ran(void);
 
+// What Engine.EachBusyThread() tells of a thread, for C code: since when
+// PHP thread tid runs the fiber it is in, in nanoseconds of CLOCK_REALTIME,
+// and 0 while it is in its loop or is no thread. From any thread.
+int64_t cairo_thread_runs_since(int tid);
+
 // Code that no wait can park (cairo_fiber_parks()) waits with the whole
 // thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
 // nanoseconds, at which the deadline of its request passes, so that a hook

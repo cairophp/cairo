@@ -368,6 +368,11 @@ void cairo_loop_resumes(void)
 	}
 }
 
+int64_t cairo_thread_runs_since(int tid)
+{
+	return tid < 0 || tid >= CAIRO_MAX_THREADS ? 0 : fiber_began(&boxes[tid]);
+}
+
 int64_t cairo_fiber_ran(void)
 {
 	int tid = cairo_thread_id();

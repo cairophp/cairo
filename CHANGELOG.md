@@ -62,6 +62,18 @@ change the PHP API; patch versions do not.
   `mysqlnd.collect_statistics = 1`, which still counts. `cairo php` keeps
   PHP's default.
 
+### Security
+
+- The static binaries and the image have curl 8.24.0 (from 8.23.0), which
+  fixes 19 flaws of curl's, among them two uses of freed memory that a
+  build like the binary's has (CVE-2026-111954, an upload whose reader
+  fails at a redirect, and CVE-2026-111952, in curl's code for OpenSSL).
+  With it, curl on OpenSSL no longer takes a certificate's common name for
+  its host: a certificate with no subject alternative names (an old
+  self-signed one, most often) fails `curl_exec()`'s check of the host, as
+  it fails Go's and a browser's. curl 8.24.0 has no NTLM any more, which
+  the binary's curl was built without before.
+
 ## [0.16.1] - 2026-12-13
 
 Tracing extensions can run, a shared phpredis client is safe with nothing

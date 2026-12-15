@@ -51,6 +51,16 @@ change the PHP API; patch versions do not.
   in the same order. A plain PHP page with a browser's 13 headers costs 3%
   less CPU (45 to 44 us); a Laravel or Symfony page, which is ten times
   that, measures the same.
+- `cairo serve` starts with `mysqlnd.collect_statistics` off, which every
+  guide for Cairo told an app with MySQL to put in its `php.ini`: mysqlnd
+  counts each packet under one lock of the process, and the PHP threads of
+  a server queue for it (a plain PHP page that reads one row: 5% less CPU
+  with two threads on one CPU; a page of three queries on four threads:
+  594 to 445 us; a Laravel page that reads a row 1% less). So
+  `mysqli_get_client_stats()`, `mysqli_get_connection_stats()` and
+  `phpinfo()` show zeroes unless `php.ini` says
+  `mysqlnd.collect_statistics = 1`, which still counts. `cairo php` keeps
+  PHP's default.
 
 ## [0.16.1] - 2026-12-13
 

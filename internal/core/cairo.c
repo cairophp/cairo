@@ -663,6 +663,10 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 		{"register_argc_argv", "0"},   // PHP 8.5 deprecates argv from the query string
 		{"display_errors", "0"},   // errors go to the log (below), once
 		{"log_errors", "1"},
+		// mysqlnd counts every packet under one lock of the process, which the
+		// PHP threads of a server then queue for (a page of three queries on
+		// four threads: 594 to 445 us of CPU).
+		{"mysqlnd.collect_statistics", "0"},
 #ifdef HAVE_JIT
 		// PHP 8.4 turned opcache's JIT off by default; a long-lived server
 		// gains from it (Laravel isolated +12%, a real GET +5 to 12%).

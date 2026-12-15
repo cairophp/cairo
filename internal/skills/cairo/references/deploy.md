@@ -76,12 +76,12 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 memory_limit = 256M              ; per PHP thread, not per request
 post_max_size = 25M
 upload_max_filesize = 20M
-mysqlnd.collect_statistics = 0   ; MySQL apps: removes a process-wide lock
 display_errors = Off
 ```
 
 `max_execution_time`/`max_input_time` are forced off for the server; use
-`Middleware::timeout()`. PHP's log lines go to Cairo's stderr log with
+`Middleware::timeout()`. `mysqlnd.collect_statistics` is off unless `php.ini`
+turns it on (its counters take a process-wide lock). PHP's log lines go to Cairo's stderr log with
 `source=php` unless `error_log` names a file. `CAIRO_OPCACHE=0` disables
 opcache; `opcache.jit = disable` turns the JIT off.
 
@@ -219,4 +219,3 @@ overlaps waits (each task its own connection).
 - [ ] Secrets from the environment; `display_errors` off.
 - [ ] A supervisor restarts the process (one process, many threads; a C crash takes all).
 - [ ] Stop timeout ≥ drain + grace; `--drain` behind a load balancer.
-- [ ] MySQL: `mysqlnd.collect_statistics = 0`.

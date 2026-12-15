@@ -132,11 +132,17 @@ cairo serve server.php --watch      # development: reloads on file changes
    `form()`, `json()`, `header()`, `file()`. `session_start()` throws.
 3. **One connection per fiber.** Never share a PDO, Redis client or socket
    across requests in fiber mode: use `Cairo\Pool` (or one per request).
-4. **Never block the thread.** Waits through hooked I/O suspend the fiber;
-   CPU work does not. Move work that takes milliseconds of CPU (images,
-   PDFs, big JSON, `password_hash()` with a high cost) to
+4. **Never hold the thread.** Waits through hooked I/O suspend the fiber.
+   PHP code that computes gives way to the thread's other requests every
+   5 ms (time slices, fiber mode, on by default), but one long call of a C
+   function does not (an image resize, a PDF, a big `json_decode()`,
+   `password_hash()` with a high cost), and computing still takes a CPU
+   from the requests: move work that takes milliseconds of CPU to
    `Cairo\offload()`. Find offenders with `$app->detectBlocking(0.1)` and
-   `$app->heavyRoutes(0.05)`.
+   `$app->heavyRoutes(0.05)`. A slice can end between two statements, so
+   code that reads a value the thread's requests share, computes and
+   writes it back calls `Cairo\keepTurn()` first
+   ([references/concurrency.md](references/concurrency.md)).
 5. **Give every server a deadline** (`Middleware::timeout()`); take streams,
    SSE and WebSockets out of it with `->noTimeout()` on the route.
 6. **Let `DeadlineExceeded`/`Canceled` propagate.** Catch them only to clean

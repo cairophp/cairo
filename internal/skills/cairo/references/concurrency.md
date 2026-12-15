@@ -168,6 +168,39 @@ $rows = offload([Report::class, 'build'], $id);          // a static method
   the app's boot there; with a number named they boot as the server starts.
 - A PDO transaction left open by a job is rolled back when the job ends.
 
+## Time slices: PHP code that computes
+
+In fiber mode a fiber that has had its thread for 5 ms of PHP code gives
+way to the thread's other fibers and goes on after them, so one request
+that computes does not keep the others of its thread waiting.
+
+```php
+$app->timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 seconds
+```
+
+`cairo serve --time-slice 5ms` and `CAIRO_TIME_SLICE` set the same.
+
+- A slice ends only in PHP code of the app: at a loop's jump, as a function
+  begins, after a call returns. Never inside a C function (`usort()`'s
+  comparison, `json_decode()`, an image), a class being loaded, an output
+  handler, a destructor, or while an error or exception handler that the
+  fiber set since its last wait is on. One long C call still holds the
+  thread: `offload()` it.
+- A slice is not parallelism: the request still uses its thread's CPU.
+  `offload()` is what moves work to another core.
+- Between two waits other requests of the thread can now run. Code that
+  counts on being alone there, on state they share, keeps its turn:
+
+```php
+Cairo\keepTurn();                 // no slice ends before this fiber's next wait
+$n = Counter::$value;             // read, compute, write: nobody in between
+Counter::$value = $n + cost();
+```
+
+  Any wait (a query, `sleep()`, `await()`) ends the kept turn. State that
+  is one request's own (locals, `Context` values, `RequestLocal`, a world's
+  statics) needs none of this.
+
 ## Pool: one connection per fiber
 
 ```php

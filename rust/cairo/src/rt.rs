@@ -12,8 +12,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::describe::{self, Kind, Param};
+use crate::route::{self, Answer};
 use crate::slots::{self, Slots};
-use crate::{sys, wire, Context, Error};
+use crate::{sys, wire, Context, Error, Request, Response};
 
 /// The most parameters a call with numbers alone has (`funcs.MaxSlots`).
 const MAX_SLOTS: usize = 8;
@@ -105,6 +106,14 @@ where
     F: Fn(&Context<'_>) -> Result<(), E>,
 {
     enroll(name, sys::START, "", "", &[], run, None);
+}
+
+/// Registers an HTTP route that a function answers.
+pub fn register_route<F>(name: &'static str, _function: &F, run: sys::Run)
+where
+    F: Fn(&Context<'_>, Request) -> Response,
+{
+    enroll(name, sys::ROUTE, "Request", "Response", &[], run, None);
 }
 
 fn register<In, Out>(
@@ -358,6 +367,27 @@ where
         answer(call, name, |host, _| {
             let context = Context::new(host, call);
             function(&context).map_err(Into::into)
+        })
+    }
+}
+
+/// One request of a route. A request that the `http` crate refuses fails
+/// as `arguments`, which Cairo answers with 400.
+///
+/// # Safety
+///
+/// `call` is a call of Cairo's that is running.
+pub unsafe fn route<F>(call: *mut sys::Call, name: &'static str, function: F)
+where
+    F: FnOnce(&Context<'_>, Request) -> Response,
+{
+    // SAFETY: the caller's.
+    unsafe {
+        answer(call, name, |host, reply| {
+            let request = route::request(args(host, call))?;
+            let context = Context::new(host, call);
+            let response = function(&context, request);
+            wire::to_writer(reply, &Answer(&response)).map_err(internal)
         })
     }
 }

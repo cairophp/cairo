@@ -44,10 +44,11 @@ static int host_enroll(const cairo_rust_fn *f)
 	if (!loading) {
 		return -1; // the table is read by every thread from here on
 	}
-	// A function that the server starts is none of PHP's: it has no parameters.
-	int described = f != NULL && (f->flags & CAIRO_RUST_START
-	                                  ? f->flags == CAIRO_RUST_START && f->scalars == NULL
-	                                  : f->params != NULL && f->params_len >= 2 && f->params_len <= MAX_DESCRIPTION);
+	// A function that the server starts and a route are none of PHP's
+	// functions: they have no parameters.
+	int other = f != NULL && (f->flags & (CAIRO_RUST_START | CAIRO_RUST_ROUTE));
+	int described = f != NULL && (other ? (f->flags == CAIRO_RUST_START || f->flags == CAIRO_RUST_ROUTE) && f->scalars == NULL
+	                                    : f->params != NULL && f->params_len >= 2 && f->params_len <= MAX_DESCRIPTION);
 	if (!described || f->run == NULL || f->name == NULL || f->name_len == 0 || f->name_len > MAX_NAME ||
 	    count == MAX_FUNCTIONS) {
 		refused++;

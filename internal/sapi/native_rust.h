@@ -9,7 +9,7 @@
 // The boundary to a library in Rust that is linked into the binary: the
 // crate in rust/cairo, whose src/sys.rs has these types as Rust sees
 // them. Keep the two in sync, and raise the number with every change.
-#define CAIRO_RUST_ABI 2
+#define CAIRO_RUST_ABI 3
 
 // A function runs on the PHP thread that calls it.
 #define CAIRO_RUST_QUICK 1
@@ -17,6 +17,10 @@
 // No function of PHP's: the server runs it once it has started, with no
 // arguments and no result.
 #define CAIRO_RUST_START 2
+
+// No function of PHP's: an HTTP route that the function answers, with the
+// request in its arguments and the response as its result (route.rs).
+#define CAIRO_RUST_ROUTE 4
 
 // One call, as the library sees it: a name for what it hands back to the
 // host's functions.
@@ -39,7 +43,7 @@ typedef struct cairo_rust_fn {
 	size_t output_len;
 	const uint8_t *params; // the PHP function's parameters and result
 	size_t params_len;
-	uint32_t flags;         // CAIRO_RUST_QUICK, CAIRO_RUST_START, or 0 for one that waits
+	uint32_t flags;         // CAIRO_RUST_QUICK, CAIRO_RUST_START, CAIRO_RUST_ROUTE, or 0 for one that waits
 	cairo_rust_run run;     // a call with its arguments in internal/wire's form
 	cairo_rust_run scalars; // a call with numbers alone, or NULL
 } cairo_rust_fn;

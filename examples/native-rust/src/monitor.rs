@@ -16,13 +16,18 @@ pub struct Counts {
 /// The share of checks that passed, in percent. It only computes, so it
 /// is a quick function, and its numbers cross as they are.
 pub fn uptime(counts: Counts) -> Result<f64, cairo::Error> {
-    if counts.total <= 0 || counts.up < 0 || counts.up > counts.total {
+    uptime_of(counts.up, counts.total)
+}
+
+/// What `uptime()` computes, for the badge route as well.
+pub fn uptime_of(up: i64, total: i64) -> Result<f64, cairo::Error> {
+    if total <= 0 || up < 0 || up > total {
         return Err(cairo::Error::new(
             "invalid",
             "up is between 0 and total, and total is at least 1",
         ));
     }
-    Ok(100.0 * counts.up as f64 / counts.total as f64)
+    Ok(100.0 * up as f64 / total as f64)
 }
 
 /// `summary(ms: [12.5, 40.1], slow_ms: 100)`. A field that is an `Option`

@@ -1,0 +1,172 @@
+package sapi
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/cairophp/cairo/internal/core"
+	"github.com/cairophp/cairo/internal/funcs"
+	"github.com/cairophp/cairo/internal/wire"
+)
+
+// A route of the Rust library (`route` in `module!`) answers an HTTP
+// request with no PHP. It runs as a function that waits does (rustWait):
+// on this goroutine's thread, under the request's context, among the
+// places that bound such calls. The request crosses as a list in
+// internal/wire's form and the response comes back as a map; route.rs of
+// the crate reads and writes the other side.
+
+// rustAnswer is a route's response as the crate writes it. A header's name
+// and value come in turn.
+type rustAnswer struct {
+	Status  int      `json:"status"`
+	Headers []string `json:"headers"`
+	Body    []byte   `json:"body"`
+}
+
+var readAnswer = wire.DecoderOf[rustAnswer]()
+
+// rustRoute is the handler of route i of the library. The HTTP server puts
+// it inside what every route has (nativeHandler: the body's limit, a
+// panic's 500).
+func rustRoute(i int, name string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			}
+			return // otherwise the client left in the middle of its body
+		}
+		args, ok := rustRequest(r, body)
+		if !ok {
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return
+		}
+		out, failed := rustWait(r.Context(), i, args, nil)
+		if failed != nil {
+			rustRouteFailed(w, r, name, failed)
+			return
+		}
+		var answer rustAnswer
+		if err := readAnswer.Unmarshal(out, &answer); err != nil || !answer.fits() {
+			core.Logger().Error("a Rust route answered in a form Cairo cannot read", "route", "rust route "+name)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		answer.write(w)
+	})
+}
+
+// rustRequest is the request as the crate reads it: method, target,
+// version, headers, path parameters, body. A path parameter that is not
+// UTF-8 has no &str in Rust, and is refused.
+func rustRequest(r *http.Request, body []byte) ([]byte, bool) {
+	target := r.RequestURI
+	if target == "" {
+		target = r.URL.RequestURI()
+	}
+	b := make([]byte, 0, 256+len(body))
+	b = wire.AppendList(b, 6)
+	b = wire.AppendString(b, r.Method)
+	b = wire.AppendString(b, target)
+	b = wire.AppendInt(b, int64(r.ProtoMajor*10+r.ProtoMinor))
+	n := 0
+	for _, values := range r.Header {
+		n += len(values)
+	}
+	host := r.Host != "" && r.Header.Get("Host") == ""
+	if host {
+		n++ // Go keeps Host out of the header map
+	}
+	b = wire.AppendList(b, 2*n)
+	if host {
+		b = wire.AppendString(wire.AppendString(b, "host"), r.Host)
+	}
+	for name, values := range r.Header {
+		for _, v := range values {
+			b = wire.AppendString(wire.AppendString(b, name), v)
+		}
+	}
+	names := patternParams(r.Pattern)
+	b = wire.AppendList(b, 2*len(names))
+	for _, name := range names {
+		v := r.PathValue(name)
+		if !utf8.ValidString(v) {
+			return nil, false
+		}
+		b = wire.AppendString(wire.AppendString(b, name), v)
+	}
+	return wire.AppendBytes(b, body), true
+}
+
+// The names of a pattern's wildcards, found once for each pattern: a
+// route's pattern is one of a few that the declaration has.
+var patternNames sync.Map // string to []string
+
+func patternParams(pattern string) []string {
+	if names, ok := patternNames.Load(pattern); ok {
+		return names.([]string)
+	}
+	var names []string
+	for rest := pattern; ; {
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			break
+		}
+		end := strings.IndexByte(rest[open:], '}')
+		if end < 0 {
+			break
+		}
+		name := strings.TrimSuffix(rest[open+1:open+end], "...")
+		if name != "$" && name != "" {
+			names = append(names, name)
+		}
+		rest = rest[open+end+1:]
+	}
+	patternNames.Store(pattern, names)
+	return names
+}
+
+// rustRouteFailed answers a call that gave no response. A request the
+// http crate refuses is the client's (400); one whose context ended has
+// its answer from whoever ended it (the timeout, or nobody: the client
+// left); anything else is logged and answered 500.
+func rustRouteFailed(w http.ResponseWriter, r *http.Request, name string, failed *funcs.Failure) {
+	switch {
+	case failed.Kind == funcs.Arguments:
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+	case r.Context().Err() != nil:
+	default:
+		core.Logger().Error("a Rust route failed", "route", "rust route "+name, "kind", failed.Kind, "err", failed.Message)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	}
+}
+
+// fits says whether the answer can be written: a final status, and each
+// header with its value. The http crate made both, so only a crate of
+// another form would miss.
+func (a *rustAnswer) fits() bool {
+	return a.Status >= 200 && a.Status <= 999 && len(a.Headers)%2 == 0
+}
+
+// write sends the answer. Its length is Go's to write: a handler's own
+// Content-Length, which could be wrong, is left out, and so is how it is
+// framed.
+func (a *rustAnswer) write(w http.ResponseWriter) {
+	h := w.Header()
+	for i := 0; i < len(a.Headers); i += 2 {
+		switch name := a.Headers[i]; name {
+		case "content-length", "transfer-encoding", "connection":
+		default:
+			h[http.CanonicalHeaderKey(name)] = append(h[http.CanonicalHeaderKey(name)], a.Headers[i+1])
+		}
+	}
+	w.WriteHeader(a.Status)
+	_, _ = w.Write(a.Body)
+}

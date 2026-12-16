@@ -131,6 +131,37 @@ $http->get('/api/chirps/{id}', new GoRoute('chirps.feed'));   // Go's server ans
   keep a route that needs the framework's auth or middleware in PHP and
   call a native function from it instead.
 
+## Rust routes: an HTTP route that Rust answers, with no PHP
+
+```rust
+fn show(ctx: &cairo::Context, req: cairo::Request) -> cairo::Response {
+    let id = cairo::param(&req, "id").unwrap_or_default();   // the route's {id}
+    // req.method(), req.uri(), req.headers(), req.body() (bytes); ctx.done() at the timeout
+    cairo::http::Response::builder()
+        .header("content-type", "text/plain")
+        .body(format!("order {id}").into_bytes())
+        .unwrap()
+}
+
+cairo::module! {
+    route "orders.show" => show,
+}
+```
+
+```php
+$http->get('/api/orders/{id}', new Cairo\Http\RustRoute('orders.show'));
+```
+
+- `cairo::Request`/`cairo::Response` are `http::Request<Vec<u8>>` and
+  `http::Response<Vec<u8>>` (`cairo::http` is the `http` crate). Cairo
+  writes the length: a `content-length` header of the handler is dropped.
+- Runs as a `waits` function: on a thread of its own, bounded by
+  `CAIRO_NATIVE_WAITS` (64), told of the end by `ctx.done()`.
+- A path parameter that is not UTF-8 is a 400 before the function runs; a
+  panic is a 500, logged with the route's name.
+- Same rules as Go routes otherwise: what runs around it, what is refused,
+  no framework, no auth unless the function checks it.
+
 ## Go calls PHP: handlers
 
 ```php

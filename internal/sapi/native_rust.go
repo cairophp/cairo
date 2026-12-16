@@ -48,8 +48,13 @@ func RustModule(init unsafe.Pointer) {
 		panic(fmt.Sprintf("cairo: the Rust library registered %d functions that Cairo cannot take", refused))
 	}
 	for i := 0; i < int(C.cairo_rust_count()); i++ {
-		if r := C.cairo_rust_at(C.int(i)); r.flags&C.CAIRO_RUST_START != 0 {
-			rustStart(i, C.GoStringN(r.name, C.int(r.name_len)))
+		r := C.cairo_rust_at(C.int(i))
+		switch name := C.GoStringN(r.name, C.int(r.name_len)); {
+		case r.flags&C.CAIRO_RUST_START != 0:
+			rustStart(i, name)
+			continue
+		case r.flags&C.CAIRO_RUST_ROUTE != 0:
+			funcs.RegisterRoute(funcs.Route{Name: name, Lang: funcs.Rust, Handler: rustRoute(i, name)})
 			continue
 		}
 		f := rustFunc(i)

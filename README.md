@@ -131,6 +131,7 @@ and as a site at [cairophp.github.io/docs](https://cairophp.github.io/docs/):
 - **Data and I/O:** [MySQL and MariaDB](https://github.com/cairophp/docs/blob/main/mysql.md), [PostgreSQL](https://github.com/cairophp/docs/blob/main/postgresql.md),
   [connection pools](https://github.com/cairophp/docs/blob/main/pools.md), [`Cairo\Net`](https://github.com/cairophp/docs/blob/main/net.md)
 - **Native code:** [native functions: Go code that PHP calls](https://github.com/cairophp/docs/blob/main/native-functions.md),
+  [native routes: HTTP routes that Go or Rust answers](https://github.com/cairophp/docs/blob/main/native-routes.md),
   [the wire format between Go and PHP](https://github.com/cairophp/docs/blob/main/wire-format.md)
 - **Running applications:** [isolated mode](https://github.com/cairophp/docs/blob/main/isolated-mode.md),
   [classic mode](https://github.com/cairophp/docs/blob/main/classic.md),

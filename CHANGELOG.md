@@ -40,7 +40,12 @@ change the PHP API; patch versions do not.
   are fine), an autoloader or an `include_once`, a method PHP calls by
   itself, a destructor, an error or output handler, a `Fiber` of the app's
   own, nor while an error handler is on that the code set since its last
-  wait. And only where PHP looks for an interrupt, at a jump, as a function
+  wait. A slice that is over inside a call that PHP's C code made (a
+  model's attribute read through `__get()`) ends once that call has
+  returned: beside a request of 43 ms that reads its rows that way, the
+  page that waits has a 99th percentile of 11 ms, where the slice was left
+  to end when it happened to be asked for between two such calls and the
+  page had 81 ms. And only where PHP looks for an interrupt, at a jump, as a function
   begins and after a call: a tight loop that the JIT compiled whole can
   have almost no such place, and keeps its thread until it is done. A slice
   is no second CPU: long work still belongs in `offload()`,

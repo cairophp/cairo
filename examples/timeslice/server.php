@@ -59,8 +59,11 @@ $http->get('/inside', fn (Request $req): Response => Response::text(
 // Computes for ?ms= milliseconds: how many stretches it computed in between
 // the turns of other requests, and the median length of those after the
 // first, in microseconds. A request that had a whole slice goes on with
-// slices a quarter as long.
-$http->get('/stretches', fn (Request $req): Response => Response::text(stretches((int) $req->query('ms'))));
+// slices a quarter as long. With ?rows=1 it reads rows through __get(): a
+// slice that is over inside one ends once that has returned.
+$http->get('/stretches', fn (Request $req): Response => Response::text(
+    stretches((int) $req->query('ms'), $req->query('rows') === '1')
+));
 
 // Asks ?addr= with the line ?say= on a persistent connection, which the
 // thread's requests share, computes for ?ms= milliseconds and reads the

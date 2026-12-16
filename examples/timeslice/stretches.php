@@ -41,15 +41,45 @@ final class Stretches
     }
 }
 
-/** Computes for $ms milliseconds: Stretches::told(). */
-function stretches(int $ms): string
+/** A row whose columns are read through __get(), as a model's are. */
+final class Row
 {
+    /** @param array<string, string> $columns */
+    public function __construct(private readonly array $columns)
+    {
+    }
+
+    public function __get(string $name): int|string
+    {
+        return $this->cast($this->columns[$name] ?? '');
+    }
+
+    private function cast(string $value): int|string
+    {
+        return is_numeric($value) ? (int) $value : trim($value);
+    }
+}
+
+/**
+ * Computes for $ms milliseconds, in plain code or, with $rows, reading rows
+ * through __get(), where nearly all of the time is inside a call that PHP's
+ * C code made: Stretches::told().
+ */
+function stretches(int $ms, bool $rows = false): string
+{
+    $list = [];
+    for ($i = 0; $rows && $i < 50; $i++) {
+        $list[] = new Row(['price' => (string) $i, 'qty' => '3', 'name' => " row $i "]);
+    }
     $stretches = new Stretches();
     $end = hrtime(true) + $ms * 1_000_000;
     $sum = 0;
     $more = true;
     while ($more) {
-        for ($i = 0; $i < 200; $i++) {
+        foreach ($list as $row) {
+            $sum += $row->price * $row->qty + strlen($row->name);
+        }
+        for ($i = 0; !$rows && $i < 200; $i++) {
             $sum += $i % 7;
         }
         $more = $stretches->before($end);

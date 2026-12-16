@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cairophp/cairo/internal/funcs"
 	"github.com/cairophp/cairo/internal/mercurehub"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
@@ -61,11 +62,18 @@ type Declaration struct {
 	Compress *Compression `json:"compress"`
 }
 
-// Route maps an HTTP method and path pattern to a PHP handler id.
+// Route maps an HTTP method and path pattern to a PHP handler id, or to a
+// handler compiled into the binary (native.go).
 type Route struct {
 	ID     int    `json:"id"`
 	Method string `json:"method"`
 	Path   string `json:"path"`
+	// Go and Rust name the route's handler when it is a native one
+	// (Cairo\Http\GoRoute, RustRoute): ID is then 0, and no PHP runs.
+	Go   string `json:"go,omitempty"`
+	Rust string `json:"rust,omitempty"`
+	// native is that handler, found as the declaration is checked.
+	native *funcs.Route
 	// Cache is the route's ->cache(...), nil when it has none.
 	Cache *RouteCache `json:"cache,omitempty"`
 	// NoTimeout is the route's ->noTimeout(): the timeout middleware
@@ -127,7 +135,7 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
 	seen := map[string]bool{}
-	for _, r := range d.Routes {
+	for i, r := range d.Routes {
 		key := strings.ToUpper(r.Method) + " " + r.Path
 		if seen[key] {
 			return fmt.Errorf("route %s is declared twice on %s", key, d.Listen)
@@ -135,6 +143,12 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		seen[key] = true
 		if !strings.HasPrefix(r.Path, "/") {
 			return fmt.Errorf("route path %q must start with /", r.Path)
+		}
+		if r.isNative() {
+			if err := d.Routes[i].resolve(); err != nil {
+				return fmt.Errorf("route %s: %w", key, err)
+			}
+			continue
 		}
 		if err := claims.Handler(r.ID); err != nil {
 			return err

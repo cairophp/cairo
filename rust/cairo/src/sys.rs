@@ -11,7 +11,7 @@
 use std::ffi::{c_int, c_void};
 
 /// The version of this boundary.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 
 /// A function is called on the PHP thread, and must not wait.
 pub const QUICK: u32 = 1;
@@ -19,6 +19,10 @@ pub const QUICK: u32 = 1;
 /// No function of PHP's: Cairo runs it once the server has started, and
 /// it has no arguments and no result.
 pub const START: u32 = 2;
+
+/// No function of PHP's: an HTTP route that the function answers, with the
+/// request as its arguments and the response as its result.
+pub const ROUTE: u32 = 4;
 
 /// One call: Cairo's, and only a name here.
 #[repr(C)]
@@ -50,7 +54,7 @@ pub struct Function {
     /// The PHP function's parameters and result (`describe::encode`).
     pub params: *const u8,
     pub params_len: usize,
-    /// [`QUICK`], [`START`], or 0 for a function that may wait.
+    /// [`QUICK`], [`START`], [`ROUTE`], or 0 for a function that may wait.
     pub flags: u32,
     /// Runs a call whose arguments are a value in the wire format.
     pub run: Run,

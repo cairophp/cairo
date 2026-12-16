@@ -1,0 +1,103 @@
+package httpserver
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+
+	"github.com/cairophp/cairo/internal/funcs"
+)
+
+// A native route is answered by a handler compiled into the binary, in Go
+// or in Rust, which server.php names with its language: no PHP runs for its
+// requests. The language is checked against the handler's own, so a route
+// never says Go where Rust answers, and a name the binary does not have
+// stops the server before it listens.
+
+func (r Route) isNative() bool { return r.Go != "" || r.Rust != "" }
+
+// resolve finds the route's handler and refuses what does not fit it.
+func (r *Route) resolve() error {
+	lang, name, class := funcs.Go, r.Go, "GoRoute"
+	switch {
+	case r.Go != "" && r.Rust != "":
+		return errors.New("names a Go and a Rust handler")
+	case r.Rust != "":
+		lang, name, class = funcs.Rust, r.Rust, "RustRoute"
+	}
+	switch {
+	case r.Cache != nil:
+		return errors.New("cache() is for a route that PHP answers: a native route caches its own answers")
+	case r.StreamBody:
+		return errors.New("streamBody() is for a route that PHP answers: a native route reads its body itself")
+	}
+	if !funcs.ValidName(name) {
+		return fmt.Errorf("%s(%q): not a route name, which is lowercase words joined by dots", class, name)
+	}
+	found, ok := funcs.RouteNamed(name)
+	if !ok {
+		return fmt.Errorf("this binary has no %s route %s (cairo funcs lists them)", lang, name)
+	}
+	if found.Lang != lang {
+		other := "GoRoute"
+		if found.Lang == funcs.Rust {
+			other = "RustRoute"
+		}
+		return fmt.Errorf("%s is a %s route, not a %s one: declare it with %s, not %s", name, found.Lang, lang, other, class)
+	}
+	r.native = &found
+	return nil
+}
+
+// nativeHandler runs the route's handler with what every route has before
+// its handler: path parameters that stay in their place, and php.ini's
+// post_max_size on the body. A handler that reads the body as a stream is
+// stopped there; for one that takes it whole the server reads it as it
+// does for PHP (in), so the bodies in memory have the same bound.
+func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
+	if in == nil {
+		in = newIntake(defaultInputs, 0, 0)
+	}
+	names, single := paramNames(r.Path)
+	h, label := r.native.Handler, string(r.native.Lang)+" route "+r.native.Name
+	whole, limit := r.native.WholeBody, in.PostMaxSize
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if leavesItsPlace(req, names, single) {
+			http.NotFound(w, req)
+			return
+		}
+		switch {
+		case whole:
+			body, held, err := in.readBody(w, req)
+			if err != nil {
+				refuse(w, err)
+				return
+			}
+			defer in.bodies.give(held)
+			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		case limit > 0 && req.ContentLength > limit:
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		case limit > 0:
+			req.Body = http.MaxBytesReader(w, req.Body, limit)
+		}
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v) // net/http's way to abort a response on purpose
+			}
+			log.Error("native route panicked", "route", label, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			// After the head has left this only appends: the client sees a
+			// broken answer rather than a hang.
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		}()
+		h.ServeHTTP(w, req)
+	})
+}

@@ -3,10 +3,13 @@
 //! probes of test/native_rust_test.go and test/native_rust_calls_test.go. A library registers its functions
 //! in one place, so the example's are listed here again.
 
+#[path = "../../../../examples/native-rust/src/badge.rs"]
+mod badge;
 mod calls;
 #[path = "../../../../examples/native-rust/src/monitor.rs"]
 mod monitor;
 mod probe;
+mod routes;
 #[path = "../../../../examples/native-rust/src/watch.rs"]
 mod watch;
 
@@ -15,6 +18,7 @@ cairo::module! {
     quick "monitor.summary" => monitor::summary,
     waits "monitor.check" => monitor::check,
     start "monitor.watch" => watch::watch,
+    route "monitor.badge" => badge::badge,
 
     quick "rprobe.same" => probe::same,
     waits "rprobe.same_later" => probe::same_later,
@@ -36,4 +40,8 @@ cairo::module! {
 
     waits "rprobe.callback" => calls::callback,
     start "rprobe.announce" => calls::announce,
+
+    route "rprobe.echo" => routes::echo,
+    route "rprobe.panics" => routes::panics,
+    route "rprobe.waits" => routes::waits,
 }

@@ -249,6 +249,17 @@ transaction is rolled back and nothing is logged. Turn it on for an app
 whose requests wait on slow dependencies while clients give up; leave it
 off when a request writes in steps that are not one transaction.
 
+### Routes beside Laravel's (routes/cairo.php)
+
+`routes/cairo.php` (runtime 0.5+, and both modes of the Octane driver) runs
+on each thread with Cairo's server as `$http`; its routes are answered
+before Laravel's fallback. Put a hot route that needs nothing of Laravel
+there, answered in Go or Rust with no PHP:
+`$http->get('/api/v1/chirps', new Cairo\Http\GoRoute('chirps.feed'));`
+(`RustRoute` for Rust). No Laravel middleware, session or auth runs for it,
+and a Laravel route with the same method and path is never reached (logged).
+A route that needs Laravel stays in Laravel and calls a native function.
+
 ### Packages that follow Octane
 
 The runtime sets `$_SERVER['LARAVEL_OCTANE']` and fires

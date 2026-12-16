@@ -17,13 +17,20 @@
 // for the stores when the server has started (cairo.OnStart) and keeps a
 // copy in Go, which geo.nearest reads.
 //
-// A binary has these two when it is built with the tag `examplefuncs`
+// A route can be Go's alone: geo/routes.go registers geo.near with
+// cairo.Route(), and new GoRoute('geo.near') below has Go's HTTP server
+// answer /near/{point} by itself, with no PHP. The class names the
+// language, and the server does not start where the binary's geo.near is
+// not Go's.
+//
+// A binary has these when it is built with the tag `examplefuncs`
 // (cmd/cairo/examplefuncs.go imports the package).
 
 declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Context;
+use Cairo\Http\GoRoute;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Middleware;
@@ -83,6 +90,9 @@ $http->get('/nearest', function (Request $req): Response {
     }
     return Response::json(['store' => $near['store'], 'km' => round($near['km'], 1)]);
 });
+
+// /near/30.04,31.24 is /nearest answered by Go alone.
+$http->get('/near/{point}', new GoRoute('geo.near'));
 
 // /geocode?q=Cairo waits for the geocoder in Go. The request's deadline and
 // a client that leaves end the call there, and PHP gets the context's

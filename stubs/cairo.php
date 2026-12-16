@@ -1137,29 +1137,30 @@ namespace Cairo\Http {
         {
         }
 
-        public function get(string $path, callable|array $handler): static
+        public function get(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function post(string $path, callable|array $handler): static
+        public function post(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function put(string $path, callable|array $handler): static
+        public function put(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function patch(string $path, callable|array $handler): static
+        public function patch(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function delete(string $path, callable|array $handler): static
+        public function delete(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
         /**
-         * @param callable|array{0:class-string,1:string} $handler a callable, or
-         *        [Controller::class, 'method'] (the controller is created once per thread)
+         * @param callable|array{0:class-string,1:string}|GoRoute|RustRoute $handler a callable,
+         *        [Controller::class, 'method'] (the controller is created once per thread),
+         *        or a handler compiled into the binary, named with its language
          */
         public function route(string $method, string $path, callable|array|object $handler): static
         {
@@ -1990,6 +1991,41 @@ namespace Cairo\Http {
          * Response that comes back then only stands for it.
          */
         public static function fromSymfony(object $response, ?object $request = null): Response
+        {
+        }
+    }
+}
+
+namespace Cairo\Http {
+    /**
+     * The route is answered by the Go handler registered under $name with
+     * cairo.Route(), on Go's HTTP server: no PHP thread, no framework.
+     *
+     *     $http->get('/api/v1/chirps', new GoRoute('chirps.feed'));
+     *
+     * What Cairo does in Go runs around it (use(), metrics(), the timeout,
+     * compress(), post_max_size); what PHP does does not (a framework's
+     * middleware, sessions, authentication). A name that the binary has
+     * no Go route under stops the server before it listens; `cairo funcs`
+     * lists the routes. cache() and streamBody() do not apply.
+     */
+    final class GoRoute
+    {
+        public function __construct(public readonly string $name)
+        {
+        }
+    }
+
+    /**
+     * The route is answered by the Rust handler registered under $name with
+     * `route` in the cairo::module! of the binary's Rust library, as
+     * GoRoute is by a Go one.
+     *
+     *     $http->get('/api/v1/chirps/{chirp}', new RustRoute('chirps.show'));
+     */
+    final class RustRoute
+    {
+        public function __construct(public readonly string $name)
         {
         }
     }

@@ -73,6 +73,7 @@ mod context;
 mod de;
 mod describe;
 mod error;
+mod route;
 mod ser;
 mod slots;
 pub mod wire;
@@ -89,6 +90,10 @@ mod tests;
 pub use call::call;
 pub use context::Context;
 pub use error::Error;
+pub use route::{param, Params, Request, Response};
+
+/// The `http` crate, whose types a route's request and response are.
+pub use http;
 
 /// The functions of your library, each under the name PHP calls it by:
 /// lowercase words joined by dots, as `cairo.Func` takes them in Go. Once
@@ -125,6 +130,27 @@ pub use error::Error;
 ///
 /// cairo::module! {
 ///     start "jobs.consumer" => consume,
+/// }
+/// ```
+///
+/// `route` is for an HTTP route of the server that Rust answers by itself,
+/// with no PHP: a `fn(&cairo::Context, cairo::Request) -> cairo::Response`,
+/// which runs as a function that waits does, under the request's context.
+/// `server.php` names it with `new Cairo\Http\RustRoute('orders.show')`.
+/// What PHP does around a request (a framework's middleware, sessions,
+/// authentication) is not there: the function checks what it needs.
+///
+/// ```
+/// fn show(_ctx: &cairo::Context, req: cairo::Request) -> cairo::Response {
+///     let id = cairo::param(&req, "id").unwrap_or_default();
+///     cairo::http::Response::builder()
+///         .header("content-type", "application/json")
+///         .body(format!("{{\"id\":\"{id}\"}}").into_bytes())
+///         .unwrap()
+/// }
+///
+/// cairo::module! {
+///     route "orders.show" => show,
 /// }
 /// ```
 ///
@@ -183,5 +209,13 @@ macro_rules! __function {
             unsafe { $crate::rt::start(call, $name, $function) }
         }
         $crate::rt::register_start($name, &$function, run);
+    }};
+    (route $name:literal, $function:expr) => {{
+        #[allow(unsafe_code)]
+        extern "C" fn run(call: *mut $crate::sys::Call) {
+            // SAFETY: Cairo calls this with a call of its own.
+            unsafe { $crate::rt::route(call, $name, $function) }
+        }
+        $crate::rt::register_route($name, &$function, run);
     }};
 }

@@ -118,7 +118,12 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, srv)
+		var h http.Handler
+		if r.native != nil {
+			h = nativeHandler(r, srv.intake, log)
+		} else {
+			h = routeHandler(r, php, cache, log, srv)
+		}
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -359,17 +364,23 @@ func (s served) pace() time.Duration {
 	return 0
 }
 
-func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
-	if srv.intake == nil {
-		srv.intake = newIntake(defaultInputs, 0, 0)
-	}
-	var names, single []string
-	for _, m := range paramRe.FindAllStringSubmatch(r.Path, -1) {
+// paramNames are the names of a route's path parameters, and those of them
+// that are one segment ({name}, where {name...} is the rest of the path).
+func paramNames(path string) (names, single []string) {
+	for _, m := range paramRe.FindAllStringSubmatch(path, -1) {
 		names = append(names, m[1])
 		if m[2] == "" {
 			single = append(single, m[1])
 		}
 	}
+	return names, single
+}
+
+func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
+	if srv.intake == nil {
+		srv.intake = newIntake(defaultInputs, 0, 0)
+	}
+	names, single := paramNames(r.Path)
 	name := r.Method + " " + r.Path
 	pace := srv.pace()
 	var policy *cachePolicy

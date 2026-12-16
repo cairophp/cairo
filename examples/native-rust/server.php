@@ -18,12 +18,19 @@
 // server's start to its stop, and calls the two handlers that this file
 // declares with $app->handle(): one tells it what to watch, and one is
 // told when a service goes down or comes back.
+//
+// A route that Rust answers by itself, with no PHP thread: /badge/{up}/{total}
+// is src/badge.rs, which src/lib.rs registers as `route "monitor.badge"`,
+// and this file names it with new RustRoute('monitor.badge'). The class
+// says which language answers. Nothing of this file runs for it: the
+// function checks its own input.
 
 declare(strict_types=1);
 
 use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\RustRoute;
 use Cairo\Middleware;
 use Cairo\NativeException;
 
@@ -110,5 +117,8 @@ $http->get('/uptime', function (Request $req): Response {
     }
     return Response::json(['uptime' => round($percent, 2)]);
 });
+
+// Answered in Rust, with no PHP: an SVG of the uptime for a README.
+$http->get('/badge/{up}/{total}', new RustRoute('monitor.badge'));
 
 return $app;

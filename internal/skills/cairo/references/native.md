@@ -101,6 +101,70 @@ $same = Cairo\Native::call('geo.distance', ['from' => $a, 'to' => $b]);   // by 
   add to `scanDirectories`, **never require** them (`Cannot redeclare`).
 - `cairo funcs` lists name, `quick`/`waits`, types and PHP signature.
 
+## Go routes: an HTTP route that Go answers, with no PHP
+
+```go
+func init() { cairo.Route("chirps.feed", http.HandlerFunc(feed)) }   // plain net/http
+
+func feed(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")                   // the route's {id}
+	rows, err := db.QueryContext(r.Context(), "select ...", id)   // ends at the timeout or when the client leaves
+	...
+}
+```
+
+```php
+use Cairo\Http\GoRoute;
+
+$http->get('/api/chirps/{id}', new GoRoute('chirps.feed'));   // Go's server answers; no PHP thread
+```
+
+- The class names the language: `GoRoute` for `cairo.Route()`, `RustRoute`
+  for Rust's. A name the binary lacks, or one of the other language, stops
+  the server at start. `cairo funcs` lists routes as `go route`/`rust route`.
+- Runs around it: `$http->use()` middleware, metrics, traces, the timeout,
+  `compress()`, `post_max_size` (413). Does NOT run: PHP, the framework,
+  its middleware, sessions, auth. Check tokens in the handler yourself.
+- `->cache()` and `->streamBody()` are refused on it; `->noTimeout()` works.
+- A panic answers 500 and is logged with the route's name.
+- Use it for a hot route whose answer needs no framework (a feed, a lookup);
+  keep a route that needs the framework's auth or middleware in PHP and
+  call a native function from it instead.
+
+## Rust routes: an HTTP route that Rust answers, with no PHP
+
+```rust
+fn show(ctx: &cairo::Context, req: cairo::Request) -> cairo::Response {
+    let id = cairo::param(&req, "id").unwrap_or_default();   // the route's {id}
+    // req.method(), req.uri(), req.headers(), req.body() (bytes); ctx.done() at the timeout
+    cairo::http::Response::builder()
+        .header("content-type", "text/plain")
+        .body(format!("order {id}").into_bytes())
+        .unwrap()
+}
+
+cairo::module! {
+    route "orders.show" => show,
+}
+```
+
+```php
+$http->get('/api/orders/{id}', new Cairo\Http\RustRoute('orders.show'));
+```
+
+- `cairo::Request`/`cairo::Response` are `http::Request<Vec<u8>>` and
+  `http::Response<Vec<u8>>` (`cairo::http` is the `http` crate). Cairo
+  writes the length: a `content-length` header of the handler is dropped.
+- Runs as a `waits` function: on a thread of its own, bounded by
+  `CAIRO_NATIVE_WAITS` (64), told of the end by `ctx.done()`. A request
+  still waiting for a place at its timeout gets 504.
+- The body arrives whole: Cairo reads it first within `post_max_size`
+  (413) and `maxBodies()` (503), as for a PHP route.
+- A path parameter that is not UTF-8 is a 400 before the function runs; a
+  panic is a 500, logged with the route's name.
+- Same rules as Go routes otherwise: what runs around it, what is refused,
+  no framework, no auth unless the function checks it.
+
 ## Go calls PHP: handlers
 
 ```php

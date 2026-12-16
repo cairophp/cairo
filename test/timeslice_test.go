@@ -152,8 +152,13 @@ func TestTimeSliceIsShorterAfterAWholeOne(t *testing.T) {
 // thread asks itself again until the fiber is in code that PHP code called.
 // Left to the watcher's next ask, a millisecond later at the soonest, the
 // slice ended when that ask came between two such calls, and a loop that
-// reads rows that way kept its thread for 20 to 90 ms at a time.
+// reads rows that way kept its thread for 20 to 90 ms at a time. From PHP
+// 8.4: before it the VM takes an interrupt that is asked for from inside the
+// interrupt at the same place again, so there the watcher still asks.
 func TestTimeSliceEndsAfterACallback(t *testing.T) {
+	if phpVersionID(t) < 80400 {
+		t.Skip("the thread cannot ask itself again before PHP 8.4")
+	}
 	get := serveSlices(t, "--time-slice", "8ms")
 	quickClients(t, get, 4)
 	n, median := stretchesOf(t, get("/stretches?ms=400&rows=1"))

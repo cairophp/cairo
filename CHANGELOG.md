@@ -42,7 +42,8 @@ change the PHP API; patch versions do not.
   own, nor while an error handler is on that the code set since its last
   wait. A slice that is over inside a call that PHP's C code made (a
   model's attribute read through `__get()`) ends once that call has
-  returned: beside a request of 43 ms that reads its rows that way, the
+  returned, from PHP 8.4 (PHP 8.3 takes an interrupt that is asked for
+  from inside the interrupt at the same place again): beside a request of 43 ms that reads its rows that way, the
   page that waits has a 99th percentile of 11 ms, where the slice was left
   to end when it happened to be asked for between two such calls and the
   page had 81 ms. And only where PHP looks for an interrupt, at a jump, as a function

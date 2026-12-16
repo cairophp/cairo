@@ -130,7 +130,8 @@ namespace Cairo {
          * file that include_once is running, not inside one long call of a
          * C function, and not while an error handler that it set since its
          * last wait is on; a slice that is over inside __get() or another
-         * call that PHP made by itself ends once that has returned. Code that reads and then writes what the
+         * call that PHP made by itself ends once that has returned (from
+         * PHP 8.4). Code that reads and then writes what the
          * thread's requests share, and counts on no other request running
          * in between, keeps its turn with Cairo\keepTurn(). 0 turns them
          * off: a request then has its thread until it waits or ends.

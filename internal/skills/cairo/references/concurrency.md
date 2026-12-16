@@ -189,7 +189,8 @@ $app->timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 second
   handler, a destructor, or while an error or exception handler that the
   fiber set since its last wait is on. One long C call still holds the
   thread: `offload()` it. A slice that is over inside a short call PHP
-  makes by itself (`__get()` on a model) ends once that has returned.
+  makes by itself (`__get()` on a model) ends once that has returned
+  (from PHP 8.4; on 8.3 such a loop can keep its thread for a few slices).
 - A slice is not parallelism: the request still uses its thread's CPU.
   `offload()` is what moves work to another core.
 - Between two waits other requests of the thread can now run. Code that

@@ -474,7 +474,15 @@ static void leave(int tid, int state)
 // all its time in there, and a request of 90 ms of it gave way 1 time in
 // its 18 slices. The bound is for a call that is long (a sort's comparisons)
 // and for compiled code that takes the interrupt at one opcode again.
+// Never before PHP 8.4: there the VM looks at the flag again as the
+// interrupt returns, before an opcode has run (zend_interrupt_helper ends
+// in ZEND_VM_ENTER()), so every one of the asks came back at the same place.
+// The watcher asks there, every millisecond.
+#if PHP_VERSION_ID >= 80400
 enum { AGAIN_AT_MOST = 64 };
+#else
+enum { AGAIN_AT_MOST = 0 };
+#endif
 static __thread int again;
 
 // The thread's interrupt. The fiber that had its slice may have waited or
@@ -511,6 +519,9 @@ static void cairo_timeslice_interrupt(int tid)
 		// Asked for here, PHP could take it again before the opcode that is
 		// next has run, and again: the watcher asks.
 		leave(tid, SOON);
+		break;
+	case CAIRO_GIVES_WAY_AFTER_RETURN:
+		leave(tid, AGAIN_AT_MOST > 0 ? REFUSED : SOON);
 		break;
 	default:
 		leave(tid, REFUSED);

@@ -202,6 +202,11 @@ Counter::$value = $n + cost();
   Any wait (a query, `sleep()`, `await()`) ends the kept turn. State that
   is one request's own (locals, `Context` values, `RequestLocal`, a world's
   statics) needs none of this.
+- A task that `async()` starts runs at once, on the slice of the code that
+  started it. A slice can end inside the new task, which then gives way
+  while the code that started it goes on: do not count on tasks beginning
+  in the order they were started, nor on a task having reached its first
+  wait when `async()` returns. Pass a task what it needs and `await()` it.
 
 ## Pool: one connection per fiber
 

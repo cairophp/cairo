@@ -93,13 +93,23 @@ bool cairo_fiber_parks(void);
 // right here, without having asked to wait: a fiber that a wait can park
 // (cairo_fiber_parks()), with nothing on its stack but PHP code that PHP
 // code called (giveway.c has what is in the way otherwise, and why). For
-// the interrupt of an extension. CAIRO_GIVES_WAY_SOON: not here, where an
-// internal function has just returned or an argument is about to be stored,
-// but at the next place PHP is interrupted, a few opcodes on. On CAIRO_GIVES_WAY, *file is the file of
+// the interrupt of an extension. On CAIRO_GIVES_WAY, *file is the file of
 // the PHP code that runs, or NULL: Cairo's own files are for the caller to
 // leave alone (Runtime::$files), and Waits::giveWay() in PHP is what parks
-// the fiber.
-enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON };
+// the fiber. Two answers are for a fiber that can a few opcodes on, at the
+// next place PHP is interrupted, and they differ in who may ask for that
+// interrupt. CAIRO_GIVES_WAY_AFTER_CALL: an internal function has just
+// returned and its frame is still the last (PHP 8.4 and newer). PHP called
+// the interrupt from the opcode that made the call and goes on with it, so
+// an interrupt that is asked for right here (EG(vm_interrupt)) is taken
+// after the code has moved on. CAIRO_GIVES_WAY_SOON: an argument is about to
+// be stored (before PHP 8.4 also: a call has returned and another follows).
+// PHP goes on from this interrupt through the handler of the opcode that is
+// next, and where that is code the JIT compiled, a trace that leaves at its
+// first guard, PHP looks at the flag again before the opcode has run: an
+// interrupt asked for from inside this one is then taken at the same opcode
+// for ever. Ask from another thread, later.
+enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON, CAIRO_GIVES_WAY_AFTER_CALL };
 int cairo_fiber_may_give_way(struct _zend_string **file);
 
 // The fiber that runs keeps its turn until it waits: it is not made to give

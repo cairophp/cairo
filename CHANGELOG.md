@@ -36,7 +36,10 @@ change the PHP API; patch versions do not.
   are fine), an autoloader or an `include_once`, a method PHP calls by
   itself, a destructor, an error or output handler, a `Fiber` of the app's
   own, nor while an error handler is on that the code set since its last
-  wait. A slice is no second CPU: long work still belongs in `offload()`,
+  wait. And only where PHP looks for an interrupt, at a jump, as a function
+  begins and after a call: a tight loop that the JIT compiled whole can
+  have almost no such place, and keeps its thread until it is done. A slice
+  is no second CPU: long work still belongs in `offload()`,
   and `heavyRoutes()` and the slow request log still report what a request
   computed between two waits of its own.
 - `Cairo\keepTurn()`: the calling fiber keeps its turn until it next waits,
@@ -52,7 +55,10 @@ change the PHP API; patch versions do not.
   A slice can end between any two statements of such code. Most of it does
   no harm twice (a cache is filled two times); where it does, call
   `Cairo\keepTurn()` first, keep the state on the request instead, or turn
-  the slices off (`--time-slice 0`). What is one request's own (locals,
+  the slices off (`--time-slice 0`). A task that `async()` starts still
+  runs at once, on the slice of the code that started it: where that slice
+  ends inside the new task, the task gives way and the code that started
+  it goes on, so a task can begin after one that was started behind it. What is one request's own (locals,
   `Context` values, a request-local static, a world's statics) is not
   touched by this. `cairophp/laravel` counted on it in one place, its
   pooled Predis connection: the release after 0.4.0 keeps its turn there.

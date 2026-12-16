@@ -135,8 +135,8 @@ static bool stack_settled(const zend_execute_data *top)
 // called by PHP code. C code that called PHP is on the way in three shapes
 // only: a generator, which PHP resumes for the code that reads it and which
 // fibers switch inside as inside a function; a function of only_calls(); and
-// the fiber's own beginning. An internal function at the top has returned
-// (after_call()), which stack_settled() told from one that still runs.
+// the fiber's own beginning. An internal function at the top has returned,
+// which stack_settled() told from one that still runs.
 static bool called_by_php(zend_execute_data *top, const zend_execute_data *bottom)
 {
 	for (zend_execute_data *ex = top; ex != bottom; ex = ex->prev_execute_data) {
@@ -198,20 +198,16 @@ static bool call_follows(const zend_op *op, const zend_op *end)
 }
 #endif
 
-// Whether the interrupt is the one PHP takes as an internal function
-// returns, and not at a jump or as a function begins. Code that makes two
-// calls in a row counts on nothing running between them (json_decode() and
-// json_last_error()), and a slice that ended during a long call would
-// always end right there. From PHP 8.4 the function's frame is still the
-// last then, and the fiber gives way where PHP is interrupted next. Before,
-// the frame is gone, the next opcode is up and an interrupt that is asked
-// for is taken at once: an opcode that follows a call, also when a jump led
-// to it, is no place to give way when another call comes after it.
+// Whether the opcode that is next follows a call of an internal function,
+// with another call after it. Code that makes two calls in a row counts on
+// nothing running between them (json_decode() and json_last_error()), and a
+// slice that ended during a long call would always end right there. Before
+// PHP 8.4 only: there the interrupt that PHP takes as an internal function
+// returns finds the function's frame gone and the next opcode up, also when
+// a jump led to it. From 8.4 the frame is still the last, which
+// cairo_fiber_may_give_way() tells by itself.
 static bool after_call(const zend_execute_data *top)
 {
-	if (!ZEND_USER_CODE(top->func->type)) {
-		return true;
-	}
 #if PHP_VERSION_ID < 80400
 	const zend_op *first = top->func->op_array.opcodes, *end = first + top->func->op_array.last;
 	if (top->opline > first && top->opline < end) {
@@ -219,6 +215,8 @@ static bool after_call(const zend_execute_data *top)
 		return (before == ZEND_DO_ICALL || before == ZEND_DO_FCALL || before == ZEND_DO_FCALL_BY_NAME)
 			&& call_follows(top->opline, end);
 	}
+#else
+	(void)top;
 #endif
 	return false;
 }
@@ -280,6 +278,12 @@ int cairo_fiber_may_give_way(zend_string **file)
 	}
 	if (!stack_settled(top) || !called_by_php(top, fiber->stack_bottom)) {
 		return CAIRO_KEEPS_ON;
+	}
+	// An internal function at the top has returned: PHP called the interrupt
+	// from the opcode that made the call, which it goes on with whatever the
+	// interrupt did.
+	if (!ZEND_USER_CODE(top->func->type)) {
+		return CAIRO_GIVES_WAY_AFTER_CALL;
 	}
 	if (after_call(top) || before_argument(top)) {
 		return CAIRO_GIVES_WAY_SOON;

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -46,6 +47,9 @@ func serveSlicesAt(t *testing.T, args ...string) string {
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Signal(os.Interrupt)
+		// A thread that never comes back to its loop would keep the server.
+		kill := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+		defer kill.Stop()
 		_ = cmd.Wait()
 	})
 	if err := waitFor(addr, 10*time.Second); err != nil {
@@ -271,6 +275,32 @@ func TestKeepTurn(t *testing.T) {
 	}
 	if all == 0 {
 		t.Error("no request wrote between another's read and write without keepTurn(), want the slices to end there")
+	}
+}
+
+// A fiber that cannot give way where its slice is over, because an argument
+// of a call is about to be stored, is asked again by the watcher, and does
+// not ask for the next interrupt itself: where that opcode begins code that
+// PHP's JIT compiled and leaves at its first step (/builds, the way a
+// framework's container builds from a closure), PHP takes an interrupt that
+// was asked for from inside the last one before the opcode has run, and the
+// request never moved again. The JIT leaves such code there until it has
+// compiled the other way too: with opcache.jit_hot_side_exit=0 every time,
+// as for the first requests of a server.
+func TestTimeSliceInCompiledCode(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "jit.ini"), []byte("opcache.jit_hot_side_exit=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PHP_INI_SCAN_DIR", dir)
+	t.Setenv("CAIRO_TIMEOUT", "5")
+	get := serveSlices(t, "--time-slice", "1ms")
+	for range 3 {
+		start := time.Now()
+		built := get("/builds?ms=200")
+		if took := time.Since(start); took > time.Second {
+			t.Fatalf("200 ms of builds took %s (answer %q)", took.Round(time.Millisecond), built)
+		}
 	}
 }
 

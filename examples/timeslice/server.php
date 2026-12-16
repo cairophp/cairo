@@ -21,6 +21,7 @@ use Cairo\Middleware;
 use function Cairo\sleep;
 
 require __DIR__ . '/places.php';
+require __DIR__ . '/traced.php';
 require __DIR__ . '/turns.php';
 
 $app = new App();
@@ -80,6 +81,12 @@ $http->get('/shared', fn (Request $req): Response => Response::text((string) mis
 // for ?ms= milliseconds: the times it was not the one that ran, which is
 // none. No slice ends while a handler that the fiber set in its turn is on.
 $http->get('/guarded', fn (Request $req): Response => Response::text((string) guarded((int) $req->query('ms'))));
+
+// Calls a closure with the result of a method as its argument, as a
+// framework's container builds, for ?ms= milliseconds: how often. PHP's JIT
+// compiles that in pieces, and a slice that is over between two of them
+// ends a little later, where the fiber can give way.
+$http->get('/builds', fn (Request $req): Response => Response::text((string) builds((int) $req->query('ms'))));
 
 // Counts on a number that the thread's requests share, for ?ms=
 // milliseconds: the times another request wrote between its read and its

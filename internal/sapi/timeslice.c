@@ -270,15 +270,16 @@ static void cairo_timeslice_interrupt(int tid)
 			leave(tid, REFUSED);
 		}
 		break;
-	case CAIRO_GIVES_WAY_SOON:
-#if PHP_VERSION_ID >= 80400
-		// PHP takes an interrupt that its handler asks for at its next
-		// place for one, and not before the code has moved on.
+	case CAIRO_GIVES_WAY_AFTER_CALL:
+		// PHP goes on with the opcode of the call, and takes an interrupt
+		// that is asked for here at its next place for one.
 		leave(tid, ASKED);
 		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
-#else
-		leave(tid, SOON);   // PHP 8.3 would take it again right here
-#endif
+		break;
+	case CAIRO_GIVES_WAY_SOON:
+		// Asked for here, PHP could take it again before the opcode that is
+		// next has run, and again: the watcher asks.
+		leave(tid, SOON);
 		break;
 	default:
 		leave(tid, REFUSED);

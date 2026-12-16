@@ -45,7 +45,15 @@ change the PHP API; patch versions do not.
   have almost no such place, and keeps its thread until it is done. A slice
   is no second CPU: long work still belongs in `offload()`,
   and `heavyRoutes()` and the slow request log still report what a request
-  computed between two waits of its own.
+  computed between two waits of its own. A request that has had a whole
+  slice goes on with slices a quarter as long (1 ms at least) until it
+  waits: it has shown that it computes, and the requests beside it then
+  wait a quarter as long for each of their turns. With every slice the
+  same, three requests at a time of 200 ms of PHP on 2 threads left the
+  page that waits a 90th percentile of 91 to 104 ms and 12,000 to 14,000
+  answers in 8 s; with the shorter slices it has 7.9 to 8.1 ms and 47,000
+  to 49,000 (Go: 40 to 41 ms and 9,500 to 9,900), and the heavy requests
+  take 333 to 436 ms each where they took 305 to 343 (Go: 346 to 366).
 - `Cairo\keepTurn()`: the calling fiber keeps its turn until it next waits,
   so no time slice ends before. For the few statements that read a value
   the thread's requests share, compute and write it back.

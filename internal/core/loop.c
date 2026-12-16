@@ -373,6 +373,11 @@ int64_t cairo_thread_runs_since(int tid)
 	return tid < 0 || tid >= CAIRO_MAX_THREADS ? 0 : fiber_began(&boxes[tid]);
 }
 
+bool cairo_thread_went_on(int tid)
+{
+	return tid >= 0 && tid < CAIRO_MAX_THREADS && __atomic_load_n(&boxes[tid].kept, __ATOMIC_RELAXED) != 0;
+}
+
 int64_t cairo_fiber_ran(void)
 {
 	int tid = cairo_thread_id();

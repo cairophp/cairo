@@ -63,23 +63,41 @@ static _Atomic int64_t armed_at[CAIRO_MAX_THREADS];   // by thread id: when the 
 static atomic_bool untimed[CAIRO_MAX_THREADS];        // by thread id: it got no timer, and the watcher looks at it every slice
 static atomic_int untimed_n;
 
+// A fiber that had a whole slice, gave way and goes on has shown that it
+// computes: its slices from then on, until it waits, are a quarter of a
+// slice (again_ns, and no less than the watcher's closest looks). With every
+// slice the same, three requests that computed on two threads had half of
+// each thread between them, and the page that waits beside them was
+// answered a quarter as often as with these.
+//
 // A timer on a CPU clock ends at a tick of the kernel's, up to one tick
 // late (1 ms, or 4 on many servers' kernels). So it is set a tick short
 // where that still leaves most of a slice (long_ns), and the watcher waits
 // for the rest by the clock. Where a tick is more than a quarter of the
 // slice it is set to the whole slice, and the first slice of a request can
 // be up to a tick longer: set shorter, the timer would end for every
-// request that computes for a millisecond. A fiber that gave way and goes
-// on has computed for a slice already and gets the short one (short_ns), so
-// its later slices are exact.
-static int64_t long_ns, short_ns;   // set before the watcher's thread starts
+// request that computes for a millisecond. No timer tells of a shorter
+// slice, which can be less than a tick: the watcher goes on looking at a
+// thread while a fiber that it made give way waits to go on or has gone on
+// (behind, cairo_thread_went_on()), and that fiber's timer is a backstop.
+static int64_t again_ns, long_ns;   // set before the watcher's thread starts
+static atomic_int behind[CAIRO_MAX_THREADS];   // by thread id: its fibers that gave way and have not gone on
+
+enum { AGAIN = 4 };
 
 static void timer_lengths(void)
 {
 	struct timespec res;
 	int64_t tick = clock_getres(CLOCK_MONOTONIC_COARSE, &res) == 0 ? (int64_t)res.tv_sec * 1000000000 + res.tv_nsec : 4000000;
+	again_ns = slice_ns / AGAIN > 1000000 ? slice_ns / AGAIN : 1000000;   // SOONEST, below
+	again_ns = again_ns < slice_ns ? again_ns : slice_ns;
 	long_ns = 4 * tick <= slice_ns ? slice_ns - tick : slice_ns;
-	short_ns = slice_ns > tick ? slice_ns - tick : 1;
+}
+
+// The slice of the fiber that thread tid runs.
+static int64_t slice_of(int tid)
+{
+	return cairo_thread_went_on(tid) ? again_ns : slice_ns;
 }
 
 static __thread timer_t slice_timer;
@@ -157,10 +175,9 @@ static void timeslice_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (!goes_on && began - atomic_load_explicit(&armed_at[tid], memory_order_relaxed) <= long_ns / 2) {
 		return;
 	}
-	int64_t ns = goes_on ? short_ns : long_ns;
-	struct itimerspec in = {.it_value = {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000}};
-	// The short timer ends before a fiber that begins soon has had half
-	// its slice: the next fiber sets it again.
+	struct itimerspec in = {.it_value = {.tv_sec = long_ns / 1000000000, .tv_nsec = long_ns % 1000000000}};
+	// A fiber that goes on began long ago: the next fiber sets the timer
+	// again.
 	atomic_store(&armed_at[tid], goes_on ? began - long_ns : began);
 	timer_settime(slice_timer, 0, &in, NULL);
 }
@@ -270,6 +287,9 @@ static bool cooled(int tid, int64_t since)
 	if (!hot[tid]) {
 		return true;
 	}
+	if (atomic_load(&behind[tid]) > 0 || cairo_thread_went_on(tid)) {
+		return false;   // its slices are shorter than a timer tells
+	}
 	if (since == 0 || atomic_load(&armed_at[tid]) != fired[tid]) {
 		hot[tid] = false;
 		nhot--;
@@ -303,11 +323,17 @@ static int64_t look(int64_t *retry)
 		}
 		int64_t cpu = since != 0 ? clock_ns(clock) : -1;
 		if (cpu < 0) {
-			next = next < 0 ? slice_ns : least(next, slice_ns);   // a thread with no timer, in its loop
+			// In its loop: a thread with no timer, or one whose fiber
+			// that gave way goes on soon.
+			int64_t soonest = atomic_load(&behind[tid]) > 0 ? again_ns : slice_ns;
+			next = next < 0 ? soonest : least(next, soonest);
 			continue;
 		}
-		int64_t left = slice_ns - cpu_had(&seen[tid], clock, since, now, cpu);
+		int64_t left = slice_of(tid) - cpu_had(&seen[tid], clock, since, now, cpu);
 		if (left > 0) {
+			// Another fiber of the thread may go on before this one's
+			// slice is over.
+			left = atomic_load(&behind[tid]) > 0 ? least(left, again_ns) : left;
 			next = next < 0 ? left : least(next, left);
 			continue;
 		}
@@ -317,7 +343,7 @@ static int64_t look(int64_t *retry)
 		cannot = cannot || state == REFUSED;
 		soon = soon || state == SOON;
 		cairo_vm_interrupt(tid);
-		next = next < 0 ? slice_ns : least(next, slice_ns);
+		next = next < 0 ? again_ns : least(next, again_ns);   // it goes on with a shorter slice
 	}
 	if (next < 0) {
 		*retry = RETRY;
@@ -422,7 +448,10 @@ static bool give_way(zend_string *file)
 	ZVAL_DOUBLE(&args[1], (double)slice_ns / 1e9);
 	ZVAL_UNDEF(&ret);
 	gave_way = EG(current_fiber_context);
+	int tid = cairo_thread_id();
+	atomic_fetch_add(&behind[tid], 1);
 	call_user_function(NULL, NULL, &fn, &ret, 2, args);
+	atomic_fetch_sub(&behind[tid], 1);
 	bool gave = Z_TYPE(ret) == IS_TRUE;
 	zval_ptr_dtor(&fn);
 	zval_ptr_dtor(&args[0]);
@@ -443,7 +472,7 @@ static void leave(int tid, int state)
 static void cairo_timeslice_interrupt(int tid)
 {
 	int asked = ASKED;
-	if (!atomic_compare_exchange_strong(&slice_over[tid], &asked, NOT_ASKED) || cairo_fiber_ran() < slice_ns / 2) {
+	if (!atomic_compare_exchange_strong(&slice_over[tid], &asked, NOT_ASKED) || cairo_fiber_ran() < slice_of(tid) / 2) {
 		return;
 	}
 	zend_string *file;

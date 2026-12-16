@@ -276,8 +276,10 @@ int cairo_fiber_may_give_way(zend_string **file)
 	if (loading_class() || OG(running) != NULL || EG(fake_scope) != NULL || handlers_set() > handlers) {
 		return CAIRO_KEEPS_ON;
 	}
+	// C code called the PHP code that runs, or goes on after it: the fiber
+	// can once it is back in code that PHP code called.
 	if (!stack_settled(top) || !called_by_php(top, fiber->stack_bottom)) {
-		return CAIRO_KEEPS_ON;
+		return CAIRO_GIVES_WAY_AFTER_RETURN;
 	}
 	// An internal function at the top has returned: PHP called the interrupt
 	// from the opcode that made the call, which it goes on with whatever the

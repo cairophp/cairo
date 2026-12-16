@@ -108,8 +108,13 @@ bool cairo_fiber_parks(void);
 // next, and where that is code the JIT compiled, a trace that leaves at its
 // first guard, PHP looks at the flag again before the opcode has run: an
 // interrupt asked for from inside this one is then taken at the same opcode
-// for ever. Ask from another thread, later.
-enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON, CAIRO_GIVES_WAY_AFTER_CALL };
+// for ever. Ask from another thread, later. CAIRO_GIVES_WAY_AFTER_RETURN:
+// nothing is in the way but C code that called the PHP code which runs (a
+// __get(), a comparison of usort()), and the fiber can once that call has
+// returned, which no interrupt tells of. An interrupt that is asked for
+// right here is taken at PHP's next place for one, which may be this one
+// again (as for CAIRO_GIVES_WAY_SOON): ask a bounded number of times.
+enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON, CAIRO_GIVES_WAY_AFTER_CALL, CAIRO_GIVES_WAY_AFTER_RETURN };
 int cairo_fiber_may_give_way(struct _zend_string **file);
 
 // The fiber that runs keeps its turn until it waits: it is not made to give

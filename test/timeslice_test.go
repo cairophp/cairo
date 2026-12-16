@@ -147,6 +147,27 @@ func TestTimeSliceIsShorterAfterAWholeOne(t *testing.T) {
 	}
 }
 
+// A slice that is over while PHP's C code has called PHP back (__get(), as
+// a model's attributes are read) ends once that call has returned: the
+// thread asks itself again until the fiber is in code that PHP code called.
+// Left to the watcher's next ask, a millisecond later at the soonest, the
+// slice ended when that ask came between two such calls, and a loop that
+// reads rows that way kept its thread for 20 to 90 ms at a time. From PHP
+// 8.4: before it the VM takes an interrupt that is asked for from inside the
+// interrupt at the same place again, so there the watcher still asks.
+func TestTimeSliceEndsAfterACallback(t *testing.T) {
+	if phpVersionID(t) < 80400 {
+		t.Skip("the thread cannot ask itself again before PHP 8.4")
+	}
+	get := serveSlices(t, "--time-slice", "8ms")
+	quickClients(t, get, 4)
+	n, median := stretchesOf(t, get("/stretches?ms=400&rows=1"))
+	t.Logf("400 ms of reads through __get() with slices of 8 ms: %d stretches, the later ones %s", n, median)
+	if n < 40 || median > 6*time.Millisecond {
+		t.Errorf("%d stretches, the later ones %s: want slices of 2 ms after the first of 8", n, median)
+	}
+}
+
 // Where a fiber is made to give way, and where it never is: inside what PHP
 // keeps for the thread while it calls PHP code back (cairo_fiber_may_give_way
 // in internal/core/giveway.c). No request begins while a request computes

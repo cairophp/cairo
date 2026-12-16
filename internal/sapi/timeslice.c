@@ -478,6 +478,25 @@ static void leave(int tid, int state)
 	atomic_compare_exchange_strong(&slice_over[tid], &asked, state);
 }
 
+// How often in a row the thread asks itself again where C code is on the
+// stack of the fiber (CAIRO_GIVES_WAY_AFTER_RETURN). An ask that was dropped
+// there was the watcher's to make again, a millisecond later and then less
+// and less often, and it came inside the next call of the same kind as
+// likely as not: a loop that reads its rows through __get() spends nearly
+// all its time in there, and a request of 90 ms of it gave way 1 time in
+// its 18 slices. The bound is for a call that is long (a sort's comparisons)
+// and for compiled code that takes the interrupt at one opcode again.
+// Never before PHP 8.4: there the VM looks at the flag again as the
+// interrupt returns, before an opcode has run (zend_interrupt_helper ends
+// in ZEND_VM_ENTER()), so every one of the asks came back at the same place.
+// The watcher asks there, every millisecond.
+#if PHP_VERSION_ID >= 80400
+enum { AGAIN_AT_MOST = 64 };
+#else
+enum { AGAIN_AT_MOST = 0 };
+#endif
+static __thread int again;
+
 // The thread's interrupt. The fiber that had its slice may have waited or
 // ended since the watcher looked: the one that runs in its place has had no slice
 // yet and is left alone.
@@ -485,10 +504,18 @@ static void cairo_timeslice_interrupt(int tid)
 {
 	int asked = ASKED;
 	if (!atomic_compare_exchange_strong(&slice_over[tid], &asked, NOT_ASKED) || cairo_fiber_ran() < slice_of(tid) / 2) {
+		again = 0;
 		return;
 	}
 	zend_string *file;
-	switch (cairo_fiber_may_give_way(&file)) {
+	int may = cairo_fiber_may_give_way(&file);
+	if (may == CAIRO_GIVES_WAY_AFTER_RETURN && again++ < AGAIN_AT_MOST) {
+		leave(tid, ASKED);
+		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
+		return;
+	}
+	again = 0;
+	switch (may) {
 	case CAIRO_GIVES_WAY:
 		if (!give_way(file)) {
 			leave(tid, REFUSED);
@@ -504,6 +531,9 @@ static void cairo_timeslice_interrupt(int tid)
 		// Asked for here, PHP could take it again before the opcode that is
 		// next has run, and again: the watcher asks.
 		leave(tid, SOON);
+		break;
+	case CAIRO_GIVES_WAY_AFTER_RETURN:
+		leave(tid, AGAIN_AT_MOST > 0 ? REFUSED : SOON);
 		break;
 	default:
 		leave(tid, REFUSED);

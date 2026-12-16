@@ -101,6 +101,36 @@ $same = Cairo\Native::call('geo.distance', ['from' => $a, 'to' => $b]);   // by 
   add to `scanDirectories`, **never require** them (`Cannot redeclare`).
 - `cairo funcs` lists name, `quick`/`waits`, types and PHP signature.
 
+## Go routes: an HTTP route that Go answers, with no PHP
+
+```go
+func init() { cairo.Route("chirps.feed", http.HandlerFunc(feed)) }   // plain net/http
+
+func feed(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")                   // the route's {id}
+	rows, err := db.QueryContext(r.Context(), "select ...", id)   // ends at the timeout or when the client leaves
+	...
+}
+```
+
+```php
+use Cairo\Http\GoRoute;
+
+$http->get('/api/chirps/{id}', new GoRoute('chirps.feed'));   // Go's server answers; no PHP thread
+```
+
+- The class names the language: `GoRoute` for `cairo.Route()`, `RustRoute`
+  for Rust's. A name the binary lacks, or one of the other language, stops
+  the server at start. `cairo funcs` lists routes as `go route`/`rust route`.
+- Runs around it: `$http->use()` middleware, metrics, traces, the timeout,
+  `compress()`, `post_max_size` (413). Does NOT run: PHP, the framework,
+  its middleware, sessions, auth. Check tokens in the handler yourself.
+- `->cache()` and `->streamBody()` are refused on it; `->noTimeout()` works.
+- A panic answers 500 and is logged with the route's name.
+- Use it for a hot route whose answer needs no framework (a feed, a lookup);
+  keep a route that needs the framework's auth or middleware in PHP and
+  call a native function from it instead.
+
 ## Go calls PHP: handlers
 
 ```php

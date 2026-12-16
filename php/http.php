@@ -12,7 +12,7 @@ namespace Cairo\Http {
 
     final class Server
     {
-        /** @var list<array{id:int,method:string,path:string,cache?:array{ttl:float,stale_while_revalidate:float,vary:list<string>,tags:list<string>}}> */
+        /** @var list<array{id:int,method:string,path:string,go?:string,rust?:string,cache?:array{ttl:float,stale_while_revalidate:float,vary:list<string>,tags:list<string>}}> */
         private array $routes = [];
         /** @var list<array{prefix:string,dir:string}> */
         private array $static = [];
@@ -44,37 +44,43 @@ namespace Cairo\Http {
         {
         }
 
-        public function get(string $path, callable|array $handler): static
+        public function get(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('GET', $path, $handler);
         }
 
-        public function post(string $path, callable|array $handler): static
+        public function post(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('POST', $path, $handler);
         }
 
-        public function put(string $path, callable|array $handler): static
+        public function put(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('PUT', $path, $handler);
         }
 
-        public function patch(string $path, callable|array $handler): static
+        public function patch(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('PATCH', $path, $handler);
         }
 
-        public function delete(string $path, callable|array $handler): static
+        public function delete(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('DELETE', $path, $handler);
         }
 
         /**
-         * @param callable|array{0:class-string,1:string} $handler a callable, or
-         *        [Controller::class, 'method'] (the controller is created once per thread)
+         * @param callable|array{0:class-string,1:string}|GoRoute|RustRoute $handler a callable,
+         *        [Controller::class, 'method'] (the controller is created once per thread),
+         *        or a handler compiled into the binary, named with its language
          */
         public function route(string $method, string $path, callable|array|object $handler): static
         {
+            if ($handler instanceof GoRoute || $handler instanceof RustRoute) {
+                $lang = $handler instanceof GoRoute ? 'go' : 'rust';
+                $this->routes[] = ['id' => 0, 'method' => strtoupper($method), 'path' => $path, $lang => $handler->name];
+                return $this;
+            }
             $id = $this->app->register($handler, strtoupper($method) . ' ' . $path);
             $this->routes[] = ['id' => $id, 'method' => strtoupper($method), 'path' => $path];
             return $this;

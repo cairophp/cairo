@@ -9,6 +9,17 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- Native routes: an HTTP route that a Go handler compiled into the binary
+  answers by itself, with no PHP thread. Go registers a plain `net/http`
+  handler with `cairo.Route("chirps.feed", h)`, and `server.php` declares
+  the route with its language, `$http->get('/api/chirps', new
+  Cairo\Http\GoRoute('chirps.feed'))` (`RustRoute` names a Rust one). The
+  server does not start when the binary has no route of that name in that
+  language. The middleware of `use()`, the metrics, the traces, the
+  timeout, `compress()` and `post_max_size` apply; PHP, a framework's
+  middleware and its authentication do not. `cairo funcs` lists the
+  routes with their language.
+
 - Time slices, in fiber mode and on with nothing to set: a request whose
   PHP code has computed for 5 ms gives way to the thread's other
   requests and goes on when they have had their turn. Fibers do not

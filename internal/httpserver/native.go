@@ -1,8 +1,10 @@
 package httpserver
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -53,20 +55,34 @@ func (r *Route) resolve() error {
 
 // nativeHandler runs the route's handler with what every route has before
 // its handler: path parameters that stay in their place, and php.ini's
-// post_max_size on the body (limit; 0 is none).
-func nativeHandler(r Route, limit int64, log *slog.Logger) http.Handler {
+// post_max_size on the body. A handler that reads the body as a stream is
+// stopped there; for one that takes it whole the server reads it as it
+// does for PHP (in), so the bodies in memory have the same bound.
+func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
+	if in == nil {
+		in = newIntake(defaultInputs, 0, 0)
+	}
 	names, single := paramNames(r.Path)
 	h, label := r.native.Handler, string(r.native.Lang)+" route "+r.native.Name
+	whole, limit := r.native.WholeBody, in.PostMaxSize
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if leavesItsPlace(req, names, single) {
 			http.NotFound(w, req)
 			return
 		}
-		if limit > 0 {
-			if req.ContentLength > limit {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		switch {
+		case whole:
+			body, held, err := in.readBody(w, req)
+			if err != nil {
+				refuse(w, err)
 				return
 			}
+			defer in.bodies.give(held)
+			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		case limit > 0 && req.ContentLength > limit:
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		case limit > 0:
 			req.Body = http.MaxBytesReader(w, req.Body, limit)
 		}
 		defer func() {

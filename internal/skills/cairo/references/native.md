@@ -156,7 +156,10 @@ $http->get('/api/orders/{id}', new Cairo\Http\RustRoute('orders.show'));
   `http::Response<Vec<u8>>` (`cairo::http` is the `http` crate). Cairo
   writes the length: a `content-length` header of the handler is dropped.
 - Runs as a `waits` function: on a thread of its own, bounded by
-  `CAIRO_NATIVE_WAITS` (64), told of the end by `ctx.done()`.
+  `CAIRO_NATIVE_WAITS` (64), told of the end by `ctx.done()`. A request
+  still waiting for a place at its timeout gets 504.
+- The body arrives whole: Cairo reads it first within `post_max_size`
+  (413) and `maxBodies()` (503), as for a PHP route.
 - A path parameter that is not UTF-8 is a 400 before the function runs; a
   panic is a 500, logged with the route's name.
 - Same rules as Go routes otherwise: what runs around it, what is refused,

@@ -1,6 +1,7 @@
 package sapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -31,17 +32,15 @@ type rustAnswer struct {
 var readAnswer = wire.DecoderOf[rustAnswer]()
 
 // rustRoute is the handler of route i of the library. The HTTP server puts
-// it inside what every route has (nativeHandler: the body's limit, a
-// panic's 500).
+// it inside what every route has (nativeHandler: a panic's 500) and, for a
+// route that takes its body whole (WholeBody), has read the body within
+// its limits: the read here finds it in memory.
 func rustRoute(i int, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
-			}
-			return // otherwise the client left in the middle of its body
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return
 		}
 		args, ok := rustRequest(r, body)
 		if !ok {
@@ -134,14 +133,17 @@ func patternParams(pattern string) []string {
 }
 
 // rustRouteFailed answers a call that gave no response. A request the
-// http crate refuses is the client's (400); one whose context ended has
-// its answer from whoever ended it (the timeout, or nobody: the client
-// left); anything else is logged and answered 500.
+// http crate refuses is the client's (400). One whose context ended before
+// the function answered (it waited for a place past the request's deadline)
+// is answered as PHP's is, 504, and not at all when its client left.
+// Anything else is logged and answered 500.
 func rustRouteFailed(w http.ResponseWriter, r *http.Request, name string, failed *funcs.Failure) {
-	switch {
+	switch err := r.Context().Err(); {
 	case failed.Kind == funcs.Arguments:
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-	case r.Context().Err() != nil:
+	case errors.Is(err, context.DeadlineExceeded):
+		http.Error(w, http.StatusText(http.StatusGatewayTimeout), http.StatusGatewayTimeout)
+	case err != nil:
 	default:
 		core.Logger().Error("a Rust route failed", "route", "rust route "+name, "kind", failed.Kind, "err", failed.Message)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)

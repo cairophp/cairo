@@ -23,6 +23,11 @@ type Route struct {
 	Name    string
 	Lang    Lang
 	Handler http.Handler
+	// WholeBody is for a handler that takes the request's body whole, not
+	// as a stream (a Rust route: it crosses in one piece). The server then
+	// reads it first, as it reads a body for PHP, within what it holds of
+	// bodies at a time, and the handler's read finds it in memory.
+	WholeBody bool
 }
 
 var routes = map[string]Route{}

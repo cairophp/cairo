@@ -54,7 +54,7 @@ func RustModule(init unsafe.Pointer) {
 			rustStart(i, name)
 			continue
 		case r.flags&C.CAIRO_RUST_ROUTE != 0:
-			funcs.RegisterRoute(funcs.Route{Name: name, Lang: funcs.Rust, Handler: rustRoute(i, name)})
+			funcs.RegisterRoute(funcs.Route{Name: name, Lang: funcs.Rust, Handler: rustRoute(i, name), WholeBody: true})
 			continue
 		}
 		f := rustFunc(i)

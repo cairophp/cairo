@@ -120,7 +120,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		}
 		var h http.Handler
 		if r.native != nil {
-			h = nativeHandler(r, decl.Inputs.PostMaxSize, log)
+			h = nativeHandler(r, srv.intake, log)
 		} else {
 			h = routeHandler(r, php, cache, log, srv)
 		}

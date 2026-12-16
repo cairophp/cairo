@@ -15,7 +15,10 @@ import (
 // threshold is logged once, naming the line it was on; one that yields to Go
 // (Cairo\sleep, or a hooked usleep) is not, and neither are ten fibers whose
 // sockets are ready at the same moment and that each compute for less than
-// the threshold: the thread comes back to its loop between them.
+// the threshold: the thread comes back to its loop between them. Nor is a
+// loop that computes: its fiber gives way at the end of each time slice
+// (App::timeSlice()). What keeps the thread is PHP code in a place where a
+// fiber is not made to give way, and a long call into C.
 func TestBlockingDetector(t *testing.T) {
 	src, err := os.ReadFile("../examples/blocking/server.php")
 	if err != nil {
@@ -60,19 +63,20 @@ func TestBlockingDetector(t *testing.T) {
 	fetch("/usleep")
 	fetch("/sockets?addr=" + echoAfter(t, 200*time.Millisecond))
 	fetch("/timers")
+	fetch("/spin")
 	time.Sleep(200 * time.Millisecond)
 	if n := reports(); n != 0 {
-		t.Fatalf("/ok, /usleep, /sockets and /timers yield to Go but were reported as blocking:\n%s", stderr.String())
+		t.Fatalf("/ok, /usleep, /sockets, /timers and /spin give the thread up but were reported as blocking:\n%s", stderr.String())
 	}
 
-	fetch("/spin")
+	fetch("/sort")
 	deadline := time.Now().Add(2 * time.Second)
 	for reports() == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	logs := stderr.String()
 	if n := reports(); n != 1 {
-		t.Fatalf("/spin: %d blocking reports, want 1:\n%s", n, logs)
+		t.Fatalf("/sort: %d blocking reports, want 1:\n%s", n, logs)
 	}
 	if want := fmt.Sprintf("server.php:%d", line); !strings.Contains(logs, want) {
 		t.Fatalf("blocking report does not name %s:\n%s", want, logs)
@@ -91,10 +95,11 @@ func TestBlockingDetector(t *testing.T) {
 
 // The deadline's hard stop interrupts the thread as the detector does. That
 // interrupt is not the detector's: it makes no report, even on a thread
-// whose last interrupt was one.
+// whose last interrupt was one. With no time slices, a loop that computes
+// keeps its thread and is reported.
 func TestBlockingThenDeadline(t *testing.T) {
 	addr, timed := freeAddr(), freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "testdata/blocking-deadline/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "serve", "testdata/blocking-deadline/server.php", "--threads", "1", "--offload-threads", "1", "--time-slice", "0")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_HTTP_TIMED="+timed)
 	var stderr syncBuffer
 	cmd.Stdout, cmd.Stderr = os.Stderr, &stderr

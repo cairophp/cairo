@@ -116,7 +116,7 @@ connection**. Its next use fails; reconnect.
 ## Finding what still blocks
 
 ```php
-$app->detectBlocking(0.1);   // log a request that holds its thread > 100 ms, with its stack
+$app->detectBlocking(0.1);   // log what holds its thread > 100 ms, with its stack: a C call, not a PHP loop (time slices)
 $app->heavyRoutes(0.05);     // warn per route that runs PHP > 50 ms without yielding
 $app->slowRequests(1.0);     // log requests > 1 s with where the time went
 ```

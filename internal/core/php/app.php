@@ -524,6 +524,7 @@ namespace Cairo {
             }
             $spec['extensions']['timing'] = ['slow_requests' => $this->slowRequests, 'heavy_routes' => $this->isolated() ? 0.0 : $this->heavyRoutes];
             $spec['extensions']['blocking'] = ['after' => $this->detectBlocking];
+            $spec['extensions']['slices'] = ['seconds' => $this->timeSlice];
             $spec['extensions']['tracing'] = $this->tracing;
             if ($this->named !== []) {
                 $spec['extensions']['handlers'] = $this->named;

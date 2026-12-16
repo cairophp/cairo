@@ -51,7 +51,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   cairo serve <server.php> [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s] [--php-ini FILE]
-                           [--watch] [--watch-path PATH]...
+                           [--time-slice 5ms] [--watch] [--watch-path PATH]...
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
                            a folder, or a PHP file that declares no Cairo\App, is served
                            as PHP-FPM serves it: classic mode, each request runs its script
@@ -182,6 +182,7 @@ func serve(args []string) error {
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
 	hugePages := fs.Bool("huge-pages", os.Getenv("CAIRO_HUGE_PAGES") != "off", "ask the kernel for 2 MiB pages for opcache's memory (also CAIRO_HUGE_PAGES=off)")
+	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
 	// Accept the server file before or after the flags.
@@ -201,6 +202,13 @@ func serve(args []string) error {
 
 	if *timeout < 0 {
 		return fmt.Errorf("--timeout %s: must not be negative", *timeout)
+	}
+	if *timeSlice != "" {
+		slice, err := time.ParseDuration(*timeSlice)
+		if err != nil || slice < 0 || slice > time.Minute {
+			return fmt.Errorf("--time-slice %s: a time such as 10ms, a minute at most, or 0", *timeSlice)
+		}
+		sapi.TimeSlice(slice)
 	}
 	path, err := filepath.Abs(file)
 	if err != nil {

@@ -34,22 +34,27 @@ return function ($http): void {
     // ?n= tasks sleep 20 ms at once, twice over. Answers whether they woke
     // in the order they went to sleep, and how many fibers of the first
     // round ran a task of the second: a fiber whose task is done waits for
-    // another one, up to 64 of them.
+    // another one, up to 64 of them. Each task notes when it goes to sleep:
+    // that is the order they were started in unless the request's time
+    // slice ended just as one began, which then gave way before its first
+    // statement and went to sleep after the tasks behind it.
     $http->get('/waits/burst', function (Request $req): Response {
         $n = min(1000, max(1, (int) ($req->query('n') ?? '300')));
         $round = function () use ($n): array {
+            $slept = [];
             $woke = [];
             $fibers = [];
             $tasks = [];
             for ($i = 0; $i < $n; $i++) {
-                $tasks[] = async(function () use ($i, &$woke, &$fibers): void {
+                $tasks[] = async(function () use ($i, &$slept, &$woke, &$fibers): void {
+                    $slept[] = $i;
                     sleep(0.02);
                     $woke[] = $i;
                     $fibers[] = \Fiber::getCurrent();
                 });
             }
             await(all($tasks));
-            return [$woke === range(0, $n - 1), $fibers];
+            return [count($woke) === $n && $woke === $slept, $fibers];
         };
         [$first, $before] = $round();
         [$second, $after] = $round();

@@ -2,7 +2,7 @@
 
 // Dev-mode blocking detector: App::detectBlocking() logs, with a backtrace,
 // every request that keeps its PHP thread busy longer than the threshold
-// without yielding to Go. On a fiber thread that stalls every other request
+// without giving it up. On a fiber thread that stalls every other request
 // on it, so run with it on in development and fix what it reports.
 
 declare(strict_types=1);
@@ -26,12 +26,27 @@ $http->get('/ok', function (): Response {
     return Response::text('ok');
 });
 
-// Blocks: a CPU loop that never yields.
+// Fine: a loop that computes gives way to the thread's other requests at
+// the end of each time slice (App::timeSlice(), 5 ms). With `--time-slice 0`
+// it keeps the thread, and is reported.
 $http->get('/spin', function (): Response {
     $end = microtime(true) + 0.3;
     $n = 0;
-    while (microtime(true) < $end) { $n++; } // BLOCKING-LINE
+    while (microtime(true) < $end) { $n++; }
     return Response::text((string) $n);
+});
+
+// Blocks: PHP code where a fiber is not made to give way, here a comparison
+// that usort() calls, which PHP keeps for the thread while it runs.
+$http->get('/sort', function (): Response {
+    $list = [2, 1];
+    usort($list, static function (int $a, int $b): int {
+        $end = microtime(true) + 0.3;
+        $n = 0;
+        while (microtime(true) < $end) { $n++; } // BLOCKING-LINE
+        return $a <=> $b;
+    });
+    return Response::text(implode(',', $list));
 });
 
 // Fine too: Cairo hooks usleep(), sleep() and time_nanosleep(), so they yield.

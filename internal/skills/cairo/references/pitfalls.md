@@ -7,7 +7,8 @@
 | `session_start()` throws `Error` | One PHP session per thread in fiber mode | Isolated mode; Symfony: `CairoSymfonyBundle`; or a token/cookie store of your own |
 | Every GET path returns the home page | `GET /` is a catch-all in Go's patterns | Declare the root as `/{$}` |
 | `echo` output never reaches the client | Fiber mode: the answer is the returned `Response` | Return `Response::text()`/`json()`; `echo` works in isolated/classic only |
-| All requests on a thread stall together | CPU work or an unhooked blocking call in a fiber | `detectBlocking()`, `heavyRoutes()`; `offload()` for CPU; `nonBlocking([...])` for the extension |
+| All requests on a thread stall together | One long call of a C function (an image, a big `json_decode()`) or an unhooked blocking call in a fiber; PHP code that computes with time slices off (`--time-slice 0`, isolated mode) | `detectBlocking()`, `heavyRoutes()`; `offload()` for CPU; `nonBlocking([...])` for the extension |
+| A counter or a cache in a static loses updates, or two requests both do the "first time" work, with time slices on (the default) | A time slice ended between the read and the write: another request of the thread ran in the middle | `Cairo\keepTurn()` before the read; better, no state shared by requests; `--time-slice 0` to confirm the cause |
 | 50 waiting requests take 50 s on one thread | Isolated/classic mode, `Hook::NONE`, or a `new Fiber` of your own | Fiber mode with hooks; use `async()` instead of raw fibers |
 | `socket is already in use by another fiber` / `persistent stream is in use by another fiber` | One connection shared by concurrent fibers | `Cairo\Pool` or a connection per request; persistent connections only in isolated/classic |
 | Queries of two requests interleave / wrong results on a shared client | A static DB/Redis client shared across requests | A pool; one connection per fiber; multi-step sequences on their own connection |

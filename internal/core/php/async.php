@@ -110,6 +110,27 @@ namespace Cairo {
         }
         Scheduler::instance()->waits->sleep($seconds);
     }
+
+    /**
+     * Keeps the calling fiber's turn until it next waits: its time slice
+     * does not end before (App::timeSlice()), so no other request of the
+     * thread runs between here and that wait. For the few statements that
+     * read and then write something the thread's requests share (a static,
+     * an object that outlives the request) and count on running together:
+     *
+     *     Cairo\keepTurn();
+     *     if (!isset(self::$clients[$key])) {
+     *         self::$clients[$key] = new Client($key);
+     *     }
+     *
+     * Any wait ends it (a query, a sleep(), an await()). Code that goes on
+     * to compute for long holds its thread until then, as all code did
+     * before time slices.
+     */
+    function keepTurn(): void
+    {
+        \cairo_keep_turn();
+    }
 }
 
 namespace Cairo\Internal {

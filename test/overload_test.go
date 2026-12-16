@@ -149,7 +149,9 @@ func TestRequestThatWaitedTooLongIsRefused(t *testing.T) {
 // in fiber mode with no cap it waits in its thread's inbox, where it used
 // to begin once the thread was free, for nobody.
 func TestWaitingRequestWhoseClientLeftIsNotBegun(t *testing.T) {
-	modes := map[string][]string{"fibers": nil}
+	// The request that holds the thread computes: with time slices the one
+	// behind it would begin beside it.
+	modes := map[string][]string{"fibers": {"CAIRO_TIME_SLICE=0"}}
 	for mode, env := range overloadModes {
 		modes[mode] = env
 	}

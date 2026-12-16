@@ -64,6 +64,30 @@ namespace Cairo {
         {
         }
 
+        /**
+         * Time slices, in fiber mode: a request whose code has computed for
+         * $seconds without waiting (0.005 by default, 0.001 at least; a
+         * thread that waits for its CPU or sits in one call does not count
+         * as computing) gives way to the other requests of that thread, and
+         * goes on once they have had their turn, after $seconds at the
+         * latest.
+         * Without them a request that computes for a second keeps every
+         * request that shares its thread waiting for that second. The code
+         * is not told: it goes on where it was, as after a wait. It gives
+         * way only where nothing but its own PHP code is under way, so not
+         * inside the comparison of a usort(), an autoloader, __get() or a
+         * file that include_once is running, not inside one long call of a
+         * C function, and not while an error handler that it set since its
+         * last wait is on. Code that reads and then writes what the
+         * thread's requests share, and counts on no other request running
+         * in between, keeps its turn with Cairo\keepTurn(). 0 turns them
+         * off: a request then has its thread until it waits or ends.
+         * `cairo serve --time-slice` overrides it.
+         */
+        public function timeSlice(float $seconds): static
+        {
+        }
+
         /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
         public function recycleLimits(): array
         {
@@ -961,6 +985,26 @@ namespace Cairo {
      * ends first.
      */
     function sleep(float $seconds): void
+    {
+    }
+
+    /**
+     * Keeps the calling fiber's turn until it next waits: its time slice
+     * does not end before (App::timeSlice()), so no other request of the
+     * thread runs between here and that wait. For the few statements that
+     * read and then write something the thread's requests share (a static,
+     * an object that outlives the request) and count on running together:
+     *
+     *     Cairo\keepTurn();
+     *     if (!isset(self::$clients[$key])) {
+     *         self::$clients[$key] = new Client($key);
+     *     }
+     *
+     * Any wait ends it (a query, a sleep(), an await()). Code that goes on
+     * to compute for long holds its thread until then, as all code did
+     * before time slices.
+     */
+    function keepTurn(): void
     {
     }
 }

@@ -120,7 +120,8 @@ namespace Cairo {
          * thread that waits for its CPU or sits in one call does not count
          * as computing) gives way to the other requests of that thread, and
          * goes on once they have had their turn, after $seconds at the
-         * latest.
+         * latest. From then on, until it waits, its slices are a quarter
+         * of $seconds (0.001 at least): it has shown that it computes.
          * Without them a request that computes for a second keeps every
          * request that shares its thread waiting for that second. The code
          * is not told: it goes on where it was, as after a wait. It gives

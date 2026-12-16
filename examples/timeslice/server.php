@@ -3,7 +3,7 @@
 // Time slices: a request that computes does not keep its PHP thread from the
 // requests that share it. After 5 ms of PHP (App::timeSlice()) its fiber
 // gives way to the thread's other fibers, and goes on when they have had
-// their turn.
+// their turn, with slices a quarter as long from then on.
 //
 //     cairo serve --threads 1 server.php
 //     curl 'localhost:8080/compute?ms=1000' &   # a second of PHP
@@ -21,6 +21,7 @@ use Cairo\Middleware;
 use function Cairo\sleep;
 
 require __DIR__ . '/places.php';
+require __DIR__ . '/stretches.php';
 require __DIR__ . '/traced.php';
 require __DIR__ . '/turns.php';
 
@@ -34,7 +35,9 @@ if (getenv('CAIRO_TIMEOUT')) {
 // A light request: a short wait, then an answer.
 $http->get('/quick', function (): Response {
     Began::$count++;
+    Began::$turns++;
     sleep(0.001);
+    Began::$turns++;
     return Response::text('quick');
 });
 
@@ -52,6 +55,12 @@ $http->get('/work', fn (Request $req): Response => Response::text(work((int) $re
 $http->get('/inside', fn (Request $req): Response => Response::text(
     (string) inside((string) $req->query('of'), (int) $req->query('ms'))
 ));
+
+// Computes for ?ms= milliseconds: how many stretches it computed in between
+// the turns of other requests, and the median length of those after the
+// first, in microseconds. A request that had a whole slice goes on with
+// slices a quarter as long.
+$http->get('/stretches', fn (Request $req): Response => Response::text(stretches((int) $req->query('ms'))));
 
 // Asks ?addr= with the line ?say= on a persistent connection, which the
 // thread's requests share, computes for ?ms= milliseconds and reads the

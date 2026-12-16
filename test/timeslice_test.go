@@ -123,6 +123,30 @@ func TestTimeSlices(t *testing.T) {
 	}
 }
 
+// stretchesOf reads the answer of /stretches: how many stretches the request
+// computed in, and the median length of those after the first.
+func stretchesOf(t *testing.T, body string) (n int, median time.Duration) {
+	t.Helper()
+	var us int
+	if _, err := fmt.Sscanf(body, "%d %d", &n, &us); err != nil {
+		t.Fatalf("answer %q is no count and length", body)
+	}
+	return n, time.Duration(us) * time.Microsecond
+}
+
+// A request that has computed for a whole slice has shown that it computes:
+// it goes on with slices a quarter as long until it waits, so the requests
+// beside it wait a quarter as long for each of their turns.
+func TestTimeSliceIsShorterAfterAWholeOne(t *testing.T) {
+	get := serveSlices(t, "--time-slice", "40ms")
+	quickClients(t, get, 4)
+	n, median := stretchesOf(t, get("/stretches?ms=800"))
+	t.Logf("800 ms of PHP with slices of 40 ms: %d stretches, the later ones %s", n, median)
+	if n < 20 || median > 25*time.Millisecond {
+		t.Errorf("%d stretches, the later ones %s: want slices of 10 ms after the first of 40", n, median)
+	}
+}
+
 // Where a fiber is made to give way, and where it never is: inside what PHP
 // keeps for the thread while it calls PHP code back (cairo_fiber_may_give_way
 // in internal/core/giveway.c). No request begins while a request computes

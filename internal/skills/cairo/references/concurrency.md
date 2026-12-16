@@ -174,7 +174,8 @@ In fiber mode a fiber that has computed for 5 ms of PHP code gives way to
 the thread's other fibers and goes on after them, so one request that
 computes does not keep the others of its thread waiting. The 5 ms are CPU
 time: a thread that waits for a CPU, or sits in one blocking call, has not
-computed.
+computed. A fiber that has had a whole slice goes on with slices a quarter
+as long (1 ms at least) until it waits.
 
 ```php
 $app->timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 seconds

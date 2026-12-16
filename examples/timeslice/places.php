@@ -6,6 +6,9 @@ declare(strict_types=1);
 final class Began
 {
     public static int $count = 0;
+
+    /** The times a light request ran on this thread: as it began, and after its wait. */
+    public static int $turns = 0;
 }
 
 /** Computes for $ms milliseconds: the number of requests that began on the thread meanwhile. */

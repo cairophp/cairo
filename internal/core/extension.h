@@ -129,6 +129,11 @@ int64_t cairo_fiber_ran(void);
 // and 0 while it is in its loop or is no thread. From any thread.
 int64_t cairo_thread_runs_since(int tid);
 
+// Whether the fiber that PHP thread tid runs was made to give way
+// (Waits::giveWay()) and went on: it has computed for a slice before this
+// turn and has not waited since. From any thread.
+bool cairo_thread_went_on(int tid);
+
 // Code that no wait can park (cairo_fiber_parks()) waits with the whole
 // thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
 // nanoseconds, at which the deadline of its request passes, so that a hook

@@ -4,6 +4,7 @@
 // fiber is running.
 
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/syscall.h>
@@ -248,6 +249,7 @@ static pthread_t watcher;
 static pthread_mutex_t watch_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool watching;                     // under watch_lock
 static atomic_bool watch_ended;
+static sem_t watcher_named;               // the watcher has its signals blocked and its thread's id told
 
 static int64_t least(int64_t a, int64_t b)
 {
@@ -386,6 +388,7 @@ static void *watch(void *arg)
 	sigemptyset(&timers);
 	sigaddset(&timers, SLICE_SIGNAL);
 	atomic_store(&watcher_tid, (pid_t)syscall(SYS_gettid));
+	sem_post(&watcher_named);
 
 	int64_t wait = -1, retry = RETRY;
 	while (!atomic_load(&watch_ended)) {
@@ -414,8 +417,16 @@ int cairo_timeslice_start(int64_t ns)
 		slice_ns = ns;
 		timer_lengths();
 		atomic_store(&watch_ended, false);
-		rc = pthread_create(&watcher, NULL, watch, NULL);
+		// The start waits until the watcher has told its thread's id: a
+		// fiber that begins before that gets no timer (its thread has
+		// nobody to signal), and one that computes from then on had its
+		// thread until it ended, a whole second in a test that asked a
+		// server right as it started.
+		rc = sem_init(&watcher_named, 0, 0);
+		rc = rc == 0 ? pthread_create(&watcher, NULL, watch, NULL) : rc;
 		watching = rc == 0;
+		while (watching && sem_wait(&watcher_named) != 0) {
+		}
 	}
 	pthread_mutex_unlock(&watch_lock);
 	return rc == 0 ? 0 : -1;
@@ -431,6 +442,7 @@ void cairo_timeslice_stop(void)
 		atomic_store(&watch_ended, true);
 		pthread_kill(watcher, SLICE_SIGNAL);
 		pthread_join(watcher, NULL);
+		sem_destroy(&watcher_named);
 	}
 }
 

@@ -111,16 +111,26 @@ final class Shared
     }
 }
 
-/** Reads a property through __get() for $ms milliseconds: the reads that did not get its answer. */
+/**
+ * Reads a property through __get() for $ms milliseconds: the reads that did not get its answer.
+ *
+ * The loop jumps on $more, so its jump is a place where a slice that is over
+ * can end. As `while (hrtime(true) < $end)` the comparison and the jump are
+ * one opcode, which has no such place: PHP then looked for the interrupt
+ * after hrtime() and as __get() began, and a slice ended only when it was
+ * asked for in the few opcodes after __get(), 1 time in 10 to 20.
+ */
 function misread(int $ms): int
 {
     $shared = Shared::$one ??= new Shared();
     $wrong = 0;
     $end = hrtime(true) + $ms * 1_000_000;
-    while (hrtime(true) < $end) {
+    $more = true;
+    while ($more) {
         if (@$shared->anything !== 1) {
             $wrong++;
         }
+        $more = hrtime(true) < $end;
     }
     return $wrong;
 }

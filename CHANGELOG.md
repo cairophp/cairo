@@ -22,12 +22,16 @@ change the PHP API; patch versions do not.
   as before. A slice is CPU time: a thread that the system keeps off its
   CPU (more threads than CPUs, a container at its limit) or that one call
   holds has not computed, so with no heavy request beside them the requests
-  of an ordinary app are not switched. What is left is the watcher, a
-  thread that looks at the PHP threads about 240 times a second while PHP
-  runs and 50 times while none does: 0.5% and 0.17% of one CPU where it
-  was measured, whatever the number of requests. Two servers side by side
-  on one CPU showed it as 0.8 to 1.6% more CPU for a Laravel request, with
-  every range around zero. `$app->timeSlice(0.01)` sets the
+  of an ordinary app are not switched. Nothing looks at the threads
+  meanwhile: each PHP thread has a timer on its own CPU time, which it
+  sets again as it goes from one request to the next, and the thread that
+  ends the slices sleeps until a timer tells it that a request has
+  computed for a slice. A server whose requests each compute for less than
+  half a slice never wakes it (a first version looked at the threads once
+  a slice, which cost a Laravel and a Symfony page 1.3 to 1.6% more CPU
+  where 4 PHP threads shared 2 cores). On a kernel with a tick of 4 ms the
+  first slice of a request can be up to 4 ms longer; the slices after it
+  are exact. `$app->timeSlice(0.01)` sets the
   length in seconds (0.001 to 60) and `0` turns them off, as do
   `cairo serve --time-slice 10ms` and `CAIRO_TIME_SLICE`. A fiber gives way
   only where nothing but its own PHP code is under way: not inside one

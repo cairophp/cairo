@@ -6,9 +6,13 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <php.h>
+#include <zend_fibers.h>
+#include <zend_observer.h>
 
 #include "timeslice.h"
 
@@ -35,12 +39,143 @@ static int64_t clock_ns(clockid_t clock)
 	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+// The timer of a request thread. The watcher does not look at the threads
+// every slice: it sleeps until a thread has computed for a whole slice with
+// no fiber of its loop begun in the second half of it, which a timer on the
+// thread's CPU clock tells it, with a signal that only the watcher's thread
+// gets and that it waits for (nothing is interrupted, and no handler runs).
+// The thread sets the timer again as its loop switches to a fiber, when it
+// last did more than half a slice ago: at most two system calls a slice,
+// and a server whose requests each compute for less than half a slice
+// never wakes the watcher. With the watcher looking once a slice instead,
+// each look woke a thread on a CPU that the PHP threads wait for where they
+// outnumber the CPUs: 1.3 to 1.6% more CPU for a Laravel and a Symfony page
+// with 4 PHP threads on 2 cores and slices of 5 ms, with no fiber asked.
+// The timer counts CPU time, so a thread that sleeps sets nothing off.
+#ifndef sigev_notify_thread_id
+#define sigev_notify_thread_id _sigev_un._tid
+#endif
+
+#define SLICE_SIGNAL (SIGRTMIN + 7)
+
+static _Atomic pid_t watcher_tid;                    // the watcher's thread, for the timers; 0 while there is none
+static _Atomic int64_t armed_at[CAIRO_MAX_THREADS];   // by thread id: when the fiber began that its timer was last set for
+static atomic_bool untimed[CAIRO_MAX_THREADS];        // by thread id: it got no timer, and the watcher looks at it every slice
+static atomic_int untimed_n;
+
+// A timer on a CPU clock ends at a tick of the kernel's, up to one tick
+// late (1 ms, or 4 on many servers' kernels). So it is set a tick short
+// where that still leaves most of a slice (long_ns), and the watcher waits
+// for the rest by the clock. Where a tick is more than a quarter of the
+// slice it is set to the whole slice, and the first slice of a request can
+// be up to a tick longer: set shorter, the timer would end for every
+// request that computes for a millisecond. A fiber that gave way and goes
+// on has computed for a slice already and gets the short one (short_ns), so
+// its later slices are exact.
+static int64_t long_ns, short_ns;   // set before the watcher's thread starts
+
+static void timer_lengths(void)
+{
+	struct timespec res;
+	int64_t tick = clock_getres(CLOCK_MONOTONIC_COARSE, &res) == 0 ? (int64_t)res.tv_sec * 1000000000 + res.tv_nsec : 4000000;
+	long_ns = 4 * tick <= slice_ns ? slice_ns - tick : slice_ns;
+	short_ns = slice_ns > tick ? slice_ns - tick : 1;
+}
+
+static __thread timer_t slice_timer;
+static __thread pid_t timer_for;                  // the watcher's thread that the timer signals
+static __thread zend_fiber_context *gave_way;   // the fiber that last gave way, until the loop resumes it
+static __thread enum { NO_TIMER, TIMER, NO_TIMER_TO_HAVE } timer_state;
+
+// On a request thread: makes its timer, which signals the watcher with the
+// thread's id.
+static void timer_make(int tid)
+{
+	clockid_t clock = atomic_load(&cpu_clock[tid]);
+	struct sigevent ev;
+	memset(&ev, 0, sizeof(ev));
+	ev.sigev_notify = SIGEV_THREAD_ID;
+	ev.sigev_signo = SLICE_SIGNAL;
+	timer_for = atomic_load(&watcher_tid);
+	ev.sigev_notify_thread_id = timer_for;
+	ev.sigev_value.sival_int = tid;
+	atomic_store(&armed_at[tid], 0);
+	if (clock != 0 && timer_create(clock, &ev, &slice_timer) == 0) {
+		timer_state = TIMER;
+		return;
+	}
+	timer_state = NO_TIMER_TO_HAVE;
+	if (!atomic_exchange(&untimed[tid], true)) {
+		atomic_fetch_add(&untimed_n, 1);
+	}
+}
+
+static void timer_end(int tid)
+{
+	gave_way = NULL;
+	if (timer_state == TIMER) {
+		timer_delete(slice_timer);
+	}
+	timer_state = NO_TIMER;
+	if (atomic_exchange(&untimed[tid], false)) {
+		atomic_fetch_sub(&untimed_n, 1);
+	}
+}
+
+// PHP switches fibers. Where the thread's loop goes on to a fiber, the
+// timer is set to a slice of CPU time from now, unless it was set for a
+// fiber that began less than half a slice before this one: that timer ends
+// when this fiber has had more than half its slice, and the watcher waits
+// for the rest by the clock.
+static void timeslice_switch(zend_fiber_context *from, zend_fiber_context *to)
+{
+	pid_t watcher_now = atomic_load_explicit(&watcher_tid, memory_order_relaxed);
+	if (from != EG(main_fiber_context) || watcher_now == 0) {
+		return;
+	}
+	int tid = cairo_thread_id();
+	if (tid < 0 || tid >= CAIRO_MAX_THREADS || atomic_load_explicit(&cpu_clock[tid], memory_order_relaxed) == 0) {
+		return;
+	}
+	if (timer_state != NO_TIMER && timer_for != watcher_now) {
+		// A watcher that started after this one's timer was made: the
+		// timer would signal a thread that is gone.
+		timer_end(tid);
+	}
+	if (timer_state != TIMER) {
+		if (timer_state == NO_TIMER_TO_HAVE) {
+			return;
+		}
+		timer_make(tid);
+		if (timer_state != TIMER) {
+			return;
+		}
+	}
+	bool goes_on = to == gave_way;
+	gave_way = goes_on ? NULL : gave_way;
+	int64_t began = cairo_thread_runs_since(tid);
+	if (!goes_on && began - atomic_load_explicit(&armed_at[tid], memory_order_relaxed) <= long_ns / 2) {
+		return;
+	}
+	int64_t ns = goes_on ? short_ns : long_ns;
+	struct itimerspec in = {.it_value = {.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000}};
+	// The short timer ends before a fiber that begins soon has had half
+	// its slice: the next fiber sets it again.
+	atomic_store(&armed_at[tid], goes_on ? began - long_ns : began);
+	timer_settime(slice_timer, 0, &in, NULL);
+}
+
+static void cairo_timeslice_startup(void)
+{
+	zend_observer_fiber_switch_register(timeslice_switch);
+}
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_timeslice_thread, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
 // cairo_timeslice_thread(): void
 // On a request thread whose scheduler starts: the watcher reads its CPU
-// clock from now on.
+// clock from now on, and the thread gets its timer at its first fiber.
 PHP_FUNCTION(cairo_timeslice_thread)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -60,6 +195,7 @@ static void cairo_timeslice_thread_end(void)
 	int tid = cairo_thread_id();
 	clockid_t clock;
 	if (tid >= 0 && tid < CAIRO_MAX_THREADS && pthread_getcpuclockid(pthread_self(), &clock) == 0) {
+		timer_end(tid);
 		atomic_compare_exchange_strong(&cpu_clock[tid], &clock, 0);
 	}
 }
@@ -70,12 +206,12 @@ static void cairo_timeslice_thread_end(void)
 // while each time). With two PHP threads at work on one CPU that was 7
 // thread switches for each look and 2.4% of the CPU, which a Laravel page
 // paid as 2 to 6% more CPU for each request. Here a look is one wake-up of
-// one thread.
+// one thread, and it looks only at the threads whose timers told it to
+// (hot), until each has set its timer again.
 
 enum {
 	RETRY = 1000000,     // how soon a fiber that could not give way is asked again, at first
 	SOONEST = 1000000,   // and no two looks are closer than this
-	IDLE = 4,            // looks while no thread runs PHP are this many slices apart
 };
 
 // What the watcher knows of a thread from its last look.
@@ -88,11 +224,13 @@ typedef struct {
 } watched;
 
 static watched seen[CAIRO_MAX_THREADS];   // the watcher's own
+static bool hot[CAIRO_MAX_THREADS];       // the watcher's own: the thread's timer ended, and it has not set it again
+static int64_t fired[CAIRO_MAX_THREADS];  // the watcher's own: the armed_at of the timer that ended
+static int nhot;
 static pthread_t watcher;
 static pthread_mutex_t watch_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t watch_end;          // on CLOCK_MONOTONIC: watch_init()
-static pthread_once_t watch_once = PTHREAD_ONCE_INIT;
-static bool watching, watch_ended;        // under watch_lock
+static bool watching;                     // under watch_lock
+static atomic_bool watch_ended;
 
 static int64_t least(int64_t a, int64_t b)
 {
@@ -122,25 +260,55 @@ static int64_t cpu_had(watched *w, clockid_t clock, int64_t since, int64_t now, 
 	return had;
 }
 
-// One look at the request threads: asks the fibers that have had their
-// slice to give way, and returns in how many nanoseconds the next slice can
-// end. *retry is how soon a fiber that cannot give way where it is gets
-// asked again: twice as long each time it still cannot, up to a slice.
+// The watcher need not look at thread tid any more: it runs no PHP, or it
+// has set its timer again, which covers the fiber that runs.
+static bool cooled(int tid, int64_t since)
+{
+	if (atomic_load(&untimed[tid])) {
+		return false;
+	}
+	if (!hot[tid]) {
+		return true;
+	}
+	if (since == 0 || atomic_load(&armed_at[tid]) != fired[tid]) {
+		hot[tid] = false;
+		nhot--;
+		return true;
+	}
+	return false;
+}
+
+// One look at the request threads whose timers ended: asks the fibers that
+// have had their slice to give way, and returns in how many nanoseconds the
+// next slice can end, or -1 when no thread is left to look at. *retry is
+// how soon a fiber that cannot give way where it is gets asked again: twice
+// as long each time it still cannot, up to a slice.
 static int64_t look(int64_t *retry)
 {
+	if (nhot == 0 && atomic_load(&untimed_n) == 0) {
+		*retry = RETRY;
+		return -1;
+	}
 	int64_t now = clock_ns(CLOCK_REALTIME);   // the clock of cairo_thread_runs_since()
-	int64_t next = IDLE * slice_ns;
+	int64_t next = -1;
 	bool cannot = false, soon = false;
 	for (int tid = 0, n = atomic_load(&named); tid < n; tid++) {
+		if (!hot[tid] && !atomic_load_explicit(&untimed[tid], memory_order_relaxed)) {
+			continue;
+		}
 		clockid_t clock = atomic_load(&cpu_clock[tid]);
 		int64_t since = clock != 0 ? cairo_thread_runs_since(tid) : 0;
+		if (cooled(tid, since)) {
+			continue;
+		}
 		int64_t cpu = since != 0 ? clock_ns(clock) : -1;
 		if (cpu < 0) {
-			continue;   // in its loop, or a thread that has ended
+			next = next < 0 ? slice_ns : least(next, slice_ns);   // a thread with no timer, in its loop
+			continue;
 		}
 		int64_t left = slice_ns - cpu_had(&seen[tid], clock, since, now, cpu);
 		if (left > 0) {
-			next = least(next, left);
+			next = next < 0 ? left : least(next, left);
 			continue;
 		}
 		// What became of the slice that the fiber was asked to end last,
@@ -149,7 +317,11 @@ static int64_t look(int64_t *retry)
 		cannot = cannot || state == REFUSED;
 		soon = soon || state == SOON;
 		cairo_vm_interrupt(tid);
-		next = least(next, slice_ns);
+		next = next < 0 ? slice_ns : least(next, slice_ns);
+	}
+	if (next < 0) {
+		*retry = RETRY;
+		return -1;
 	}
 	if (soon) {
 		next = least(next, RETRY);   // it can a few opcodes on
@@ -162,50 +334,60 @@ static int64_t look(int64_t *retry)
 	return next > SOONEST ? next : SOONEST;
 }
 
+// A timer ended: the watcher looks at its thread from now on.
+static void heat(const siginfo_t *info)
+{
+	int tid = info->si_value.sival_int;
+	if (info->si_code != SI_TIMER || tid < 0 || tid >= CAIRO_MAX_THREADS) {
+		return;   // the end of the watch
+	}
+	fired[tid] = atomic_load(&armed_at[tid]);
+	if (!hot[tid]) {
+		hot[tid] = true;
+		nhot++;
+	}
+}
+
 static void *watch(void *arg)
 {
 	(void)arg;
-	// A signal for the process is Go's to take, on a thread of Go's.
-	sigset_t all;
+	// A signal for the process is Go's to take, on a thread of Go's. The
+	// timers' signal is this thread's alone and stays blocked: it is waited
+	// for, and no handler runs.
+	sigset_t all, timers;
 	sigfillset(&all);
 	pthread_sigmask(SIG_BLOCK, &all, NULL);
+	sigemptyset(&timers);
+	sigaddset(&timers, SLICE_SIGNAL);
+	atomic_store(&watcher_tid, (pid_t)syscall(SYS_gettid));
 
-	int64_t wait = slice_ns, retry = RETRY;
-	pthread_mutex_lock(&watch_lock);
-	while (!watch_ended) {
-		struct timespec until;
-		clock_gettime(CLOCK_MONOTONIC, &until);
-		until.tv_sec += (until.tv_nsec + wait) / 1000000000;
-		until.tv_nsec = (until.tv_nsec + wait) % 1000000000;
-		int woken = 0;   // by the end of the watch, or for nothing
-		while (!watch_ended && woken == 0) {
-			woken = pthread_cond_timedwait(&watch_end, &watch_lock, &until);
+	int64_t wait = -1, retry = RETRY;
+	while (!atomic_load(&watch_ended)) {
+		struct timespec for_ns = {.tv_sec = wait / 1000000000, .tv_nsec = wait % 1000000000};
+		struct timespec none = {0, 0};
+		siginfo_t info;
+		// Until a timer ends, or for as long as the last look said.
+		if (sigtimedwait(&timers, &info, wait < 0 ? NULL : &for_ns) > 0) {
+			do {
+				heat(&info);
+			} while (sigtimedwait(&timers, &info, &none) > 0);
 		}
-		if (!watch_ended) {
+		if (!atomic_load(&watch_ended)) {
 			wait = look(&retry);
 		}
 	}
-	pthread_mutex_unlock(&watch_lock);
+	atomic_store(&watcher_tid, 0);
 	return NULL;
-}
-
-static void watch_init(void)
-{
-	pthread_condattr_t attr;
-	pthread_condattr_init(&attr);
-	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-	pthread_cond_init(&watch_end, &attr);
-	pthread_condattr_destroy(&attr);
 }
 
 int cairo_timeslice_start(int64_t ns)
 {
-	pthread_once(&watch_once, watch_init);
 	pthread_mutex_lock(&watch_lock);
 	int rc = 0;
 	if (!watching) {
 		slice_ns = ns;
-		watch_ended = false;
+		timer_lengths();
+		atomic_store(&watch_ended, false);
 		rc = pthread_create(&watcher, NULL, watch, NULL);
 		watching = rc == 0;
 	}
@@ -218,10 +400,10 @@ void cairo_timeslice_stop(void)
 	pthread_mutex_lock(&watch_lock);
 	bool was = watching;
 	watching = false;
-	watch_ended = true;
-	pthread_cond_signal(&watch_end);
 	pthread_mutex_unlock(&watch_lock);
 	if (was) {
+		atomic_store(&watch_ended, true);
+		pthread_kill(watcher, SLICE_SIGNAL);
 		pthread_join(watcher, NULL);
 	}
 }
@@ -239,6 +421,7 @@ static bool give_way(zend_string *file)
 	}
 	ZVAL_DOUBLE(&args[1], (double)slice_ns / 1e9);
 	ZVAL_UNDEF(&ret);
+	gave_way = EG(current_fiber_context);
 	call_user_function(NULL, NULL, &fn, &ret, 2, args);
 	bool gave = Z_TYPE(ret) == IS_TRUE;
 	zval_ptr_dtor(&fn);
@@ -292,6 +475,7 @@ static const zend_function_entry timeslice_functions[] = {
 };
 
 const cairo_extension cairo_timeslice = {
+	.startup = cairo_timeslice_startup,
 	.request_end = cairo_timeslice_thread_end,
 	.interrupt = cairo_timeslice_interrupt,
 	.functions = timeslice_functions,

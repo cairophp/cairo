@@ -121,6 +121,15 @@ unwound 50 ms later like `exit()`. A client that leaves does not stop its
 request (it runs to its end or its timeout, so the kernel and its
 connection stay whole); a streamed response stops when its client is gone.
 
+## Routes beside the kernel's (config/cairo.php)
+
+`config/cairo.php` returns `static function (Cairo\Http\Server $http): void`,
+which each thread calls before the kernel's fallback. Put a hot route that
+needs nothing of the kernel there, answered in Go or Rust with no PHP:
+`$http->get('/api/posts', new Cairo\Http\GoRoute('posts.feed'));`
+(`RustRoute` for Rust). No firewall, listener or session runs for it, and a
+Symfony route with the same method and path is never reached (logged).
+
 ## When the runtime is not enough
 
 Need gRPC, metrics, Go middleware, WebSockets or several servers? Write a

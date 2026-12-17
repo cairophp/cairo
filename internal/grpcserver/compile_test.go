@@ -25,7 +25,7 @@ func describe(tb testing.TB, path string, name protoreflect.FullName) protorefle
 // A file that imports a well-known type compiles, and its messages still
 // read and write that type as protojson does.
 func TestCompileProtosWithImports(t *testing.T) {
-	desc := describe(t, "../codegen/testdata/shop.proto", "shop.v1.Order")
+	desc := describe(t, "../../codegen/testdata/shop.proto", "shop.v1.Order")
 	in := dynamicpb.NewMessage(desc)
 	const text = `{"id":"7", "createdAt":"2026-11-22T10:00:00Z"}`
 	if err := protojson.Unmarshal([]byte(text), in); err != nil {

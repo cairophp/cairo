@@ -78,6 +78,10 @@ func SocketDir() string {
 // hash, because a socket's path is short (108 bytes) and a directory's is
 // not.
 func Socket(dir string) string {
+	// The same directory reached through a link (macOS's /tmp) is one app.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
 	sum := sha256.Sum256([]byte(filepath.Clean(dir)))
 	return filepath.Join(SocketDir(), hex.EncodeToString(sum[:8])+".sock")
 }

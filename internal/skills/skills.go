@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/cairophp/cairo/internal/codegen"
+	"github.com/cairophp/cairo/codegen"
 )
 
 //go:embed cairo cairo-laravel cairo-symfony

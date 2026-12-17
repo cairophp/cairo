@@ -186,7 +186,10 @@ log of every performance change with its measured effect, are in
 ## Layout
 
 ```
-cmd/cairo/            the binary (serve, php, gen, version)
+cmd/cairo/            the binary (serve, php, gen, admin, version)
+config/               cairo.yml: read and checked, for the runtime and the CLI
+admin/                the admin API's types and client (the CLI's way to a running server)
+codegen/              cairo gen: PHP classes and clients from .proto files (the CLI's too)
 internal/core/        the core engine: embedded PHP (C bridge), PHP threads, the scheduler's loop, the queues between Go and PHP, the goroutines of Go operations, offload pool
 internal/core/php/    the core's PHP side (embedded in the binary); runtime.php is what every PHP thread runs
 internal/wire/        the binary format of what crosses between Go and the PHP threads
@@ -202,7 +205,6 @@ internal/cachetag/    tags of cached responses, for Cairo\Cache::purge()
 internal/telemetry/   metrics (Prometheus), traces (OpenTelemetry) and readiness, as server.php declared them
 internal/mercurehub/  the Mercure hub of $http->mercure() (AGPL-3.0; left out with TAGS=nomercure)
 internal/filewatch/   tells cairo serve --watch when the code of the app changes
-internal/codegen/     cairo gen: PHP classes and clients from .proto files
 php/                  the PHP side of the extensions, one file per concern (embedded in the binary)
 examples/             a runnable app for each feature, which the end-to-end tests serve:
                       greeter (HTTP + gRPC), isolated, classic, frameworks, worlds, streaming,

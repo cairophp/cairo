@@ -11,12 +11,12 @@ import (
 
 // The example's committed classes match what cairo gen writes today.
 func TestExampleIsFresh(t *testing.T) {
-	files, err := Generate([]string{"../../examples/greeter/proto/helloworld.proto"}, Options{})
+	files, err := Generate([]string{"../examples/greeter/proto/helloworld.proto"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		got, err := os.ReadFile(filepath.Join("../../examples/greeter/gen", f.Path))
+		got, err := os.ReadFile(filepath.Join("../examples/greeter/gen", f.Path))
 		if err != nil {
 			t.Fatalf("%s: %v (run: cairo gen --out examples/greeter/gen examples/greeter/proto/helloworld.proto)", f.Path, err)
 		}

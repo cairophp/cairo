@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -37,7 +36,9 @@ func adminCommand(args []string) error {
 		if proj.file == nil {
 			return errors.New("admin: no cairo.yml here; name the socket with --socket")
 		}
-		*socket = admin.Socket(filepath.Dir(proj.file.Path))
+		if *socket = proj.adminSocket("", ""); *socket == "" {
+			return errors.New("admin: cairo.yml turns the admin API off (admin.socket: false)")
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

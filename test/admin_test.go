@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,58 +16,103 @@ import (
 func TestAdminAPI(t *testing.T) {
 	addr := freeAddr()
 	env := append(os.Environ(), "CAIRO_HTTP="+addr, "XDG_RUNTIME_DIR="+t.TempDir())
-	server := exec.Command(cairoBin, "serve")
-	server.Dir, server.Env = "../examples/config", env
-	server.Stdout, server.Stderr = os.Stderr, os.Stderr
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	var waitErr error
-	go func() { waitErr = server.Wait(); close(exited) }()
-	t.Cleanup(func() {
-		_ = server.Process.Kill()
-		<-exited
-	})
-	if err := waitFor(addr, 10*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	adm := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command(cairoBin, append([]string{"admin"}, args...)...)
-		cmd.Dir, cmd.Env = "../examples/config", env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("cairo admin %v: %v\n%s", args, err, out)
-		}
-		return string(out)
-	}
+	s := serveWithAdmin(t, "../examples/config", addr, env)
 	var info struct {
 		PID     int
 		Mode    string
 		Servers []struct{ Kind, Listen string }
 	}
-	if err := json.Unmarshal([]byte(adm("info")), &info); err != nil {
+	if err := json.Unmarshal([]byte(s.admin("info")), &info); err != nil {
 		t.Fatal(err)
 	}
-	if info.PID != server.Process.Pid || info.Mode != "fibers" || len(info.Servers) != 1 || info.Servers[0].Listen != addr {
+	if info.PID != s.cmd.Process.Pid || info.Mode != "fibers" || len(info.Servers) != 1 || info.Servers[0].Listen != addr {
 		t.Errorf("info %+v", info)
 	}
 	var stats struct{ Threads, Reloads int }
-	adm("reload")
-	if err := json.Unmarshal([]byte(adm("stats")), &stats); err != nil || stats.Threads != 2 || stats.Reloads != 1 {
+	s.admin("reload")
+	if err := json.Unmarshal([]byte(s.admin("stats")), &stats); err != nil || stats.Threads != 2 || stats.Reloads != 1 {
 		t.Errorf("stats %+v, %v", stats, err)
 	}
-	if logs := adm("logs"); !strings.Contains(logs, "php code reloaded") {
+	if logs := s.admin("logs"); !strings.Contains(logs, "php code reloaded") {
 		t.Errorf("logs lack the reload:\n%s", logs)
 	}
-	adm("stop")
+	s.stop()
+}
+
+// A socket that cairo.yml names is where the server listens, in a directory
+// it makes for its user alone, and where cairo admin looks with no --socket.
+func TestAdminSocketOfTheFile(t *testing.T) {
+	entry, err := filepath.Abs("../examples/config/server.php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, addr := t.TempDir(), freeAddr()
+	yml := "app:\n  entry: " + entry + "\nthreads: 1\nhttp:\n  - listen: " + addr + "\nadmin:\n  socket: run/admin.sock\n"
+	if err := os.WriteFile(filepath.Join(dir, "cairo.yml"), []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := serveWithAdmin(t, dir, addr, os.Environ())
+	if _, err := os.Stat(filepath.Join(dir, "run", "admin.sock")); err != nil {
+		t.Fatalf("no socket where cairo.yml names it: %v", err)
+	}
+	var stats struct{ Threads int }
+	if err := json.Unmarshal([]byte(s.admin("stats")), &stats); err != nil || stats.Threads != 1 {
+		t.Errorf("stats %+v, %v", stats, err)
+	}
+	s.stop()
+}
+
+type adminServer struct {
+	t      *testing.T
+	cmd    *exec.Cmd
+	dir    string
+	env    []string
+	exited chan struct{}
+	err    error
+}
+
+// serveWithAdmin runs cairo serve in dir until the test ends.
+func serveWithAdmin(t *testing.T, dir, addr string, env []string) *adminServer {
+	t.Helper()
+	s := &adminServer{t: t, cmd: exec.Command(cairoBin, "serve"), dir: dir, env: env, exited: make(chan struct{})}
+	s.cmd.Dir, s.cmd.Env = dir, env
+	s.cmd.Stdout, s.cmd.Stderr = os.Stderr, os.Stderr
+	if err := s.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { s.err = s.cmd.Wait(); close(s.exited) }()
+	t.Cleanup(func() {
+		_ = s.cmd.Process.Kill()
+		<-s.exited
+	})
+	if err := waitFor(addr, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// admin runs cairo admin in the server's directory.
+func (s *adminServer) admin(args ...string) string {
+	s.t.Helper()
+	cmd := exec.Command(cairoBin, append([]string{"admin"}, args...)...)
+	cmd.Dir, cmd.Env = s.dir, s.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		s.t.Fatalf("cairo admin %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// stop stops the server through the API and waits for it to end well.
+func (s *adminServer) stop() {
+	s.t.Helper()
+	s.admin("stop")
 	select {
-	case <-exited:
-		if waitErr != nil {
-			t.Errorf("the server ended with %v", waitErr)
+	case <-s.exited:
+		if s.err != nil {
+			s.t.Errorf("the server ended with %v", s.err)
 		}
 	case <-time.After(15 * time.Second):
-		t.Error("the server did not stop")
+		s.t.Error("the server did not stop")
 	}
 }

@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/config"
 	"github.com/cairophp/cairo/internal/adminserver"
-	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/filewatch"
 	"github.com/cairophp/cairo/internal/grpcserver"

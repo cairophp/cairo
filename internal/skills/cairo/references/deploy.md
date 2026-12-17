@@ -68,8 +68,11 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 
 ## php.ini
 
-`--php-ini FILE|DIR`, else `CAIRO_PHP_INI`, else `PHPRC`, else PHP's search
-(never the current directory). Without one: errors logged, not displayed.
+`--php-ini FILE|DIR`, else `CAIRO_PHP_INI`, else, with a `cairo.yml`, its
+`php_ini` or none at all (no `PHPRC`, no search), else `PHPRC`, else PHP's
+search (never the current directory). A `cairo.yml`'s `ini:` settings come
+after the php.ini ([config.md](config.md)). Without one: errors logged, not
+displayed.
 
 ```ini
 ; php.ini for production
@@ -141,7 +144,9 @@ cairo serve server.php --grace 30s --drain 5s      # SIGTERM: /readyz 503 for 5 
   old thread and code until they end.
 - A changed declaration (routes, servers, addresses) cannot reload:
   `--watch` restarts the process in place, `SIGUSR1` refuses it. A changed
-  `.env` also restarts under `--watch`.
+  `.env`, `cairo.yml` or its php.ini also restarts under `--watch`.
+- With a `cairo.yml`, `cairo admin reload|stop|stats|logs -f` from the
+  app's directory does the same through the admin socket.
 - `--watch` looks at `*.php`, `*.twig`, `*.yaml`, `*.yml`, `.env*`,
   `composer.lock` under the app dir (not `vendor`, `node_modules`,
   `storage`, `var`, dot dirs).

@@ -9,6 +9,39 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- `cairo.yml`: the settings of an app in one file, next to its code. It
+  names the Cairo and PHP versions the app runs on, its entry file, the
+  php.ini to use and php.ini settings of its own, the PHP threads, the
+  limits, the HTTP and gRPC servers (address, public directory, static
+  files, compression, timeouts, metrics, health, TLS) and the detectors;
+  `server.php` keeps the routes. `cairo serve` with no file reads
+  `cairo.yml` in the current directory (or `--config`, `CAIRO_CONFIG`),
+  and the App of `server.php` starts from it: `$app->http()` with no
+  address returns the file's server. The file is strict: an unknown key,
+  a key twice or a value of the wrong type stops the server with the
+  file's line and the key, and so does a setting that both the file and
+  the code set. Values may name the environment (`${PORT:-8080}`). With a
+  `cairo.yml` and no `php_ini` in it, PHP has Cairo's defaults alone: no
+  php.ini that `$PHPRC` or PHP's search would find. `cairo php` in the
+  app's directory has the same php.ini and settings. The file is read by
+  the public package `github.com/cairophp/cairo/config`, which the
+  coming CLI shares.
+
+- An admin API on a Unix socket, for the CLI and for scripts on the same
+  machine: `GET /v1/info`, `/v1/stats`, `/v1/config` and `/v1/logs`
+  (`?follow=1`), and `POST /v1/reload`, `/v1/drain` and `/v1/stop`. A
+  server with a `cairo.yml` has it (`admin.socket`, `--admin-socket`):
+  the socket is in a directory that the user alone may use, so only the
+  user who runs the server reaches it, and never through a server's port.
+  `cairo admin info|stats|config|reload|drain|stop|logs [-f]` speaks to
+  it from the app's directory, and the package
+  `github.com/cairophp/cairo/admin` is its client.
+
+- A release has `cairo-skills.tar.gz`, the skills that `cairo skills
+  publish` writes, listed in `SHA256SUMS`: the CLI fetches them for the
+  version an app runs on. The images have the binary under the name
+  `cairo-runtime` too, the name the CLI gives the runtime.
+
 - Datadog's tracer (the `ddtrace` extension) in fiber and isolated mode
   with nothing to write: each HTTP request has its own trace, with
   `web.request` as its root, the route's pattern as its resource and the

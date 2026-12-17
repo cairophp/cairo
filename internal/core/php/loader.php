@@ -18,6 +18,8 @@ namespace Cairo\Internal {
         public static string $mode = '';
         /** @var ?array<string, mixed> an event that was taken before the loop that runs it: the entry's, or the job an offload thread waited for */
         public static ?array $first = null;
+        /** @var ?array<string, mixed> what cairo.yml declares (config.File.Declaration in Go), for each App to start from; null: no file */
+        public static ?array $config = null;
 
         /**
          * What this directory has loaded by now is the runtime; the server
@@ -70,7 +72,7 @@ namespace Cairo\Internal {
      */
     function load(array $info): void
     {
-        foreach (['app_limits', 'app', 'context', 'channel', 'async', 'offload', 'waits', 'scheduler', 'go'] as $file) {
+        foreach (['configured', 'app_limits', 'app_servers', 'app', 'context', 'channel', 'async', 'offload', 'waits', 'scheduler', 'go'] as $file) {
             require_once __DIR__ . '/' . $file . '.php';
         }
         foreach ($info['php'] as $file) {

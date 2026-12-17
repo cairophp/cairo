@@ -12,6 +12,11 @@ namespace Cairo\Http {
 
     final class Server
     {
+        use \Cairo\Configured;
+
+        /** What cairo.yml may set of an HTTP server (config.File.Declaration in Go). */
+        private const CONFIGURABLE = ['publicDir', 'static', 'compress', 'maxBodies', 'timeouts', 'metrics', 'health', 'tls', 'autoTls', 'redirectHttp'];
+
         /** @var list<array{id:int,method:string,path:string,go?:string,rust?:string,cache?:array{ttl:float,stale_while_revalidate:float,vary:list<string>,tags:list<string>}}> */
         private array $routes = [];
         /** @var list<array{prefix:string,dir:string}> */
@@ -39,9 +44,13 @@ namespace Cairo\Http {
         /** @var ?array<string, mixed> */
         private ?array $compress = null;
 
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
+            $this->configure($calls);
         }
 
         public function get(string $path, callable|array|GoRoute|RustRoute $handler): static
@@ -190,6 +199,7 @@ namespace Cairo\Http {
          */
         public function publicDir(string $dir): static
         {
+            $this->own(__FUNCTION__);
             if (!is_dir($dir)) {
                 throw new \InvalidArgumentException("publicDir: {$dir} is not a directory");
             }
@@ -285,6 +295,7 @@ namespace Cairo\Http {
          */
         public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
         {
+            $this->own(__FUNCTION__);
             $this->compress = ['encodings' => array_values($encodings), 'min_bytes' => $minBytes, 'types' => array_values($types), 'levels' => (object) $levels];
             return $this;
         }
@@ -303,6 +314,7 @@ namespace Cairo\Http {
          */
         public function maxBodies(int $bytes): static
         {
+            $this->own(__FUNCTION__);
             if ($bytes <= 0) {
                 throw new \InvalidArgumentException('maxBodies: give a number of bytes above 0');
             }
@@ -332,6 +344,7 @@ namespace Cairo\Http {
          */
         public function metrics(string $path = '/metrics'): static
         {
+            $this->own(__FUNCTION__);
             $this->metrics = $path;
             return $this;
         }
@@ -355,6 +368,7 @@ namespace Cairo\Http {
          */
         public function health(string $live = '/healthz', string $ready = '/readyz'): static
         {
+            $this->own(__FUNCTION__);
             $this->live = $live;
             $this->ready = $ready;
             return $this;
@@ -371,6 +385,7 @@ namespace Cairo\Http {
          */
         public function timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static
         {
+            $this->own(__FUNCTION__);
             if (min($read, $write, $header, $idle) < 0) {
                 throw new \InvalidArgumentException('timeouts must be 0 (none) or more');
             }
@@ -389,6 +404,7 @@ namespace Cairo\Http {
          */
         public function tls(string $certFile, string $keyFile): static
         {
+            $this->own('tls', 'autoTls');
             $this->tls = ['cert' => $certFile, 'key' => $keyFile];
             return $this;
         }
@@ -412,6 +428,7 @@ namespace Cairo\Http {
          */
         public function autoTls(array $domains, string $cacheDir, string $email = '', string $directory = ''): static
         {
+            $this->own('tls', 'autoTls');
             if ($domains === []) {
                 throw new \InvalidArgumentException('autoTls: name at least one domain');
             }
@@ -437,6 +454,7 @@ namespace Cairo\Http {
          */
         public function redirectHttp(string $listen = ':80'): static
         {
+            $this->own(__FUNCTION__);
             $this->redirectHttp = $listen;
             return $this;
         }

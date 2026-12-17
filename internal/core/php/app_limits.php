@@ -28,6 +28,7 @@ namespace Cairo {
          */
         public function maxInFlight(int $n): static
         {
+            $this->own(__FUNCTION__);
             if ($n < 0) {
                 throw new \InvalidArgumentException('maxInFlight must be 0 or more');
             }
@@ -47,6 +48,7 @@ namespace Cairo {
          */
         public function newestFirstAfter(float $seconds): static
         {
+            $this->own(__FUNCTION__);
             $this->newestFirstAfter = self::wait('newestFirstAfter', $seconds);
             return $this;
         }
@@ -60,6 +62,7 @@ namespace Cairo {
          */
         public function maxQueueWait(float $seconds): static
         {
+            $this->own(__FUNCTION__);
             $this->maxQueueWait = self::wait('maxQueueWait', $seconds);
             return $this;
         }
@@ -79,6 +82,7 @@ namespace Cairo {
          */
         public function maxRequests(int $n): static
         {
+            $this->own(__FUNCTION__);
             if ($n < 0) {
                 throw new \InvalidArgumentException('maxRequests must be 0 or more');
             }
@@ -93,6 +97,7 @@ namespace Cairo {
          */
         public function maxMemory(int|string $limit): static
         {
+            $this->own(__FUNCTION__);
             $bytes = is_int($limit) ? $limit : self::bytes($limit);
             if ($bytes < 0) {
                 throw new \InvalidArgumentException('maxMemory must be 0 or more');
@@ -139,6 +144,7 @@ namespace Cairo {
          */
         public function timeSlice(float $seconds): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds != 0 && !($seconds >= 0.001 && $seconds <= 60)) {
                 throw new \InvalidArgumentException('timeSlice must be 0, or between 0.001 and 60 seconds');
             }

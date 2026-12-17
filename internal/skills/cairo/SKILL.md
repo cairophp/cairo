@@ -120,6 +120,17 @@ return $app;
 cairo serve server.php --watch      # development: reloads on file changes
 ```
 
+## Settings in cairo.yml
+
+An app may keep its settings beside its code in `cairo.yml` (versions,
+entry, php.ini, threads, limits, servers, detectors) and leave `server.php`
+the routes. `cairo serve` with no file runs the file's `app.entry`, and
+`new App()` starts from the file: `$app->http()` with no address returns
+its server. The file is strict, and a setting set in both places stops
+the server. With a `cairo.yml` and no `php_ini` in it, PHP has Cairo's
+defaults alone. Format, rules and the admin API (`cairo admin stats`,
+`reload`, `logs -f`): [references/config.md](references/config.md).
+
 ## Rules that keep an app correct
 
 1. **Fiber mode: no request state in statics or globals.** Requests on a
@@ -169,6 +180,7 @@ Read the one that matches the task; each is self-contained.
 | [references/nonblocking.md](references/nonblocking.md) | Which waits are hooked, C extensions and their levels, `nonBlocking()`/`blocking()`, transactions, persistent connections, finding blocking code |
 | [references/frameworks.md](references/frameworks.md) | Which package serves which framework, PSR-15 apps (Slim, Mezzio), WordPress and scripts. Laravel and Symfony in depth: the `cairo-laravel` and `cairo-symfony` skills |
 | [references/native.md](references/native.md) | Native functions in Go and Rust, `Native\` functions, Go and Rust routes (`GoRoute`, `RustRoute`), Go/Rust calling PHP handlers, the builder image |
+| [references/config.md](references/config.md) | `cairo.yml` (every setting, precedence, `${ENV}`), `server.php` with it, the admin API and `cairo admin` |
 | [references/deploy.md](references/deploy.md) | Install, images, extensions, `php.ini`, threads and memory, recycling, reload, signals, observability, `cairo php`, workers, production checklist |
 | [docs/README.md](docs/README.md) | The full documentation of this release: every guide and reference page, one Markdown file each |
 | [references/pitfalls.md](references/pitfalls.md) | Symptoms and their fixes: wrong user's data, 404 on everything, a stalled thread, `Cannot redeclare`, and more |

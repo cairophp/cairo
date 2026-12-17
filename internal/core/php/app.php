@@ -11,9 +11,12 @@ namespace Cairo {
     final class App
     {
         use AppLimits;
+        use AppServers;
+        use Configured;
 
-        /** @var array<string, list<Http\Server|Grpc\Server>> the name of an extension => the servers declared with it */
-        private array $servers = ['http' => [], 'grpc' => []];
+        /** What cairo.yml may set of an App (config.File.Declaration in Go). */
+        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'tracing'];
+
         private int $threads = 0;
         private int $offloadThreads = 0;
         private float $detectBlocking = 0.0;
@@ -39,6 +42,14 @@ namespace Cairo {
         /** @var array<string, int> handle()'s names => handler id */
         private array $named = [];
 
+        /** An App starts from what cairo.yml sets, when the server has one. */
+        public function __construct()
+        {
+            if (Internal\Runtime::$config !== null) {
+                $this->startFrom(Internal\Runtime::$config);
+            }
+        }
+
         /**
          * Number of PHP threads: 'auto' or a number. 'auto', the default,
          * is one for each CPU the process may use: the machine's CPUs, or
@@ -48,6 +59,7 @@ namespace Cairo {
          */
         public function threads(int|string $threads): static
         {
+            $this->own(__FUNCTION__);
             $this->threads = self::count($threads);
             return $this;
         }
@@ -62,6 +74,7 @@ namespace Cairo {
          */
         public function offloadThreads(int|string $threads): static
         {
+            $this->own(__FUNCTION__);
             $this->offloadThreads = self::count($threads);
             return $this;
         }
@@ -91,6 +104,7 @@ namespace Cairo {
          */
         public function concurrency(string $mode): static
         {
+            $this->own(__FUNCTION__);
             if ($mode !== 'fibers' && $mode !== 'isolated' && $mode !== 'classic') {
                 throw new \InvalidArgumentException("concurrency must be 'fibers', 'isolated' or 'classic'");
             }
@@ -146,6 +160,7 @@ namespace Cairo {
          */
         public function detectBlocking(float $seconds = 0.1): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('detectBlocking must be 0 or more');
             }
@@ -174,6 +189,7 @@ namespace Cairo {
          */
         public function detectLeaks(bool $on = true, array $ignore = []): static
         {
+            $this->own(__FUNCTION__);
             $this->detectLeaks = $on;
             $this->leaksIgnored = $ignore;
             return $this;
@@ -207,6 +223,7 @@ namespace Cairo {
          */
         public function slowRequests(float $seconds = 1.0): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('slowRequests must be 0 or more');
             }
@@ -229,6 +246,7 @@ namespace Cairo {
          */
         public function heavyRoutes(float $seconds = 0.05): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('heavyRoutes must be 0 or more');
             }
@@ -258,6 +276,7 @@ namespace Cairo {
          */
         public function tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static
         {
+            $this->own(__FUNCTION__);
             if ($sample !== null && ($sample < 0 || $sample > 1)) {
                 throw new \InvalidArgumentException('tracing: sample must be between 0 and 1');
             }
@@ -424,20 +443,6 @@ namespace Cairo {
         public function blockingAfter(): float
         {
             return $this->detectBlocking;
-        }
-
-        public function http(string $listen): Http\Server
-        {
-            $server = new Http\Server($this, $listen);
-            $this->servers['http'][] = $server;
-            return $server;
-        }
-
-        public function grpc(string $listen): Grpc\Server
-        {
-            $server = new Grpc\Server($this, $listen);
-            $this->servers['grpc'][] = $server;
-            return $server;
         }
 
         /**

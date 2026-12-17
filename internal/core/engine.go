@@ -67,6 +67,9 @@ type Engine struct {
 	runtimeFile string
 	log         *slog.Logger
 	phpIni      string
+	noINI       bool           // Options.NoINI
+	ini         string         // Options.INI
+	config      map[string]any // Options.Config
 	cli         bool           // PHP's command line runs (RunCLI): no server file, one thread
 	entry       string         // Options.Entry
 	entryArgs   map[string]any // Options.EntryArgs
@@ -198,8 +201,15 @@ type Options struct {
 	// Threads and OffloadThreads override server.php when > 0.
 	Threads        int
 	OffloadThreads int
-	// PHPIni is a php.ini file or directory; empty searches PHP's usual places.
+	// PHPIni is a php.ini file or directory; empty searches PHP's usual
+	// places, unless NoINI reads none at all.
 	PHPIni string
+	NoINI  bool
+	// INI is php.ini lines that come after the file's (a cairo.yml's ini).
+	INI string
+	// Config is what the App of each thread starts from (a cairo.yml's
+	// declaration), handed to PHP as it is: the core does not read it.
+	Config map[string]any
 	Logger *slog.Logger
 	// Validate checks what the extensions declared: the engine reads only
 	// the core's part. It runs in the declare phase, so its error fails
@@ -241,6 +251,9 @@ func Start(opts Options) (*Engine, error) {
 		serverFile:  serverFile,
 		runtimeFile: runtimeFile,
 		phpIni:      opts.PHPIni,
+		noINI:       opts.NoINI,
+		ini:         opts.INI,
+		config:      opts.Config,
 		log:         logger,
 		validate:    opts.Validate,
 		entry:       opts.Entry,
@@ -407,7 +420,9 @@ func (e *Engine) bootThread() {
 		cini = C.CString(e.phpIni)
 		defer C.free(unsafe.Pointer(cini))
 	}
-	status := C.cairo_boot(cfile, cini)
+	cextra := C.CString(e.ini)
+	defer C.free(unsafe.Pointer(cextra))
+	status := C.cairo_boot(cfile, cini, C.bool(e.noINI), cextra)
 	switch {
 	case status != 0:
 		e.bootDone <- fmt.Errorf("server.php failed during the declare phase (exit status %d)", int(status))
@@ -510,6 +525,9 @@ func goCairoInfo(tid C.int) *C.char {
 		"mode": mode, "server": e.serverFile, "thread": int(tid), "script": e.script, "php": phpAtStart, "classes": phpOnUse,
 		"reloaded": e.reloads.Load() > 0,
 		"late":     mode == "offload" && e.lateOffload,
+	}
+	if e.config != nil && mode != "cli" {
+		info["config"] = e.config
 	}
 	if e.entry != "" && (mode == "declare" || e.spec.Entry) {
 		info["entry"], info["args"] = e.entry, e.entryArgs

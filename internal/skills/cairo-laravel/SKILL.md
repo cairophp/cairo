@@ -54,6 +54,17 @@ systemd unit) takes `SIGUSR1` to reload and `SIGTERM` to stop.
 route, so routes of Cairo's (a WebSocket, a health check) go on `$http`
 next to it, and other servers (gRPC) on `$app`.
 
+With a `cairo.yml` in the app's root (cairophp/laravel 0.5, Cairo 0.18;
+`cairo init --laravel` of the cairo CLI writes one), Laravel answers on the
+HTTP server the file declares: `server.php` takes it with
+`$http = $runtime->http($app)` (not `$app->http($runtime->address())`,
+which the runtime then refuses), and the file's `listen` is the address.
+What the file sets (`threads`, `limits.max_in_flight`, `limits.max_requests`,
+`limits.max_queue_wait`, `app.mode`, `public_dir`) wins over
+`config/cairo.php` and the options; keep `in_flight` equal to
+`limits.max_in_flight`, because it still sizes the pools. Octane's
+`octane:cairo` reads the file the same way.
+
 `config/cairo.php` (an option of `cairo:serve` wins, also over a cached
 config):
 

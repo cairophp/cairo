@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,24 +20,24 @@ import (
 // How often --watch looks at the files.
 const watchInterval = 250 * time.Millisecond
 
-// reload gives the server the code that is on disk now, and reports
-// whether it could not because server.php declares other servers, routes
-// or settings: those need a new process.
-func reload(engine *core.Engine, log *slog.Logger, because string) (declarationChanged bool) {
+// reload gives the server the code that is on disk now. It logs what came
+// of it, but for core.ErrDeclarationChanged (server.php declares other
+// servers, routes or settings, which need a new process), which is its
+// caller's to handle.
+func reload(engine *core.Engine, log *slog.Logger, because string) error {
 	start := time.Now()
 	err := engine.Reload()
 	switch {
 	case err == nil:
 		log.Info("php code reloaded", "because", because, "took", time.Since(start).Round(time.Millisecond).String())
 	case errors.Is(err, core.ErrDeclarationChanged):
-		return true
 	case errors.Is(err, core.ErrRestartNeeded):
 		// The engine has reported it: the server starts anew in place, and
 		// has the new code then.
 	default:
 		log.Error("php code not reloaded", "because", because, "err", err)
 	}
-	return false
+	return err
 }
 
 // reloadOnSignal reloads the code at each SIGUSR1, until the engine stops:
@@ -49,8 +50,8 @@ func reloadOnSignal(engine *core.Engine, log *slog.Logger) {
 		for {
 			select {
 			case <-asked:
-				if reload(engine, log, "signal") {
-					log.Error("php code not reloaded", "because", "signal", "err", core.ErrDeclarationChanged)
+				if err := reload(engine, log, "signal"); errors.Is(err, core.ErrDeclarationChanged) {
+					log.Error("php code not reloaded", "because", "signal", "err", err)
 				}
 			case <-engine.Stopping():
 				return
@@ -62,7 +63,7 @@ func reloadOnSignal(engine *core.Engine, log *slog.Logger) {
 // watch reloads the code whenever a file under paths changes from seen,
 // until ctx ends. A change that only a new process can serve (another
 // declaration, a .env file) is sent on the channel it returns, once.
-func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []string, seen filewatch.Snapshot) <-chan struct{} {
+func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []string, seen filewatch.Snapshot, settings []string) <-chan struct{} {
 	restart := make(chan struct{}, 1)
 	go func() {
 		filewatch.Watch(ctx, paths, seen, watchInterval, func(changed []string) {
@@ -74,7 +75,9 @@ func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []s
 			switch {
 			case environment(changed):
 				why = "the environment files changed, and what PHP has put in the process's environment stays there"
-			case reload(engine, log, because):
+			case slices.ContainsFunc(changed, func(path string) bool { return slices.Contains(settings, path) }):
+				why = "cairo.yml or its php.ini changed, which PHP read as it started"
+			case errors.Is(reload(engine, log, because), core.ErrDeclarationChanged):
 				why = "server.php declares other servers, routes or settings"
 			default:
 				return

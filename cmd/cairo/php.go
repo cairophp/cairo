@@ -140,7 +140,15 @@ func parsePHP(args []string) (core.CLI, bool, error) {
 		return core.CLI{}, false, err
 	}
 	if p.run.INIPath == "" && !p.run.NoINI {
-		p.run.INIPath = os.Getenv("CAIRO_PHP_INI") // the php.ini of `cairo serve`
+		// The php.ini of `cairo serve`: CAIRO_PHP_INI's, or the project's
+		// cairo.yml's, whose ini settings come before those of -d.
+		proj, err := loadProject("")
+		if err != nil {
+			return core.CLI{}, false, err
+		}
+		var ini string
+		p.run.INIPath, p.run.NoINI, ini = proj.ini(os.Getenv("CAIRO_PHP_INI"))
+		p.run.INI = ini + p.run.INI
 	}
 	p.run.NoScheduler = os.Getenv("CAIRO_SCHEDULER") == "off"
 	switch {

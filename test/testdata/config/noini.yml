@@ -1,0 +1,5 @@
+# No php_ini: PHP has Cairo's defaults alone, whatever $PHPRC says.
+app:
+  entry: noini.php
+http:
+  - listen: ${CAIRO_HTTP}

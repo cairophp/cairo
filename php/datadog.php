@@ -1,0 +1,93 @@
+<?php
+/**
+ * Datadog's tracer (the ddtrace extension) where one PHP request serves all
+ * of a thread's requests: fiber and isolated mode. The tracer makes its
+ * root span for a PHP request, which here is the thread's, so each span of
+ * a request came as a trace of its own. With the extension loaded, every
+ * HTTP request gets its root span on a stack of its own, and a task of
+ * async() starts on a stack below the span that started it, so its spans
+ * are in its request's trace. The fibers of a thread are used again, so the
+ * tracer's own tie between a fiber and the one that made it is not the
+ * request's.
+ *
+ * All of it is the tracer's hooks on Cairo's own functions: no request pays
+ * for it where the extension is not loaded. Classic mode needs none of
+ * this: there a request is a PHP request, as under PHP-FPM.
+ */
+
+declare(strict_types=1);
+
+namespace Cairo\Internal {
+
+    use Cairo\Http;
+    use DDTrace\HookData;
+    use DDTrace\SpanStack;
+
+    Scheduler::onStart(static function (Scheduler $scheduler): void {
+        if (\extension_loaded('ddtrace') && \function_exists('DDTrace\install_hook') && !$scheduler->app()->classic()) {
+            Datadog::start();
+        }
+    });
+
+    /** @internal */
+    final class Datadog
+    {
+        public static function start(): void
+        {
+            // What Datadog documents for a script that lives on: no root span
+            // for the PHP request, and a trace is sent when its own root closes.
+            \ini_set('datadog.trace.generate_root_span', '0');
+            \ini_set('datadog.trace.auto_flush_enabled', '1');
+            \DDTrace\install_hook(HttpAnswer::class . '::answer', self::request(...));
+            \DDTrace\install_hook('cairo_respond_http', self::answered(...));
+            \DDTrace\install_hook(__NAMESPACE__ . '\spawnTask', self::task(...));
+        }
+
+        /** The root span of a request, open for as long as HttpAnswer::answer() runs. */
+        private static function request(HookData $hook): void
+        {
+            $event = $hook->args[0];
+            $span = $hook->span(new SpanStack());
+            $span->name = 'web.request';
+            $span->type = 'web';
+            // The route as it was declared, never the path: a path is the client's to choose.
+            $route = $hook->instance->route($event);
+            $span->resource = $route !== '' ? $route : $event['method'];
+            $span->meta['component'] = 'cairo';
+            $span->meta['span.kind'] = 'server';
+            $span->meta['http.method'] = $event['method'];
+            $span->meta['http.url'] = $event['path'];
+            $request = new Http\Request($event);
+            \DDTrace\consume_distributed_tracing_headers(static fn (string $name): ?string => $request->header($name));
+        }
+
+        /** cairo_respond_http($id, $status, ...): the status, on the request's root span. */
+        private static function answered(HookData $hook): void
+        {
+            $root = \DDTrace\root_span();
+            if ($root !== null) {
+                $root->meta['http.status_code'] = (string) $hook->args[1];
+            }
+        }
+
+        /** spawnTask($parent, $fn): the task begins below the span that is active where it is started. */
+        private static function task(HookData $hook): void
+        {
+            $span = \DDTrace\active_span();
+            if ($span === null) {
+                return;
+            }
+            $fn = $hook->args[1];
+            $hook->overrideArguments([$hook->args[0], static function () use ($fn, $span): mixed {
+                $before = \DDTrace\active_stack();
+                \DDTrace\switch_stack($span);
+                \DDTrace\create_stack();
+                try {
+                    return $fn();
+                } finally {
+                    \DDTrace\switch_stack($before);
+                }
+            }]);
+        }
+    }
+}

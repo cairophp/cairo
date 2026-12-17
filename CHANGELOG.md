@@ -9,6 +9,18 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- Datadog's tracer (the `ddtrace` extension) in fiber and isolated mode
+  with nothing to write: each HTTP request has its own trace, with
+  `web.request` as its root, the route's pattern as its resource and the
+  status, and the spans of the tasks it starts with `async()` are in it.
+  Before, an app had to open a span around each handler itself, which a
+  framework has no place for (Laravel behind the runtime or the Octane
+  driver: 6 requests arrived as hundreds of one-span traces), and hand it
+  to each task. Cairo sets `datadog.trace.generate_root_span` and
+  `datadog.trace.auto_flush_enabled` as a thread starts. It is made with
+  the tracer's own hooks, so nothing runs for it where the extension is
+  not loaded.
+
 - Native routes: an HTTP route that a Go handler compiled into the binary
   answers by itself, with no PHP thread. Go registers a plain `net/http`
   handler with `cairo.Route("chirps.feed", h)`, and `server.php` declares

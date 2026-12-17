@@ -183,34 +183,25 @@ pools on (`Cannot bind an instance to a static closure`, from
 
 ### Datadog and other tracers
 
-Datadog's tracer (`ddtrace`) needs Cairo 0.16.1 or newer. The runtime and
-the driver's fiber mode serve every request of a thread in one PHP request,
-and so does the driver's isolated mode, so the tracer's own root span would
-be the thread's. Set `datadog.trace.generate_root_span = 0` and
-`datadog.trace.auto_flush_enabled = 1` in `php.ini` and open a span for
-each request in a middleware that is first in the stack:
+Datadog's tracer (`ddtrace`) with its Laravel integration works on the
+runtime and the driver from Cairo {{version}} on with nothing to write:
+Cairo opens a root span for each request, the integration names it by the
+route (`Closure lab/home`, `App\Http\Controllers\...@show`), and the spans
+of tasks started with `Cairo\async()` are in the request's trace. Checked:
+6 requests at once arrived as 6 traces with their Redis and event spans.
+Do not open a span per request in a middleware or an Octane listener: an
+older Cairo needed it, and Datadog's integration closes a span that a
+listener opened. Put `datadog.trace.generate_root_span = 0` and
+`datadog.trace.auto_flush_enabled = 1` in `php.ini` to be rid of one stray
+trace per thread, and expect the app's boot to arrive as small traces once
+per thread.
 
-```php
-public function handle(Request $request, Closure $next): Response
-{
-    $span = \DDTrace\start_span();
-    $span->name = 'web.request';
-    try {
-        return $next($request);
-    } finally {
-        // The route is known once the router has run.
-        $span->resource = $request->method() . ' ' . ($request->route()?->uri() ?? 'unmatched');
-        \DDTrace\close_span();
-    }
-}
-```
-
-Name the resource by the route's pattern, never the path (one resource for
-each id otherwise). The `cairo` skill's `references/deploy.md` has the
-table by mode and how a task joins its request's trace. What Datadog's own
-Laravel integration adds on Cairo was not measured: check the first traces
-before you rely on them. For a span per request with nothing to write,
-`$app->tracing()` exports OTLP, which a Datadog Agent takes.
+One limit is the tracer's: a span of its integrations (a query, a Redis
+command, `curl_exec`, the controller) is skipped while the same function
+runs in another fiber of the thread, so under load some are missing. The
+`cairo` skill's `references/deploy.md` has the table by mode. For a span
+per request with no extension, `$app->tracing()` exports OTLP, which a
+Datadog Agent takes.
 
 ### Concurrency inside a request
 

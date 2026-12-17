@@ -11,6 +11,9 @@ networking and hands each request to a PHP thread, where it runs in a fiber
 of its own. A wait in PHP (PDO MySQL/PostgreSQL, curl, streams, `sleep()`,
 many C extensions) suspends only its fiber, so one PHP thread serves many
 requests at once. The binary is also PHP's command line (`cairo php`).
+From 0.18 an app usually runs it through the cairo CLI (cairophp/cli, on
+Linux, macOS and Windows), which installs the release that the app's
+`cairo.yml` and `cairo.lock` pin: [references/cli.md](references/cli.md).
 
 This skill describes Cairo v{{version}}: `cairo skills publish` of that
 binary wrote it into this app. After the app moves to another Cairo, run
@@ -27,8 +30,10 @@ Your memory of Cairo is likely stale: before 1.0 a minor release may
 change the PHP API (patch releases do not), and features arrive in most
 minors. Check before you write.
 
-1. `cairo version` says which release you are on. Read the "Upgrading"
-   note in `CHANGELOG.md` of cairophp/cairo before moving to a new minor.
+1. `cairo version` says which release you are on (the CLI's prints the
+   app's Cairo; `cairo.lock` has the exact release). Read the "Upgrading"
+   note in `CHANGELOG.md` of cairophp/cairo before moving to a new minor,
+   and move with `cairo upgrade`.
 2. The stubs are the exact PHP API: `composer require --dev cairophp/stubs:^{{minor}}`,
    then read `vendor/cairophp/stubs/cairo.php` (signatures and docblocks).
    Never `require` the stubs: the binary declares those classes.
@@ -120,6 +125,18 @@ return $app;
 cairo serve server.php --watch      # development: reloads on file changes
 ```
 
+## Settings in cairo.yml
+
+An app may keep its settings beside its code in `cairo.yml` (versions,
+entry, php.ini, threads, limits, servers, detectors) and leave `server.php`
+the routes. `cairo serve` with no file runs the file's `app.entry`, and
+`new App()` starts from the file: `$app->http()` with no address returns
+its server. The file is strict, and a setting set in both places stops
+the server. With a `cairo.yml` and no `php_ini` in it, PHP has Cairo's
+defaults alone. `cairo init` of the CLI writes one, with a production
+`php.ini`. Format, rules and the admin API (`cairo admin stats`,
+`reload`, `logs -f`): [references/config.md](references/config.md).
+
 ## Rules that keep an app correct
 
 1. **Fiber mode: no request state in statics or globals.** Requests on a
@@ -169,6 +186,8 @@ Read the one that matches the task; each is self-contained.
 | [references/nonblocking.md](references/nonblocking.md) | Which waits are hooked, C extensions and their levels, `nonBlocking()`/`blocking()`, transactions, persistent connections, finding blocking code |
 | [references/frameworks.md](references/frameworks.md) | Which package serves which framework, PSR-15 apps (Slim, Mezzio), WordPress and scripts. Laravel and Symfony in depth: the `cairo-laravel` and `cairo-symfony` skills |
 | [references/native.md](references/native.md) | Native functions in Go and Rust, `Native\` functions, Go and Rust routes (`GoRoute`, `RustRoute`), Go/Rust calling PHP handlers, the builder image |
+| [references/config.md](references/config.md) | `cairo.yml` (every setting, precedence, `${ENV}`), `server.php` with it, the admin API and `cairo admin` |
+| [references/cli.md](references/cli.md) | The cairo CLI: `cairo.lock`, the runtime it installs, `init`, `upgrade` (and `--cli`), `ext`, `build`, `docker`, Docker on macOS and Windows |
 | [references/deploy.md](references/deploy.md) | Install, images, extensions, `php.ini`, threads and memory, recycling, reload, signals, observability, `cairo php`, workers, production checklist |
 | [docs/README.md](docs/README.md) | The full documentation of this release: every guide and reference page, one Markdown file each |
 | [references/pitfalls.md](references/pitfalls.md) | Symptoms and their fixes: wrong user's data, 404 on everything, a stalled thread, `Cannot redeclare`, and more |
@@ -178,9 +197,10 @@ Read the one that matches the task; each is self-contained.
 1. Run `cairo version`; if it is not v{{version}}, run `cairo skills publish`
    and read the skill again. Read the stubs for every class you use.
 2. Decide the mode (table above) and say why.
-3. Write `server.php`; start it with `cairo serve server.php` and hit it
-   with `curl` (Cairo runs on Linux only; on macOS/Windows use
-   `docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:{{minor}}`).
+3. Write `server.php`; start it with `cairo serve` (`cairo serve server.php`
+   without a `cairo.yml`) and hit it with `curl`. The runtime is Linux only:
+   on macOS/Windows the CLI runs it in Docker by itself; without the CLI use
+   `docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:{{minor}}`.
 4. Prove concurrency where it matters: with `$app->threads(1)`, 50
    concurrent requests to a route that waits 1 s should finish in about 1 s
    (`time (seq 50 | xargs -P 50 -I{} curl -s -o /dev/null localhost:8080/slow)`).

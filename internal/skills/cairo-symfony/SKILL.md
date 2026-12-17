@@ -42,6 +42,13 @@ served by Go; every other path goes to the kernel. Outside `cairo serve`
 (`bin/console`, PHP-FPM, PHPUnit) the runtime is Symfony's own, so the same
 code runs everywhere.
 
+With a `cairo.yml` in the project root (Cairo 0.18; `cairo init --symfony`
+of the cairo CLI writes one, with `app.entry: public/index.php`), `cairo
+serve` there reads it: the kernel is served on the file's HTTP server (the
+`listen` option is not used), and what the file sets wins over the options
+below (`threads`, `app.mode` over `concurrency`, `limits.max_in_flight` over
+`in_flight`, `limits.max_requests`, `public_dir`).
+
 | Option (`APP_RUNTIME_OPTIONS` JSON, or `extra.runtime`) | Default | Meaning |
 |---|---|---|
 | `listen` | `:8080` | the HTTP server's address |

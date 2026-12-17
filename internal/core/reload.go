@@ -41,6 +41,10 @@ var ErrReloadFailed = errors.New("cairo: the new code did not start (see the PHP
 
 const reasonReload = "reload"
 
+// Reloads is how many times the code was reloaded (Reload) since the
+// engine started.
+func (e *Engine) Reloads() int64 { return e.reloads.Load() }
+
 // Reload replaces every PHP thread with one that has read the code anew,
 // and returns once the new request threads serve. With an error, nothing was
 // replaced.

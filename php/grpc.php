@@ -13,6 +13,11 @@ namespace Cairo\Grpc {
 
     final class Server
     {
+        use \Cairo\Configured;
+
+        /** What cairo.yml may set of a gRPC server (config.File.Declaration in Go). */
+        private const CONFIGURABLE = ['tls'];
+
         /** @var list<string> */
         private array $protos = [];
         /** @var list<array{id:int,name:string}> */
@@ -31,9 +36,13 @@ namespace Cairo\Grpc {
             return $this;
         }
 
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
+            $this->configure($calls);
         }
 
         /** A .proto file defining the services. Go compiles it at startup. */
@@ -81,6 +90,7 @@ namespace Cairo\Grpc {
          */
         public function tls(string $certFile, string $keyFile): static
         {
+            $this->own(__FUNCTION__);
             $this->tls = ['cert' => $certFile, 'key' => $keyFile];
             return $this;
         }

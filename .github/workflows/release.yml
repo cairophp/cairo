@@ -153,7 +153,15 @@ jobs:
             cp "cairo-php$newest-linux-$arch-gnu-dev.tar.gz" "cairo-linux-$arch-gnu-dev.tar.gz"
           done
           gh release upload "$TAG" cairo-linux-amd64* cairo-linux-arm64* --clobber
-          sha256sum cairo-linux-* cairo-php*-linux-* > SHA256SUMS
+          # The skills of this release, for the cairo CLI, which runs on
+          # machines where this binary does not: the same files that
+          # cairo skills publish writes, in an archive whose bytes depend on
+          # them alone (no times, owners or order of the runner's).
+          chmod +x cairo-linux-amd64
+          ./cairo-linux-amd64 skills publish --laravel --symfony --dir "$RUNNER_TEMP/skills"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/skills" -cf - . | gzip -n9 > cairo-skills.tar.gz
+          gh release upload "$TAG" cairo-skills.tar.gz --clobber
+          sha256sum cairo-linux-* cairo-php*-linux-* cairo-skills.tar.gz > SHA256SUMS
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
       - name: Publish

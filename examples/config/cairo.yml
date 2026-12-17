@@ -1,0 +1,38 @@
+# cairo.yml: what this app runs on and how Cairo serves it. server.php
+# declares the routes; everything else is here, and the environment fills
+# what changes from one machine to the next (${NAME:-default}).
+#
+#     cd examples/config && cairo serve
+#     curl localhost:8080/settings
+
+cairo: "0.18"
+php: "8.4"
+
+app:
+  entry: server.php
+  mode: fibers
+
+# The php.ini of this app. Without the line, PHP has Cairo's defaults and
+# nothing else: no $PHPRC, no php.ini found elsewhere on the machine.
+php_ini: php.ini
+ini:
+  date.timezone: Africa/Cairo
+
+threads: ${CAIRO_THREADS:-2}
+offload_threads: 1
+
+limits:
+  max_requests: 10000
+  max_memory: 256M
+  grace: 10s
+
+http:
+  - listen: ${CAIRO_HTTP:-:8080}
+    public_dir: public
+    compress: true
+    health: true
+    timeouts:
+      idle: 60s
+
+diagnostics:
+  slow_requests: 2s

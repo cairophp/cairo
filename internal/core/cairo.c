@@ -908,11 +908,26 @@ static int run_file(const char *file)
 	return EG(exit_status);
 }
 
+// cairo_entries is the INI entries of the server: ini (a cairo.yml's ini
+// settings), then the forced ones, which come last so that no setting
+// changes them. NULL when the memory is not there.
+static char *cairo_entries(const char *ini)
+{
+	size_t n = strlen(ini), m = sizeof(cairo_forced_ini);
+	char *entries = malloc(n + m);
+	if (entries != NULL) {
+		memcpy(entries, ini, n);
+		memcpy(entries + n, cairo_forced_ini, m);
+	}
+	return entries;
+}
+
 // cairo_boot starts PHP (module startup, then a request on this thread for
 // the declare phase) and runs the runtime script. php_ini is a php.ini path
-// (file or directory), or NULL to search the usual places.
+// (file or directory), or NULL to search the usual places, unless no_ini
+// reads none. ini is php.ini lines that come after the file's.
 
-int cairo_boot(const char *runtime_file, const char *php_ini)
+int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const char *ini)
 {
 	static char *argv[] = {"cairo", NULL};
 	// Sockets whose peer went away must not kill the process.
@@ -924,8 +939,13 @@ int cairo_boot(const char *runtime_file, const char *php_ini)
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
 
 	cairo_sapi_module.ini_defaults = cairo_ini_defaults;
-	cairo_sapi_module.ini_entries = cairo_forced_ini;
+	// PHP reads the entries for as long as it runs: they are never freed.
+	cairo_sapi_module.ini_entries = cairo_entries(ini);
+	if (cairo_sapi_module.ini_entries == NULL) {
+		return -1;
+	}
 	cairo_sapi_module.php_ini_ignore_cwd = 1;
+	cairo_sapi_module.php_ini_ignore = no_ini;
 	if (php_ini != NULL && php_ini[0] != '\0') {
 		cairo_sapi_module.php_ini_path_override = strdup(php_ini);
 	}

@@ -8,6 +8,22 @@
 declare(strict_types=1);
 
 namespace Cairo {
+    /** @internal what cairo.yml sets, on Cairo\App and its servers, which use this */
+    trait Configured
+    {
+        /**
+         * Whether cairo.yml sets what $setter sets, or on an App, for
+         * 'http' and 'grpc', whether it declares such a server (which
+         * http() and grpc() with no address return): for a framework's
+         * runner, which then leaves it to the file.
+         */
+        public function configured(string $setter): bool
+        {
+        }
+    }
+}
+
+namespace Cairo {
     /** @internal declare the limits on Cairo\App, which uses this */
     trait AppLimits
     {
@@ -99,9 +115,40 @@ namespace Cairo {
 }
 
 namespace Cairo {
+    /** @internal declare the servers on Cairo\App, which uses this */
+    trait AppServers
+    {
+        /**
+         * An HTTP server on $listen (":8080", "127.0.0.1:8080"). The one
+         * cairo.yml declares on $listen, or with no $listen its first, is
+         * returned as the file set it up, for server.php to add its routes.
+         */
+        public function http(?string $listen = null): Http\Server
+        {
+        }
+
+        /**
+         * A gRPC server on $listen (":50051"). The one cairo.yml declares on
+         * $listen, or with no $listen its first, is returned as the file set
+         * it up, for server.php to add its services.
+         */
+        public function grpc(?string $listen = null): Grpc\Server
+        {
+        }
+    }
+}
+
+namespace Cairo {
     final class App
     {
         use AppLimits;
+        use AppServers;
+        use Configured;
+
+        /** An App starts from what cairo.yml sets, when the server has one. */
+        public function __construct()
+        {
+        }
 
         /**
          * Number of PHP threads: 'auto' or a number. 'auto', the default,
@@ -392,14 +439,6 @@ namespace Cairo {
 
         /** @internal The threshold of detectBlocking() in seconds, 0: off. */
         public function blockingAfter(): float
-        {
-        }
-
-        public function http(string $listen): Http\Server
-        {
-        }
-
-        public function grpc(string $listen): Grpc\Server
         {
         }
 
@@ -1132,8 +1171,13 @@ namespace Cairo\Http {
 
     final class Server
     {
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        use \Cairo\Configured;
+
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
         }
 
@@ -2226,13 +2270,18 @@ namespace Cairo\Grpc {
 
     final class Server
     {
+        use \Cairo\Configured;
+
         /** Add Go-side middleware: requestId(), accessLog(), timeout(); see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
         }
 
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
         }
 

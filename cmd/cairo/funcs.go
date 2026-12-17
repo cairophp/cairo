@@ -8,7 +8,7 @@ import (
 	"sort"
 	"text/tabwriter"
 
-	"github.com/cairophp/cairo/internal/codegen"
+	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/internal/funcs"
 	"github.com/cairophp/cairo/internal/sapi"
 )

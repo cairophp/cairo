@@ -1,0 +1,3 @@
+cairo: "0.17"
+limits:
+  max_request: 5

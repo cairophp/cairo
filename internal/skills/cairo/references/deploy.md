@@ -51,9 +51,14 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 - Tags: `{{minor}}` (newest {{minor}}.x, newest PHP), `{{minor}}-php8.4`, `{{version}}`,
   `{{version}}-php8.4` (frozen), `latest`/`php8.4` (avoid). Pin `{{minor}}` or
   `{{minor}}-php8.6`.
-- Runs `cairo serve server.php` in `/app` as user `cairo` (uid 1000). Other
-  command: `docker run my-app serve app/server.php --threads 4`.
-- `server.php` must listen on `:8080`, not `127.0.0.1`.
+- Runs `cairo serve` in `/app` as user `cairo` (uid 1000): `cairo.yml`'s
+  `app.entry`, else `server.php` ({{minor}}; before it `serve server.php`).
+  Other command: `docker run my-app serve app/server.php --threads 4`.
+- The server must listen on `:8080`, not `127.0.0.1`: in `cairo.yml`,
+  `listen: ${CAIRO_LISTEN:-127.0.0.1:8000}` and `ENV CAIRO_LISTEN=:8080` in
+  the image (what `cairo docker` of the CLI writes).
+- The images also have the binary as `cairo-runtime`, the name the CLI
+  (cairophp/cli) gives it.
 - Ports below 1024 need `USER root`; `-p 80:8080` does not.
 - `/usr/local/bin/php` links to cairo: `docker run --rm my-app php artisan migrate --force`.
 - A CPU limit (`--cpus=2`, a Kubernetes CPU limit) sets the default thread
@@ -68,8 +73,11 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 
 ## php.ini
 
-`--php-ini FILE|DIR`, else `CAIRO_PHP_INI`, else `PHPRC`, else PHP's search
-(never the current directory). Without one: errors logged, not displayed.
+`--php-ini FILE|DIR`, else `CAIRO_PHP_INI`, else, with a `cairo.yml`, its
+`php_ini` or none at all (no `PHPRC`, no search), else `PHPRC`, else PHP's
+search (never the current directory). A `cairo.yml`'s `ini:` settings come
+after the php.ini ([config.md](config.md)). Without one: errors logged, not
+displayed.
 
 ```ini
 ; php.ini for production
@@ -141,7 +149,9 @@ cairo serve server.php --grace 30s --drain 5s      # SIGTERM: /readyz 503 for 5 
   old thread and code until they end.
 - A changed declaration (routes, servers, addresses) cannot reload:
   `--watch` restarts the process in place, `SIGUSR1` refuses it. A changed
-  `.env` also restarts under `--watch`.
+  `.env`, `cairo.yml` or its php.ini also restarts under `--watch`.
+- With a `cairo.yml`, `cairo admin reload|stop|stats|logs -f` from the
+  app's directory does the same through the admin socket.
 - `--watch` looks at `*.php`, `*.twig`, `*.yaml`, `*.yml`, `.env*`,
   `composer.lock` under the app dir (not `vendor`, `node_modules`,
   `storage`, `var`, dot dirs).

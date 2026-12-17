@@ -1,0 +1,1 @@
+served by Go from public/, as cairo.yml says

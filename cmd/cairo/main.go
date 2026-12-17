@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -20,7 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cairophp/cairo/internal/codegen"
+	"github.com/cairophp/cairo/codegen"
+	"github.com/cairophp/cairo/config"
+	"github.com/cairophp/cairo/internal/adminserver"
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/filewatch"
 	"github.com/cairophp/cairo/internal/grpcserver"
@@ -50,8 +53,10 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  cairo serve <server.php> [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s] [--php-ini FILE]
-                           [--time-slice 5ms] [--watch] [--watch-path PATH]...
+  cairo serve [server.php] [--config cairo.yml] [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s]
+                           [--php-ini FILE] [--time-slice 5ms] [--watch] [--watch-path PATH]...
+                           with no file, the app.entry of cairo.yml in the current directory,
+                           whose settings and servers the App starts from
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
                            a folder, or a PHP file that declares no Cairo\App, is served
                            as PHP-FPM serves it: classic mode, each request runs its script
@@ -62,6 +67,9 @@ func usage() {
   cairo skills publish [--laravel] [--symfony] [--dir DIR]...
                                               the skills that tell coding agents how to build on
                                               this release, into .agents/skills and .claude/skills
+  cairo admin <info|stats|config|reload|drain|stop|logs [-f]> [--socket PATH]
+                                              the admin API of the running server of the
+                                              cairo.yml here, on its Unix socket
   cairo version`)
 }
 
@@ -85,6 +93,8 @@ func run(args []string) error {
 		return listFuncs(args[1:])
 	case "skills":
 		return publishSkills(args[1:])
+	case "admin":
+		return adminCommand(args[1:])
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
@@ -183,6 +193,8 @@ func serve(args []string) error {
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
 	hugePages := fs.Bool("huge-pages", os.Getenv("CAIRO_HUGE_PAGES") != "off", "ask the kernel for 2 MiB pages for opcache's memory (also CAIRO_HUGE_PAGES=off)")
 	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
+	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
+	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
 	// Accept the server file before or after the flags.
@@ -196,9 +208,13 @@ func serve(args []string) error {
 	if file == "" {
 		file = fs.Arg(0)
 	}
-	if file == "" {
-		file = "server.php"
+	proj, err := loadProject(*configFile)
+	if err != nil {
+		return err
 	}
+	file = cmp.Or(file, proj.entry(), "server.php")
+	*grace = proj.duration(fs, "grace", *grace, limit(proj, func(l config.Limits) *config.Duration { return l.Grace }))
+	*drain = proj.duration(fs, "drain", *drain, limit(proj, func(l config.Limits) *config.Duration { return l.Drain }))
 
 	if *timeout < 0 {
 		return fmt.Errorf("--timeout %s: must not be negative", *timeout)
@@ -214,11 +230,14 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logs := adminserver.NewLogs()
+	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logs), nil))
+	proj.warnVersions(log)
+	listenInFile := proj.listen(*listen)
 	var decls declarations
 	validate := func(s *spec.Spec) error {
-		if (*listen != "" || *timeout != 0 || *compress) && !s.Entry {
-			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script: %s declares its own", file)
+		if ((*listen != "" && !listenInFile) || *timeout != 0 || *compress) && !s.Entry {
+			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script, or --listen for the first server of cairo.yml: %s declares its own", file)
 		}
 		return decls.read(s)
 	}
@@ -230,6 +249,7 @@ func serve(args []string) error {
 		if watchRoots, err = watchPaths(file, watched); err != nil {
 			return err
 		}
+		watchRoots = append(watchRoots, proj.settings()...)
 		if seen, err = filewatch.Scan(watchRoots); err != nil {
 			return fmt.Errorf("watch: %w", err)
 		}
@@ -237,9 +257,15 @@ func serve(args []string) error {
 	if *hugePages {
 		sapi.HugePages()
 	}
+	iniPath, noINI, iniLines := proj.ini(*phpIni)
+	entryListen := *listen
+	if listenInFile {
+		entryListen = "" // the file's server has it
+	}
 	engine, err := core.Start(core.Options{
-		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, PHPIni: *phpIni, Logger: log, Validate: validate,
-		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": cmp.Or(*listen, ":8080"), "timeout": timeout.Seconds(), "compress": *compress},
+		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
+		PHPIni: iniPath, NoINI: noINI, INI: iniLines, Config: proj.declaration(),
+		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
 	})
 	if err != nil {
 		return err
@@ -279,6 +305,11 @@ func serve(args []string) error {
 	// without the drain.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	closeAdmin := startAdmin(proj.adminSocket(*adminFlag, file), &running{
+		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), stop: sig, log: log,
+		config: configOf(proj, iniPath, noINI, flagsGiven(fs)),
+	}, logs)
+	defer closeAdmin()
 	reloadOnSignal(engine, log)
 	errs := make(chan error, len(servers))
 	for _, s := range servers {
@@ -289,7 +320,7 @@ func serve(args []string) error {
 	if watchRoots != nil {
 		watchCtx, stopWatching := context.WithCancel(context.Background())
 		defer stopWatching()
-		restart = watch(watchCtx, engine, log, watchRoots, seen)
+		restart = watch(watchCtx, engine, log, watchRoots, seen, proj.settings())
 		log.Info("watching for changes", "paths", strings.Join(watchRoots, ", "))
 	}
 

@@ -65,12 +65,21 @@ namespace Cairo\Internal {
         private static function app(array $args): App
         {
             [$root, $front] = is_dir($args['path']) ? [$args['path'], 'index.php'] : [dirname($args['path']), basename($args['path'])];
-            $app = (new App())->concurrency('classic')->servedByEntry();
-            $http = $app->http($args['listen'])->scripts($root, $front);
+            $app = new App();
+            if (!$app->configured('concurrency')) {
+                $app->concurrency('classic');
+            } elseif (!$app->classic()) {
+                throw new \LogicException('cairo.yml: a folder or a script with no declaration runs in classic mode; leave app.mode out or make it classic');
+            }
+            $app->servedByEntry();
+            // cairo.yml's first server, where it has one (--listen has
+            // replaced its address then), or one of its own.
+            $inFile = $args['listen'] === '' && Runtime::$config !== null && Runtime::$config['http'] !== [];
+            $http = ($inFile ? $app->http() : $app->http($args['listen'] ?: ':8080'))->scripts($root, $front);
             if ($args['timeout'] > 0) {
                 $http->use(Middleware::timeout($args['timeout']));
             }
-            if ($args['compress']) {
+            if ($args['compress'] && !$http->configured('compress')) {
                 $http->compress();
             }
             return $app;

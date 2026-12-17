@@ -25,7 +25,7 @@ change the PHP API; patch versions do not.
   php.ini that `$PHPRC` or PHP's search would find. `cairo php` in the
   app's directory has the same php.ini and settings. The file is read by
   the public package `github.com/cairophp/cairo/config`, which the
-  coming CLI shares.
+  cairo CLI (cairophp/cli) shares.
 
 - An admin API on a Unix socket, for the CLI and for scripts on the same
   machine: `GET /v1/info`, `/v1/stats`, `/v1/config` and `/v1/logs`
@@ -149,6 +149,10 @@ change the PHP API; patch versions do not.
   comparison of a `usort()`). A plain loop in PHP is no longer reported in
   fiber mode, because it no longer holds its thread; `heavyRoutes()` names
   the route that computes. `examples/blocking` has `/sort` for the report.
+
+- The images run `cairo serve` instead of `cairo serve server.php`: the
+  `app.entry` of the app's `cairo.yml`, or `server.php` as before where
+  there is none.
 
 ### Fixed
 

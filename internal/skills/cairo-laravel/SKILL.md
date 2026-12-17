@@ -38,7 +38,10 @@ cairo php artisan cairo:serve       # foreground; --watch reloads on change; -v 
 ```
 
 `php artisan` works as well as `cairo php artisan` where a PHP CLI is
-installed.
+installed. With the cairo CLI (Cairo 0.18), `cairo init --laravel` runs the
+two commands above and writes `cairo.yml` and a production `php.ini`
+(`--octane` adds Laravel Octane and its Cairo driver); `cairo serve` serves
+the app.
 
 | Command | What it does |
 |---|---|

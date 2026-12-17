@@ -47,4 +47,5 @@ WORKDIR /app
 USER cairo
 EXPOSE 8080
 ENTRYPOINT ["cairo"]
-CMD ["serve", "server.php"]
+# cairo.yml's app.entry where the app has one, else server.php.
+CMD ["serve"]

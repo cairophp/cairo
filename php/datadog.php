@@ -4,9 +4,9 @@
  * of a thread's requests: fiber and isolated mode. The tracer makes its
  * root span for a PHP request, which here is the thread's, so each span of
  * a request came as a trace of its own. With the extension loaded, every
- * HTTP request gets its root span on a stack of its own, and a task of
- * async() starts on a stack below the span that started it, so its spans
- * are in its request's trace. The fibers of a thread are used again, so the
+ * HTTP request, gRPC call and call of a handler from Go gets its root span
+ * on a stack of its own, and a task of async() starts on a stack below the
+ * span that started it, so its spans are in its request's trace. The fibers of a thread are used again, so the
  * tracer's own tie between a fiber and the one that made it is not the
  * request's.
  *
@@ -40,6 +40,9 @@ namespace Cairo\Internal {
             \ini_set('datadog.trace.auto_flush_enabled', '1');
             \DDTrace\install_hook(HttpAnswer::class . '::answer', self::request(...));
             \DDTrace\install_hook('cairo_respond_http', self::answered(...));
+            \DDTrace\install_hook(GrpcAnswer::class . '::answer', self::call(...));
+            \DDTrace\install_hook(HandlerAnswer::class . '::answer', self::handled(...));
+            \DDTrace\install_hook('cairo_respond_grpc', self::replied(...));
             \DDTrace\install_hook(__NAMESPACE__ . '\spawnTask', self::task(...));
         }
 
@@ -67,6 +70,59 @@ namespace Cairo\Internal {
             $root = \DDTrace\root_span();
             if ($root !== null) {
                 $root->meta['http.status_code'] = (string) $hook->args[1];
+            }
+        }
+
+        /**
+         * The root span of a gRPC call, open for as long as GrpcAnswer::answer()
+         * runs. A trace that the caller brings is not continued: its metadata
+         * does not reach PHP.
+         */
+        private static function call(HookData $hook): void
+        {
+            $event = $hook->args[0];
+            $span = $hook->span(new SpanStack());
+            $span->name = 'grpc.server';
+            $span->type = 'rpc';
+            $span->resource = $hook->instance->route($event);
+            $span->meta['component'] = 'cairo';
+            $span->meta['span.kind'] = 'server';
+            $span->meta['rpc.system'] = 'grpc';
+            $span->meta['rpc.method'] = (string) $event['method'];
+        }
+
+        /** The root span of a handler that Go called (cairo.Call()), named by the handler. */
+        private static function handled(HookData $hook): void
+        {
+            $span = $hook->span(new SpanStack());
+            $span->name = 'cairo.handler';
+            $span->resource = \substr($hook->instance->route($hook->args[0]), \strlen('handler:'));
+            $span->meta['component'] = 'cairo';
+            $span->meta['span.kind'] = 'server';
+        }
+
+        /**
+         * cairo_respond_grpc($id, $ok, $code, $message): how a gRPC call or a
+         * handler ended, on its root span. A failure's text is what the caller
+         * gets, which says no more than the log does.
+         */
+        private static function replied(HookData $hook): void
+        {
+            $root = \DDTrace\root_span();
+            if ($root === null) {
+                return;
+            }
+            [, $ok, $code, $message] = $hook->args;
+            if ($root->name === 'grpc.server') {
+                $root->meta['rpc.grpc.status_code'] = (string) $code;
+                if (!$ok) {
+                    $root->meta['error.type'] = 'grpc status ' . $code;
+                    $root->meta['error.message'] = (string) $message;
+                }
+            } elseif (!$ok && $root->name === 'cairo.handler') {
+                [$kind, $text] = \explode("\0", (string) $message, 2) + [1 => ''];
+                $root->meta['error.type'] = $kind;
+                $root->meta['error.message'] = $text;
             }
         }
 

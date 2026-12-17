@@ -172,7 +172,7 @@ ddtrace by mode (checked with 1.27.2):
 | Mode | Setup | What arrives |
 |---|---|---|
 | classic | none | one trace per request, as under PHP-FPM (`web.request`, `GET /index.php`, URL, status, PDO spans) |
-| fibers, isolated | none from Cairo {{version}} on: Cairo opens the request's root span itself | one trace per HTTP request (`web.request`, the route's pattern as resource, the status), with the spans of its `async()` tasks in it; requests side by side on a thread do not mix |
+| fibers, isolated | none from Cairo {{version}} on: Cairo opens the root span itself | one trace per HTTP request (`web.request`, the route's pattern as resource, the status), gRPC call (`grpc.server`, `Service/Method`, `rpc.grpc.status_code`) and handler that Go calls (`cairo.handler`, its name), with the spans of its `async()` tasks in it; requests side by side on a thread do not mix |
 
 Recommended in `php.ini` all the same: `datadog.trace.generate_root_span = 0`
 and `datadog.trace.auto_flush_enabled = 1`. Cairo sets both as a thread
@@ -187,8 +187,8 @@ Known limits, the tracer's own: a span that one of its integrations makes
 (`PDO`, `curl_exec`, `Redis`, a controller) is skipped when the same
 function is already running in another fiber of the thread, so under load
 some are missing (1 of 6 overlapping calls arrived; spans made with
-`\DDTrace\install_hook()` all arrive). gRPC calls and `handle()` handlers
-get no root span yet. The profiler and appsec were not run; other tracers
+`\DDTrace\install_hook()` all arrive). A trace that a gRPC client began is
+not continued (its metadata does not reach PHP). The profiler and appsec were not run; other tracers
 were not run (they see one PHP request per thread outside classic mode).
 
 ## Commands and workers

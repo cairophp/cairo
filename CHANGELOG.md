@@ -13,6 +13,9 @@ change the PHP API; patch versions do not.
   with nothing to write: each HTTP request has its own trace, with
   `web.request` as its root, the route's pattern as its resource and the
   status, and the spans of the tasks it starts with `async()` are in it.
+  A gRPC call has its own trace the same way (`grpc.server`, the service
+  and method as resource, the status code, an error where it failed), and
+  so does a handler of `$app->handle()` that Go calls (`cairo.handler`).
   Before, an app had to open a span around each handler itself, which a
   framework has no place for (Laravel behind the runtime or the Octane
   driver: 6 requests arrived as hundreds of one-span traces), and hand it

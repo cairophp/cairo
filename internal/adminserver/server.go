@@ -1,0 +1,159 @@
+// Package adminserver serves the admin API (package admin) on a Unix socket
+// of the running server.
+package adminserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/cairophp/cairo/admin"
+)
+
+// Runtime is what the API reports and acts on.
+type Runtime interface {
+	Info() admin.Info
+	Stats() admin.Stats
+	Config() admin.Config
+	Reload() error
+	Drain()
+	Stop()
+}
+
+// Server is the API on its socket.
+type Server struct {
+	path string
+	http *http.Server
+	ln   net.Listener
+}
+
+// Listen makes the socket at path and serves the API on it, until Close.
+func Listen(path string, rt Runtime, logs *Logs, log *slog.Logger) (*Server, error) {
+	ln, err := listen(path)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, _ *http.Request) { reply(w, rt.Info()) })
+	mux.HandleFunc("GET /v1/stats", func(w http.ResponseWriter, _ *http.Request) { reply(w, rt.Stats()) })
+	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, _ *http.Request) { reply(w, rt.Config()) })
+	mux.HandleFunc("POST /v1/reload", func(w http.ResponseWriter, _ *http.Request) { act(w, rt.Reload()) })
+	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) { rt.Drain(); act(w, nil) })
+	mux.HandleFunc("POST /v1/stop", func(w http.ResponseWriter, _ *http.Request) { act(w, nil); go rt.Stop() })
+	mux.HandleFunc("GET /v1/logs", logs.serve)
+	s := &Server{path: path, ln: ln, http: &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}}
+	go func() {
+		if err := s.http.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Warn("admin socket", "err", err)
+		}
+	}()
+	return s, nil
+}
+
+// Close stops serving and removes the socket.
+func (s *Server) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = s.http.Shutdown(ctx)
+	_ = os.Remove(s.path)
+}
+
+// listen makes the socket in a directory that is the user's alone, which is
+// what keeps everyone else out: the directory is made so, and one that is
+// not (another user made it first, in /tmp) is refused. A socket there that
+// answers is another server's; one that does not is left from a server that
+// died, and replaced.
+func listen(path string) (net.Listener, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s: not a directory that this user alone may use (0700)", dir)
+	}
+	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c.Close()
+		return nil, fmt.Errorf("%s: another server answers there", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func act(w http.ResponseWriter, err error) {
+	if err != nil {
+		w.WriteHeader(http.StatusConflict)
+		reply(w, admin.Answer{Error: err.Error()})
+		return
+	}
+	reply(w, admin.Answer{Done: true})
+}
+
+// serve writes the kept lines, and with ?follow=1 each new one as it comes,
+// until the client leaves or falls behind.
+func (l *Logs) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if r.URL.Query().Get("follow") == "" {
+		for _, line := range l.recent() {
+			_, _ = w.Write(line)
+		}
+		return
+	}
+	recent, lines, stop, ok := l.follow()
+	if !ok {
+		http.Error(w, "too many clients follow the logs", http.StatusServiceUnavailable)
+		return
+	}
+	defer stop()
+	for _, line := range recent {
+		_, _ = w.Write(line)
+	}
+	flusher, _ := w.(http.Flusher)
+	for {
+		if flusher != nil {
+			flusher.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case line, open := <-lines:
+			if !open {
+				return
+			}
+			if _, err := w.Write(line); err != nil {
+				return
+			}
+		}
+	}
+}

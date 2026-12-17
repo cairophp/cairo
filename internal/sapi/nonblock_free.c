@@ -15,6 +15,14 @@
 // handlers it has: an extension sets them in its create_object. So the
 // binary stands in front of create_object, and in front of the free handler
 // of a table of handlers when it first sees an object with it.
+//
+// That table is the extension's, written once as it starts. One that is
+// written again for every object (phpredis fills its table in create_object:
+// a copy of PHP's own, then its offset and its free handler) is no table to
+// read: a thread that frees an object while another makes one finds PHP's
+// free handler and no offset, and frees memory that was never allocated.
+// The objects of such a class get a copy of the table that the binary owns,
+// and nothing reads the extension's any more (first_object()).
 
 #include <pthread.h>
 
@@ -39,16 +47,30 @@ typedef struct nb_wrap {
 		zend_object_free_obj_t free;
 	} orig;
 	const struct nb_wrap *cls;   // of handlers: the class whose object first had them
+	// Of a class, once its first object was made (made, written last):
+	const zend_object_handlers *theirs;   // the table that its extension writes for every object,
+	const zend_object_handlers *own;      // and the copy that its objects have instead
+	uint8_t made;
 	// Of a class, and written again when its extension is listed another way:
 	int16_t entry;    // its extension's, or -1 while only drivers of it are listed
 	bool by_driver;   // one of PDO's, of which a driver is listed
 } nb_wrap;
+
+// made: how the objects of a class come to the binary's free handler.
+enum {
+	NB_UNSEEN,     // no object yet
+	NB_IN_PLACE,   // written into the extension's table, or by wrap_handlers() for a table that turns up later
+	NB_OWN_COPY,   // in the copy that an object with the table theirs gets
+};
 
 #define NB_WRAPS 2048   // slots; half of them are used at most, so that a search ends
 
 static nb_wrap wraps[NB_WRAPS];
 static int wrap_count;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+// Held while the first object of a class is made. Recursive: a
+// create_object may make an object of another class.
+static pthread_mutex_t first;
 
 static size_t slot_of(const void *key)
 {
@@ -138,6 +160,11 @@ void nb_free_startup(void)
 {
 	collect = gc_collect_cycles;
 	gc_collect_cycles = nb_collect;
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&first, &attr);
+	pthread_mutexattr_destroy(&attr);
 }
 
 // The stacks of the request's fibers go with it, and a collection that a
@@ -203,32 +230,116 @@ static void nb_free(zend_object *obj)
 // ---- finding the handlers ----
 
 // The table of handlers is the extension's own, which it filled when it
-// started: PHP's std_object_handlers is the one that cannot be written.
+// started: PHP's std_object_handlers is the one that cannot be written. A
+// table that is known and has the extension's handler again was written
+// anew: the binary goes back in front, and the table is listed once.
 static void wrap_handlers(const zend_object_handlers *handlers, const nb_wrap *cls)
 {
 	pthread_mutex_lock(&mu);
 	if (handlers->free_obj != nb_free
-		&& wrap_add(handlers, (nb_wrap){.orig.free = handlers->free_obj, .cls = cls})) {
+		&& (wrap_of(handlers) != NULL || wrap_add(handlers, (nb_wrap){.orig.free = handlers->free_obj, .cls = cls}))) {
 		__atomic_store_n(&((zend_object_handlers *)handlers)->free_obj, nb_free, __ATOMIC_RELEASE);
 	}
 	pthread_mutex_unlock(&mu);
+}
+
+// Whether an object has a free handler of its extension's that the binary
+// is not yet in front of.
+static bool frees_itself(const zend_object *obj)
+{
+	if (obj->handlers == &std_object_handlers) {
+		return false;
+	}
+	zend_object_free_obj_t free = __atomic_load_n(&obj->handlers->free_obj, __ATOMIC_ACQUIRE);
+	return free != nb_free && free != zend_object_std_dtor;
+}
+
+// Under first, with the extension's table as the extension filled it: the
+// copy of it that the objects of class w get from now on. False with no
+// memory or no room for it: the class stays as it is.
+static bool own_copy(nb_wrap *w, const zend_object_handlers *theirs)
+{
+	zend_object_handlers *own = malloc(sizeof(*own));
+	if (own == NULL) {
+		return false;
+	}
+	memcpy(own, theirs, sizeof(*own));
+	own->free_obj = nb_free;
+	pthread_mutex_lock(&mu);
+	bool added = wrap_add(own, (nb_wrap){.orig.free = theirs->free_obj, .cls = w});
+	pthread_mutex_unlock(&mu);
+	if (!added) {
+		free(own);
+		return false;
+	}
+	w->theirs = theirs;
+	w->own = own;
+	return true;
+}
+
+// The first object of class w, made with no other thread making one, and
+// a second one beside it, which goes at once: when making that one took the
+// binary's free handler out of the extension's table again, the extension
+// writes its table for every object.
+static zend_object *first_object(nb_wrap *w, zend_class_entry *ce)
+{
+	pthread_mutex_lock(&first);
+	if (__atomic_load_n(&w->made, __ATOMIC_ACQUIRE) != NB_UNSEEN) {
+		pthread_mutex_unlock(&first);
+		return NULL;
+	}
+	zend_object *obj = w->orig.create(ce), *second = NULL;
+	uint8_t made = NB_IN_PLACE;
+	if (obj != NULL && EG(exception) == NULL && frees_itself(obj)) {
+		const zend_object_handlers *theirs = obj->handlers;
+		wrap_handlers(theirs, w);
+		second = w->orig.create(ce);
+		if (second != NULL && second->handlers == theirs && theirs->free_obj != nb_free && own_copy(w, theirs)) {
+			obj->handlers = w->own;
+			made = NB_OWN_COPY;
+		}
+	}
+	if (obj != NULL) {
+		__atomic_store_n(&w->made, made, __ATOMIC_RELEASE);
+	}
+	pthread_mutex_unlock(&first);
+	if (second != NULL) {
+		// Never constructed, so it has no destructor to run. Outside the
+		// lock: its free handler may be the binary's, which can wait.
+		if (made == NB_OWN_COPY) {
+			second->handlers = w->own;
+		}
+		zend_object_store_ctor_failed(second);
+		OBJ_RELEASE(second);
+	}
+	return obj;
 }
 
 // The create_object of every class of a listed extension that has one, and
 // of the classes that extend them.
 static zend_object *nb_create(zend_class_entry *ce)
 {
-	const nb_wrap *w = NULL;
+	nb_wrap *w = NULL;
 	for (const zend_class_entry *c = ce; c != NULL && w == NULL; c = c->parent) {
 		w = wrap_of(c);
 	}
 	ZEND_ASSERT(w != NULL);  // only a wrapped class, or one that extends it, has this create_object
-	zend_object *obj = w->orig.create(ce);
-	if (obj != NULL && obj->handlers != &std_object_handlers) {
-		zend_object_free_obj_t free = __atomic_load_n(&obj->handlers->free_obj, __ATOMIC_ACQUIRE);
-		if (free != nb_free && free != zend_object_std_dtor) {
-			wrap_handlers(obj->handlers, w);
+	uint8_t made = __atomic_load_n(&w->made, __ATOMIC_ACQUIRE);
+	if (made == NB_UNSEEN) {
+		zend_object *obj = first_object(w, ce);
+		if (obj != NULL || EG(exception) != NULL) {
+			return obj;
 		}
+		made = __atomic_load_n(&w->made, __ATOMIC_ACQUIRE);   // another thread made the first one meanwhile
+	}
+	zend_object *obj = w->orig.create(ce);
+	if (obj == NULL) {
+		return NULL;
+	}
+	if (made == NB_OWN_COPY && obj->handlers == w->theirs) {
+		obj->handlers = w->own;
+	} else if (frees_itself(obj)) {
+		wrap_handlers(obj->handlers, w);
 	}
 	return obj;
 }

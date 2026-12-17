@@ -102,6 +102,17 @@ change the PHP API; patch versions do not.
   fiber mode, because it no longer holds its thread; `heavyRoutes()` names
   the route that computes. `examples/blocking` has `/sort` for the report.
 
+### Fixed
+
+- An extension that writes its table of object handlers again for every
+  object it makes (phpredis does, in every release so far) could end the
+  server on more than one PHP thread: a thread that freed such an object
+  while another made one read a half-written table, skipped the
+  extension's free handler and freed the wrong memory. The objects of such
+  a class now have a table of handlers that Cairo owns, which nothing
+  writes again. It applies to the extensions on the non-blocking list,
+  where phpredis is by default.
+
 ## [0.17.0] - 2026-12-15
 
 A request costs less CPU with nothing to set: `cairo serve` asks the

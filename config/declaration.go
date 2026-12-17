@@ -1,0 +1,189 @@
+package config
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Declaration is what the runtime hands to PHP for Cairo\App to start from:
+// for the app and for each server, the setters to call and their arguments,
+// as server.php would call them, with where in the file each comes from. The
+// setters check the values as they check server.php's, and a setter that
+// server.php then calls as well fails with both places.
+func (f *File) Declaration() map[string]any {
+	http := make([]map[string]any, len(f.HTTP))
+	for i, h := range f.HTTP {
+		http[i] = map[string]any{"listen": h.Listen, "calls": f.httpCalls(i, h)}
+	}
+	grpc := make([]map[string]any, len(f.GRPC))
+	for i, g := range f.GRPC {
+		calls := [][]any{}
+		if g.TLS != nil {
+			at := "grpc[" + strconv.Itoa(i) + "].tls"
+			calls = append(calls, f.call(at, "tls", g.TLS.Cert, g.TLS.Key))
+		}
+		grpc[i] = map[string]any{"listen": g.Listen, "calls": calls}
+	}
+	return map[string]any{"app": f.appCalls(), "http": http, "grpc": grpc}
+}
+
+// call is one setter: its name, its arguments and where the file sets it.
+func (f *File) call(key, method string, args ...any) []any {
+	where := f.Path + ":" + strconv.Itoa(f.lines[key]) + " (" + key + ")"
+	return []any{method, args, where}
+}
+
+func (f *File) appCalls() [][]any {
+	calls := [][]any{}
+	add := func(key, method string, args ...any) { calls = append(calls, f.call(key, method, args...)) }
+	if f.Threads != nil {
+		add("threads", "threads", f.Threads.php())
+	}
+	if f.OffloadThreads != nil {
+		add("offload_threads", "offloadThreads", f.OffloadThreads.php())
+	}
+	if f.App.Mode != "" {
+		add("app.mode", "concurrency", f.App.Mode)
+	}
+	l := f.Limits
+	if l.MaxInFlight != nil {
+		add("limits.max_in_flight", "maxInFlight", *l.MaxInFlight)
+	}
+	if l.NewestFirstAfter != nil {
+		add("limits.newest_first_after", "newestFirstAfter", l.NewestFirstAfter.Seconds())
+	}
+	if l.MaxQueueWait != nil {
+		add("limits.max_queue_wait", "maxQueueWait", l.MaxQueueWait.Seconds())
+	}
+	if l.MaxRequests != nil {
+		add("limits.max_requests", "maxRequests", *l.MaxRequests)
+	}
+	if l.MaxMemory != nil {
+		add("limits.max_memory", "maxMemory", int64(*l.MaxMemory))
+	}
+	if l.TimeSlice != nil {
+		add("limits.time_slice", "timeSlice", l.TimeSlice.Seconds())
+	}
+	d := f.Diagnostics
+	if d.SlowRequests != nil {
+		add("diagnostics.slow_requests", "slowRequests", d.SlowRequests.Seconds())
+	}
+	if d.HeavyRoutes != nil {
+		add("diagnostics.heavy_routes", "heavyRoutes", d.HeavyRoutes.Seconds())
+	}
+	if d.DetectBlocking != nil {
+		add("diagnostics.detect_blocking", "detectBlocking", d.DetectBlocking.Seconds())
+	}
+	if d.DetectLeaks != nil {
+		add("diagnostics.detect_leaks", "detectLeaks", *d.DetectLeaks)
+	}
+	if t := f.Tracing; t != nil {
+		var sample any
+		if t.Sample != nil {
+			sample = *t.Sample
+		}
+		add("tracing", "tracing", nullable(t.Service), nullable(t.Endpoint), sample)
+	}
+	return calls
+}
+
+func (f *File) httpCalls(i int, h HTTP) [][]any {
+	at := "http[" + strconv.Itoa(i) + "]"
+	calls := [][]any{}
+	add := func(key, method string, args ...any) { calls = append(calls, f.call(at+"."+key, method, args...)) }
+	if h.PublicDir != "" {
+		add("public_dir", "publicDir", h.PublicDir)
+	}
+	prefixes := make([]string, 0, len(h.Static))
+	for p := range h.Static {
+		prefixes = append(prefixes, p)
+	}
+	sort.Strings(prefixes)
+	for _, p := range prefixes {
+		add("static."+p, "static", p, h.Static[p])
+	}
+	if c := h.Compress; c != nil {
+		minBytes := int64(1024)
+		if c.MinBytes != nil {
+			minBytes = int64(*c.MinBytes)
+		}
+		add("compress", "compress", list(c.Encodings), minBytes, list(c.Types))
+	}
+	if h.MaxBodies != nil {
+		add("max_bodies", "maxBodies", int64(*h.MaxBodies))
+	}
+	if t := h.Timeouts; t != nil {
+		add("timeouts", "timeouts", seconds(t.Read, 0), seconds(t.Write, 0), seconds(t.Header, 10), seconds(t.Idle, 120))
+	}
+	if m := h.Metrics; m != nil && m.On {
+		add("metrics", "metrics", m.Or("/metrics"))
+	}
+	if hl := h.Health; hl != nil {
+		add("health", "health", or(hl.Live, "/healthz"), or(hl.Ready, "/readyz"))
+	}
+	if t := h.TLS; t != nil {
+		add("tls", "tls", t.Cert, t.Key)
+	}
+	if a := h.AutoTLS; a != nil {
+		add("auto_tls", "autoTls", a.Domains, a.Cache, a.Email, a.Directory)
+	}
+	if r := h.RedirectHTTP; r != nil && r.On {
+		add("redirect_http", "redirectHttp", r.Or(":80"))
+	}
+	return calls
+}
+
+// INILines is the file's ini settings as php.ini lines, in the order of their
+// names, so the same file starts PHP the same way.
+func (f *File) INILines() string {
+	keys := make([]string, 0, len(f.INI))
+	for k := range f.INI {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(f.INI[k])
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (c Count) php() any {
+	if c.Auto() {
+		return "auto"
+	}
+	return int(c)
+}
+
+func seconds(d *Duration, def float64) float64 {
+	if d == nil {
+		return def
+	}
+	return d.Seconds()
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// list is never nil: PHP's setters take an array, and JSON's null is none.
+func list(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

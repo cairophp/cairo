@@ -1,9 +1,11 @@
 # Heavy routes
 
 A PHP thread runs many requests at once, one fiber each, but only one of
-them runs PHP at a time. While a request computes without waiting on I/O,
-every other request on its thread waits for it. Cairo can name the routes
-that do this, measured with no code in the app:
+them runs PHP at a time. A request that computes without waiting on I/O
+takes that time from every other request on its thread: they get their
+turns in between ([time slices](time-slices.md)), and each waits longer
+for its answer. Cairo can name the routes that do this, measured with no
+code in the app:
 
 ```php
 $app->heavyRoutes(0.05);   // warn about stretches of PHP longer than 50 ms
@@ -17,7 +19,10 @@ level=WARN msg="heavy route: move its CPU work to offload()" route="POST /report
   full gRPC method.
 - `longest_run_ms` is the longest stretch of PHP that one request ran
   without pausing. Every wait through Cairo pauses it: queries, HTTP
-  calls, sockets, `sleep()`, channels and `offload()`.
+  calls, sockets, `sleep()`, channels and `offload()`. The end of a
+  [time slice](time-slices.md) does not: a request that computes for
+  200 ms is reported with 200 ms, although the thread's other requests had
+  their turns in between.
 - Each route is logged at most once a minute, however often it runs.
 - The fix is usually to move the work into `Cairo\offload()`. It runs on an
   offload thread, and the request thread serves other requests meanwhile.

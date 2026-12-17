@@ -1,8 +1,11 @@
 # Finding blocking code
 
-Fibers share their PHP thread, so a request that runs a long CPU loop or a
-blocking C call Cairo does not hook stalls every other request on that thread.
-[Blocking, in pictures](blocking-in-pictures.md) shows each case.
+Fibers share their PHP thread, so a request that holds it stalls every other
+request on that thread: one in a blocking C call that Cairo does not hook, or
+in one long call of a C function that computes (`password_hash()`, an image
+resize). PHP code that computes does not hold it: with
+[time slices](time-slices.md) it gives way to the thread's other requests
+every 5 ms. [Blocking, in pictures](blocking-in-pictures.md) shows each case.
 In development, turn on the detector:
 
 ```php
@@ -36,10 +39,15 @@ Calls Cairo hooks (`sleep()`, `usleep()`, curl, sockets, PDO pgsql and so on)
 yield, so they are never reported. Neither are fibers that become ready at
 the same moment and each run for a short time, such as ten tasks whose sleeps
 end together: the thread runs them one after the other, and each is counted
-from where it began. The check costs a timer tick in Go and nothing in PHP
-until it fires. Isolated mode, which runs one request per thread, does not
-report. `examples/blocking` has a loop, a long `password_hash()` and four
-routes that yield.
+from where it began. A loop of PHP code is not reported either, because it
+no longer holds the thread: its fiber gives way at the end of each
+[time slice](time-slices.md). It is reported where no fiber can be switched,
+such as inside the comparison function of a `usort()`, and with the time
+slices off (`--time-slice 0`). The check costs a timer tick in Go and nothing
+in PHP until it fires. Isolated mode, which runs one request per thread, does
+not report. `examples/blocking` has a comparison that computes, a long
+`password_hash()`, and five routes that are not reported: four that yield
+and a loop that gives way.
 
 **Illustration: Finding code that holds the thread.** On the site this is animated; these are its code and its steps.
 

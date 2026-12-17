@@ -1,12 +1,12 @@
 # PHP API
 
-Every class and function of Cairo's PHP API in v0.17.0, with the first
+Every class and function of Cairo's PHP API in v0.18.0, with the first
 line of its documentation. The same text is in your IDE once
 [the stubs](ide.md) are installed (`composer require --dev cairophp/stubs`),
 with the examples and the exceptions each one throws. The pages of this
 reference show them at work.
 
-This page is generated from the stubs: `python3 site/api.py cairo.php v0.17.0 > api.md`.
+This page is generated from the stubs: `python3 site/api.py cairo.php v0.18.0 > api.md`.
 
 ## Cairo
 
@@ -22,6 +22,8 @@ Functions:
   A task that finishes when all $tasks finish, with their results in the same order (keys kept).
 - `function sleep(float $seconds): void`  
   Sleep without blocking the thread: the fiber suspends, and the thread runs other fibers until the time is up. Throws Context\DeadlineExceeded or Context\Canceled if the request's context ends first.
+- `function keepTurn(): void`  
+  Keeps the calling fiber's turn until it next waits: its time slice does not end before (App::timeSlice()), so no other request of the thread runs between here and that wait. For the few statements that read and then write something the thread's requests share (a static, an object that outlives the request) and count on running together.
 - `function offload(OffloadTask|string|array $fn, mixed ...$args): mixed`  
   Run CPU-heavy work on the offload thread pool, so this request thread keeps serving other fibers. The calling fiber suspends until it is done.
 
@@ -39,7 +41,17 @@ Functions:
   Replace a request thread with a fresh one after it has served $n requests (0, the default, never). The old thread finishes the requests it holds first, so none fail. Use it to bound slow leaks.
 - `maxMemory(int|string $limit): static`  
   Replace a request thread with a fresh one once, after a request, its PHP memory use (memory_get_usage()) is at least $limit: bytes, or a string such as '256M' (0, the default, never).
+- `timeSlice(float $seconds): static`  
+  Time slices, in fiber mode: a request whose code has computed for $seconds without waiting (0.005 by default, 0.001 at least; a thread that waits for its CPU or sits in one call does not count as computing) gives way to the other requests of that thread, and goes on once they have had their turn, after $seconds at the latest. From then on, until it waits, its slices are a quarter of $seconds (0.001 at least): it has shown that it computes. Without them a request that computes for a second keeps every request that shares its thread waiting for that second. The code is not told: it goes on where it was, as after a wait. It gives way only where nothing but its own PHP code is under way, so not inside the comparison of a usort(), an autoloader, __get() or a file that include_once is running, not inside one long call of a C function, and not while an error handler that it set since its last wait is on; a slice that is over inside __get() or another call that PHP made by itself ends once that has returned (from PHP 8.4). Code that reads and then writes what the thread's requests share, and counts on no other request running in between, keeps its turn with Cairo\keepTurn(). 0 turns them off: a request then has its thread until it waits or ends. `cairo serve --time-slice` overrides it.
 - `recycleLimits(): array`
+- `http(?string $listen = null): Http\Server`  
+  An HTTP server on $listen (":8080", "127.0.0.1:8080"). The one cairo.yml declares on $listen, or with no $listen its first, is returned as the file set it up, for server.php to add its routes.
+- `grpc(?string $listen = null): Grpc\Server`  
+  A gRPC server on $listen (":50051"). The one cairo.yml declares on $listen, or with no $listen its first, is returned as the file set it up, for server.php to add its services.
+- `configured(string $setter): bool`  
+  Whether cairo.yml sets what $setter sets, or on an App, for 'http' and 'grpc', whether it declares such a server (which http() and grpc() with no address return): for a framework's runner, which then leaves it to the file.
+- `__construct()`  
+  An App starts from what cairo.yml sets, when the server has one.
 - `threads(int|string $threads): static`  
   Number of PHP threads: 'auto' or a number. 'auto', the default, is one for each CPU the process may use: the machine's CPUs, or in a container with a CPU limit the limit, rounded up (2 at least). Each thread boots the app, so name a number where memory is the limit.
 - `offloadThreads(int|string $threads): static`  
@@ -66,8 +78,6 @@ Functions:
   Make the waits of more extensions suspend the fiber instead of blocking the thread: their poll(), select(), recv(), read(), connect() and waitpid() calls, file locks and syncs. An entry is an extension's name ("memcached"), one of its functions ("sockets:socket_read", "redis:Redis::get") or a PDO driver ("pdo:sqlite").
 - `blocking(array $extensions): static`  
   Leave the waits of these extensions to block the thread, as PHP's own do: each entry (named as for nonBlocking()) is on no list, neither the one of loaded extensions nor Cairo's own nor nonBlocking()'s. For a library that misbehaves when its waits suspend the fiber. Hook::LOADED turns the whole list of loaded extensions off: hooks(Hook::ALL & ~Hook::LOADED).
-- `http(string $listen): Http\Server`
-- `grpc(string $listen): Grpc\Server`
 - `handle(string $name, callable $handler): static`  
   Declares a handler that the app's Go code calls by name, with cairo.Call(ctx, 'orders.paid', $in, &$out): a consumer of a queue or a timer that Go runs (cairo.OnStart) and whose work is PHP's.
 
@@ -374,11 +384,11 @@ Functions:
 
 `class Server`
 
-- `get(string $path, callable|array $handler): static`
-- `post(string $path, callable|array $handler): static`
-- `put(string $path, callable|array $handler): static`
-- `patch(string $path, callable|array $handler): static`
-- `delete(string $path, callable|array $handler): static`
+- `get(string $path, callable|array|GoRoute|RustRoute $handler): static`
+- `post(string $path, callable|array|GoRoute|RustRoute $handler): static`
+- `put(string $path, callable|array|GoRoute|RustRoute $handler): static`
+- `patch(string $path, callable|array|GoRoute|RustRoute $handler): static`
+- `delete(string $path, callable|array|GoRoute|RustRoute $handler): static`
 - `route(string $method, string $path, callable|array|object $handler): static`
 - `cache(float $ttl, float $staleWhileRevalidate = 0, array $vary = [], array $tags = []): static`  
   Let Go answer repeated GET requests to the route declared just before this call, without running PHP.
@@ -546,6 +556,18 @@ Functions:
   A Symfony (or Laravel) Request for $req; route parameters become attributes. It is made as a front controller under PHP-FPM makes it (Request::createFromGlobals()): from what the superglobals would hold, by the factory the app set (Request::setFactory()) or the class's constructor. Not with Request::create(), which is for tests: it parses a URL made for it, builds the query string anew and gives the request headers its client did not send (User-Agent, Accept, Accept-Language, Accept-Charset).
 - `static fromSymfony(object $response, ?object $request = null): Response`  
   A Cairo Response from a Symfony (or Laravel) Response. A streamed response, and a file that no X-Sendfile header leaves to the server, is sent right here, while its callback writes it: the Response that comes back then only stands for it.
+
+### Cairo\Http\GoRoute
+
+`class GoRoute`: The route is answered by the Go handler registered under $name with cairo.Route(), on Go's HTTP server: no PHP thread, no framework.
+
+- `__construct(public readonly string $name)`
+
+### Cairo\Http\RustRoute
+
+`class RustRoute`: The route is answered by the Rust handler registered under $name with `route` in the cairo::module! of the binary's Rust library, as GoRoute is by a Go one.
+
+- `__construct(public readonly string $name)`
 
 ### Cairo\Http\Mercure
 

@@ -1,26 +1,65 @@
-# Upgrading to 0.17
+# Upgrading to 0.18
 
-0.17 makes a request cost less CPU with nothing to set: `cairo serve` asks
-the kernel for [huge pages](docker.md#huge-pages) for opcache's memory, a
-Symfony or Laravel request is made as a front controller under PHP-FPM
-makes it, and mysqlnd's statistics are off. Measured on one machine against
-0.16.1, each with the Laravel and Symfony runtimes of its day: a Laravel
-page 10% less CPU, a Symfony page 5 to 7% less, a plain PHP page 3 to 6%
-less. The static binaries and the image have curl 8.24.0, which fixes 19
-flaws of curl's. Nothing changes in an app's code, and three things are
-different once you run it. This page lists, release by release, what to
-change when you upgrade; the
+0.18 brings the [cairo CLI](cairo-cli.md), the command you type in an app
+on Linux, macOS and Windows: it installs the Cairo an app names and runs it.
+An app's settings can live in one file, [cairo.yml](configuration.md), and
+a running server answers an [admin API](admin-api.md) on a Unix socket.
+[Native routes](native-routes.md) are HTTP routes that Go or Rust answers
+with no PHP thread. In fiber mode, a request that computes for 5 ms gives
+way to the other requests of its thread ([time slices](time-slices.md)),
+and Datadog's tracer gives each request its own trace with nothing to set
+([Datadog](datadog.md)). Nothing changes in most apps' code; what can be
+different once you run it is below. This page lists, release by release,
+what to change when you upgrade; the
 [CHANGELOG](https://github.com/cairophp/cairo/blob/main/CHANGELOG.md) has
 every change.
 
-First, the versions: the image tag `ghcr.io/cairophp/cairo:0.17`, the stubs
-`cairophp/stubs:^0.17` ([Stability](stability.md) says why to pin the
+First, the versions: the image tag `ghcr.io/cairophp/cairo:0.18`, the stubs
+`cairophp/stubs:^0.18` ([Stability](stability.md) says why to pin the
 minor version), and for an app with native functions the builder image
-`ghcr.io/cairophp/cairo-builder:0.17`, with which it builds its binary
-again. A Laravel app takes `cairophp/laravel` `^0.4`, whose threads ask for
-a page before they serve
-([what its README says of it](https://github.com/cairophp/laravel#warm-boot)),
-and a Symfony app `cairophp/symfony-runtime` 0.2.2, which `^0.2` brings.
+`ghcr.io/cairophp/cairo-builder:0.18`, with which it builds its binary
+again. A Laravel app takes `cairophp/laravel` `^0.5`, an app on Octane
+`cairophp/laravel-octane` `^0.6`, and a Symfony app
+`cairophp/symfony-runtime` `^0.3`: each serves on the server of the app's
+`cairo.yml` when it has one, and reads its native routes from
+`routes/cairo.php` (Laravel) or `config/cairo.php` (Symfony).
+
+## From 0.17
+
+Nothing to change for most apps. What is different once you run it:
+
+- **In fiber mode, another request of the thread can run between two
+  waits.** A request whose PHP code has computed for 5 ms gives way to the
+  thread's other requests, also between two statements. Code that reads
+  something the thread's requests share (a static, an object that outlives
+  a request), computes and writes it back, and counted on no other request
+  running in between, calls `Cairo\keepTurn()` first, keeps that state on
+  the request instead, or turns the slices off with `$app->timeSlice(0)`,
+  `--time-slice 0` or `CAIRO_TIME_SLICE=0`. What is one request's own
+  (locals, `Context` values, a request-local static, a world's statics) is
+  not touched. `cairophp/laravel` 0.5 keeps its turn where its pooled
+  Predis connection needed it. Isolated and classic mode are as before.
+- **`detectBlocking()` no longer reports a plain loop in PHP in fiber
+  mode**, because it no longer holds its thread: `heavyRoutes()` names the
+  route that computes.
+- **The images run `cairo serve`, not `cairo serve server.php`.** The
+  server is the `app.entry` of the app's `cairo.yml`, or `server.php` where
+  there is none, as before ([Docker](docker.md)).
+- **An app's library in Rust is built again.** The boundary to a Rust
+  library is number 3: build it with the crate of `v0.18.0` (the builder
+  image `0.18-php8.6-rust` does), or the binary stops at start.
+- **Datadog's tracer needs no settings of yours in fiber and isolated
+  mode.** Cairo opens the root span of each request and sets
+  `datadog.trace.generate_root_span` and `datadog.trace.auto_flush_enabled`
+  as a thread starts. A span that the app opened itself for each request,
+  as 0.16.1 and 0.17 needed, has to go: it would sit below Cairo's
+  ([Datadog](datadog.md)).
+
+An app that adds a `cairo.yml` has its settings there and its routes in
+`server.php`. A setting that both the file and `server.php` set stops the
+server with both places named, and a file with no `php_ini` has PHP read
+no php.ini at all: Cairo's defaults and the file's own settings
+([cairo.yml](configuration.md)).
 
 ## From 0.16
 

@@ -1,4 +1,4 @@
-# Cairo v0.17.0 documentation
+# Cairo v0.18.0 documentation
 
 > Cairo is a PHP application server in one Go binary: HTTP and gRPC servers are declared in PHP, Go does the networking, and every request runs in its own PHP fiber, so a wait suspends only its fiber.
 
@@ -45,16 +45,18 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 ## Reference: Start
 
 - [Install, supported platforms and known limitations](install.md)
+- [The cairo CLI: set an app up, run it, upgrade it and build its image](cairo-cli.md)
+- [cairo.yml: an app's settings in one file](configuration.md)
 - [Docker: the official image](docker.md)
 - [Adding PHP extensions: the native image and static builds](extensions.md)
 - [How it works](how-it-works.md)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.17](upgrading.md)
+- [Upgrading to 0.18](upgrading.md)
 
 ## Reference: API
 
 - [PHP API: every class and function](api.md)
-- [Command line: `cairo serve`, `php`, `gen`, `funcs`, `skills` and the environment](command-line.md)
+- [Command line: `cairo serve`, `php`, `gen`, `funcs`, `skills`, `admin` and the environment](command-line.md)
 
 ## Reference: Serving
 
@@ -80,6 +82,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Runtime hooks](runtime-hooks.md)
 - [Extensions and other waits without a hook](nonblocking.md)
 - [Which level each extension can take](extension-levels.md)
+- [Time slices](time-slices.md)
 - [Finding blocking code](blocking.md)
 - [Slow request log](slow-requests.md)
 - [Heavy routes](heavy-routes.md)
@@ -95,6 +98,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 
 - [Native functions: Go code that PHP calls, and PHP code that Go calls](native-functions.md)
 - [Native functions in Rust](native-functions-rust.md)
+- [Native routes: HTTP routes that Go or Rust answers](native-routes.md)
 - [The wire format between Go and PHP](wire-format.md)
 
 ## Reference: Running applications
@@ -105,6 +109,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Frameworks: PSR-15, Symfony and Laravel](frameworks.md)
 - [Compatibility: the apps and frameworks tested on Cairo](compatibility.md)
 - [Reloading the code: `--watch` and the reload signal](reload.md)
+- [The admin API: status, reload, drain, stop and logs of a running server](admin-api.md)
 - [Thread supervision](supervision.md)
 - [Overload: more requests than the server can run](overload.md)
 - [Metrics, health probes and tracing](observability.md)

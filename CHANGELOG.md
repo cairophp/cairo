@@ -7,6 +7,35 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-17
+
+The cairo CLI (cairophp/cli) is the command an app types, on Linux, macOS
+and Windows: it installs the Cairo that the app's `cairo.yml` names and
+runs it. That file holds an app's settings, and the App of `server.php`
+starts from it; a running server answers an admin API on a Unix socket,
+and a release carries the skills for coding agents as
+`cairo-skills.tar.gz`. Native routes are HTTP routes that a Go or Rust
+handler compiled into the binary answers with no PHP thread. In fiber mode
+a request that has computed for 5 ms gives way to the other requests of its
+thread, so one heavy request no longer holds the ones beside it. Datadog's
+tracer gives each request, gRPC call and handler its own trace with nothing
+to write, and an extension that writes its table of object handlers for
+every object (phpredis) no longer ends the server.
+
+**Upgrading from 0.17.** Most apps change nothing. In fiber mode another
+request of the thread can now run between two waits: code that reads a
+value the thread's requests share, computes and writes it back, and
+counted on running alone until it waits, calls `Cairo\keepTurn()` first,
+or the slices are turned off (`$app->timeSlice(0)`, `--time-slice 0`). The
+images run `cairo serve`, which serves the `app.entry` of `cairo.yml` or
+`server.php` as before. An app's library in Rust is built again with the
+crate of this release (boundary 3). A span that an app opened itself for
+each request for Datadog has to go. Update the stubs package to `^0.18`,
+and the tags of the image and of the builder image to `0.18`. A Laravel
+app takes `cairophp/laravel` `^0.5`, an app on Octane
+`cairophp/laravel-octane` `^0.6`, and a Symfony app
+`cairophp/symfony-runtime` `^0.3`.
+
 ### Added
 
 - `cairo.yml`: the settings of an app in one file, next to its code. It
@@ -2512,7 +2541,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/cairophp/cairo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/cairophp/cairo/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/cairophp/cairo/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/cairophp/cairo/compare/v0.15.4...v0.16.0

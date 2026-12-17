@@ -29,6 +29,12 @@ see [Streamed answers](streaming.md). The request's
 conversions by hand: `psr15()`, `symfony()`, `toPsr7()`, `fromPsr7()`,
 `toSymfony()` and `fromSymfony()`.
 
+A Laravel or Symfony app that has a [cairo.yml](configuration.md) is served
+on the file's HTTP server, and what the file sets wins over the package's
+own options ([Frameworks](configuration.md#frameworks)). `cairo init
+--laravel` or `--symfony` of the [cairo CLI](cairo-cli.md#cairo-init) sets
+such an app up.
+
 Most framework apps keep request state in services and globals, so run them
 with `->concurrency('isolated')` until they are known to be fiber-safe. See
 `examples/frameworks`. PSR-15 apps find their PSR-7 objects by themselves:

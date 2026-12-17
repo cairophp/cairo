@@ -46,6 +46,12 @@ throws `Channel\Closed`. `trySend()` and `tryRecv()` never wait. Values stay
 in PHP and are not copied, so a channel cannot cross PHP threads; use
 `offload()` for that.
 
+A fiber also gives way without waiting: in fiber mode one that has computed
+in PHP code for a whole [time slice](time-slices.md) (5 ms) lets the
+thread's other fibers run and goes on after them. `Cairo\keepTurn()` keeps
+the calling fiber's turn until its next wait, for the few lines that read a
+value the thread's requests share, compute and write it back.
+
 All of this is the scheduler of a PHP thread, and a script that
 [`cairo php`](cli.md) runs has it too: the script is the thread's one
 request. Where none runs, inside an `offload()` job and in a script's

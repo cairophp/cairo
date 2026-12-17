@@ -30,7 +30,8 @@ request meanwhile. This is why one PHP thread can hold thousands of
 requests that wait on databases and APIs. Code must keep its request state
 on the `Request`, in [Context values](context-values.md) or in
 [request-local statics](request-local.md), because other requests run on
-the same thread.
+the same thread. A request that computes instead of waiting gives way to
+them every 5 ms ([time slices](time-slices.md)).
 
 What PHP keeps once for a thread follows from that:
 

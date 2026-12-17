@@ -27,7 +27,7 @@ which Cairo a binary is: this needs 0.16.1 or newer.
 
 ## Datadog's tracer
 
-Checked with `ddtrace` 1.27.2 on PHP 8.4, with tracing on, against a local
+Checked with `ddtrace` 1.27.2 on PHP 8.3, 8.4 and 8.5, with tracing on, against a local
 agent that recorded what it was sent.
 
 ### Classic mode: nothing to set
@@ -42,13 +42,43 @@ the status and without the URL: PHP did not read that request itself. A few
 traces with no URL come at the start: the PHP requests in which the threads
 boot.
 
-### Fiber and isolated mode: two settings and a span for each request
+### Fiber and isolated mode: nothing to write
 
 In fiber and isolated mode one PHP request serves every request of its
-thread. The tracer makes its root span for a PHP request, so with its
-defaults the root span is the thread's: the spans of all requests pile up
-below it and are sent when the thread ends. Tell it not to make that span,
-and to send a trace when its own root closes, which is what Datadog
+thread. The tracer makes its root span for a PHP request, so by itself the
+root span would be the thread's, and each span of a request a trace of its
+own. Cairo opens the root span of each HTTP request, gRPC call and call of
+a handler from Go itself where the extension is loaded. It needs Cairo 0.18 or newer.
+
+What arrives for a request:
+
+- a trace of its own, with `web.request` as its root span, the route as it
+  was declared as its resource (`GET /orders/{id}`, never the path), the
+  method, the path and the status;
+- the spans the tracer makes inside PHP below it: queries, Redis commands,
+  HTTP calls, a framework's steps;
+- the spans of the tasks the request starts with
+  [`async()`](concurrency.md), in the same trace;
+- a trace that the caller began, continued: Cairo hands the request's
+  headers to the tracer.
+
+A gRPC call has the same, with `grpc.server` as its root span, the service
+and the method as its resource (`helloworld.Greeter/SayHello`) and the
+call's status code (`rpc.grpc.status_code`). A call that fails is marked as
+an error, with its code and the message its caller got. A handler of
+[`$app->handle()`](native-functions.md) that Go calls with `cairo.Call()`
+has `cairo.handler` as its root span and the handler's name as its
+resource; one that throws is marked as an error, with the kind and the
+message that Go gets.
+
+Checked with 6 requests at once on a Laravel app with Datadog's Laravel
+integration, each with three tasks that read Redis: 6 traces and 185
+spans, none outside its request's trace. The integration names the
+resource by Laravel's route on the same root span. The tracer keeps its
+open spans for each fiber, so requests that wait side by side on a thread
+do not mix.
+
+Two settings are worth having in `php.ini`, which is what Datadog
 documents for
 [long-running scripts](https://docs.datadoghq.com/tracing/guide/trace-php-cli-scripts/):
 
@@ -58,57 +88,43 @@ datadog.trace.generate_root_span = 0
 datadog.trace.auto_flush_enabled = 1
 ```
 
-Then start a span for each request yourself, around the handler:
+Cairo sets both as a thread starts, so traces arrive without them. But by
+then the tracer has made a root span for the thread's own PHP request,
+which arrives as one stray trace for each thread.
 
-```php
-function traced(callable $handler): Closure
-{
-    return static function (Request $req, Context $ctx) use ($handler): Response {
-        $span = \DDTrace\start_span();
-        $span->name = 'web.request';
-        $span->resource = $req->method() . ' ' . $req->path();
-        try {
-            return $handler($req, $ctx);
-        } finally {
-            \DDTrace\close_span();
-        }
-    };
-}
+Do not open a span for each request yourself, in a handler, a middleware
+or a listener: an older Cairo needed that, and now it would sit below
+Cairo's. Nothing is needed in a task either.
 
-$http->get('/orders/{id}', traced(fn (Request $req, Context $ctx): Response => /* ... */));
-```
+### What the tracer does not see
 
-In a framework that is one middleware. With that, 11 requests, 10 of them
-at once on 2 threads, arrived as 11 traces, each with its own `web.request`
-and its own PDO spans below it: the tracer keeps its open spans for each
-fiber, so requests that wait side by side on a thread do not mix.
-
-A task of [`async()`](concurrency.md) runs in another fiber, which the
-tracer does not tie to the request's span by itself. Hand the span over at
-the start of the task:
-
-```php
-$span = \DDTrace\active_span();
-$task = async(function () use ($span) {
-    \DDTrace\switch_stack($span);   // this fiber's spans belong to the request's trace
-    \DDTrace\create_stack();
-    // ...
-});
-```
-
-With that the spans of both tasks of a request came below its
-`web.request`, in the same trace.
-
-### What is not known yet
-
-- The tracer's own span for `curl_exec()` came for few of the calls (3 of
-  33 in fiber mode, one of three in a classic request). PDO's spans all
-  came. Not looked into.
+- A span that one of the tracer's integrations makes (a query, a Redis
+  command, `curl_exec()`, a controller) is skipped while the same function
+  is running in another fiber of the thread: the tracer's guard against
+  tracing a function inside itself is the thread's, not the fiber's. Of 6
+  calls that overlapped, one span arrived. So under load a trace has some
+  of its queries and not all. A span you make yourself with
+  `\DDTrace\install_hook()` or `\DDTrace\start_span()` always arrives.
+- What a thread does before its first request (the app's boot, a warm-up)
+  is outside every request, so each top-level span there is a small trace
+  of its own, once for each thread.
+- A trace that a gRPC client began is not continued: the call's metadata
+  does not reach PHP. A call of a handler from Go starts a trace too.
 - Datadog's profiler and its application security module were not run.
-- A request that is [stopped at its deadline](context.md) runs no
-  `finally`: its span stays open in a fiber that the next request may
-  reuse. Give such a route a deadline it does not reach, or close what is
-  open at the start of the next span.
+
+### A span of your own
+
+For what Cairo opens no root span for, or a step you want to see:
+
+```php
+$span = \DDTrace\start_span();
+$span->name = 'orders.reprice';
+try {
+    // ...
+} finally {
+    \DDTrace\close_span();
+}
+```
 
 ## Other extensions
 

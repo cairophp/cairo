@@ -80,7 +80,7 @@ edition = "2021"
 crate-type = ["staticlib"]
 
 [dependencies]
-cairo = { git = "https://github.com/cairophp/cairo", tag = "v0.17.0" }
+cairo = { git = "https://github.com/cairophp/cairo", tag = "v0.18.0" }
 serde = { version = "1.0", features = ["derive"] }
 ```
 
@@ -310,6 +310,14 @@ and quick Rust functions, but a Rust function that waits is refused there
 as `reentrant`: it would need a second place while the first is held, and
 with every place held that way nothing would ever return.
 
+## Routes
+
+**`route "name" => function`** in `cairo::module!` registers an HTTP route
+that Rust answers by itself, with no PHP between the client and your code:
+a `fn(&cairo::Context, cairo::Request) -> cairo::Response` on the types of
+the `http` crate, which `server.php` declares with `new
+Cairo\Http\RustRoute('name')`. See [Native routes](native-routes.md#rust-routes).
+
 ## Building a binary with your library
 
 The builder makes the binary, as it does for
@@ -317,18 +325,18 @@ The builder makes the binary, as it does for
 The images whose tag ends in `-rust` have Rust in them.
 
 ```sh
-docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.17-php8.6-rust \
+docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6-rust \
   --with-rust /app/rust -o /app/bin/cairo
 ```
 
 Or as a stage of your app's image:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo-builder:0.17-php8.6-rust AS build
+FROM ghcr.io/cairophp/cairo-builder:0.18-php8.6-rust AS build
 COPY rust/ /app/rust/
 RUN cairo-build --with-rust /app/rust -o /out/cairo
 
-FROM ghcr.io/cairophp/cairo:0.17-php8.6
+FROM ghcr.io/cairophp/cairo:0.18-php8.6
 COPY --from=build /out/cairo /usr/local/bin/cairo
 COPY --chown=cairo:cairo . /app
 ```
@@ -342,7 +350,7 @@ COPY --chown=cairo:cairo . /app
 | `--mercure` | Links the [Mercure hub](mercure.md) in. A binary of the builder has none otherwise, as for Go modules |
 
 There is an image with Rust for each PHP that a release ships, on musl
-(`0.17-php8.6-rust`) and on glibc (`0.17-php8.6-gnu-rust`), for amd64 and
+(`0.18-php8.6-rust`) and on glibc (`0.18-php8.6-gnu-rust`), for amd64 and
 arm64. It has Rust 1.97.
 
 - **Commit your `Cargo.lock`.** The builder builds exactly what it says

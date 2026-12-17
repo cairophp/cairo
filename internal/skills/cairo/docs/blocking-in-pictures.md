@@ -85,7 +85,7 @@ password_hash($secret, PASSWORD_BCRYPT, ['cost' => 14]);
 1. A waits in a function that Cairo hooks: `sleep()`, streams, curl, PDO MySQL and PostgreSQL. Its fiber parks and the thread is free. There is nothing for you to do.
 2. B waits inside a C extension that opens its own sockets. The ones Cairo has measured (memcached, amqp, the MongoDB driver) are on its list once they are loaded. This one is not, so its wait blocks and holds the thread.
 3. Name the extension once, with `$app->nonBlocking([...])`, and the same wait parks the fiber like a hooked one.
-4. C does not wait at all: it computes. A fiber that never waits never gives its thread up, and no hook can change that.
+4. C does not wait at all: it computes, inside one call of a C function. A fiber gives way between two lines of PHP, never inside such a call, and no hook can change that.
 5. Send such work to `offload()`. It runs on threads of its own, and the request's fiber parks until the result is back.
 6. `detectBlocking()` tells you which of the three you have: it logs the request that held its thread, and for a C extension the function to list.
 
@@ -95,7 +95,8 @@ password_hash($secret, PASSWORD_BCRYPT, ['cost' => 14]);
 | Waits in a function on Cairo's own list | `shell_exec()`, `proc_open()` pipes, `stream_select()`, `flock()`, `fsync()` | The fiber waits, the thread is free | Nothing |
 | Waits inside a C extension that Cairo lists | memcached, amqp, the MongoDB driver, ext-sockets, a PDO driver such as dblib | The fiber waits, the thread is free | Nothing |
 | Waits inside another C extension | one of your own, a PECL extension that Cairo has not measured | Blocks the thread | Name it in [`nonBlocking()`](nonblocking.md) |
-| Computes | a long loop, `password_hash()`, image work | Holds the thread | Send it to [`offload()`](concurrency.md) |
+| Computes in PHP code | a long loop over rows, building a report | Gives way to the thread's other requests every 5 ms ([time slices](time-slices.md)), and still uses the thread's CPU | Send long work to [`offload()`](concurrency.md) |
+| Computes inside one call of a C function | `password_hash()`, image work, a big `json_encode()` | Holds the thread | Send it to [`offload()`](concurrency.md) |
 
 ## 4. Waits that Cairo hooks
 
@@ -416,7 +417,10 @@ $http->get('/item', function ($r, $ctx) use ($cache) {
 
 ## 8. Work that does not wait
 
-Nothing can suspend a fiber that is computing. Move such work to the
+A fiber that computes in PHP code gives way to the thread's other requests
+at the end of each [time slice](time-slices.md), 5 ms by default, so it
+does not keep them waiting. It still uses its thread's CPU, and one long
+call of a C function cannot be interrupted at all. Move such work to the
 offload pool, which has threads of its own.
 
 **Illustration: CPU work on the offload threads.** On the site this is animated; these are its code and its steps.
@@ -482,5 +486,6 @@ $http->get('/feed', function () use ($sock) {
 - `concurrent: true` is a promise about the extension: no lock across a
   wait, and a connection for each fiber. It is faster only where calls into
   that extension wait long and many requests make them.
-- CPU work goes to `offload()`.
+- CPU work goes to `offload()`. What is left of it in a request is cut
+  into [time slices](time-slices.md).
 - `detectBlocking()` tells you what is left.

@@ -1350,13 +1350,17 @@ namespace Cairo\Http {
          * request), an answer with a Content-Encoding of its own, and one
          * with `Cache-Control: no-transform`. Send that header with a page
          * that holds a secret next to text its client chose: the size of a
-         * compressed answer tells about both (BREACH).
+         * compressed answer tells about both (BREACH). $skipPrivate does it
+         * for every such page at once: an answer with `Cache-Control:
+         * private` or `no-store` to a request that has a cookie or an
+         * Authorization header leaves uncompressed (a signed-in user's pages:
+         * more bytes for them, nothing for the public ones).
          *
          * @param list<string> $encodings
          * @param list<string> $types
          * @param array<string, int> $levels
          */
-        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
+        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = [], bool $skipPrivate = false): static
         {
         }
 

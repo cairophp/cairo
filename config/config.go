@@ -90,6 +90,8 @@ type Compress struct {
 	Encodings []string `yaml:"encodings"` // zstd, gzip, br; none: zstd and gzip
 	MinBytes  *Size    `yaml:"min_bytes"`
 	Types     []string `yaml:"types"`
+	// SkipPrivate: a signed-in client's private answers leave uncompressed.
+	SkipPrivate bool `yaml:"skip_private"`
 }
 
 // Timeouts are a server's; a missing one is Cairo's default.

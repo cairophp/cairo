@@ -109,7 +109,11 @@ func (f *File) httpCalls(i int, h HTTP) [][]any {
 		if c.MinBytes != nil {
 			minBytes = int64(*c.MinBytes)
 		}
-		add("compress", "compress", list(c.Encodings), minBytes, list(c.Types))
+		if c.SkipPrivate {
+			add("compress", "compress", list(c.Encodings), minBytes, list(c.Types), []any{}, true)
+		} else {
+			add("compress", "compress", list(c.Encodings), minBytes, list(c.Types))
+		}
 	}
 	if h.MaxBodies != nil {
 		add("max_bodies", "maxBodies", int64(*h.MaxBodies))

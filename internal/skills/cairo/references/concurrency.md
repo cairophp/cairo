@@ -206,9 +206,9 @@ Counter::$value = $n + cost();
   is one request's own (locals, `Context` values, `RequestLocal`, a world's
   statics) needs none of this.
 - PHP's last error of a call (`error_get_last()`, `json_last_error()`,
-  `preg_last_error()`) goes with the fiber when its slice ends; other
-  per-thread state of PHP's (`libxml_get_errors()`, `bcscale()`) does not:
-  read it right after the call. A persistent connection (`pfsockopen()`) is
+  `preg_last_error()`, `libxml_get_errors()`, `openssl_error_string()`)
+  goes with the fiber when its slice ends; settings (`bcscale()`, the time
+  zone, `libxml_use_internal_errors()`) stay the thread's. A persistent connection (`pfsockopen()`) is
   the fiber's from a read or a write until it waits elsewhere.
 - A task that `async()` starts runs at once, on the slice of the code that
   started it. A slice can end inside the new task, which then gives way

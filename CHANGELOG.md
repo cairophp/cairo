@@ -15,8 +15,10 @@ change the PHP API; patch versions do not.
   fiber's whole, and another request that uses the connection meanwhile
   gets the `RuntimeException` it gets while the fiber waits.
 - A fiber that a time slice makes give way takes PHP's last error of a call
-  along (`error_get_last()`, `json_last_error()`, `preg_last_error()`), so
-  the code reads its own after work of its own or a branch.
+  along (`error_get_last()`, `json_last_error()`, `preg_last_error()`,
+  `libxml_get_errors()`, `openssl_error_string()`), so the code reads its
+  own after work of its own or a branch. Settings (`bcscale()`, the time
+  zone) stay the thread's, as across a wait.
 
 ### Changed
 

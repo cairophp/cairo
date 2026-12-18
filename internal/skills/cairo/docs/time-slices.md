@@ -164,12 +164,12 @@ It is not switched, and keeps its thread until it is out again:
   this one waits for its next piece gets a `RuntimeException`.
 
 PHP keeps the last error of a call for the whole thread: `error_get_last()`,
-`json_last_error()` and `preg_last_error()`. A fiber that gives way takes
-its own along, so code that reads it after some work of its own, or after a
-branch, reads what its own call left. Other per-thread state of PHP's
-(`libxml_get_errors()`, `openssl_error_string()`, `bcscale()`,
-`date_default_timezone_set()`) is not moved: read it right after the call
-that sets it, or keep the turn with `Cairo\keepTurn()`.
+`json_last_error()`, `preg_last_error()`, `libxml_get_errors()` and
+`openssl_error_string()`. A fiber that gives way takes its own along, so
+code that reads it after some work of its own, or after a branch, reads
+what its own call left. Settings stay the thread's, as they are across a
+wait: `libxml_use_internal_errors()`, `bcscale()`,
+`date_default_timezone_set()`, `mt_srand()`.
 
 A slice that is over while the code is inside such a place ends as soon as
 the code is out of it. That matters for the short ones that a loop enters

@@ -17,6 +17,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `PDO::rollBack()` on a PostgreSQL connection where another fiber waits
+  inside a query fails with PDO's error (by the connection's error mode)
+  and leaves libpq alone: the transaction ends with the connection. This
+  is what a request's end does with a transaction that its task's query
+  shares.
+
 - In isolated and classic mode a thread is given its next request once its
   request's PHP is over, with what runs after the answer (deferred work,
   `afterRequest()`, the code after `fastcgi_finish_request()`): a request

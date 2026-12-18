@@ -90,6 +90,20 @@ function notes(PDO $pdo): PDO
     return $pdo;
 }
 
+/**
+ * A connection of its own for db (mysql or pgsql), for a route that leaves
+ * it in a state no later request should find.
+ */
+function own(string $db): PDO
+{
+    return new PDO(
+        (string) getenv('CAIRO_TEST_' . strtoupper($db)),
+        (string) getenv('CAIRO_TEST_' . strtoupper($db) . '_USER'),
+        (string) getenv('CAIRO_TEST_' . strtoupper($db) . '_PASSWORD'),
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    );
+}
+
 /** Begins a transaction on the kept connection, with a write where there is a table for one. */
 function begin(string $db, string $note): PDO
 {
@@ -216,6 +230,23 @@ $http->get('/task-in-flight', function (Request $req): Response {
             Kept::$task[$db] = $e::class . ': ' . $e->getMessage();
         }
     });
+    return Response::text("answered\n");
+});
+
+// The request begins a transaction on a connection of its own, and a task of
+// it waits there on a query while the request ends: the request's end does
+// not roll back inside the task's wait, and says why in the log.
+$http->get('/rollback-while-a-task-waits', function (Request $req): Response {
+    $pdo = own((string) $req->query('db'));
+    $pdo->beginTransaction();
+    async(static function () use ($pdo): void {
+        try {
+            $pdo->query('SELECT pg_sleep(0.5)')->fetchAll();
+        } catch (Throwable) {
+            // canceled with its request
+        }
+    });
+    sleep(0.1);
     return Response::text("answered\n");
 });
 

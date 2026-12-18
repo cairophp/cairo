@@ -287,3 +287,26 @@ func TestTransactionEndedWithSQLLeavesThePooledConnection(t *testing.T) {
 		})
 	}
 }
+
+// A request ends with its transaction open on a connection where its task
+// waits on a query: Cairo's rollback does not enter the database's library
+// in the middle of the task's call, and the log says why.
+func TestRollbackLeavesAConnectionThatATaskWaitsOn(t *testing.T) {
+	if os.Getenv("CAIRO_TEST_PGSQL") == "" {
+		t.Skip("CAIRO_TEST_PGSQL is not set")
+	}
+	s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=2")
+	if _, err := s.fetch("/rollback-while-a-task-waits?db=pgsql"); err != nil {
+		t.Fatal(err)
+	}
+	want := "another fiber waits on this connection: its transaction ends with the connection"
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.logs.String(), want); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log does not say %q:\n%s", want, s.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if strings.Contains(s.logs.String(), "socket is already in use by another fiber") {
+		t.Errorf("the rollback reached the connection's socket:\n%s", s.logs.String())
+	}
+}

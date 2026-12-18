@@ -9,6 +9,23 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The admin client (`cairo admin`, and `admin.Dial` for the CLI) connects
+  only to a socket of the user's in a directory that the user alone may
+  use, the rule the server already followed (`admin.CheckDir`), and
+  `cairo admin logs` writes control characters as text when its output is
+  a terminal (`admin.Printable`). The server replaces only a socket at its
+  path, and refuses a path that names another file.
+- The binary run as PHP (the name `php` of the images, or PHP's own
+  arguments) reads only the `cairo.yml` that `CAIRO_CONFIG` names, never
+  the one in the current directory; `cairo php` and `cairo admin` read the
+  one there when the user or root owns it, and a file that is read is
+  named in `CAIRO_CONFIG` for the PHP the app starts (`PHP_BINARY`).
+- `cairo.yml`: the values read are bounded, aliases included; an `ini:`
+  value is written as a quoted php.ini string, so it is one setting
+  whatever its characters (a number or a size, a boolean word and an
+  expression of the `E_` constants stay bare, as php.ini reads them; a
+  value from the environment is always quoted); and an error about a value
+  from the environment names its `${NAME}`, not the value.
 - A fiber keeps its turn on a persistent connection (`pfsockopen()`) from
   a read or a write until it waits elsewhere, also after a read that waited
   for its data: an answer read in pieces with work between them is the

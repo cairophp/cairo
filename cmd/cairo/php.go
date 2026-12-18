@@ -46,6 +46,12 @@ echo "[PHP Modules]\n", implode("\n", $m), "\n\n[Zend Modules]\n", implode("\n",
 (new ReflectionExtension($argv[1]))->info();`
 )
 
+// typedCairoPHP says whether argv is `cairo php ...`, typed by a user or the
+// CLI, and not the binary under the name php or with PHP's arguments.
+func typedCairoPHP(argv []string) bool {
+	return len(argv) > 1 && argv[1] == "php" && filepath.Base(argv[0]) != "php"
+}
+
 // phpStdinName is what PHP calls a script that is not a file.
 const phpStdinName = "Standard input code"
 
@@ -133,7 +139,9 @@ type phpArguments struct {
 // parsePHP reads the arguments as PHP's command line does: options up to the
 // first argument that is none or to "--", then the script, then what the
 // script gets.
-func parsePHP(args []string) (core.CLI, bool, error) {
+// typed says whether it is `cairo php`, which reads the cairo.yml here
+// (ownProject), and not the binary run as PHP (namedProject).
+func parsePHP(args []string, typed bool) (core.CLI, bool, error) {
 	p := phpArguments{run: core.CLI{Mode: core.CLIFile}}
 	rest, dashes, err := p.options(args)
 	if err != nil {
@@ -142,7 +150,11 @@ func parsePHP(args []string) (core.CLI, bool, error) {
 	if p.run.INIPath == "" && !p.run.NoINI {
 		// The php.ini of `cairo serve`: CAIRO_PHP_INI's, or the project's
 		// cairo.yml's, whose ini settings come before those of -d.
-		proj, err := loadProject("")
+		load := namedProject
+		if typed {
+			load = ownProject
+		}
+		proj, err := load()
 		if err != nil {
 			return core.CLI{}, false, err
 		}
@@ -287,11 +299,11 @@ func isAlnum(c byte) bool {
 }
 
 // php runs PHP's command line and returns the status the process ends with.
-func php(args []string) int {
+func php(args []string, typed bool) int {
 	if status, handed := handToOtherPHP(args); handed {
 		return status
 	}
-	run, help, err := parsePHP(args)
+	run, help, err := parsePHP(args, typed)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cairo php:", err)
 		fmt.Fprintln(os.Stderr, phpUsage)

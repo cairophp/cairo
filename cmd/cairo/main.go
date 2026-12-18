@@ -43,7 +43,7 @@ const plainEntry = `Cairo\Internal\Plain::entry`
 
 func main() {
 	if args, ok := phpCommand(os.Args, os.Stdin); ok {
-		os.Exit(php(args))
+		os.Exit(php(args, typedCairoPHP(os.Args)))
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "cairo:", err)

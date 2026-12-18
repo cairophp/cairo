@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/cairophp/cairo/admin"
@@ -74,23 +73,22 @@ func (s *Server) Close() {
 // what keeps everyone else out: the directory is made so, and one that is
 // not (another user made it first, in /tmp) is refused. A socket there that
 // answers is another server's; one that does not is left from a server that
-// died, and replaced.
+// died, and replaced. Any other file at the path is refused.
 func listen(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
+	if err := admin.CheckDir(dir); err != nil {
 		return nil, err
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s: not a directory that this user alone may use (0700)", dir)
 	}
 	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
 		c.Close()
 		return nil, fmt.Errorf("%s: another server answers there", path)
+	}
+	// Only a socket is replaced: a path that names another file is a mistake.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("%s: not a socket, left alone", path)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

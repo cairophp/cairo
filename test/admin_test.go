@@ -52,7 +52,14 @@ func TestAdminSocketOfTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := serveWithAdmin(t, dir, addr, os.Environ())
-	if _, err := os.Stat(filepath.Join(dir, "run", "admin.sock")); err != nil {
+	// The server makes its admin socket after its HTTP server listens.
+	sock := filepath.Join(dir, "run", "admin.sock")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err = os.Stat(sock); err == nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil {
 		t.Fatalf("no socket where cairo.yml names it: %v", err)
 	}
 	var stats struct{ Threads int }

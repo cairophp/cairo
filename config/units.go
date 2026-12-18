@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +23,7 @@ func (d *Duration) decodeScalar(n *yaml.Node) error {
 	}
 	v, err := time.ParseDuration(n.Value)
 	if err != nil || v < 0 {
-		return fmt.Errorf("want a time with its unit, such as 5s or 100ms, got %q", n.Value)
+		return errors.New("want a time with its unit, such as 5s or 100ms")
 	}
 	*d = Duration(v)
 	return nil
@@ -60,7 +60,7 @@ func parseSize(text string) (int64, error) {
 	}
 	v, err := strconv.ParseInt(t, 10, 64)
 	if err != nil || v < 0 || v > (1<<62)/unit {
-		return 0, fmt.Errorf("want a size such as 8M, 512K or a number of bytes, got %q", text)
+		return 0, errors.New("want a size such as 8M, 512K or a number of bytes")
 	}
 	return v * unit, nil
 }
@@ -78,7 +78,7 @@ func (c *Count) decodeScalar(n *yaml.Node) error {
 	}
 	v, err := strconv.Atoi(n.Value)
 	if err != nil || v <= 0 {
-		return fmt.Errorf(`want "auto" or a number above 0, got %q`, n.Value)
+		return errors.New(`want "auto" or a number above 0`)
 	}
 	*c = Count(v)
 	return nil
@@ -106,7 +106,7 @@ func (s *Switch) decodeScalar(n *yaml.Node) error {
 	case n.Value == "true":
 		*s = Switch{On: true}
 	case n.Value == "":
-		return fmt.Errorf("want true, false or a value")
+		return errors.New("want true, false or a value")
 	default:
 		*s = Switch{On: true, Value: n.Value}
 	}

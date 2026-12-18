@@ -16,10 +16,16 @@ type Client struct {
 	http *http.Client
 }
 
-// Dial is a client of the socket at path. Nothing connects until a call.
+// Dial is a client of the socket at path. Nothing connects until a call,
+// and a call connects only to a socket of this user's in a directory that
+// the user alone may use (CheckDir): in a shared directory such as /tmp,
+// another user could have made it first.
 func Dial(path string) *Client {
 	return &Client{http: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := checkSocket(path); err != nil {
+				return nil, err
+			}
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", path)
 		},

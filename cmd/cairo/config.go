@@ -3,9 +3,12 @@ package main
 import (
 	"cmp"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cairophp/cairo/config"
@@ -19,6 +22,7 @@ type project struct {
 	file *config.File
 }
 
+// loadProject is the file of cairo serve: the one named, or cairo.yml here.
 func loadProject(named string) (project, error) {
 	path := cmp.Or(named, os.Getenv("CAIRO_CONFIG"))
 	if path == "" {
@@ -27,9 +31,47 @@ func loadProject(named string) (project, error) {
 		}
 		path = config.Name
 	}
+	return loadFile(path)
+}
+
+// ownProject is the file of cairo php and cairo admin, which are typed in
+// any directory: the one CAIRO_CONFIG names, or cairo.yml here when this
+// user or root owns it. A file another user could write would choose the
+// php.ini and the code that runs before the script.
+func ownProject() (project, error) {
+	if path := os.Getenv("CAIRO_CONFIG"); path != "" {
+		return loadFile(path)
+	}
+	info, err := os.Stat(config.Name)
+	if err != nil {
+		return project{}, nil
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || (int(st.Uid) != os.Getuid() && st.Uid != 0) {
+		return project{}, fmt.Errorf("%s here belongs to another user: name it with CAIRO_CONFIG to use it", config.Name)
+	}
+	return loadFile(config.Name)
+}
+
+// namedProject is the file of the binary run as PHP (the name php, or
+// PHP's own arguments): only the one CAIRO_CONFIG names, as PHP reads no
+// php.ini from the directory it runs in. cairo serve and cairo php name
+// theirs there for the PHP they start.
+func namedProject() (project, error) {
+	if path := os.Getenv("CAIRO_CONFIG"); path != "" {
+		return loadFile(path)
+	}
+	return project{}, nil
+}
+
+// loadFile reads the file at path and names it in CAIRO_CONFIG, so a PHP
+// that the app starts (PHP_BINARY) goes by it too.
+func loadFile(path string) (project, error) {
 	f, err := config.Load(path)
 	if err != nil {
 		return project{}, err
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		_ = os.Setenv("CAIRO_CONFIG", abs)
 	}
 	return project{f}, nil
 }

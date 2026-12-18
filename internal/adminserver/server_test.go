@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -204,5 +205,40 @@ func TestListenLeavesAFileThatIsNoSocket(t *testing.T) {
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "kept" {
 		t.Errorf("the file is now %q, %v; want it left as it was", b, err)
+	}
+}
+
+// A client that follows the logs and stops reading is let go once a write
+// has waited followStall: its connection ends.
+func TestLogsFollowerThatStopsReadingIsLetGo(t *testing.T) {
+	was := followStall
+	followStall = 200 * time.Millisecond
+	t.Cleanup(func() { followStall = was })
+	logs := NewLogs()
+	path := filepath.Join(t.TempDir(), "run", "a.sock")
+	s, err := Listen(path, &fake{}, logs, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprint(conn, "GET /v1/logs?follow=1 HTTP/1.1\r\nHost: cairo\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Lines until the socket's buffers are full and a write waits, then a
+	// while past the stall: by then the server has let the client go.
+	line := strings.Repeat("x", 4095) + "\n"
+	for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		fmt.Fprint(logs, line)
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(4 * followStall)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Errorf("the connection of a client that stopped reading is still open: %v", err)
 	}
 }

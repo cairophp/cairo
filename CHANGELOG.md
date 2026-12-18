@@ -17,6 +17,10 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The binary's own `mmap()` checks its arguments as libc's does before the
+  system call: a negative or unaligned offset, and a length past
+  `PTRDIFF_MAX`, are refused.
+
 - In isolated and classic mode a thread is given its next request once its
   request's PHP is over, with what runs after the answer (deferred work,
   `afterRequest()`, the code after `fastcgi_finish_request()`): a request

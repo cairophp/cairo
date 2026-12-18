@@ -489,8 +489,9 @@ Cairo is a server: per-request code runs millions of times.
 
 - Scripts start with `set -euo pipefail`, quote every variable, and use
   `"$@"` not `$*`. Check them with `shellcheck`.
-- Workflows pin actions to a major version, request the least
-  `permissions:` they need, and never echo secrets.
+- Workflows pin actions by commit SHA with the version in a comment
+  (Dependabot updates them), check out with `persist-credentials: false`,
+  request the least `permissions:` they need, and never echo secrets.
 
 ### Before you open the PR
 

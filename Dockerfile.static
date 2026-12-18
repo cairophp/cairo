@@ -70,6 +70,10 @@ ENV GOCACHE=/var/cache/go-build
 USER builder
 RUN scripts/cairo-build -o /tmp/cairo && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
 USER root
+# What the cairo CLI may ask of this builder: 2 is a build in two steps
+# (cairo-build fetch, then the build with no network, as the user builder)
+# and --extensions. A builder with no label is run whole, as root.
+LABEL io.cairophp.cairo-build="2"
 ENTRYPOINT ["/src/scripts/cairo-build"]
 
 # The builder with Rust, ghcr.io/cairophp/cairo-builder:0.18-php8.6-rust: the

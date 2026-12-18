@@ -20,7 +20,24 @@ type scalarDecoder interface {
 // names its line and key rather than a setting that silently does nothing:
 // an unknown key, a key twice, a value of the wrong type.
 type decoder struct {
-	lines map[string]int // a key's path => its line
+	lines   map[string]int        // a key's path => its line
+	from    map[*yaml.Node]string // a value from the environment => its text in the file
+	fromEnv map[string]bool       // the paths of such values
+	budget  int                   // the values left to read
+}
+
+// maxValues bounds the values a file is read into. An alias (*name) reads
+// its anchor's values again, so a small file of aliases to aliases could
+// make billions; no file of settings has near this many.
+const maxValues = 100_000
+
+// got is the value of n for a message: the value, or for one from the
+// environment its text in the file, ${NAME}, which may name a secret.
+func (d *decoder) got(n *yaml.Node) string {
+	if text, ok := d.from[n]; ok {
+		return "got the value of " + text
+	}
+	return fmt.Sprintf("got %q", n.Value)
 }
 
 // settingError is a mistake in the file, at a line and a key.
@@ -42,12 +59,18 @@ func (d *decoder) decode(n *yaml.Node, v reflect.Value, path string) error {
 	if n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
+	if d.budget--; d.budget < 0 {
+		return d.fail(n, path, "more than %d values: aliases that repeat aliases?", maxValues)
+	}
+	if _, ok := d.from[n]; ok {
+		d.fromEnv[path] = true
+	}
 	if s, ok := v.Addr().Interface().(scalarDecoder); ok {
 		if n.Kind != yaml.ScalarNode || isNull(n) {
 			return d.fail(n, path, "want a single value")
 		}
 		if err := s.decodeScalar(n); err != nil {
-			return d.fail(n, path, "%s", err.Error())
+			return d.fail(n, path, "%s, %s", err.Error(), d.got(n))
 		}
 		return nil
 	}
@@ -179,18 +202,18 @@ func (d *decoder) scalar(n *yaml.Node, v reflect.Value, path string) error {
 		case "false":
 			v.SetBool(false)
 		default:
-			return d.fail(n, path, "want true or false, got %q", n.Value)
+			return d.fail(n, path, "want true or false, %s", d.got(n))
 		}
 	case reflect.Int:
 		i, err := strconv.Atoi(n.Value)
 		if err != nil {
-			return d.fail(n, path, "want a whole number, got %q", n.Value)
+			return d.fail(n, path, "want a whole number, %s", d.got(n))
 		}
 		v.SetInt(int64(i))
 	case reflect.Float64:
 		f, err := strconv.ParseFloat(n.Value, 64)
 		if err != nil {
-			return d.fail(n, path, "want a number, got %q", n.Value)
+			return d.fail(n, path, "want a number, %s", d.got(n))
 		}
 		v.SetFloat(f)
 	default:

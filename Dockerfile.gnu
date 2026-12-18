@@ -19,6 +19,8 @@ WORKDIR /src
 ARG PHP_VERSION=8.6.0
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
+RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
+COPY scripts/php-sha256 scripts/
 COPY scripts/php-patches scripts/php-patches
 RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./

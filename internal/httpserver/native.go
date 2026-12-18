@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"time"
 
 	"github.com/cairophp/cairo/internal/funcs"
 )
@@ -57,7 +58,8 @@ func (r *Route) resolve() error {
 // its handler: path parameters that stay in their place, and php.ini's
 // post_max_size on the body. A handler that reads the body as a stream is
 // stopped there; for one that takes it whole the server reads it as it
-// does for PHP (in), so the bodies in memory have the same bound.
+// does for PHP (in), so the bodies in memory have the same bound, and a
+// Rust route's body counts twice for its function's own copy.
 func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 	if in == nil {
 		in = newIntake(defaultInputs, 0, 0)
@@ -78,12 +80,24 @@ func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 				return
 			}
 			defer in.bodies.give(held)
-			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			// A Rust route's function gets a copy of its own inside its call
+			// (http::Request<Vec<u8>>): that counts against the budget too.
+			if r.native.Lang == funcs.Rust {
+				if !in.bodies.take(held) {
+					refuse(w, errBodiesFull)
+					return
+				}
+				defer in.bodies.give(held)
+			}
+			req.Body, req.ContentLength = &heldBody{bytes.NewReader(body), body}, int64(len(body))
 		case limit > 0 && req.ContentLength > limit:
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
-		case limit > 0:
-			req.Body = http.MaxBytesReader(w, req.Body, limit)
+		default:
+			if limit > 0 {
+				req.Body = http.MaxBytesReader(w, req.Body, limit)
+			}
+			req.Body = in.paced(w, req)
 		}
 		defer func() {
 			v := recover()
@@ -100,4 +114,46 @@ func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 		}()
 		h.ServeHTTP(w, req)
 	})
+}
+
+// heldBody is a body that the server read whole, which it hands to the
+// handler as it is (Bytes): a Rust route sends it on without a copy.
+type heldBody struct {
+	*bytes.Reader
+	b []byte
+}
+
+func (h *heldBody) Bytes() []byte { return h.b }
+func (h *heldBody) Close() error  { return nil }
+
+// paced gives a body that a Go handler reads by itself the time a body has
+// to arrive for PHP (bodyWait, where the server has no read timeout): a
+// client that sends a byte a minute is cut, as it is on a PHP route. The
+// deadline is taken off once the body has ended, because net/http reads on
+// then to learn that the client left, and a deadline there would end the
+// request while its handler works.
+func (t *intake) paced(w http.ResponseWriter, req *http.Request) io.ReadCloser {
+	if t.wait <= 0 || req.ContentLength == 0 {
+		return req.Body
+	}
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(t.wait)) != nil {
+		return req.Body
+	}
+	return &pacedBody{ReadCloser: req.Body, rc: rc}
+}
+
+type pacedBody struct {
+	io.ReadCloser
+	rc   *http.ResponseController
+	done bool
+}
+
+func (b *pacedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF && !b.done {
+		b.done = true
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
+	return n, err
 }

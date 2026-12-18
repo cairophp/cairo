@@ -47,7 +47,8 @@ type File struct {
 	Admin          Admin             `yaml:"admin"`
 	Build          Build             `yaml:"build"` // read by the CLI only
 
-	lines map[string]int
+	lines   map[string]int
+	fromEnv map[string]bool // the keys whose value is the environment's
 }
 
 // App is what the app is and how its requests run.
@@ -89,6 +90,8 @@ type Compress struct {
 	Encodings []string `yaml:"encodings"` // zstd, gzip, br; none: zstd and gzip
 	MinBytes  *Size    `yaml:"min_bytes"`
 	Types     []string `yaml:"types"`
+	// SkipPrivate: a signed-in client's private answers leave uncompressed.
+	SkipPrivate bool `yaml:"skip_private"`
 }
 
 // Timeouts are a server's; a missing one is Cairo's default.
@@ -192,14 +195,15 @@ func (f *File) parse(data []byte, lookup func(string) (string, bool)) error {
 	if len(doc.Content) == 0 {
 		return errors.New(" empty: write at least the line cairo: \"x.y\"")
 	}
-	if err := expand(&doc, lookup); err != nil {
+	from := map[*yaml.Node]string{}
+	if err := expand(&doc, lookup, from); err != nil {
 		return err
 	}
-	d := decoder{lines: map[string]int{}}
+	d := decoder{lines: map[string]int{}, from: from, fromEnv: map[string]bool{}, budget: maxValues}
 	if err := d.decode(doc.Content[0], reflect.ValueOf(f).Elem(), ""); err != nil {
 		return err
 	}
-	f.lines = d.lines
+	f.lines, f.fromEnv = d.lines, d.fromEnv
 	f.resolve(filepath.Dir(f.Path))
 	return f.check()
 }

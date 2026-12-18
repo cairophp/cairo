@@ -95,7 +95,12 @@ start the runtime with it.
   `cairo php`, `cairo upgrade`), not a runtime from elsewhere: they run the
   release the app pins.
 - Never download a runtime by hand for an app that has a lock: `cairo install`
-  checks it against the lock and the release's `SHA256SUMS`.
+  checks it against the lock, the release's `SHA256SUMS` and its
+  attestation (built by Cairo's release workflow). A warning that a release
+  "has no attestation" is expected for Cairo 0.18 and older; a refusal
+  ("not vouched for") means the file is not the release's: do not work
+  around it. `CAIRO_REQUIRE_ATTESTATION=1` makes every missing check a
+  refusal (for CI).
 - Change versions with `cairo upgrade`, extensions with `cairo ext`, and
   rebuild with `cairo build`; they keep `cairo.yml`'s comments.
 - Every download is verified; a checksum error is a real error, never a

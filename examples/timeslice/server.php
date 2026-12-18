@@ -21,6 +21,7 @@ use Cairo\Middleware;
 use function Cairo\sleep;
 
 require __DIR__ . '/places.php';
+require __DIR__ . '/shared.php';
 require __DIR__ . '/stretches.php';
 require __DIR__ . '/traced.php';
 require __DIR__ . '/turns.php';
@@ -106,6 +107,20 @@ $http->get('/builds', fn (Request $req): Response => Response::text((string) bui
 // (Cairo\keepTurn()).
 $http->get('/tally', fn (Request $req): Response => Response::text(
     (string) tally((int) $req->query('ms'), $req->query('keep') === '1')
+));
+
+// Reads an answer of 64 KiB in pieces on a persistent connection, computing
+// for ?ms= milliseconds after each: whether it was its own. The fiber keeps
+// its turn from a read until it waits for the next piece.
+$http->get('/pieces', fn (Request $req): Response => Response::text(
+    pieces((string) $req->query('addr'), (string) $req->query('tag'), (int) $req->query('ms'))
+));
+
+// Reads PHP's last error and last JSON error after computing, for ?ms=
+// milliseconds: the times they were another request's. A fiber that gives
+// way takes its own along.
+$http->get('/errors', fn (Request $req): Response => Response::text(
+    (string) lastErrors((string) $req->query('id'), (int) $req->query('ms'))
 ));
 
 return $app;

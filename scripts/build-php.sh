@@ -7,11 +7,15 @@ VERSION="${1:-8.6.0}"
 PREFIX="${2:-/opt/php-zts}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# PHP_SHA256 for a version that scripts/php-sha256 does not list.
+SUM="${PHP_SHA256:-$(awk -v v="$VERSION" '$1 == v { print $2 }' "$(dirname "$0")/php-sha256")}"
+[ -n "$SUM" ] || { echo "PHP $VERSION: no SHA-256 in scripts/php-sha256 (or PHP_SHA256)" >&2; exit 1; }
 
 curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-  "https://github.com/php/php-src/archive/refs/tags/php-${VERSION}.tar.gz" -o "$WORK/php.tar.gz"
-tar -xzf "$WORK/php.tar.gz" -C "$WORK"
-cd "$WORK/php-src-php-${VERSION}"
+  "https://www.php.net/distributions/php-${VERSION}.tar.xz" -o "$WORK/php.tar.xz"
+echo "$SUM  $WORK/php.tar.xz" | sha256sum -c --quiet -
+tar -xJf "$WORK/php.tar.xz" -C "$WORK"
+cd "$WORK/php-${VERSION}"
 ./buildconf --force
 
 # The extensions most PHP apps and frameworks expect (Laravel, Symfony,

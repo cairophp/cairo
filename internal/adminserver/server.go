@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/cairophp/cairo/admin"
@@ -74,36 +73,32 @@ func (s *Server) Close() {
 // what keeps everyone else out: the directory is made so, and one that is
 // not (another user made it first, in /tmp) is refused. A socket there that
 // answers is another server's; one that does not is left from a server that
-// died, and replaced.
+// died, and replaced. Any other file at the path is refused.
 func listen(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
+	if err := admin.CheckDir(dir); err != nil {
 		return nil, err
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s: not a directory that this user alone may use (0700)", dir)
 	}
 	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
 		c.Close()
 		return nil, fmt.Errorf("%s: another server answers there", path)
 	}
+	// Only a socket is replaced: a path that names another file is a mistake.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("%s: not a socket, left alone", path)
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	return ln, nil
+	var ln net.Listener
+	err := admin.Private(func() (err error) {
+		ln, err = net.Listen("unix", path) // 0600 as it is made
+		return err
+	})
+	return ln, err
 }
 
 func reply(w http.ResponseWriter, v any) {
@@ -136,24 +131,34 @@ func (l *Logs) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stop()
-	for _, line := range recent {
-		_, _ = w.Write(line)
+	// Each write has followStall: a client that stops reading is let go,
+	// where its write would wait for ever.
+	rc := http.NewResponseController(w)
+	write := func(line []byte) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(followStall))
+		_, err := w.Write(line)
+		return err
 	}
-	flusher, _ := w.(http.Flusher)
+	for _, line := range recent {
+		if write(line) != nil {
+			return
+		}
+	}
 	for {
-		if flusher != nil {
-			flusher.Flush()
+		_ = rc.SetWriteDeadline(time.Now().Add(followStall))
+		if rc.Flush() != nil {
+			return
 		}
 		select {
 		case <-r.Context().Done():
 			return
 		case line, open := <-lines:
-			if !open {
-				return
-			}
-			if _, err := w.Write(line); err != nil {
+			if !open || write(line) != nil {
 				return
 			}
 		}
 	}
 }
+
+// followStall is how long a write to a client that follows the logs may wait.
+var followStall = 30 * time.Second

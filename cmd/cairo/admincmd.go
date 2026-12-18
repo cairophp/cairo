@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -29,7 +30,7 @@ func adminCommand(args []string) error {
 		return err
 	}
 	if *socket == "" {
-		proj, err := loadProject("")
+		proj, err := ownProject()
 		if err != nil {
 			return err
 		}
@@ -44,7 +45,11 @@ func adminCommand(args []string) error {
 	defer stop()
 	c := admin.Dial(*socket)
 	if what == "logs" {
-		return c.Logs(ctx, *follow, os.Stdout)
+		var out io.Writer = os.Stdout
+		if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			out = admin.Printable(out)
+		}
+		return c.Logs(ctx, *follow, out)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()

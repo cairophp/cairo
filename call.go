@@ -2,6 +2,7 @@ package cairo
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/cairophp/cairo/internal/funcs"
 	"github.com/cairophp/cairo/internal/wire"
@@ -54,10 +55,22 @@ func Call(ctx context.Context, name string, in, out any) error {
 	if out == nil {
 		return nil
 	}
-	if err := wire.Unmarshal(res, out); err != nil {
+	if err := unmarshalResult(res, out); err != nil {
 		return Error{Kind: "result", Message: err.Error()}
 	}
 	return nil
+}
+
+// unmarshalResult reads the handler's result into out. A panic of the
+// decoder's is an error of the call: Call runs on a goroutine of the app's,
+// where nothing of Cairo's would recover it.
+func unmarshalResult(res []byte, out any) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("wire: %v", v)
+		}
+	}()
+	return wire.Unmarshal(res, out)
 }
 
 // callFailed is a failed call's error. A call that its context ended

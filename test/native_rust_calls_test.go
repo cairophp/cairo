@@ -127,6 +127,16 @@ func TestRustWaitInsideARustWaitIsRefused(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("refused after %s, want at once", took)
 	}
+	// The same from a task under withoutCancel() inside that handler, which
+	// the request's end does not end: it is still the handler's.
+	start = time.Now()
+	detached := map[string]any{"handler": "probe.calls_detached", "args": map[string]any{"fn": "rprobe.wait", "with": map[string]any{"ms": 1}}}
+	if got := probe(t, base, "rcallback", detached); got.Kind != "reentrant" {
+		t.Errorf("a Rust function that waits, from a task under withoutCancel() of a handler that Rust called: %+v, want it refused as reentrant", got)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("refused after %s, want at once", took)
+	}
 	for name, tc := range map[string]struct {
 		route string
 		q     map[string]any

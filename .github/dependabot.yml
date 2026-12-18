@@ -1,0 +1,8 @@
+# The actions of the workflows are pinned by commit: Dependabot proposes the
+# new ones, with the version in the comment beside each pin.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

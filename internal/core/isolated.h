@@ -8,7 +8,7 @@
 
 // The request threads of isolated mode (and classic mode) and the requests
 // that wait for one, in one queue that the threads read themselves: a thread
-// that answers its request takes the next one in the same call, without a
+// whose request is over takes the next one in the same call, without a
 // trip through Go (isolated.go). The threads are counted by pool slot, as Go
 // counts them: a slot is the place of one thread, which recycling and reloads
 // hand from an old thread to its replacement.
@@ -34,9 +34,9 @@ int cairo_isolated_dispatch(int64_t id, int32_t ref);
 // thread has it, or is being given it just now.
 int cairo_isolated_remove(int64_t id);
 
-// The request that held slot is over: the slot takes the next request that
-// waits, or else is free. The calling thread answered it, or Go knows that
-// the thread that held it ended.
+// The request that held slot is over, whichever it was: the slot takes the
+// next request that waits, or else is free. Go knows that the thread that
+// held it ended, or the request never reached it.
 void cairo_isolated_release(int slot);
 
 // Which request a slot takes next: the one that has waited longest, and
@@ -45,8 +45,12 @@ void cairo_isolated_release(int slot);
 // own timeout. Before the PHP threads start.
 void cairo_isolated_policy(int64_t newest_after_ns);
 
-// The calling thread tid answered a call: in the request pool, its slot is
-// free for the next request.
-void cairo_isolated_answered(int tid);
+// Request id of thread tid is over: what its PHP runs after the answer
+// (deferred work, afterRequest(), what follows fastcgi_finish_request()) has
+// run too. In the request pool its slot takes the next request, unless the
+// slot holds another request by now. Not at the answer: a request given to
+// the thread then would wait behind that code, out of the queue, where
+// maxQueueWait and the other threads cannot reach it.
+void cairo_isolated_over(int tid, int64_t id);
 
 #endif

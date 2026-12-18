@@ -173,23 +173,18 @@ ZEND_END_ARG_INFO()
 static ZEND_METHOD(Cairo_Internal_NativeCall, call)
 {
 	zend_string *name;
-	zval *args = NULL, *more, none;
-	uint32_t n_more;
-	// As the method written in PHP took its arguments: null is no name,
-	// also where types are not strict, and what comes after the two is
-	// not looked at.
+	zval *args = NULL, none;
+	// Null is no name, also where types are not strict. An argument after
+	// the two is refused, as by every internal function.
 	if (ZEND_NUM_ARGS() > 0 && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_NULL) {
 		zend_argument_type_error(1, "must be of type string, null given");
 		RETURN_THROWS();
 	}
-	ZEND_PARSE_PARAMETERS_START(1, -1)
+	ZEND_PARSE_PARAMETERS_START(1, 2)
 		Z_PARAM_STR(name)
 		Z_PARAM_OPTIONAL
 		Z_PARAM_ARRAY(args)
-		Z_PARAM_VARIADIC('*', more, n_more)
 	ZEND_PARSE_PARAMETERS_END();
-	(void)more;
-	(void)n_more;
 	if (args == NULL) {
 		ZVAL_EMPTY_ARRAY(&none);
 		args = &none;

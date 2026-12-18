@@ -32,6 +32,7 @@
 
 #include "fiber_local.h"
 #include "fibers.h"
+#include "switch_guard.h"
 #include "world_repeats.h"
 #include "worlds.h"
 
@@ -385,6 +386,11 @@ bool cairo_world_has(const zval *slot)
 	return false;
 }
 
+static void world_move_to(void *next)
+{
+	world_move(next);
+}
+
 static void world_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
@@ -398,7 +404,9 @@ static void world_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (next == NULL && !cairo_fiber_bound(to)) {
 		return;
 	}
-	world_move(next);
+	// Its allocations can pass memory_limit, also on the way out of a fiber
+	// that has ended.
+	cairo_switch_guarded(world_move_to, next);
 }
 
 static void world_fiber_destroyed(zend_fiber_context *ctx)

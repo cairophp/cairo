@@ -34,12 +34,17 @@ var quick []funcs.Func
 
 // goNativeName writes the name of quick function i into buf, which has
 // room for any name, and returns its length: -1 past the last one. C asks
-// once, at module startup.
+// once, at module startup. A name longer than the room is a broken check
+// of names (ValidName), and C would take it for the end of the functions:
+// that stops the binary instead.
 //
 //export goNativeName
 func goNativeName(i C.int, buf *C.char, size C.int) C.int {
-	if int(i) >= len(quick) || len(quick[i].Name) > int(size) {
+	if int(i) >= len(quick) {
 		return -1
+	}
+	if len(quick[i].Name) > int(size) {
+		panic("cairo: the native function " + quick[i].Name + " has a name longer than C has room for")
 	}
 	return C.int(copy(unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(size)), quick[i].Name))
 }

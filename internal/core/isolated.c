@@ -41,6 +41,9 @@ static int64_t newest_after;      // cairo_isolated_policy()
 static int *ring;                 // the free slots, first in, first out
 static int nslots, first, nfree;
 static bool *busy;
+// The request each busy slot holds: only that request's end frees it, so a
+// request that ends late (or twice) never frees the slot under the next one.
+static int64_t *holder;
 // Written before the thread runs (Go starts it after), read by the thread.
 static int slot_of[CAIRO_MAX_THREADS];
 
@@ -114,9 +117,11 @@ int cairo_isolated_start(int n)
 	nwaiting = 0;
 	free(ring);
 	free(busy);
+	free(holder);
 	ring = n > 0 ? calloc((size_t)n, sizeof(*ring)) : NULL;
 	busy = n > 0 ? calloc((size_t)n, sizeof(*busy)) : NULL;
-	int failed = n > 0 && (ring == NULL || busy == NULL);
+	holder = n > 0 ? calloc((size_t)n, sizeof(*holder)) : NULL;
+	int failed = n > 0 && (ring == NULL || busy == NULL || holder == NULL);
 	nslots = failed ? 0 : n;
 	first = 0;
 	nfree = nslots;
@@ -180,12 +185,13 @@ void cairo_isolated_place(int tid, int slot)
 }
 
 // Takes the free slot that has been free the longest. With mu held.
-static int take_slot(void)
+static int take_slot(int64_t id)
 {
 	int s = ring[first];
 	first = (first + 1) % nslots;
 	nfree--;
 	busy[s] = true;
+	holder[s] = id;
 	return s;
 }
 
@@ -193,7 +199,7 @@ int cairo_isolated_dispatch(int64_t id, int32_t ref)
 {
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {
-		int s = take_slot();
+		int s = take_slot(id);
 		pthread_mutex_unlock(&mu);
 		return s;
 	}
@@ -207,7 +213,7 @@ int cairo_isolated_dispatch(int64_t id, int32_t ref)
 	m->at = now_ns();
 	pthread_mutex_lock(&mu);
 	if (nfree > 0) {   // a slot came free meanwhile
-		int s = take_slot();
+		int s = take_slot(id);
 		pthread_mutex_unlock(&mu);
 		free(m);
 		return s;
@@ -232,30 +238,35 @@ int cairo_isolated_dispatch(int64_t id, int32_t ref)
 	return -1;
 }
 
-void cairo_isolated_release(int slot)
+// The request of slot is over (any request where id is 0): the slot takes
+// the next request that waits, or else is free.
+static void release(int slot, int64_t id)
 {
 	if (slot < 0 || slot >= nslots) {
 		return;
 	}
 	pthread_mutex_lock(&mu);
-	if (!busy[slot]) {
+	if (!busy[slot] || (id != 0 && holder[slot] != id)) {
 		pthread_mutex_unlock(&mu);
-		return;   // already over: a slot is in the ring once at most
+		return;   // already over, or another request's now: a slot is in the ring once at most
 	}
 	for (;;) {
 		waiting *m = take_waiting();
 		if (m == NULL) {
 			busy[slot] = false;
+			holder[slot] = 0;
 			ring[(first + nfree) % nslots] = slot;
 			nfree++;
 			break;
 		}
-		// The slot stays busy while Go is asked, so nothing else takes it.
+		// The slot stays busy while Go is asked, so nothing else takes it,
+		// and is the next request's from now on.
+		holder[slot] = m->id;
 		pthread_mutex_unlock(&mu);
-		int64_t id = m->id;
+		int64_t next = m->id;
 		int32_t ref = m->ref;
 		free(m);
-		if (goIsolatedTake(slot, id, ref)) {
+		if (goIsolatedTake(slot, next, ref)) {
 			return;
 		}
 		pthread_mutex_lock(&mu);   // no memory for its event
@@ -263,9 +274,19 @@ void cairo_isolated_release(int slot)
 	pthread_mutex_unlock(&mu);
 }
 
-void cairo_isolated_answered(int tid)
+void cairo_isolated_release(int slot)
+{
+	release(slot, 0);
+}
+
+void cairo_isolated_over(int tid, int64_t id)
 {
 	if (tid >= 0 && tid < CAIRO_MAX_THREADS && slot_of[tid] >= 0) {
-		cairo_isolated_release(slot_of[tid]);
+		release(slot_of[tid], id);
 	}
+}
+
+void cairo_request_over(int64_t id)
+{
+	cairo_isolated_over(cairo_thread_id(), id);
 }

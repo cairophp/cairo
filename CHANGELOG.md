@@ -7,6 +7,106 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `compress(skipPrivate: true)` (cairo.yml `compress: {skip_private: true}`):
+  an answer with `Cache-Control: private` or `no-store` to a request that
+  has a cookie or an `Authorization` header leaves uncompressed, so a
+  signed-in user's pages do not leak a secret through their compressed size
+  (BREACH). Off by default.
+
+### Fixed
+
+- A Rust route's request body counts twice against `maxBodies()` while its
+  function runs, once for the server's copy and once for the function's
+  own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the
+  client gets the usual 503 with `Retry-After`.
+
+- Code under `withoutCancel()` has its request's context values in Go
+  while the request runs, not its end: a Rust function that waits, called
+  from such code inside a handler that a Rust function that waits called,
+  is refused as `reentrant` at once, as it is from the handler itself.
+  Its operations also see the request's other Go values (those of Go
+  middleware) until the request has answered.
+
+- A fatal error (`memory_limit`) while a request's state moves at a fiber
+  switch, also on the way out of a task that has ended, ends that thread's
+  PHP as a fatal error does anywhere else: the thread is replaced and the
+  server goes on.
+
+- `PDO::rollBack()` on a PostgreSQL connection where another fiber waits
+  inside a query fails with PDO's error (by the connection's error mode)
+  and leaves libpq alone: the transaction ends with the connection. This
+  is what a request's end does with a transaction that its task's query
+  shares.
+- The binary's own `mmap()` checks its arguments as libc's does before the
+  system call: a negative or unaligned offset, and a length past
+  `PTRDIFF_MAX`, are refused.
+- In isolated and classic mode a thread is given its next request once its
+  request's PHP is over, with what runs after the answer (deferred work,
+  `afterRequest()`, the code after `fastcgi_finish_request()`): a request
+  that waits meanwhile stays in the queue, where `maxQueueWait()` and the
+  other threads reach it.
+- `Adapter::toSymfony()` sets `SERVER_PORT` to the port the server listens
+  on, as a web server in front of PHP-FPM does, never to the port of the
+  client's Host; the request event carries the listener's port (`port`).
+- A transaction that a task of a request began, and is still in when its
+  request ends, is the task's: the request's end leaves it to the task's
+  end instead of rolling it back under the task.
+- Classic mode with no declaration (C-served requests): a request whose
+  client left while it waited in its thread's inbox is not run, as it is
+  not in fiber mode.
+- A thread's time-slice timer is deleted once the watcher has stopped,
+  and the moved output buffers of a fiber are libc's memory, so a fiber
+  switch never allocates against `memory_limit` for them. An isolated
+  request taken from the queue is marked placed before its thread can
+  answer it.
+- Native functions: an argument whose struct embeds a pointer to a struct
+  is filled through it, which is made where it is nil, as encoding/json
+  does; `cairo.Call` returns a decoder's panic as its error. A `[N]byte`
+  crosses as a string both ways, as its PHP type says. A value that did not
+  fit is named by its kind, never shown, and JSON text that did not fit
+  says only that. A value that holds itself (a pointer to an `any` that
+  holds the pointer) ends at the depth limit, and a length of 4 GiB or
+  more is refused.
+- A plain object is packed for Go from its properties as `json_encode()`
+  takes them, so PHP code that runs meanwhile changes a copy.
+- `compress()` keeps at most 128 stream encoders open on a server; past
+  that a stream or a body with no length leaves uncompressed. A handler
+  that set `Content-Type` to nil (net/http's way to ask for no type) gets
+  no sniffed type from the compressor.
+- A native Go route that reads its body has the time a body has for PHP
+  (60 s where the server has no read timeout), taken off once the body has
+  ended. A Rust route gets the body the server read without another copy,
+  and its request is built for the crate once it has a place.
+- The admin client (`cairo admin`, and `admin.Dial` for the CLI) connects
+  only to a socket of the user's in a directory that the user alone may
+  use, the rule the server already followed (`admin.CheckDir`), and
+  `cairo admin logs` writes control characters as text when its output is
+  a terminal (`admin.Printable`). The server replaces only a socket at its
+  path, and refuses a path that names another file.
+- The binary run as PHP (the name `php` of the images, or PHP's own
+  arguments) reads only the `cairo.yml` that `CAIRO_CONFIG` names, never
+  the one in the current directory; `cairo php` and `cairo admin` read the
+  one there when the user or root owns it, and a file that is read is
+  named in `CAIRO_CONFIG` for the PHP the app starts (`PHP_BINARY`).
+- `cairo.yml`: the values read are bounded, aliases included; an `ini:`
+  value is written as a quoted php.ini string, so it is one setting
+  whatever its characters (a number or a size, a boolean word and an
+  expression of the `E_` constants stay bare, as php.ini reads them; a
+  value from the environment is always quoted); and an error about a value
+  from the environment names its `${NAME}`, not the value.
+- A fiber keeps its turn on a persistent connection (`pfsockopen()`) from
+  a read or a write until it waits elsewhere, also after a read that waited
+  for its data: an answer read in pieces with work between them is the
+  fiber's whole, and another request that uses the connection meanwhile
+  gets the `RuntimeException` it gets while the fiber waits.
+- A fiber that a time slice makes give way takes PHP's last error of a call
+  along (`error_get_last()`, `json_last_error()`, `preg_last_error()`,
+  `libxml_get_errors()`, `openssl_error_string()`), so the code reads its
+  own after work of its own or a branch. Settings (`bcscale()`, the time
+  zone) stay the thread's, as across a wait.
+
 ### Changed
 
 - **A new world costs what its requests change.** A world that does not run
@@ -15,6 +115,48 @@ change the PHP API; patch versions do not.
   has 1,851 of them and changes a few dozen in a request, and each new
   world copied all of them in and freed all of them again. A switch
   between two worlds still looks at every slot.
+
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
+- `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
+  takes each package as `name-version=sha256`, the SHA-256 of its archive
+  on pecl.php.net, and the build stops on a package with no sum or another
+  one. PHP's own source is checked the same way, against
+  `scripts/php-sha256`; a PHP version that is not listed there needs
+  `PHP_SHA256`.
+- PHP's source comes from php.net's archive of the release, the file
+  whose SHA-256 php.net lists, instead of the archive GitHub makes of a tag
+  when it is asked for, whose bytes GitHub does not promise to keep.
+- `Dockerfile.static` and `Dockerfile.gnu` build the C libraries in a step
+  of their own (`STAGE=libs` of `scripts/build-static.sh`), ahead of
+  `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
+  other extensions builds PHP again and finds ICU, curl, libpq and libzip
+  in Docker's cache.
+
+### Added
+
+- The assets of a release have GitHub's build provenance attestations:
+  `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
+  workflow run and commit built a file. The release carries them as
+  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
+  `cairo-builder`) have theirs beside them in the registry.
+- `install.sh` checks the downloads against the release's attestation where
+  GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
+  not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
+  checked so (a release from before attestations, or no `gh`).
+
+### Security
+
+- Time slices: the places where a fiber may be made to give way are read
+  from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay
+  on for every PHP; on a newer one, turn them off (`CAIRO_TIME_SLICE=0`,
+  `--time-slice 0` or `App::timeSlice(0)`) until a release says that PHP was
+  checked.
+
+- Docker builds leave the checkout's `.git` and `.github` out of their
+  context. Every workflow checks out with `persist-credentials: false`,
+  `ci.yml` and `release.yml` grant `contents: read` and each job only what
+  it needs, and the actions are pinned by commit, which Dependabot updates.
 
 ## [0.18.0] - 2026-12-17
 

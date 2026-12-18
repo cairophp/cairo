@@ -18,17 +18,23 @@
 #   EXTRA_EXTENSIONS    configure flags added to those, for PHP's own extensions
 #                       left out by default and for the PECL ones below
 #                       (--enable-apcu --enable-redis)
-#   PECL_EXTENSIONS     PECL packages built in, as name-version (apcu-5.1.28
-#                       redis-6.2.0): each is fetched from pecl.php.net into
-#                       PHP's ext/ and needs its flag in EXTRA_EXTENSIONS. The C
+#   PHP_SHA256          the SHA-256 of php.net's archive of a PHP version that
+#                       scripts/php-sha256 does not list
+#   PECL_EXTENSIONS     PECL packages built in, as name-version=sha256, the
+#                       SHA-256 of the package's archive
+#                       (apcu-5.1.28=ca9c1820...): each is fetched from
+#                       pecl.php.net into PHP's ext/, checked, and needs its
+#                       flag in EXTRA_EXTENSIONS. The C
 #                       libraries one needs must be there as static libraries
 #                       (Dockerfile.static: APK_PACKAGES)
 #   PHP_PREFIX          where PHP is installed (default: $WORK/php, and
 #                       /opt/cairo/phpA.B on glibc, where the kit unpacks)
 #   WORK                build directory (default: a temporary one). Reusing
 #                       one skips the libraries and PHP already built there.
+#   STAGE=libs          stop after the C libraries are built and their sources
+#                       are removed
 #   STAGE=php           stop after PHP is built and its sources are removed
-#                       (Dockerfile.static caches that as its own layer)
+#                       (Dockerfile.static caches each stage as its own layer)
 #   CAIRO_VERSION       what `cairo version` prints (default: dev)
 #   CAIRO_TAGS          Go build tags (default: deprecated_topic,deprecated_claim,
 #                       which the Mercure hub needs for clients of the protocol
@@ -235,10 +241,22 @@ fi
 mark icu
 fi
 
+if [ "${STAGE:-}" = libs ]; then
+  # Keep only the installed libraries: what PHP is built with comes after
+  # them, so a change of its extensions leaves this stage as it is.
+  find "$WORK" -mindepth 1 -maxdepth 1 ! -name deps ! -name '.built-*' -exec rm -rf {} +
+  echo "libraries built in $WORK"
+  exit 0
+fi
+
 if ! built "php-$PHP_VERSION"; then
 if [ -z "${PHP_SRC:-}" ]; then
-  fetch "https://github.com/php/php-src/archive/refs/tags/php-${PHP_VERSION}.tar.gz"
-  PHP_SRC="$WORK/php-src-php-${PHP_VERSION}"
+  PHP_SHA256="${PHP_SHA256:-$(awk -v v="$PHP_VERSION" '$1 == v { print $2 }' "$ROOT/scripts/php-sha256")}"
+  [ -n "$PHP_SHA256" ] || { echo "PHP $PHP_VERSION: no SHA-256 in scripts/php-sha256 (or PHP_SHA256)" >&2; exit 1; }
+  # php.net's archive is the release's own file, where GitHub makes its
+  # archive of a tag when it is asked for and promises no identical bytes.
+  fetch "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz" "$PHP_SHA256"
+  PHP_SRC="$WORK/php-${PHP_VERSION}"
 fi
 
 # Opcache. PHP 8.5 and later build it in on their own. Before 8.5 it can only
@@ -280,14 +298,20 @@ DEFAULT_EXTENSIONS="
   --with-iconv
   $PDO_PGSQL
   --without-readline --without-pgsql"
-for pkg in ${PECL_EXTENSIONS:-}; do
+for entry in ${PECL_EXTENSIONS:-}; do
+  pkg="${entry%%=*}"
+  sum="${entry#*=}"
   name="${pkg%-*}"
   version="${pkg##*-}"
   case "$name:$version" in
-    *[!a-z0-9_:.A-Za-z]* | :* | *: | "$pkg:$pkg") echo "PECL_EXTENSIONS: $pkg is not name-version" >&2; exit 1 ;;
+    *[!a-z0-9_:.A-Za-z]* | :* | *: | "$pkg:$pkg") echo "PECL_EXTENSIONS: $entry is not name-version=sha256" >&2; exit 1 ;;
   esac
+  if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "PECL_EXTENSIONS: $entry has no SHA-256 (name-version=sha256)" >&2
+    exit 1
+  fi
   if [ ! -d "$PHP_SRC/ext/$name" ]; then
-    fetch "https://pecl.php.net/get/${pkg}.tgz"
+    fetch "https://pecl.php.net/get/${pkg}.tgz" "$sum"
     mv "$WORK/$pkg" "$PHP_SRC/ext/$name"
     rm -f "$PHP_SRC/configure"   # buildconf finds the new extension's config.m4
   fi

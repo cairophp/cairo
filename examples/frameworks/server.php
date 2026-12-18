@@ -121,6 +121,8 @@ final class MiniKernel
             // As the client sent them: its address for the server, its own words for the page, no header it did not send.
             'http_host' => $request->getHttpHost(),
             'port' => $request->getPort(),
+            // What the server listens on, whatever Host the client named.
+            'server_port' => $request->server->get('SERVER_PORT'),
             'uri' => $request->getRequestUri(),
             'language' => $request->headers->get('Accept-Language'),
             'class' => $request::class,

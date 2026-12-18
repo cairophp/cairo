@@ -1,5 +1,6 @@
 // Output buffers of a fiber's own. See fiber_output.h.
 
+#include <stdlib.h>
 #include <php.h>
 #include <main/php_output.h>
 #include <zend_extensions.h>
@@ -37,7 +38,13 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 		return;
 	}
 	if (OG(active) != NULL) {
-		buffers *b = emalloc(sizeof(*b));
+		// libc's memory, as fiber_data.c's: an allocation in a fiber switch
+		// that passed memory_limit could not raise its error, and on the
+		// switch out of a fiber that has ended would end the process.
+		buffers *b = malloc(sizeof(*b));
+		if (b == NULL) {
+			abort();
+		}
 		*b = (buffers){OG(handlers), OG(active), OG(running), NULL};
 		zend_stack_init(&OG(handlers), sizeof(php_output_handler *));
 		OG(active) = OG(running) = NULL;
@@ -58,7 +65,7 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 		OG(handlers) = b->handlers;
 		OG(active) = b->active;
 		OG(running) = b->running;
-		efree(b);
+		free(b);
 	}
 }
 
@@ -97,7 +104,7 @@ void cairo_fiber_output_release(void)
 		orphans = b->next;
 		drop(&b->handlers);
 		zend_stack_destroy(&b->handlers);
-		efree(b);
+		free(b);
 	}
 }
 
@@ -120,5 +127,9 @@ void cairo_fiber_output_request_end(void)
 {
 	apart = false;
 	owner = NULL;
-	orphans = NULL;
+	while (orphans != NULL) {   // their handlers were the request's memory, which is gone
+		buffers *b = orphans;
+		orphans = b->next;
+		free(b);
+	}
 }

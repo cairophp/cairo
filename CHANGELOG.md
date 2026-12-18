@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A Rust route's request body counts twice against `maxBodies()` while its
+  function runs, once for the server's copy and once for the function's
+  own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the
+  client gets the usual 503 with `Retry-After`.
+
 - Code under `withoutCancel()` has its request's context values in Go
   while the request runs, not its end: a Rust function that waits, called
   from such code inside a handler that a Rust function that waits called,

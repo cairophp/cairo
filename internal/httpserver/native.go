@@ -58,7 +58,8 @@ func (r *Route) resolve() error {
 // its handler: path parameters that stay in their place, and php.ini's
 // post_max_size on the body. A handler that reads the body as a stream is
 // stopped there; for one that takes it whole the server reads it as it
-// does for PHP (in), so the bodies in memory have the same bound.
+// does for PHP (in), so the bodies in memory have the same bound, and a
+// Rust route's body counts twice for its function's own copy.
 func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 	if in == nil {
 		in = newIntake(defaultInputs, 0, 0)
@@ -79,6 +80,15 @@ func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 				return
 			}
 			defer in.bodies.give(held)
+			// A Rust route's function gets a copy of its own inside its call
+			// (http::Request<Vec<u8>>): that counts against the budget too.
+			if r.native.Lang == funcs.Rust {
+				if !in.bodies.take(held) {
+					refuse(w, errBodiesFull)
+					return
+				}
+				defer in.bodies.give(held)
+			}
 			req.Body, req.ContentLength = &heldBody{bytes.NewReader(body), body}, int64(len(body))
 		case limit > 0 && req.ContentLength > limit:
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)

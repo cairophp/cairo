@@ -509,9 +509,12 @@ if [ -n "${GO_VULNCHECK:-}" ] && [ -z "$FETCHED" ]; then
   CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "$TAGS" ./cmd/cairo || status=$?
   looked govulncheck "$status" 3
   if [ -n "${RUST_MODULE:-}" ]; then
-    # Before cargo builds, which runs the build scripts of the crates.
+    # Before cargo builds, which runs the build scripts of the crates. The
+    # database is the user's own, not in CARGO_HOME, which the image's users
+    # share: cargo audit reads no remote of a clone that another user owns,
+    # so root (who runs the image whole) could not update the builder's.
     status=0
-    cargo audit --file "$RUST_MODULE/Cargo.lock" || status=$?
+    cargo audit --db "$HOME/.cargo/advisory-db" --file "$RUST_MODULE/Cargo.lock" || status=$?
     looked "cargo audit" "$status" 1
   fi
 fi

@@ -15,6 +15,7 @@
 #include <zend_fibers.h>
 #include <zend_observer.h>
 
+#include "last_errors.h"
 #include "timeslice.h"
 
 // By thread id: ASKED by the watcher, taken by the thread, or left for the
@@ -461,9 +462,14 @@ static bool give_way(zend_string *file)
 	ZVAL_UNDEF(&ret);
 	gave_way = EG(current_fiber_context);
 	int tid = cairo_thread_id();
+	// The fiber can be anywhere, also between a call and the read of its
+	// error: the state of that error goes with it.
+	cairo_last_errors own;
+	cairo_last_errors_take(&own);
 	atomic_fetch_add(&behind[tid], 1);
 	call_user_function(NULL, NULL, &fn, &ret, 2, args);
 	atomic_fetch_sub(&behind[tid], 1);
+	cairo_last_errors_give(&own);
 	bool gave = Z_TYPE(ret) == IS_TRUE;
 	zval_ptr_dtor(&fn);
 	zval_ptr_dtor(&args[0]);

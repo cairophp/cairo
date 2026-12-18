@@ -22,7 +22,9 @@ change the PHP API; patch versions do not.
   and leaves libpq alone: the transaction ends with the connection. This
   is what a request's end does with a transaction that its task's query
   shares.
-
+- The binary's own `mmap()` checks its arguments as libc's does before the
+  system call: a negative or unaligned offset, and a length past
+  `PTRDIFF_MAX`, are refused.
 - In isolated and classic mode a thread is given its next request once its
   request's PHP is over, with what runs after the answer (deferred work,
   `afterRequest()`, the code after `fastcgi_finish_request()`): a request

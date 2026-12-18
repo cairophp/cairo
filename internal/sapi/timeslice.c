@@ -506,6 +506,10 @@ enum { AGAIN_AT_MOST = 64 };
 enum { AGAIN_AT_MOST = 0 };
 #endif
 static __thread int again;
+// CAIRO_GIVES_WAY_AFTER_CALL answers in a row: one is followed by the place
+// where the fiber gives way, so many mean that compiled code takes the
+// interrupt at the call again with no step on (the watcher then asks).
+static __thread int calls;
 
 // The thread's interrupt. The fiber that had its slice may have waited or
 // ended since the watcher looked: the one that runs in its place has had no slice
@@ -514,11 +518,14 @@ static void cairo_timeslice_interrupt(int tid)
 {
 	int asked = ASKED;
 	if (!atomic_compare_exchange_strong(&slice_over[tid], &asked, NOT_ASKED) || cairo_fiber_ran() < slice_of(tid) / 2) {
-		again = 0;
+		again = calls = 0;
 		return;
 	}
 	zend_string *file;
 	int may = cairo_fiber_may_give_way(&file);
+	if (may != CAIRO_GIVES_WAY_AFTER_CALL) {
+		calls = 0;
+	}
 	if (may == CAIRO_GIVES_WAY_AFTER_RETURN && again++ < AGAIN_AT_MOST) {
 		leave(tid, ASKED);
 		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
@@ -533,9 +540,15 @@ static void cairo_timeslice_interrupt(int tid)
 		break;
 	case CAIRO_GIVES_WAY_AFTER_CALL:
 		// PHP goes on with the opcode of the call, and takes an interrupt
-		// that is asked for here at its next place for one.
-		leave(tid, ASKED);
-		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
+		// that is asked for here at its next place for one. Not for ever:
+		// past AGAIN_AT_MOST in a row the watcher asks, as for SOON.
+		if (calls++ < AGAIN_AT_MOST) {
+			leave(tid, ASKED);
+			zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
+		} else {
+			calls = 0;
+			leave(tid, SOON);
+		}
 		break;
 	case CAIRO_GIVES_WAY_SOON:
 		// Asked for here, PHP could take it again before the opcode that is

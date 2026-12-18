@@ -17,6 +17,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `Adapter::toSymfony()` sets `SERVER_PORT` to the port the server listens
+  on, as a web server in front of PHP-FPM does, never to the port of the
+  client's Host; the request event carries the listener's port (`port`).
+- A transaction that a task of a request began, and is still in when its
+  request ends, is the task's: the request's end leaves it to the task's
+  end instead of rolling it back under the task.
 - Classic mode with no declaration (C-served requests): a request whose
   client left while it waited in its thread's inbox is not run, as it is
   not in fiber mode.

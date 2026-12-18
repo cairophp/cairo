@@ -52,6 +52,15 @@ namespace Cairo\Internal {
 
         /** @var \WeakMap<Context, int>|null the key of each task whose transactions end with the task, not with its request */
         private static ?\WeakMap $tasks = null;
+
+        /**
+         * The task that began the transaction open on a connection, where a
+         * task of the request began it: the request's end leaves a
+         * transaction alone that the task is still in.
+         *
+         * @var \WeakMap<\PDO, \WeakReference<Context>>|null
+         */
+        private static ?\WeakMap $by = null;
         private static int $lastTask = 0;
         /** This offload thread ends its jobs' transactions already. */
         private static bool $jobs = false;
@@ -77,6 +86,18 @@ namespace Cairo\Internal {
                 $key = self::$tasks[$own] ??= --self::$lastTask;
                 $ends = $own;
             }
+            self::$by ??= new \WeakMap();
+            if ($own !== $request && $ends === $request) {
+                self::$by[$pdo] = \WeakReference::create($own);
+            } else {
+                unset(self::$by[$pdo]);
+            }
+            self::note($pdo, $key, $ends);
+        }
+
+        /** The transaction open on $pdo ends with what $key names, which $ends ends. */
+        private static function note(\PDO $pdo, int $key, ?Context $ends): void
+        {
             self::$owner ??= new \WeakMap();
             self::$owner[$pdo] = $key;
             $first = !isset(self::$begun[$key]);
@@ -84,6 +105,22 @@ namespace Cairo\Internal {
             if ($first) {
                 $ends?->atEnd(static fn () => self::end($key));
             }
+        }
+
+        /**
+         * Where the request ends while a task of its own that began the
+         * transaction on $pdo still runs, the transaction is the task's to
+         * end: it is handed to the task's end. Whether it was.
+         */
+        private static function handedToTask(\PDO $pdo): bool
+        {
+            $task = (self::$by[$pdo] ?? null)?->get();
+            if ($task === null || $task->finished()) {
+                return false;
+            }
+            self::$tasks ??= new \WeakMap();
+            self::note($pdo, self::$tasks[$task] ??= --self::$lastTask, $task);
+            return true;
         }
 
         /** Whether an offload job runs, whose end ends what it began (from the first one that begins a transaction on). */
@@ -129,6 +166,9 @@ namespace Cairo\Internal {
         public static function ended(\PDO $pdo): void
         {
             unset(self::$owner[$pdo]);
+            if (self::$by !== null) {
+                unset(self::$by[$pdo]);
+            }
         }
 
         /** What $key stands for is over: what it began and left open is rolled back. */
@@ -141,6 +181,9 @@ namespace Cairo\Internal {
                 $pdo = $ref->get();
                 try {
                     if ($pdo === null || (self::$owner[$pdo] ?? null) !== $key || !$pdo->inTransaction()) {
+                        continue;
+                    }
+                    if ($key > 0 && self::handedToTask($pdo)) {
                         continue;
                     }
                     if (!$pdo->rollBack()) {

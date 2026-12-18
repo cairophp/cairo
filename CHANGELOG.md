@@ -65,6 +65,8 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
 - `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
   takes each package as `name-version=sha256`, the SHA-256 of its archive
   on pecl.php.net, and the build stops on a package with no sum or another

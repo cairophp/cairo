@@ -153,7 +153,6 @@ function native_signature(): array
         'call_user_func' => fn () => call_user_func([Native::class, 'call'], 'probe.echo', $one),
         'a callable string' => fn () => call_user_func_array('Cairo\Native::call', ['args' => $one, 'name' => 'probe.echo']),
         'a name in another case' => fn () => \cairo\native::CALL('probe.echo', $one),
-        'an argument more' => fn () => Native::call('probe.echo', $one, 3),
     ];
     foreach ($ways as $way => $run) {
         $out[$way] = $run() === $one ? null : 'came back changed';
@@ -162,6 +161,7 @@ function native_signature(): array
         'a string for the array' => [fn () => Native::call('probe.echo', 'text'), TypeError::class],
         'an array for the name' => [fn () => Native::call([], []), TypeError::class],
         'no name' => [fn () => Native::call(), ArgumentCountError::class],
+        'an argument more' => [fn () => Native::call('probe.echo', $one, 3), ArgumentCountError::class],
         'null for the name' => [fn () => Native::call(null), TypeError::class],
         'null for the name where types are not strict' => [fn () => call_user_func([Native::class, 'call'], null), TypeError::class],
         'null for the array' => [fn () => call_user_func([Native::class, 'call'], 'probe.echo', null), TypeError::class],

@@ -24,6 +24,10 @@ concurrency:
 env:
   WRITE_CACHE: ${{ github.event_name != 'pull_request' }}
 
+# What every job needs is to read the code; a job that needs more says so.
+permissions:
+  contents: read
+
 jobs:
   # The suite on a native ZTS build (scripts/build-php.sh, opcache shared)
   # of each PHP that a release ships.
@@ -57,8 +61,10 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.27"
       # The libraries PHP's extensions link against (scripts/build-php.sh), needed
@@ -67,7 +73,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxml2-dev libsqlite3-dev libcurl4-openssl-dev libssl-dev libonig-dev libicu-dev libsodium-dev libzip-dev zlib1g-dev libbz2-dev libgmp-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libpq-dev
       - name: Cache PHP (ZTS, embed)
         id: php-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /opt/php-zts
           key: php-zts-${{ matrix.php }}-${{ hashFiles('scripts/build-php.sh') }}
@@ -79,7 +85,7 @@ jobs:
           scripts/build-php.sh "${{ matrix.php }}" /opt/php-zts
       - name: Keep PHP for the next runs
         if: steps.php-cache.outputs.cache-hit != 'true' && env.WRITE_CACHE == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /opt/php-zts
           key: ${{ steps.php-cache.outputs.cache-primary-key }}
@@ -119,7 +125,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -136,7 +144,9 @@ jobs:
       php: ${{ steps.list.outputs.php }}
       newest: ${{ steps.list.outputs.newest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - id: list
         run: |
           echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
@@ -153,12 +163,14 @@ jobs:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - id: base
         run: echo "image=$(scripts/php-image.sh "${{ matrix.php }}")" >> "$GITHUB_OUTPUT"
       - name: Build the native image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Dockerfile.native
@@ -186,16 +198,18 @@ jobs:
   static-extensions:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build it with APCu (PECL) and shmop
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Dockerfile.static
           build-args: |
             PHP_VERSION=8.5.13
-            PECL_EXTENSIONS=apcu-5.1.28
+            PECL_EXTENSIONS=apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf
             EXTRA_EXTENSIONS=--enable-apcu --enable-shmop
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-extensions
@@ -248,13 +262,15 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.27"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the builder image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -264,7 +280,7 @@ jobs:
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
       - name: Build the builder image with Rust
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -378,13 +394,15 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.27"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the static binary
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -431,7 +449,7 @@ jobs:
       # Kept for main only: a pull request's binary is of no use once its
       # tests have run, and every one counts against the artifact storage.
       # Tags upload theirs in release.yml.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: cairo-php${{ matrix.php }}-linux-${{ matrix.arch }}-${{ matrix.libc }}

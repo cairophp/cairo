@@ -120,14 +120,14 @@ and loads it in `cairo php` and in a server.
 | Argument | What it adds |
 |---|---|
 | `EXTRA_EXTENSIONS` | Flags for PHP's `configure`: PHP's own extensions that are off by default (`--enable-shmop`, `--with-xsl`), and the flag of each PECL package below |
-| `PECL_EXTENSIONS` | PECL packages as `name-version` (`apcu-5.1.28`), fetched from pecl.php.net into PHP's sources and built in |
+| `PECL_EXTENSIONS` | PECL packages as `name-version=sha256`, with the SHA-256 of the package's archive (`apcu-5.1.28=ca9c1820…`), fetched from pecl.php.net, checked, and built into PHP's sources. `sha256sum` of the `.tgz` from `https://pecl.php.net/get/apcu-5.1.28.tgz` gives it; a package with no sum or another one stops the build |
 | `APK_PACKAGES` | Alpine packages the build needs for them: the `-dev` and `-static` packages of their libraries |
 
 ```sh
 git clone https://github.com/cairophp/cairo && cd cairo
 docker build -f Dockerfile.static --output dist \
   --build-arg PHP_VERSION=8.5.13 \
-  --build-arg PECL_EXTENSIONS="apcu-5.1.28" \
+  --build-arg PECL_EXTENSIONS="apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf" \
   --build-arg EXTRA_EXTENSIONS="--enable-apcu --enable-shmop" .
 ./dist/cairo php -m
 ```

@@ -345,6 +345,10 @@ done
     $OPCACHE ${PHP_EXTENSIONS:-$DEFAULT_EXTENSIONS} ${EXTRA_EXTENSIONS:-}
   make -j"$JOBS"
   make install
+  # The directory of shared extensions, which make install leaves out where
+  # PHP has none: the kit below packs it, and an app's build in the builder
+  # runs as a user that cannot make it.
+  mkdir -p "$("$PREFIX/bin/php-config" --extension-dir)"
 )
 mark "php-$PHP_VERSION"
 fi

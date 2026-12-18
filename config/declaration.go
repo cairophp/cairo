@@ -1,6 +1,7 @@
 package config
 
 import (
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -135,10 +136,13 @@ func (f *File) httpCalls(i int, h HTTP) [][]any {
 }
 
 // INILines is the file's ini settings as php.ini lines, in the order of their
-// names, so the same file starts PHP the same way. A value written in the
-// file is php.ini's own (E_ALL & ~E_DEPRECATED is an expression); one from
-// the environment is a string, quoted, so that a ; or a & of a password is
-// a character and not a comment or an operator, and its ${} is not PHP's.
+// names, so the same file starts PHP the same way. A value is a quoted
+// php.ini string, so a ; or a & of a password is a character and not a
+// comment or an operator, and no value can end its line or begin another
+// setting (checkINI refuses a line break). Only what php.ini must read
+// unquoted stays bare: a number or a size, a boolean word, and an
+// expression of the E_ constants (E_ALL & ~E_DEPRECATED); never a value
+// from the environment.
 func (f *File) INILines() string {
 	keys := make([]string, 0, len(f.INI))
 	for k := range f.INI {
@@ -147,16 +151,43 @@ func (f *File) INILines() string {
 	sort.Strings(keys)
 	var b strings.Builder
 	for _, k := range keys {
+		v := f.INI[k]
 		b.WriteString(k)
 		b.WriteByte('=')
-		if f.fromEnv["ini."+k] {
-			b.WriteString(`"` + iniQuoted.Replace(f.INI[k]) + `"`)
+		if !f.fromEnv["ini."+k] && iniBare(v) {
+			b.WriteString(v)
 		} else {
-			b.WriteString(f.INI[k])
+			b.WriteString(`"` + iniQuoted.Replace(v) + `"`)
 		}
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+var (
+	iniNumber     = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?[KMGkmg]?$`)
+	iniBool       = regexp.MustCompile(`^(?i:on|off|true|false|yes|no|none|null)$`)
+	iniExpression = regexp.MustCompile(`^[A-Z0-9_ &|^~!()]+$`)
+	iniName       = regexp.MustCompile(`[A-Z_][A-Z0-9_]*`)
+)
+
+// iniBare says whether v is read as php.ini means it only when it is not
+// quoted: a number or a size, a boolean word, or an expression whose every
+// name is an E_ constant.
+func iniBare(v string) bool {
+	if iniNumber.MatchString(v) || iniBool.MatchString(v) {
+		return true
+	}
+	if !iniExpression.MatchString(v) {
+		return false
+	}
+	names := iniName.FindAllString(v, -1)
+	for _, n := range names {
+		if !strings.HasPrefix(n, "E_") {
+			return false
+		}
+	}
+	return len(names) > 0
 }
 
 func (c Count) php() any {

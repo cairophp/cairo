@@ -93,10 +93,12 @@ ini:
   memory_limit: ${PHP_MEMORY_LIMIT:-256M}
 ```
 
-A value written in the file is php.ini's own syntax (`E_ALL &
-~E_DEPRECATED` is an expression). A value that comes from the environment
-is a string: it is written quoted, so a `;`, a `"` or a `&` in a password
-is part of it. An error about a value from the environment names its
+Each value is written as a quoted string, so it is one setting whatever
+its characters: a `;`, a `"` or a `&` in a password is part of it. What
+php.ini reads only bare stays bare: a number or a size (`256M`), a boolean
+word (`On`), and an expression of the `E_` constants (`E_ALL &
+~E_DEPRECATED`). A value that comes from the environment is always
+quoted. An error about a value from the environment names its
 `${NAME}`, never the value.
 
 `--php-ini` or `CAIRO_PHP_INI` still name another file. `ini:` cannot set

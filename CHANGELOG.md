@@ -21,9 +21,11 @@ change the PHP API; patch versions do not.
   one there when the user or root owns it, and a file that is read is
   named in `CAIRO_CONFIG` for the PHP the app starts (`PHP_BINARY`).
 - `cairo.yml`: the values read are bounded, aliases included; an `ini:`
-  value from the environment is written as a quoted php.ini string; and an
-  error about a value from the environment names its `${NAME}`, not the
-  value.
+  value is written as a quoted php.ini string, so it is one setting
+  whatever its characters (a number or a size, a boolean word and an
+  expression of the `E_` constants stay bare, as php.ini reads them; a
+  value from the environment is always quoted); and an error about a value
+  from the environment names its `${NAME}`, not the value.
 - A fiber keeps its turn on a persistent connection (`pfsockopen()`) from
   a read or a write until it waits elsewhere, also after a read that waited
   for its data: an answer read in pieces with work between them is the

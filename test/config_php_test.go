@@ -64,3 +64,21 @@ func TestPHPReadsTheConfigFileItIsGiven(t *testing.T) {
 		}
 	}
 }
+
+// An ini value of cairo.yml is one setting, whatever its characters: PHP
+// reads it back as written, and the setting it names to add is not added.
+func TestINIValueOfTheFileIsOneSetting(t *testing.T) {
+	dir := t.TempDir()
+	value := `x" ; memory_limit=-1 ; "y`
+	yml := "cairo: \"0.18\"\nini:\n  error_prepend_string: '" + value + "'\n  user_agent: 'a;b&c'\n"
+	if err := os.WriteFile(filepath.Join(dir, "cairo.yml"), []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(cairoBin, "php", "-r", `echo ini_get("error_prepend_string"), "|", ini_get("user_agent"), "|", ini_get("memory_limit");`)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CAIRO_CONFIG=")
+	out, err := cmd.CombinedOutput()
+	if want := value + "|a;b&c|128M"; err != nil || string(out) != want {
+		t.Errorf("got %q, %v; want %q", out, err, want)
+	}
+}

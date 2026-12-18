@@ -56,3 +56,31 @@ func TestMistakeNamesTheVariableNotItsValue(t *testing.T) {
 		}
 	}
 }
+
+// Every ini value is one setting: quoted, unless php.ini must read it bare
+// (a number or a size, a boolean word, an expression of E_ constants).
+func TestINIValueIsOneSetting(t *testing.T) {
+	data := "cairo: \"0.18\"\nini:\n" +
+		"  error_prepend_string: 'x\" ; memory_limit=-1 ; \"y'\n" +
+		"  session.name: 'a;b&c'\n" +
+		"  memory_limit: 256M\n" +
+		"  display_errors: On\n" +
+		"  error_reporting: E_ALL & ~E_DEPRECATED\n" +
+		"  arg_separator.output: 'PHP_EOL'\n"
+	f, err := Parse("cairo.yml", []byte(data), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "arg_separator.output=\"PHP_EOL\"\n" +
+		"display_errors=On\n" +
+		"error_prepend_string=\"x\\\" ; memory_limit=-1 ; \\\"y\"\n" +
+		"error_reporting=E_ALL & ~E_DEPRECATED\n" +
+		"memory_limit=256M\n" +
+		"session.name=\"a;b&c\"\n"
+	if got := f.INILines(); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if _, err := Parse("cairo.yml", []byte("cairo: \"0.18\"\nini:\n  session.name: \"a\\nmemory_limit=-1\"\n"), env(nil)); err == nil {
+		t.Error("a value with a line break was taken")
+	}
+}

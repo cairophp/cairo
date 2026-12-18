@@ -80,7 +80,7 @@ jobs:
           sha256sum --check --ignore-missing SHA256SUMS
           ls cairo-php${{ matrix.php }}-linux-amd64 cairo-php${{ matrix.php }}-linux-arm64
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -90,7 +90,7 @@ jobs:
       # 0.6.0, 0.6 and latest when 8.4 is the newest. A prerelease gets only
       # 0.7.0-rc.1-php8.4 (and 0.7.0-rc.1).
       - id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/cairophp/cairo
           flavor: latest=false
@@ -113,7 +113,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/cairophp/cairo
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -145,14 +145,14 @@ jobs:
       - id: base
         run: echo "image=$(scripts/php-image.sh "${{ matrix.php }}")" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/cairophp/cairo
           flavor: latest=false
@@ -177,7 +177,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/cairophp/cairo
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -222,7 +222,7 @@ jobs:
           test -n "$php" || { echo "no PHP ${{ matrix.php }} in .github/php-versions.json" >&2; exit 1; }
           echo "php=$php" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/cairophp/cairo-builder:${TAG#v}-php${{ matrix.php }}${{ matrix.libc == 'gnu' && '-gnu' || '' }}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -270,7 +270,7 @@ jobs:
       SUFFIX: ${{ matrix.libc == 'gnu' && '-gnu' || '' }}
       NEWEST: ${{ matrix.php == needs.versions.outputs.newest }}
     steps:
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -298,12 +298,12 @@ jobs:
             digest="$(docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust" --format '{{json .Manifest}}' | jq -r .digest)"
             echo "digest${rust//-/_}=$digest" >> "$GITHUB_OUTPUT"
           done
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/cairophp/cairo-builder
           subject-digest: ${{ steps.tags.outputs.digest }}
           push-to-registry: true
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/cairophp/cairo-builder
           subject-digest: ${{ steps.tags.outputs.digest_rust }}

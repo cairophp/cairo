@@ -348,3 +348,36 @@ func TestCompressDeclarations(t *testing.T) {
 		t.Errorf("Content-Encoding %q, want the first that was declared", res.Header.Get("Content-Encoding"))
 	}
 }
+
+// With SkipPrivate, a signed-in client's private answer leaves as it is,
+// and everything else is compressed as without it.
+func TestSkipPrivate(t *testing.T) {
+	with := func(cacheControl string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", cacheControl)
+			html(page)(w, r)
+		}
+	}
+	for name, tc := range map[string]struct {
+		skip       bool
+		cache      string
+		header     []string
+		compressed bool
+	}{
+		"private, a cookie":          {skip: true, cache: "private, max-age=0", header: []string{"Cookie", "s=1"}},
+		"no-store, credentials":      {skip: true, cache: "No-Store", header: []string{"Authorization", "Bearer x"}},
+		"private, nobody signed in":  {skip: true, cache: "private", compressed: true},
+		"public, a cookie":           {skip: true, cache: "public, max-age=60", header: []string{"Cookie", "s=1"}, compressed: true},
+		"private, a cookie, not set": {cache: "private", header: []string{"Cookie", "s=1"}, compressed: true},
+	} {
+		h := compressing(t, Compression{SkipPrivate: tc.skip}, with(tc.cache))
+		req := get("/", append([]string{"Accept-Encoding", "zstd"}, tc.header...)...)
+		res := serve(h, req)
+		if got := res.Header.Get("Content-Encoding") != ""; got != tc.compressed {
+			t.Errorf("%s: compressed %v, want %v", name, got, tc.compressed)
+		}
+		if plain(t, res) != page {
+			t.Errorf("%s: the body is not the page", name)
+		}
+	}
+}

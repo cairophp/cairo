@@ -270,3 +270,19 @@ func TestFindAndLoad(t *testing.T) {
 		t.Errorf("a file past the limit: %v", err)
 	}
 }
+
+// compress: skip_private: true is the last argument of compress(); without
+// it the call is as before.
+func TestCompressSkipPrivate(t *testing.T) {
+	f, err := Parse("/c.yml", []byte("http:\n  - listen: \":80\"\n    compress:\n      skip_private: true\n"), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(f.Declaration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `["compress",[[],1024,[],[],true],`) {
+		t.Errorf("declaration: %s", data)
+	}
+}

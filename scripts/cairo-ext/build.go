@@ -174,15 +174,20 @@ func (c compiler) checkOptions(e phpext.Extension, root, dir string) error {
 	return phpext.CheckDeclared(e.Options, declared, meta)
 }
 
+var (
+	compileDLRE = regexp.MustCompile(`(?m)^#define COMPILE_DL_\w+ 1$`)
+	dlExtRE     = regexp.MustCompile(` -DZEND_COMPILE_DL_EXT=1\b`)
+)
+
 // builtIn makes the build one of a built-in extension, as PHP builds its
 // own: phpize builds one to load, which defines COMPILE_DL_<NAME> (and with
 // it a get_module() and a cache of the thread's globals of its own) and
 // compiles it with ZEND_COMPILE_DL_EXT.
 func builtIn(dir string) error {
-	if err := edit(filepath.Join(dir, "config.h"), regexp.MustCompile(`(?m)^#define COMPILE_DL_\w+ 1$`), ""); err != nil {
+	if err := edit(filepath.Join(dir, "config.h"), compileDLRE, ""); err != nil {
 		return err
 	}
-	return edit(filepath.Join(dir, "Makefile"), regexp.MustCompile(` -DZEND_COMPILE_DL_EXT=1\b`), "")
+	return edit(filepath.Join(dir, "Makefile"), dlExtRE, "")
 }
 
 func edit(file string, re *regexp.Regexp, with string) error {

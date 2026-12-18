@@ -124,7 +124,7 @@ var errConstraint = errors.New("is not a version constraint")
 // never a constraint that holds.
 func ParseConstraint(s string) (Constraint, error) {
 	var c Constraint
-	for _, alt := range regexp.MustCompile(`\s*\|\|?\s*`).Split(strings.TrimSpace(s), -1) {
+	for _, alt := range orRE.Split(strings.TrimSpace(s), -1) {
 		conds, err := parseAll(alt)
 		if err != nil {
 			return Constraint{}, fmt.Errorf("%q %w", s, err)
@@ -134,8 +134,16 @@ func ParseConstraint(s string) (Constraint, error) {
 	return c, nil
 }
 
-// hyphenRE is a range, 1.0 - 2.0.
-var hyphenRE = regexp.MustCompile(`^(\S+) +- +(\S+)$`)
+var (
+	// orRE separates alternatives: ^1.0 || ^2.0, and Composer's old ^1.0 | ^2.0.
+	orRE = regexp.MustCompile(`\s*\|\|?\s*`)
+	// hyphenRE is a range, 1.0 - 2.0.
+	hyphenRE = regexp.MustCompile(`^(\S+) +- +(\S+)$`)
+	// opSpaceRE is an operator with spaces after it (>= 8.2).
+	opSpaceRE = regexp.MustCompile(`([<>=!^~]=?)\s+`)
+	// andRE separates the conditions that all must hold: a comma or spaces.
+	andRE = regexp.MustCompile(`\s*,\s*|\s+`)
+)
 
 func parseAll(s string) ([]cond, error) {
 	if s == "" {
@@ -146,9 +154,9 @@ func parseAll(s string) ([]cond, error) {
 	}
 	// A comma, or spaces between two conditions, is an and; an operator
 	// may have spaces after it (>= 8.2).
-	s = regexp.MustCompile(`([<>=!^~]=?)\s+`).ReplaceAllString(s, "$1")
+	s = opSpaceRE.ReplaceAllString(s, "$1")
 	var all []cond
-	for _, one := range regexp.MustCompile(`\s*,\s*|\s+`).Split(s, -1) {
+	for _, one := range andRE.Split(s, -1) {
 		conds, err := parseOne(one)
 		if err != nil {
 			return nil, err

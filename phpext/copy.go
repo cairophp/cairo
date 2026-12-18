@@ -1,4 +1,4 @@
-package main
+package phpext
 
 import (
 	"errors"
@@ -6,15 +6,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-
-	"github.com/cairophp/cairo/phpext"
 )
 
-// copyFolder copies the folder rel of the app (under base) into dst, which
+// CopyFolder copies the folder rel of the app (under base) into dst, which
 // is empty, through an os.Root of each: rel cannot leave base, and a link
 // or a special file in it is refused, as is a folder past the limits of an
-// archive.
-func copyFolder(base, rel, dst string) error {
+// archive (DefaultLimits). What skip names (a path relative to rel, with
+// slashes) is left out, with all under it; skip may be nil.
+func CopyFolder(base, rel, dst string, skip func(name string, d fs.DirEntry) bool) error {
 	app, err := os.OpenRoot(base)
 	if err != nil {
 		return err
@@ -30,12 +29,18 @@ func copyFolder(base, rel, dst string) error {
 		return err
 	}
 	defer to.Close()
-	lim := phpext.DefaultLimits
+	lim := DefaultLimits
 	var count int
 	var total int64
 	return fs.WalkDir(from.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return err
+		}
+		if skip != nil && skip(name, d) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if count++; count > lim.Files {
 			return fmt.Errorf("the app's folder %s has more than %d entries", rel, lim.Files)

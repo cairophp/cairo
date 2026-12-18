@@ -338,7 +338,13 @@ static int encode_value(smart_str *out, zval *v, int depth)
 		return encode_table(out, Z_ARRVAL_P(v), zend_array_is_list(Z_ARRVAL_P(v)), depth);
 	case IS_OBJECT:
 		if (Z_OBJCE_P(v) == zend_standard_class_def) {
-			return encode_table(out, Z_OBJPROP_P(v), false, depth);
+			// As json_encode() takes them: the table is held while it is
+			// walked, so PHP code that runs meanwhile (a JsonSerializable
+			// inside) and adds a property writes a copy of its own.
+			HashTable *props = zend_get_properties_for(v, ZEND_PROP_PURPOSE_JSON);
+			int ok = encode_table(out, props, false, depth);
+			zend_release_properties(props);
+			return ok;
 		}
 		return encode_object(out, v);
 	}

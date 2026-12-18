@@ -17,6 +17,16 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Native functions: an argument whose struct embeds a pointer to a struct
+  is filled through it, which is made where it is nil, as encoding/json
+  does; `cairo.Call` returns a decoder's panic as its error. A `[N]byte`
+  crosses as a string both ways, as its PHP type says. A value that did not
+  fit is named by its kind, never shown, and JSON text that did not fit
+  says only that. A value that holds itself (a pointer to an `any` that
+  holds the pointer) ends at the depth limit, and a length of 4 GiB or
+  more is refused.
+- A plain object is packed for Go from its properties as `json_encode()`
+  takes them, so PHP code that runs meanwhile changes a copy.
 - `compress()` keeps at most 128 stream encoders open on a server; past
   that a stream or a body with no length leaves uncompressed. A handler
   that set `Content-Type` to nil (net/http's way to ask for no type) gets
@@ -55,6 +65,8 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
 - `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
   takes each package as `name-version=sha256`, the SHA-256 of its archive
   on pecl.php.net, and the build stops on a package with no sum or another

@@ -18,9 +18,13 @@
 #   EXTRA_EXTENSIONS    configure flags added to those, for PHP's own extensions
 #                       left out by default and for the PECL ones below
 #                       (--enable-apcu --enable-redis)
-#   PECL_EXTENSIONS     PECL packages built in, as name-version (apcu-5.1.28
-#                       redis-6.2.0): each is fetched from pecl.php.net into
-#                       PHP's ext/ and needs its flag in EXTRA_EXTENSIONS. The C
+#   PHP_SHA256          the SHA-256 of php-src's archive of a PHP version that
+#                       scripts/php-sha256 does not list
+#   PECL_EXTENSIONS     PECL packages built in, as name-version=sha256, the
+#                       SHA-256 of the package's archive
+#                       (apcu-5.1.28=ca9c1820...): each is fetched from
+#                       pecl.php.net into PHP's ext/, checked, and needs its
+#                       flag in EXTRA_EXTENSIONS. The C
 #                       libraries one needs must be there as static libraries
 #                       (Dockerfile.static: APK_PACKAGES)
 #   PHP_PREFIX          where PHP is installed (default: $WORK/php, and
@@ -237,7 +241,9 @@ fi
 
 if ! built "php-$PHP_VERSION"; then
 if [ -z "${PHP_SRC:-}" ]; then
-  fetch "https://github.com/php/php-src/archive/refs/tags/php-${PHP_VERSION}.tar.gz"
+  PHP_SHA256="${PHP_SHA256:-$(awk -v v="$PHP_VERSION" '$1 == v { print $2 }' "$ROOT/scripts/php-sha256")}"
+  [ -n "$PHP_SHA256" ] || { echo "PHP $PHP_VERSION: no SHA-256 in scripts/php-sha256 (or PHP_SHA256)" >&2; exit 1; }
+  fetch "https://github.com/php/php-src/archive/refs/tags/php-${PHP_VERSION}.tar.gz" "$PHP_SHA256"
   PHP_SRC="$WORK/php-src-php-${PHP_VERSION}"
 fi
 
@@ -280,14 +286,20 @@ DEFAULT_EXTENSIONS="
   --with-iconv
   $PDO_PGSQL
   --without-readline --without-pgsql"
-for pkg in ${PECL_EXTENSIONS:-}; do
+for entry in ${PECL_EXTENSIONS:-}; do
+  pkg="${entry%%=*}"
+  sum="${entry#*=}"
   name="${pkg%-*}"
   version="${pkg##*-}"
   case "$name:$version" in
-    *[!a-z0-9_:.A-Za-z]* | :* | *: | "$pkg:$pkg") echo "PECL_EXTENSIONS: $pkg is not name-version" >&2; exit 1 ;;
+    *[!a-z0-9_:.A-Za-z]* | :* | *: | "$pkg:$pkg") echo "PECL_EXTENSIONS: $entry is not name-version=sha256" >&2; exit 1 ;;
   esac
+  if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "PECL_EXTENSIONS: $entry has no SHA-256 (name-version=sha256)" >&2
+    exit 1
+  fi
   if [ ! -d "$PHP_SRC/ext/$name" ]; then
-    fetch "https://pecl.php.net/get/${pkg}.tgz"
+    fetch "https://pecl.php.net/get/${pkg}.tgz" "$sum"
     mv "$WORK/$pkg" "$PHP_SRC/ext/$name"
     rm -f "$PHP_SRC/configure"   # buildconf finds the new extension's config.m4
   fi

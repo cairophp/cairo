@@ -18,13 +18,13 @@ ENV WORK=/work
 # by default and PECL packages, with APK_PACKAGES for the static libraries
 # that one needs:
 #   docker build -f Dockerfile.static --output dist \
-#     --build-arg PECL_EXTENSIONS="apcu-5.1.28" \
+#     --build-arg PECL_EXTENSIONS="apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf" \
 #     --build-arg EXTRA_EXTENSIONS="--enable-apcu --enable-shmop" .
 ARG APK_PACKAGES=""
 ARG PECL_EXTENSIONS=""
 ARG EXTRA_EXTENSIONS=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
-COPY scripts/build-static.sh scripts/
+COPY scripts/build-static.sh scripts/php-sha256 scripts/
 COPY scripts/php-patches scripts/php-patches
 RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./

@@ -7,6 +7,34 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
+  takes each package as `name-version=sha256`, the SHA-256 of its archive
+  on pecl.php.net, and the build stops on a package with no sum or another
+  one. PHP's own source is checked the same way, against
+  `scripts/php-sha256`; a PHP version that is not listed there needs
+  `PHP_SHA256`.
+
+### Added
+
+- The assets of a release have GitHub's build provenance attestations:
+  `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
+  workflow run and commit built a file. The release carries them as
+  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
+  `cairo-builder`) have theirs beside them in the registry.
+- `install.sh` checks the downloads against the release's attestation where
+  GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
+  not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
+  checked so (a release from before attestations, or no `gh`).
+
+### Security
+
+- Docker builds leave the checkout's `.git` and `.github` out of their
+  context. Every workflow checks out with `persist-credentials: false`,
+  `ci.yml` and `release.yml` grant `contents: read` and each job only what
+  it needs, and the actions are pinned by commit, which Dependabot updates.
+
 ## [0.18.0] - 2026-12-17
 
 The cairo CLI (cairophp/cli) is the command an app types, on Linux, macOS

@@ -1,0 +1,9 @@
+# The SHA-256 of php-src's archive of each PHP version that is built
+# (https://github.com/php/php-src/archive/refs/tags/php-VERSION.tar.gz):
+# scripts/build-static.sh and scripts/build-php.sh refuse an archive that
+# differs, and a version that is not here. A new PHP in
+# .github/php-versions.json needs its line.
+8.3.37 2d08c1e67defb2f5f2db6c9c2c07642002dbdb6c3b0e24cf0552940f32cb3cf7
+8.4.28 39f4a9aa6e58885684308d58463947d3175efabd7a193dd0effa48b893f02202
+8.5.13 2ca41e53ffb89b448e134a428a421ed7415450e7fb0063ff405690337fdc6bd9
+8.6.0 62e7fff0a082ec813d6728a3201b0c00bc4124743eb8a8772ba6a5fd3cf4f72c

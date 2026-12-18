@@ -19,6 +19,7 @@
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
@@ -49,6 +50,18 @@ $http->get('/work', static function (Request $req): Response {
     while (hrtime(true) < $end) {
     }
     return Response::text('done');
+});
+
+// Answers at once and then keeps its thread for ?ms= milliseconds, as code
+// that runs after the answer (Context::defer(), a framework's terminate): the
+// thread takes no other request meanwhile, and one that waits for a thread
+// stays in the queue, where another thread can take it.
+$http->get('/after', static function (Request $req): Response {
+    $ms = (int) ($req->query('ms') ?? 100);
+    Context::defer(static function () use ($ms): void {
+        usleep($ms * 1000);
+    });
+    return Response::text('answered');
 });
 
 // Which requests began, in their order: one thread's, so serve this

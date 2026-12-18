@@ -18,6 +18,7 @@
 #include "extension.h"
 #include "loop.h"
 #include "fibers.h"
+#include "isolated.h"
 #include "offload.h"
 #include "parked.h"
 #include "sockets.h"
@@ -524,6 +525,7 @@ static int fail_alone(const cairo_msg *m, int why, zval *event)
 		? "cairo: an event does not fit in memory_limit" : "cairo: an event is malformed";
 	int64_t io;
 	if (m->kind == CAIRO_EVENT_CALL && cairo_answer(m->id, "", 0, NULL, 0) == 0) {
+		cairo_isolated_over(cairo_thread_id(), m->id);   // no PHP of it runs
 		php_log_err(reason);
 		return SUCCESS;
 	}
@@ -544,10 +546,14 @@ static int fail_alone(const cairo_msg *m, int why, zval *event)
 // has a call that is gone, so a thread with none pays one load for it.
 static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m)
 {
-	return m->kind == CAIRO_EVENT_CALL
-		&& __atomic_load_n(&box->gone, __ATOMIC_RELAXED) > 0
-		&& goCallGone(tid, (long long)m->id)
-		&& cairo_answer(m->id, "", 0, NULL, 0) == 0;
+	if (m->kind != CAIRO_EVENT_CALL
+		|| __atomic_load_n(&box->gone, __ATOMIC_RELAXED) == 0
+		|| !goCallGone(tid, (long long)m->id)
+		|| cairo_answer(m->id, "", 0, NULL, 0) != 0) {
+		return false;
+	}
+	cairo_isolated_over(tid, m->id);   // over before it began
+	return true;
 }
 
 // cairo_next_event(bool $idle, bool $turn = true): ?array

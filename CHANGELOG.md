@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Code under `withoutCancel()` has its request's context values in Go
+  while the request runs, not its end: a Rust function that waits, called
+  from such code inside a handler that a Rust function that waits called,
+  is refused as `reentrant` at once, as it is from the handler itself.
+
 - A fatal error (`memory_limit`) while a request's state moves at a fiber
   switch, also on the way out of a task that has ended, ends that thread's
   PHP as a fatal error does anywhere else: the thread is replaced and the

@@ -83,6 +83,12 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
+// Call id's PHP is over on the calling thread, with what ran after its
+// answer. In isolated and classic mode the thread is given its next request
+// only now (nothing in fiber mode). A cairo_cserver calls it once the PHP of
+// a request it served has ended; a second call for the same id does nothing.
+void cairo_request_over(int64_t id);
+
 // Whether the running code is in a fiber that the scheduler runs, which a
 // wait can park. Not on the thread's own stack (a classic request), and not
 // in a fiber that the app made itself (new Fiber): the scheduler would

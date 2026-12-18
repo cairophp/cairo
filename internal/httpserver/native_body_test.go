@@ -96,3 +96,67 @@ func TestAWholeBodyIsHandedOverAsRead(t *testing.T) {
 		t.Errorf("the handler got %s, want the body as the server read it", b)
 	}
 }
+
+// A Rust route's body counts twice against the bodies the server holds,
+// once for the server's copy and once for the function's own, while the
+// call runs: where two bodies of a Go route fit, the second of a Rust route
+// is refused with a 503. All of it is given back after the calls.
+func TestARustRoutesBodyCountsTwice(t *testing.T) {
+	for _, tc := range []struct {
+		lang funcs.Lang
+		want int
+	}{{funcs.Go, http.StatusOK}, {funcs.Rust, http.StatusServiceUnavailable}} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			inside, release := make(chan struct{}, 2), make(chan struct{})
+			r := Route{Path: "/up", native: &funcs.Route{Name: "test.up", Lang: tc.lang, WholeBody: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				inside <- struct{}{}
+				<-release
+			})}}
+			in := newIntake(defaultInputs, 1000, 0)
+			srv := httptest.NewServer(nativeHandler(r, in, slog.New(slog.DiscardHandler)))
+			t.Cleanup(srv.Close)
+			body := strings.Repeat("x", 400)
+			first := make(chan int, 1)
+			go func() {
+				res, err := http.Post(srv.URL+"/up", "text/plain", strings.NewReader(body))
+				if err != nil {
+					first <- 0
+					return
+				}
+				res.Body.Close()
+				first <- res.StatusCode
+			}()
+			<-inside // the first call runs, its body held
+			second := make(chan int, 1)
+			go func() {
+				res, err := http.Post(srv.URL+"/up", "text/plain", strings.NewReader(body))
+				if err != nil {
+					second <- 0
+					return
+				}
+				res.Body.Close()
+				second <- res.StatusCode
+			}()
+			select {
+			case <-inside:
+				close(release)
+				if s := <-second; s != tc.want {
+					t.Errorf("the second body: %d, want %d", s, tc.want)
+				}
+			case s := <-second:
+				close(release)
+				if s != tc.want {
+					t.Errorf("the second body: %d, want %d", s, tc.want)
+				}
+			}
+			if s := <-first; s != http.StatusOK {
+				t.Errorf("the first body: %d", s)
+			}
+			for deadline := time.Now().Add(2 * time.Second); in.bodies.held.Load() != 0; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d bytes still held after the calls", in.bodies.held.Load())
+				}
+			}
+		})
+	}
+}

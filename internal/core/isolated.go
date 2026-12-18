@@ -163,13 +163,15 @@ func goIsolatedTake(slot C.int, id C.int64_t, ref C.int32_t) C.int {
 	t := acquireSlot(engine.workers, int(slot))
 	c.thread = t
 	t.inflight.Add(1)
+	// Placed before the thread has it: once it does, it can answer, and
+	// the call can be another request's (requests are pooled) before this
+	// goroutine runs again, so nothing here touches c after begin.
+	c.placed.Store(true)
 	if err := t.begin(c, data, tail); err != nil {
 		t.inflight.Add(-1)
-		c.placed.Store(true)
 		c.resp <- nil
 		return 0
 	}
-	c.placed.Store(true)
 	return 1
 }
 

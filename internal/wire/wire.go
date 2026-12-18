@@ -22,6 +22,7 @@ package wire
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -91,37 +92,50 @@ func AppendInt(b []byte, v int64) []byte {
 	return binary.LittleEndian.AppendUint64(append(b, TagInt), uint64(v))
 }
 
+// length is n as the format writes a length or a count. 4 GiB or more has
+// none, and cut to 32 bits it would frame the rest of the value as more
+// values: that is a mistake of the caller's, and a panic, as the C and Rust
+// encoders refuse it. Marshal checks first and returns an error.
+func length(n int) uint32 {
+	if uint64(n) > math.MaxUint32 {
+		panic(errTooLong)
+	}
+	return uint32(n)
+}
+
+var errTooLong = errors.New("wire: a value of 4 GiB or more has no length in the wire format")
+
 func AppendFloat(b []byte, v float64) []byte {
 	return binary.LittleEndian.AppendUint64(append(b, TagFloat), math.Float64bits(v))
 }
 
 func AppendString(b []byte, s string) []byte {
-	b = binary.LittleEndian.AppendUint32(append(b, TagString), uint32(len(s)))
+	b = binary.LittleEndian.AppendUint32(append(b, TagString), length(len(s)))
 	return append(b, s...)
 }
 
 func AppendBytes(b []byte, s []byte) []byte {
-	b = binary.LittleEndian.AppendUint32(append(b, TagString), uint32(len(s)))
+	b = binary.LittleEndian.AppendUint32(append(b, TagString), length(len(s)))
 	return append(b, s...)
 }
 
 // AppendJSON appends JSON text that PHP decodes as it would json_decode().
 func AppendJSON(b []byte, raw []byte) []byte {
-	b = binary.LittleEndian.AppendUint32(append(b, TagJSON), uint32(len(raw)))
+	b = binary.LittleEndian.AppendUint32(append(b, TagJSON), length(len(raw)))
 	return append(b, raw...)
 }
 
 func AppendList(b []byte, n int) []byte {
-	return binary.LittleEndian.AppendUint32(append(b, TagList), uint32(n))
+	return binary.LittleEndian.AppendUint32(append(b, TagList), length(n))
 }
 
 func AppendMap(b []byte, n int) []byte {
-	return binary.LittleEndian.AppendUint32(append(b, TagMap), uint32(n))
+	return binary.LittleEndian.AppendUint32(append(b, TagMap), length(n))
 }
 
 // AppendKey appends a map key; its value follows.
 func AppendKey(b []byte, k string) []byte {
-	b = binary.LittleEndian.AppendUint32(b, uint32(len(k)))
+	b = binary.LittleEndian.AppendUint32(b, length(len(k)))
 	return append(b, k...)
 }
 

@@ -67,7 +67,9 @@ type Answer struct {
 // $XDG_RUNTIME_DIR/cairo, which is the user's alone, or else a directory
 // of the user's in the system's temporary directory.
 func SocketDir() string {
-	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+	// Only this user's: root that sudo -E gave a user's XDG_RUNTIME_DIR
+	// would put its socket in a directory that user can rename.
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" && ownDir(d) {
 		return filepath.Join(d, "cairo")
 	}
 	return filepath.Join(os.TempDir(), "cairo-"+strconv.Itoa(os.Getuid()))

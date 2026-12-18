@@ -93,15 +93,12 @@ func listen(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	return ln, nil
+	var ln net.Listener
+	err := admin.Private(func() (err error) {
+		ln, err = net.Listen("unix", path) // 0600 as it is made
+		return err
+	})
+	return ln, err
 }
 
 func reply(w http.ResponseWriter, v any) {
@@ -134,24 +131,34 @@ func (l *Logs) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stop()
-	for _, line := range recent {
-		_, _ = w.Write(line)
+	// Each write has followStall: a client that stops reading is let go,
+	// where its write would wait for ever.
+	rc := http.NewResponseController(w)
+	write := func(line []byte) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(followStall))
+		_, err := w.Write(line)
+		return err
 	}
-	flusher, _ := w.(http.Flusher)
+	for _, line := range recent {
+		if write(line) != nil {
+			return
+		}
+	}
 	for {
-		if flusher != nil {
-			flusher.Flush()
+		_ = rc.SetWriteDeadline(time.Now().Add(followStall))
+		if rc.Flush() != nil {
+			return
 		}
 		select {
 		case <-r.Context().Done():
 			return
 		case line, open := <-lines:
-			if !open {
-				return
-			}
-			if _, err := w.Write(line); err != nil {
+			if !open || write(line) != nil {
 				return
 			}
 		}
 	}
 }
+
+// followStall is how long a write to a client that follows the logs may wait.
+var followStall = 30 * time.Second

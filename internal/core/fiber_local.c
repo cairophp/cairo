@@ -29,6 +29,7 @@
 
 #include "fiber_data.h"
 #include "fiber_local.h"
+#include "switch_guard.h"
 #include "worlds.h"
 
 // The ini settings a thread can have registered: each costs every switch
@@ -98,8 +99,12 @@ static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
 	if (e->modified && e->value != NULL && (e->value == want || zend_string_equals(e->value, want))) {
 		return;
 	}
-	// A value that the setting took before: its handler takes it again.
-	zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true);
+	// A value that the setting took before: its handler takes it again. Where
+	// it does not now (no memory), the setting is PHP's own value rather than
+	// what the request that ran before left.
+	if (zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true) != SUCCESS && e->modified) {
+		zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
+	}
 }
 
 // A fiber of the request of in runs next: PHP gets its ini settings, and
@@ -194,8 +199,16 @@ static cairo_local_store *cairo_new_store(void)
 
 // Moves the values of the store that runs out of the slots, and those of
 // next (NULL: the boot store) in.
+// The tests' binary defines it (test/probe/switch_fault.go) to fail at a
+// fiber switch on purpose, which nothing else can make happen at a moment
+// of the test's choosing; no other binary has it.
+extern void cairo_switch_test_fault(void) __attribute__((weak));
+
 static void cairo_local_move(cairo_local_store *next)
 {
+	if (cairo_switch_test_fault != NULL) {
+		cairo_switch_test_fault();
+	}
 	if (next == cairo_live) {
 		return;
 	}
@@ -215,6 +228,11 @@ static void cairo_local_move(cairo_local_store *next)
 	}
 }
 
+static void local_move_to(void *next)
+{
+	cairo_local_move(next);
+}
+
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
@@ -230,7 +248,7 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (next == NULL && to != EG(main_fiber_context)) {
 		return;
 	}
-	cairo_local_move(next);
+	cairo_switch_guarded(local_move_to, next);   // a setting's value can pass memory_limit
 }
 
 void cairo_local_fiber_destroyed(cairo_fiber_data *d)

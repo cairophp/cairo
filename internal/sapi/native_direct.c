@@ -410,10 +410,13 @@ static char *text(reader *r, size_t *len, size_t max)
 static void make(reader *r)
 {
 	unsigned call = byte(r), result = byte(r), n = byte(r), required = byte(r);
-	int quick = (int)byte(r);
-	quick |= (int)byte(r) << 8;
-	quick |= (int)byte(r) << 16;
-	quick |= (int)(signed char)byte(r) << 24;
+	// Four bytes, the lowest first, of a number that may be negative: put
+	// together unsigned, as a shift of a negative int is undefined.
+	uint32_t bits = byte(r);
+	bits |= (uint32_t)byte(r) << 8;
+	bits |= (uint32_t)byte(r) << 16;
+	bits |= (uint32_t)byte(r) << 24;
+	int quick = (int32_t)bits;
 	size_t php_len, name_len;
 	char *php = text(r, &php_len, MAX_PHP_NAME);
 	char *name = text(r, &name_len, MAX_NAME);

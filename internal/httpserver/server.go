@@ -247,6 +247,7 @@ type event struct {
 	host    string
 	proto   string
 	tls     bool
+	port    int // of the listener the request came in on; 0 for a Unix socket
 	values  map[string]any
 	form    *multipartForm
 	script  *script // the script of a request to $http->scripts() (scripts.go)
@@ -292,6 +293,9 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	if ev.rawPath != "" {
 		n++
 	}
+	if ev.port > 0 {
+		n++
+	}
 	b = wire.AppendMap(b, n)
 	b = wire.AppendString(wire.AppendKey(b, "type"), "http")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
@@ -311,6 +315,9 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	b = wire.AppendString(wire.AppendKey(b, "host"), ev.host)
 	b = wire.AppendString(wire.AppendKey(b, "proto"), ev.proto)
 	b = wire.AppendBool(wire.AppendKey(b, "tls"), ev.tls)
+	if ev.port > 0 {
+		b = wire.AppendInt(wire.AppendKey(b, "port"), int64(ev.port))
+	}
 	if len(ev.values) > 0 {
 		b = wire.AppendValue(wire.AppendKey(b, "values"), ev.values)
 	}
@@ -510,6 +517,9 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 	ev.rawPath = rawPath(req)
 	ev.headers, ev.host, ev.proto = req.Header, req.Host, req.Proto
 	ev.remote, ev.tls = req.RemoteAddr, req.TLS != nil
+	if a, ok := req.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
+		ev.port = a.Port
+	}
 	ev.values = middleware.Values(req.Context())
 	ev.script, _ = req.Context().Value(scriptKey{}).(*script)
 }

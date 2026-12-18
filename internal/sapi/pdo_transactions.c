@@ -16,7 +16,9 @@
 
 #include <php.h>
 #include <SAPI.h>
+#include <ext/pdo/php_pdo_driver.h>
 
+#include "extension.h"
 #include "pdo_transactions.h"
 
 // Cairo\Internal\Transactions::began(), ::ended() and ::rollBack() of the
@@ -73,8 +75,34 @@ void cairo_pdo_commit(zif_handler commit, INTERNAL_FUNCTION_PARAMETERS)
 	}
 }
 
+// libpq's, where the binary has it.
+extern int PQsocket(const void *conn) __attribute__((weak));
+
+// Whether a fiber waits inside libpq on the connection of dbh, a pdo_pgsql
+// one: a rollback now would enter libpq a second time on that connection,
+// in the middle of the first fiber's call. The PGconn is the first field of
+// the driver's handle from PHP 8.3 to 8.6 (php_pdo_pgsql_int.h, which a
+// static PHP does not install).
+static bool pgsql_in_use(pdo_dbh_t *dbh)
+{
+	if (PQsocket == NULL || dbh == NULL || dbh->driver == NULL || dbh->driver_data == NULL
+		|| strcmp(dbh->driver->driver_name, "pgsql") != 0) {
+		return false;
+	}
+	void *conn = *(void **)dbh->driver_data;
+	return conn != NULL && cairo_socket_armed(PQsocket(conn));
+}
+
 void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS)
 {
+	pdo_dbh_t *dbh = Z_PDO_DBH_P(ZEND_THIS);
+	if (ZEND_NUM_ARGS() == 0 && pgsql_in_use(dbh)) {
+		// As PDO reports an error of its driver: by the connection's error
+		// mode. The transaction ends with the connection, which the waiting
+		// fiber's end cuts.
+		pdo_raise_impl_error(dbh, NULL, "HY000", "another fiber waits on this connection: its transaction ends with the connection");
+		RETURN_FALSE;
+	}
 	// With arguments PDO's own refuses the call; where no wait parks its
 	// fiber, the stack's deadline is the only end there is.
 	zend_function *fn = ZEND_NUM_ARGS() != 0 || ends_with_php() || !cairo_fiber_parks()

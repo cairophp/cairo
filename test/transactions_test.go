@@ -209,6 +209,30 @@ func TestTransactionOfATaskThatOutlivesItsRequest(t *testing.T) {
 	}
 }
 
+// A task that its request started and did not wait for begins a
+// transaction while the request runs, and commits after the request has
+// ended: the request's end leaves it to the task, which commits it. On
+// SQLite, whose calls do not wait: on MySQL and PostgreSQL the task's next
+// query after its request has ended waits under the request's context,
+// which has ended, so such a task ends there in any case.
+func TestTransactionOfARunningTaskIsTheTasks(t *testing.T) {
+	for _, db := range []string{"sqlite"} {
+		t.Run(db, func(t *testing.T) {
+			s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=1", "CAIRO_TIME_SLICE=5ms")
+			first := s.kept(t, db)
+			if _, err := s.fetch("/task-in-flight?db=" + db); err != nil {
+				t.Fatal(err)
+			}
+			if how := s.said(t, "/outlives/said?db="+db); how != "committed" {
+				t.Fatalf("the task's transaction: %s, want it committed\n%s", how, s.logs.String())
+			}
+			if k := s.kept(t, db); k.InTransaction || (k.Rows != nil && *k.Rows != *first.Rows+1) {
+				t.Fatalf("after the task's commit the next request found %s, want no transaction and its row", k)
+			}
+		})
+	}
+}
+
 // An offload thread runs the jobs of every request in its one PHP request:
 // a transaction that a job left open on a connection the thread keeps is
 // rolled back when the job ends, and the next job finds none.
@@ -261,5 +285,28 @@ func TestTransactionEndedWithSQLLeavesThePooledConnection(t *testing.T) {
 				t.Fatalf("the transaction that the next request began with SQL was gone before its commit\n%s", s.logs.String())
 			}
 		})
+	}
+}
+
+// A request ends with its transaction open on a connection where its task
+// waits on a query: Cairo's rollback does not enter the database's library
+// in the middle of the task's call, and the log says why.
+func TestRollbackLeavesAConnectionThatATaskWaitsOn(t *testing.T) {
+	if os.Getenv("CAIRO_TEST_PGSQL") == "" {
+		t.Skip("CAIRO_TEST_PGSQL is not set")
+	}
+	s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=2")
+	if _, err := s.fetch("/rollback-while-a-task-waits?db=pgsql"); err != nil {
+		t.Fatal(err)
+	}
+	want := "another fiber waits on this connection: its transaction ends with the connection"
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.logs.String(), want); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log does not say %q:\n%s", want, s.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if strings.Contains(s.logs.String(), "socket is already in use by another fiber") {
+		t.Errorf("the rollback reached the connection's socket:\n%s", s.logs.String())
 	}
 }

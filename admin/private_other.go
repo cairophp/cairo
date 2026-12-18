@@ -7,3 +7,8 @@ package admin
 func CheckDir(string) error { return nil }
 
 func checkSocket(string) error { return nil }
+
+func ownDir(string) bool { return true }
+
+// Private runs f.
+func Private(f func() error) error { return f() }

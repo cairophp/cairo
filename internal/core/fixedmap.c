@@ -29,6 +29,7 @@
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -103,6 +104,30 @@ static void *at_huge_page(size_t len, int prot, int flags, int fd, off_t off)
 	return at;
 }
 
+// The system call, with what libc's mmap() checks first (musl's, which the
+// static binary would have had; glibc's checks the offset too): an offset
+// that is no multiple of a page, or negative, and a length past
+// PTRDIFF_MAX, which no pointer arithmetic of the caller survives, and the
+// EPERM that some kernels give for memory they have no room for. Not musl's
+// wait for a process-shared barrier before a MAP_FIXED mapping, which is
+// internal to musl.
+static void *system_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+	if (off < 0 || (off & 4095) != 0) {
+		errno = EINVAL;
+		return MAP_FAILED;
+	}
+	if (len >= PTRDIFF_MAX) {
+		errno = ENOMEM;
+		return MAP_FAILED;
+	}
+	void *p = (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, off);
+	if (p == MAP_FAILED && errno == EPERM && addr == NULL && (flags & MAP_ANONYMOUS) && !(flags & MAP_FIXED)) {
+		errno = ENOMEM;
+	}
+	return p;
+}
+
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
 	if (guarded && addr == NULL && len >= HUGE_PAGE && (flags & SHARED_ANON) == SHARED_ANON && !(flags & PLACED)) {
@@ -112,9 +137,9 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 		}
 	}
 	if (!guarded || (flags & AS_OPCACHE) != AS_OPCACHE) {
-		return (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, off);
+		return system_mmap(addr, len, prot, flags, fd, off);
 	}
-	void *p = (void *)syscall(SYS_mmap, addr, len, prot, (flags & ~MAP_FIXED) | MAP_FIXED_NOREPLACE, fd, off);
+	void *p = system_mmap(addr, len, prot, (flags & ~MAP_FIXED) | MAP_FIXED_NOREPLACE, fd, off);
 	if (p != MAP_FAILED && p != addr) {
 		// A kernel before 4.17 does not know the flag and took the
 		// address for a hint.

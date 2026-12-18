@@ -17,6 +17,60 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A Rust route's request body counts twice against `maxBodies()` while its
+  function runs, once for the server's copy and once for the function's
+  own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the
+  client gets the usual 503 with `Retry-After`.
+
+- Code under `withoutCancel()` has its request's context values in Go
+  while the request runs, not its end: a Rust function that waits, called
+  from such code inside a handler that a Rust function that waits called,
+  is refused as `reentrant` at once, as it is from the handler itself.
+  Its operations also see the request's other Go values (those of Go
+  middleware) until the request has answered.
+
+- A fatal error (`memory_limit`) while a request's state moves at a fiber
+  switch, also on the way out of a task that has ended, ends that thread's
+  PHP as a fatal error does anywhere else: the thread is replaced and the
+  server goes on.
+
+- `PDO::rollBack()` on a PostgreSQL connection where another fiber waits
+  inside a query fails with PDO's error (by the connection's error mode)
+  and leaves libpq alone: the transaction ends with the connection. This
+  is what a request's end does with a transaction that its task's query
+  shares.
+- The binary's own `mmap()` checks its arguments as libc's does before the
+  system call: a negative or unaligned offset, and a length past
+  `PTRDIFF_MAX`, are refused.
+- In isolated and classic mode a thread is given its next request once its
+  request's PHP is over, with what runs after the answer (deferred work,
+  `afterRequest()`, the code after `fastcgi_finish_request()`): a request
+  that waits meanwhile stays in the queue, where `maxQueueWait()` and the
+  other threads reach it.
+- `Adapter::toSymfony()` sets `SERVER_PORT` to the port the server listens
+  on, as a web server in front of PHP-FPM does, never to the port of the
+  client's Host; the request event carries the listener's port (`port`).
+- A transaction that a task of a request began, and is still in when its
+  request ends, is the task's: the request's end leaves it to the task's
+  end instead of rolling it back under the task.
+- Classic mode with no declaration (C-served requests): a request whose
+  client left while it waited in its thread's inbox is not run, as it is
+  not in fiber mode.
+- A thread's time-slice timer is deleted once the watcher has stopped,
+  and the moved output buffers of a fiber are libc's memory, so a fiber
+  switch never allocates against `memory_limit` for them. An isolated
+  request taken from the queue is marked placed before its thread can
+  answer it.
+- Native functions: an argument whose struct embeds a pointer to a struct
+  is filled through it, which is made where it is nil, as encoding/json
+  does; `cairo.Call` returns a decoder's panic as its error. A `[N]byte`
+  crosses as a string both ways, as its PHP type says. A value that did not
+  fit is named by its kind, never shown, and JSON text that did not fit
+  says only that. A value that holds itself (a pointer to an `any` that
+  holds the pointer) ends at the depth limit, and a length of 4 GiB or
+  more is refused.
+- A plain object is packed for Go from its properties as `json_encode()`
+  takes them, so PHP code that runs meanwhile changes a copy.
 - `compress()` keeps at most 128 stream encoders open on a server; past
   that a stream or a body with no length leaves uncompressed. A handler
   that set `Content-Type` to nil (net/http's way to ask for no type) gets
@@ -57,6 +111,8 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
 - `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
   takes each package as `name-version=sha256`, the SHA-256 of its archive
   on pecl.php.net, and the build stops on a package with no sum or another
@@ -119,6 +175,12 @@ change the PHP API; patch versions do not.
   repository and commit of a new PIE package before its pin is committed.
 
 ### Security
+
+- Time slices: the places where a fiber may be made to give way are read
+  from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay
+  on for every PHP; on a newer one, turn them off (`CAIRO_TIME_SLICE=0`,
+  `--time-slice 0` or `App::timeSlice(0)`) until a release says that PHP was
+  checked.
 
 - Docker builds leave the checkout's `.git` and `.github` out of their
   context. Every workflow checks out with `persist-credentials: false`,

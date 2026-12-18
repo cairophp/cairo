@@ -7,6 +7,15 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new world costs what its requests change.** A world that does not run
+  keeps only the values of the static properties that are not the declared
+  ones, each with its slot, where it kept every one: a booted Laravel app
+  has 1,851 of them and changes a few dozen in a request, and each new
+  world copied all of them in and freed all of them again. A switch
+  between two worlds still looks at every slot.
+
 ## [0.18.0] - 2026-12-17
 
 The cairo CLI (cairophp/cli) is the command an app types, on Linux, macOS

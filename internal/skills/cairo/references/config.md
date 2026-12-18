@@ -66,7 +66,7 @@ http:
     public_dir: public
     static:
       /assets: public/build
-    compress: true             # or {encodings: [zstd, gzip, br], min_bytes: 1K, types: [...]}
+    compress: true             # or {encodings: [zstd, gzip, br], min_bytes: 1K, types: [...], skip_private: true}
     max_bodies: 64M            # the bodies in flight at once
     timeouts: {read: 30s, write: 30s, header: 10s, idle: 120s}
     metrics: true              # /metrics, or a path

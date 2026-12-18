@@ -27,7 +27,9 @@ function page(): string
 
 $app = new App();
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
-$http->compress();
+// skipPrivate: a signed-in user's own pages (Cache-Control private or
+// no-store, to a request with a cookie or credentials) leave uncompressed.
+$http->compress(skipPrivate: true);
 
 // Compressed for a client that accepts it. The ETag is the page's: Go adds
 // the encoding's name to what it sends, and takes it off what comes back.
@@ -61,6 +63,14 @@ $http->get('/account', fn (Request $req): Response => new Response(200, [
     'Content-Type' => 'text/html; charset=utf-8',
     'Cache-Control' => 'private, no-transform',
 ], '<input name="csrf" value="' . bin2hex(random_bytes(16)) . '"><p>You searched for ' . htmlspecialchars($req->query('q') ?? '') . '</p>' . page()));
+
+// A signed-in user's page: private to its client, and so uncompressed to a
+// request with a cookie (skipPrivate above). The same page to a request
+// without one is compressed.
+$http->get('/me', fn (): Response => new Response(200, [
+    'Content-Type' => 'text/html; charset=utf-8',
+    'Cache-Control' => 'private',
+], page()));
 
 // Kept by Go for a minute: compressed once for each encoding, with Brotli
 // for the clients that take it.

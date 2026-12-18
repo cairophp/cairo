@@ -27,7 +27,7 @@ func (c *compressor) handler(next http.Handler) http.Handler {
 		}
 		q := parseAccept(req.Header["Accept-Encoding"])
 		restoreETags(req.Header, q)
-		cw := &compressWriter{ResponseWriter: w, c: c, enc: q.pick(c.each), head: req.Method == http.MethodHead}
+		cw := &compressWriter{ResponseWriter: w, c: c, enc: q.pick(c.each), head: req.Method == http.MethodHead, signedIn: c.signedIn(req)}
 		clean := false
 		defer func() { cw.finish(clean) }()
 		next.ServeHTTP(cw, req)
@@ -41,11 +41,14 @@ func (c *compressor) handler(next http.Handler) http.Handler {
 type compressWriter struct {
 	http.ResponseWriter
 	c      *compressor
-	enc    encoding      // what the client takes of the server's, or encNone
-	status int           // held back; 0 once it is sent, or when none was set
-	begun  bool          // the head is sent
-	head   bool          // a HEAD request: the head of the answer, and no body
-	stream streamEncoder // the body goes through it
+	enc    encoding // what the client takes of the server's, or encNone
+	status int      // held back; 0 once it is sent, or when none was set
+	begun  bool     // the head is sent
+	head   bool     // a HEAD request: the head of the answer, and no body
+	// signedIn: the request has a cookie or credentials, where the server
+	// leaves such a client's private answers as they are (SkipPrivate).
+	signedIn bool
+	stream   streamEncoder // the body goes through it
 }
 
 // Unwrap is for http.ResponseController: deadlines and what else this
@@ -74,13 +77,15 @@ func (w *compressWriter) begin(first []byte) (whole bool) {
 		status = http.StatusOK
 	}
 	h := w.Header()
-	if len(h["Content-Type"]) == 0 && len(first) > 0 && len(h["Content-Encoding"]) == 0 {
-		h["Content-Type"] = []string{http.DetectContentType(first)} // as net/http would, were the body not encoded
+	// As net/http would, were the body not encoded: only where the handler
+	// set no Content-Type. One it set to nil asks for no type at all.
+	if _, typed := h["Content-Type"]; !typed && len(first) > 0 && len(h["Content-Encoding"]) == 0 {
+		h["Content-Type"] = []string{http.DetectContentType(first)}
 	}
 	if status == http.StatusNotModified {
 		vary(h) // a 304 has the head of its 200
 	}
-	if !w.c.encodable(status, h) {
+	if !w.c.encodable(status, h) || w.signedIn && private(h) {
 		w.ResponseWriter.WriteHeader(status)
 		return false
 	}
@@ -103,6 +108,10 @@ func (w *compressWriter) begin(first []byte) (whole bool) {
 	}
 	if first != nil && length == len(first) && length <= wholeMax && !w.head {
 		return true
+	}
+	if !w.head && !w.c.takeStream() {
+		w.ResponseWriter.WriteHeader(status) // as many streams as the server holds encoders for
+		return false
 	}
 	encode(h, w.enc, -1)
 	w.ResponseWriter.WriteHeader(status)
@@ -205,5 +214,6 @@ func (w *compressWriter) finish(clean bool) {
 	if w.stream != nil {
 		_ = w.c.enc.close(w.enc, w.stream, clean) // the client has gone, if it fails
 		w.stream = nil
+		w.c.streams.Add(-1)
 	}
 }

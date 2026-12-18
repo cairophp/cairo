@@ -227,7 +227,8 @@ jobs:
   # scripts/cairo-build) of the newest PHP: they refuse what names no module
   # and no Rust package, and the one with Rust builds a binary with a module
   # from Go's proxy, one from a directory, which brings the functions of
-  # test/native_test.go, and the Rust library of test/native_rust_test.go.
+  # test/native_test.go, the Rust library of test/native_rust_test.go and
+  # the PHP extensions of test/testdata/ext.
   # The whole suite then runs against that binary, which has no Mercure hub
   # (its tests skip). On arm64 the images are built and no more: the build
   # of the one with Rust links the example's library and runs the binary.
@@ -273,7 +274,6 @@ jobs:
           go-version: "1.27"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the builder image
-        id: builder
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -325,13 +325,14 @@ jobs:
           done
           refused cairo-builder-rust --with-rust /app/test/testdata/rustfuncs --with-rust /app/examples/native-rust
           refused cairo-builder --with-rust /app/test/testdata/rustfuncs
-      - name: Build a binary with two modules and a Rust library
+      - name: Build a binary with two modules, a Rust library and PHP extensions
         if: matrix.arch == 'amd64'
         run: |
           mkdir dist
           time docker run --rm -v "$PWD:/app" cairo-builder-rust --strict \
             --with rsc.io/quote@v1.5.2 --with /app/test/testdata/gomodule \
-            --with-rust /app/test/testdata/rustfuncs -o /app/dist/cairo
+            --with-rust /app/test/testdata/rustfuncs \
+            --extensions /app/test/testdata/ext/cairo.lock -o /app/dist/cairo
           file dist/cairo
           ls -lh dist/cairo
           dist/cairo version
@@ -344,6 +345,9 @@ jobs:
           test ! -e test/testdata/rustfuncs/target
           # No Mercure hub in a binary of the builder's unless --mercure asks.
           test "$(dist/cairo php -r 'echo function_exists("mercure_publish") ? "hub" : "none";')" = "none"
+          # Go, Rust and PHP extensions in one binary.
+          test "$(dist/cairo version | grep -c '^  extension ')" = 4
+          test "$(dist/cairo php -r 'echo hello_world();')" = "hello 1"
       - name: Test against it
         if: matrix.arch == 'amd64'
         env:
@@ -358,58 +362,13 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: go test ./test -count=1 -v
-      # The PHP extensions of test/testdata/ext/cairo.lock compiled in, the
-      # way the cairo CLI builds them: one of PHP's own, a PECL package, a
-      # PIE package and a folder of the app's. The context has the lock and
-      # the app's extension folders alone; the sources are fetched and
-      # checked in one step, and the build is a step with no network, as
-      # the user builder, which cannot write the app's files. Then what the
-      # builder refuses: an archive that is not the one its pin names, and
-      # an extension that defines what libc and Cairo define.
-      - name: Build a binary with extensions
-        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
-        run: |
-          app="$(mktemp -d)"
-          cp -R test/testdata/ext/. "$app"
-          build() {
-            sed "s/LOCK/$1/g" > "$RUNNER_TEMP/Dockerfile.ext" <<'EOF'
-          FROM cairo-builder AS build
-          COPY . /app
-          USER builder
-          RUN ["cairo-build", "fetch", "--extensions", "/app/LOCK"]
-          RUN --network=none ["cairo-build", "--extensions", "/app/LOCK", "-o", "/work/out/cairo"]
-          FROM scratch
-          COPY --from=build /work/out/cairo /cairo
-          EOF
-            docker buildx build --builder default --progress plain -f "$RUNNER_TEMP/Dockerfile.ext" --output "type=local,dest=$2" "$app"
-          }
-          time build cairo.lock dist-ext
-          file dist-ext/cairo
-          ls -lh dist-ext/cairo
-          dist-ext/cairo version
-          test "$(dist-ext/cairo version | grep -c '^  extension ')" = 4
-          dist-ext/cairo version | grep -qx "  extension psr: pecl psr-1.2.0 sha256:9c3d2a0d9770916d86e2bc18dfe6513ad9b2bfe00f0d03c1531ef403bee38ebe"
-          dist-ext/cairo version | grep -q "^  extension redis: pie phpredis/phpredis 6.4.0RC3 commit:a56db95f3b6add7180ae810f9d2aa1754b9f6426 files:h1:"
-          test "$(dist-ext/cairo php -r 'echo function_exists("shmop_open") ? "shmop" : "-", " ", interface_exists("Psr\Log\LoggerInterface") ? "psr" : "-", " ", hello_world(), " ", hello_world();')" = "shmop psr hello 1 hello 2"
-          # phpredis's connection goes through Cairo's streams: refused at once.
-          test "$(dist-ext/cairo php -r 'try { (new Redis())->connect("127.0.0.1", 1, 1.0); } catch (RedisException $e) { echo "refused"; }')" = refused
-          refused() {
-            if build "$1" "$RUNNER_TEMP/refused" > refused.log 2>&1; then
-              echo "the builder built $1" >&2
-              exit 1
-            fi
-            grep -E 'cairo-ext|refused|define' refused.log | tail -20
-          }
-          refused bad-sum.lock
-          grep -q "and cairo.lock pins 0000000000000000000000000000000000000000000000000000000000000000" refused.log
-          refused clash.lock
-          grep -q "extension clash defines strlen, which libc" refused.log
-          grep -q "extension clash defines cairo_clash_probe, a name of Cairo's own" refused.log
 
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,
   # fully static) and glibc (Dockerfile.gnu, which loads extensions: an
   # extension built with its kit is loaded in the command line and a server).
+  # Then the builder of the same PHP compiles the PHP extensions of
+  # test/testdata/ext into a binary, and the suite runs against that one too.
   static:
     name: static (${{ matrix.php }}, ${{ matrix.arch }}${{ matrix.libc == 'gnu' && ', gnu' || '' }})
     needs: versions
@@ -444,6 +403,13 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      # For phpredis, which test/testdata/ext compiles in.
+      redis:
+        image: redis:7.4
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -453,6 +419,7 @@ jobs:
           go-version: "1.27"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the static binary
+        id: binary
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -491,6 +458,95 @@ jobs:
       - name: Test against it
         env:
           CAIRO_TEST_BIN: ${{ github.workspace }}/dist/cairo
+          CAIRO_TEST_STATIC: ${{ matrix.libc == 'musl' && '1' || '' }}
+          CAIRO_TEST_MYSQL: "mysql:host=127.0.0.1;port=3306"
+          CAIRO_TEST_MYSQL_USER: root
+          CAIRO_TEST_MYSQL_PASSWORD: cairo
+          CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
+          CAIRO_TEST_PGSQL_USER: cairo
+          CAIRO_TEST_PGSQL_PASSWORD: cairo
+        run: go test ./test -count=1 -v
+      # The builder of this PHP (its stage builder, from the layers above),
+      # and the binary of test/testdata/ext/cairo.lock built by it the way
+      # the cairo CLI builds one: one of PHP's own extensions, a PECL
+      # package, a PIE package and a folder of the app's. The context has
+      # the lock and the app's extension folders alone; the sources are
+      # fetched and checked in one step, and the build is a step with no
+      # network, as the user builder. Each extension is called, and then
+      # what the builder refuses: an archive that is not the one its pin
+      # names, an extension that defines what libc and Cairo define, and a
+      # configure that reaches the network (a build of it passes with none).
+      - name: Build the builder image
+        id: builder
+        if: ${{ !cancelled() && steps.binary.outcome == 'success' }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder
+          build-args: PHP_VERSION=${{ matrix.php }}
+          load: true
+          tags: cairo-builder
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
+      - name: Build a binary with extensions
+        id: extensions
+        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
+        run: |
+          app="$(mktemp -d)"
+          cp -R test/testdata/ext/. "$app"
+          # build LOCK DEST [NETWORK]: the build step's network is none
+          # unless NETWORK names another.
+          build() {
+            sed -e "s/LOCK/$1/g" -e "s/NETWORK/${3:-none}/" > "$RUNNER_TEMP/Dockerfile.ext" <<'EOF'
+          FROM cairo-builder AS build
+          COPY . /app
+          USER builder
+          RUN ["cairo-build", "fetch", "--extensions", "/app/LOCK"]
+          RUN --network=NETWORK ["cairo-build", "--extensions", "/app/LOCK", "-o", "/work/out/cairo"]
+          FROM scratch
+          COPY --from=build /work/out/cairo /cairo
+          EOF
+            docker buildx build --builder default --progress plain -f "$RUNNER_TEMP/Dockerfile.ext" --output "type=local,dest=$2" "$app"
+          }
+          time build cairo.lock dist-ext
+          file dist-ext/cairo
+          ls -lh dist-ext/cairo
+          dist-ext/cairo version
+          test "$(dist-ext/cairo version | grep -c '^  extension ')" = 4
+          dist-ext/cairo version | grep -qx "  extension mailparse: pecl mailparse-3.2.2 sha256:3d7219423e72e01bc525b2b3307724ebf5820aba642a122cbd4876f50c1db073"
+          dist-ext/cairo version | grep -q "^  extension redis: pie phpredis/phpredis 6.4.0RC3 commit:a56db95f3b6add7180ae810f9d2aa1754b9f6426 files:h1:"
+          dist-ext/cairo version | grep -q "^  extension hello: path ext/hello files:h1:.* options:--enable-hello$"
+          test "$(dist-ext/cairo php -r '
+            $shm = shmop_open(0, "c", 0600, 8);
+            shmop_write($shm, "shmop", 0);
+            echo shmop_read($shm, 0, 5), " ";
+            shmop_delete($shm);
+            echo mailparse_rfc822_parse_addresses("Ann <ann@example.com>")[0]["address"], " ";
+            $redis = new Redis();
+            $redis->connect("127.0.0.1", 6379, 5.0);
+            $redis->set("cairo-ext", "redis");
+            echo $redis->get("cairo-ext"), " ", hello_world(), " ", hello_world();
+          ')" = "shmop ann@example.com redis hello 1 hello 2"
+          refused() {
+            if build "$1" "$RUNNER_TEMP/refused" "${2:-none}" > refused.log 2>&1; then
+              echo "the builder built $1" >&2
+              exit 1
+            fi
+            grep -E 'cairo-ext|refused|define|reached' refused.log | tail -20
+          }
+          refused bad-sum.lock
+          grep -q "and cairo.lock pins 0000000000000000000000000000000000000000000000000000000000000000" refused.log
+          refused clash.lock
+          grep -q "extension clash defines getaddrinfo, which libc" refused.log
+          grep -q "extension clash defines cairo_clash_probe, a name of Cairo's own" refused.log
+          refused offline.lock default
+          grep -q "configure reached the network" refused.log
+          build offline.lock "$RUNNER_TEMP/offline"
+          test "$("$RUNNER_TEMP/offline/cairo" php -r 'echo extension_loaded("offline") ? "offline" : "-";')" = offline
+      - name: Test the binary with extensions
+        if: ${{ !cancelled() && steps.extensions.outcome == 'success' && matrix.arch == 'amd64' }}
+        env:
+          CAIRO_TEST_BIN: ${{ github.workspace }}/dist-ext/cairo
           CAIRO_TEST_STATIC: ${{ matrix.libc == 'musl' && '1' || '' }}
           CAIRO_TEST_MYSQL: "mysql:host=127.0.0.1;port=3306"
           CAIRO_TEST_MYSQL_USER: root

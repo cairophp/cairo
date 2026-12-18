@@ -3,6 +3,7 @@
 #endif
 #include "php.h"
 #include "ext/standard/info.h"
+#include <netdb.h>
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_clash_world, 0, 0, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -74,7 +75,19 @@ ZEND_TSRMLS_CACHE_DEFINE()
 ZEND_GET_MODULE(clash)
 #endif
 
-/* Two definitions that the builder refuses (.github/workflows/ci.yml): one
- * of libc's and one under a name of Cairo's own. */
-size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
-int cairo_clash_probe(void) { return 1; }
+/* Two definitions that the builder refuses (.github/workflows/ci.yml): libc's
+ * getaddrinfo(), which in a static link would answer every lookup of the
+ * process in place of libc's, and a name of Cairo's own. */
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res)
+{
+	(void) node;
+	(void) service;
+	(void) hints;
+	*res = NULL;
+	return EAI_FAIL;
+}
+
+int cairo_clash_probe(void)
+{
+	return 1;
+}

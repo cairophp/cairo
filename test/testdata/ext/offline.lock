@@ -1,0 +1,5 @@
+{
+  "extensions": [
+    {"name": "offline", "path": "ext/offline"}
+  ]
+}

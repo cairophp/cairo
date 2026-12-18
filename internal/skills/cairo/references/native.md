@@ -327,7 +327,7 @@ the app's. Each source is pinned and checked before it is unpacked:
 ```json
 {"extensions": [
   {"name": "soap"},
-  {"name": "psr", "pecl": "psr-1.2.0", "sha256": "<SHA-256 of the archive>"},
+  {"name": "mailparse", "pecl": "mailparse-3.2.2", "sha256": "<SHA-256 of the archive>"},
   {"name": "redis", "pie": "phpredis/phpredis", "version": "6.4.0RC3",
    "commit": "<40 hex>", "url": "https://api.github.com/repos/phpredis/phpredis/zipball/<commit>",
    "files": "h1:<hash of the unpacked files>", "options": ["--disable-redis-json"]},

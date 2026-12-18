@@ -55,6 +55,7 @@
 #include "parked.h"
 #include "opcache_times.h"
 #include "startgate.h"
+#include "switch_guard.h"
 #include "_cgo_export.h"
 
 // -1 is the boot thread (declare phase); 0..n-1 are worker threads.
@@ -529,6 +530,7 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 
 static void cairo_on_interrupt(zend_execute_data *execute_data)
 {
+	cairo_switch_fatal();
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(active_fiber) != NULL && EG(exception) == NULL) {
 		cairo_extensions_interrupt(cairo_tid);
 	}

@@ -47,7 +47,7 @@ $app->handle('probe.note', function (array $args): int {
 // Calls a native function itself.
 $app->handle('probe.calls', fn (array $args): mixed => Native::call($args['fn'], $args['with'] ?? []));
 // The same from a task under withoutCancel(), which its request's end does not end.
-$app->handle('probe.callsDetached', fn (array $args, Context $ctx): mixed => $ctx->withoutCancel(5.0)->run(
+$app->handle('probe.calls_detached', fn (array $args, Context $ctx): mixed => $ctx->withoutCancel(5.0)->run(
     static fn (): mixed => await(async(static fn (): mixed => Native::call($args['fn'], $args['with'] ?? []))),
 ));
 // Ends with its caller's context, and says how.

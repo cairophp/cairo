@@ -1,5 +1,6 @@
-# The SHA-256 of php-src's archive of each PHP version that is built
-# (https://github.com/php/php-src/archive/refs/tags/php-VERSION.tar.gz):
+# The SHA-256 of php.net's archive of each PHP version that is built
+# (https://www.php.net/distributions/php-VERSION.tar.xz, the release's own
+# file, whose sum php.net lists with it):
 # scripts/build-static.sh and scripts/build-php.sh refuse an archive that
 # differs, and a version that is not here. A new PHP in
 # .github/php-versions.json needs its line.

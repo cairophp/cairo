@@ -10,10 +10,16 @@ RUN apk add --no-cache bash build-base autoconf bison flex re2c pkgconf cmake li
       freetype-dev freetype-static brotli-dev brotli-static
 WORKDIR /src
 # The libraries and PHP take most of the build. They depend only on the
-# script, its patches and PHP_VERSION, so this layer stays cached while Cairo's
-# code changes. The default is the newest of .github/php-versions.json.
+# script, its patches and PHP_VERSION, so these layers stay cached while
+# Cairo's code changes. The default is the newest of .github/php-versions.json.
 ARG PHP_VERSION=8.6.0
 ENV WORK=/work
+COPY scripts/build-static.sh scripts/
+# The C libraries first, in a layer of their own: nothing below changes
+# them, so a change of the extensions builds PHP again and no library.
+RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
+COPY scripts/php-sha256 scripts/
+COPY scripts/php-patches scripts/php-patches
 # More extensions built in (scripts/build-static.sh): PHP's own that are off
 # by default and PECL packages, with APK_PACKAGES for the static libraries
 # that one needs:
@@ -24,8 +30,6 @@ ARG APK_PACKAGES=""
 ARG PECL_EXTENSIONS=""
 ARG EXTRA_EXTENSIONS=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
-COPY scripts/build-static.sh scripts/php-sha256 scripts/
-COPY scripts/php-patches scripts/php-patches
 RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./
 RUN go mod download

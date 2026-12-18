@@ -157,6 +157,12 @@ Go compresses routes, files, streams (piece by piece) and classic scripts
 (`cairo serve dir/ --compress`). Skipped: bodies under 1 KiB, non-text
 types, Server-Sent Events, ranges, answers with their own
 `Content-Encoding` or `no-transform`, WebSockets. Never compress in PHP.
+A page with a secret (a CSRF token, account data) next to text the client
+chose leaks through its compressed size (BREACH): send
+`Cache-Control: no-transform` on it, or turn on
+`compress(skipPrivate: true)` (cairo.yml `skip_private: true`), which leaves
+every `private` or `no-store` answer to a request with a cookie or an
+`Authorization` header uncompressed.
 
 ## Streaming
 

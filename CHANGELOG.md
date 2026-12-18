@@ -7,8 +7,24 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `compress(skipPrivate: true)` (cairo.yml `compress: {skip_private: true}`):
+  an answer with `Cache-Control: private` or `no-store` to a request that
+  has a cookie or an `Authorization` header leaves uncompressed, so a
+  signed-in user's pages do not leak a secret through their compressed size
+  (BREACH). Off by default.
+
 ### Fixed
 
+- `compress()` keeps at most 128 stream encoders open on a server; past
+  that a stream or a body with no length leaves uncompressed. A handler
+  that set `Content-Type` to nil (net/http's way to ask for no type) gets
+  no sniffed type from the compressor.
+- A native Go route that reads its body has the time a body has for PHP
+  (60 s where the server has no read timeout), taken off once the body has
+  ended. A Rust route gets the body the server read without another copy,
+  and its request is built for the crate once it has a place.
 - The admin client (`cairo admin`, and `admin.Dial` for the CLI) connects
   only to a socket of the user's in a directory that the user alone may
   use, the rule the server already followed (`admin.CheckDir`), and

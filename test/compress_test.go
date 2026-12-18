@@ -230,3 +230,28 @@ func TestPlainScriptsAreCompressed(t *testing.T) {
 		t.Errorf("a declaration served with --compress: %v\n%s", err, out)
 	}
 }
+
+// compress(skipPrivate: true): a private answer to a request with a cookie
+// leaves as it is; to one without, it is compressed.
+func TestCompressSkipsAPrivateAnswerToACookie(t *testing.T) {
+	base := startCompress(t)
+	for _, tc := range []struct {
+		cookie string
+		want   string
+	}{{"session=1", ""}, {"", "zstd"}} {
+		req, _ := http.NewRequest("GET", base+"/me", nil)
+		req.Header.Set("Accept-Encoding", "zstd")
+		if tc.cookie != "" {
+			req.Header.Set("Cookie", tc.cookie)
+		}
+		res, err := asSent.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if got := res.Header.Get("Content-Encoding"); got != tc.want {
+			t.Errorf("cookie %q: Content-Encoding %q, want %q", tc.cookie, got, tc.want)
+		}
+	}
+}

@@ -98,8 +98,12 @@ static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
 	if (e->modified && e->value != NULL && (e->value == want || zend_string_equals(e->value, want))) {
 		return;
 	}
-	// A value that the setting took before: its handler takes it again.
-	zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true);
+	// A value that the setting took before: its handler takes it again. Where
+	// it does not now (no memory), the setting is PHP's own value rather than
+	// what the request that ran before left.
+	if (zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true) != SUCCESS && e->modified) {
+		zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
+	}
 }
 
 // A fiber of the request of in runs next: PHP gets its ini settings, and

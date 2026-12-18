@@ -114,3 +114,16 @@ func TestCheckAllRefusesANameTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckPECLTakesANameOrNameVersion(t *testing.T) {
+	for _, s := range []string{"apcu", "apcu-5.1.28", "igbinary-3.2.17RC1", "pecl_http"} {
+		if err := CheckPECL(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{"", "-apcu", "apcu-", "apcu-5.1", "apcu-latest", "apcu 5.1.28", "apcu-5.1.28/../x", "apcu;id", "--force"} {
+		if CheckPECL(s) == nil {
+			t.Errorf("%q taken", s)
+		}
+	}
+}

@@ -59,7 +59,14 @@ admin:
   socket: auto
 build:
   extensions: [intl, gmp]
-  pecl: [redis]
+  pecl: [redis, apcu-5.1.28]
+  pie:
+    - package: phpredis/phpredis
+      version: ^6.3
+      options: [--enable-redis-zstd]
+  folders:
+    - path: ext/billing
+  apk: [zstd-dev, zstd-static]
   go: [example.com/geo@v1.2.3]
 `
 
@@ -78,6 +85,9 @@ func TestParseFull(t *testing.T) {
 		{"grpc cert", f.GRPC[0].TLS.Cert, "/etc/tls/cert.pem"},
 		{"grpc key", f.GRPC[0].TLS.Key, "/app/key.pem"},
 		{"ini", f.INILines(), "error_reporting=E_ALL & ~E_DEPRECATED\nmemory_limit=256M\n"},
+		{"pie", f.Build.PIE[0].Package + " " + f.Build.PIE[0].Version + " " + f.Build.PIE[0].Options[0], "phpredis/phpredis ^6.3 --enable-redis-zstd"},
+		{"folder", f.Build.Folders[0].Path, "ext/billing"}, // as cairo.lock has it
+		{"apk", strings.Join(f.Build.APK, " "), "zstd-dev zstd-static"},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -144,6 +154,19 @@ func TestMistakes(t *testing.T) {
 		{"env", "http:\n  - listen: ${NOPE}\n", ":2: the environment has no NOPE"},
 		{"ini line", "ini:\n  a b: 1\n", ":2: ini.a b: not a php.ini setting's name"},
 		{"list", "build:\n  pecl: redis\n", ":2: build.pecl: want a list"},
+		{"extension", "build:\n  extensions: [soap, pdo-pgsql]\n", `:2: build.extensions[1]: "pdo-pgsql" is not an extension's name`},
+		{"pecl", "build:\n  pecl: [apcu-latest]\n", `:2: build.pecl[0]: "apcu-latest" is not a PECL package`},
+		{"pie package", "build:\n  pie:\n    - package: PhpRedis\n", `:3: build.pie[0].package: "PhpRedis" is not a package of Packagist`},
+		{"pie no package", "build:\n  pie:\n    - version: ^6.3\n", ":3: build.pie[0]: name its package"},
+		{"pie version", "build:\n  pie:\n    - package: phpredis/phpredis\n      version: 6.3;id\n", ":4: build.pie[0].version: want a version or a constraint"},
+		{"pie option", "build:\n  pie:\n    - package: phpredis/phpredis\n      options: [\"--with-zstd=a b\"]\n", ":4: build.pie[0].options: option"},
+		{"pie key", "build:\n  pie:\n    - package: phpredis/phpredis\n      commit: abc\n", ":4: build.pie[0].commit: no such setting"},
+		{"folder above", "build:\n  folders:\n    - path: ../ext\n", `:3: build.folders[0].path: "../ext" is not a folder inside the app's`},
+		{"folder absolute", "build:\n  folders:\n    - path: /etc\n", `:3: build.folders[0].path: "/etc" is not a folder`},
+		{"apk option", "build:\n  apk: [--allow-untrusted]\n", `:2: build.apk[0]: "--allow-untrusted" is not an Alpine package's name`},
+		{"apk version", "build:\n  apk: [zstd-dev=1.5.6-r0]\n", `:2: build.apk[0]: "zstd-dev=1.5.6-r0" is not an Alpine package's name`},
+		{"go", "build:\n  go: [\"a;b\"]\n", ":2: build.go[0]: want module@version or a directory"},
+		{"too many", "build:\n  extensions: [" + strings.Repeat("a, ", 64) + "a]\n", ":1: build: 65 extensions: a build takes 64 at most"},
 		{"both tls", "http:\n  - listen: \":443\"\n    tls: {cert: a, key: b}\n    auto_tls: {domains: [x.test], cache: c}\n", ":4: http[0].auto_tls: a server has tls or auto_tls, not both"},
 		{"empty", "", "empty"},
 		{"yaml", "a: [", "yaml:"},

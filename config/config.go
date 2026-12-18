@@ -146,14 +146,6 @@ type Admin struct {
 	Socket *Switch `yaml:"socket"` // true or auto: Cairo's place for it; false: none
 }
 
-// Build is what the CLI builds into a custom runtime binary.
-type Build struct {
-	Extensions []string `yaml:"extensions"` // PHP's own, compiled in
-	PECL       []string `yaml:"pecl"`       // name or name-version
-	Go         []string `yaml:"go"`         // module@version or a directory
-	Rust       string   `yaml:"rust"`       // a Cargo package's directory
-}
-
 // Load reads and checks the file at path, with the process's environment.
 func Load(path string) (*File, error) {
 	abs, err := filepath.Abs(path)

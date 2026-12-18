@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -71,14 +70,14 @@ func (e Extension) Kind() Kind {
 }
 
 var (
-	nameRE     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
-	peclRE     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}-[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:[A-Za-z]{1,8}[0-9]{0,9})?$`)
-	sha256RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	packageRE  = regexp.MustCompile(`^[a-z0-9](?:[_.-]?[a-z0-9]+)*/[a-z0-9](?:(?:[_.]|-{1,2})?[a-z0-9]+)*$`)
-	pieVerRE   = regexp.MustCompile(`^v?[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}(?:[._-]?[A-Za-z]{1,8}(?:[.-]?[0-9]{1,9})?)?$`)
-	commitRE   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	filesRE    = regexp.MustCompile(`^h1:[A-Za-z0-9+/]{43}=$`)
-	pathCharRE = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,255}$`)
+	nameRE     = bound(1, 64, `^[A-Za-z][A-Za-z0-9_]*$`)
+	peclRE     = bound(7, 128, `^[A-Za-z][A-Za-z0-9_]*-[0-9]+\.[0-9]+\.[0-9]+(?:[A-Za-z]+[0-9]*)?$`)
+	sha256RE   = bound(64, 64, `^[0-9a-f]+$`)
+	packageRE  = bound(3, 255, `^[a-z0-9](?:[_.-]?[a-z0-9]+)*/[a-z0-9](?:(?:[_.]|-{1,2})?[a-z0-9]+)*$`)
+	pieVerRE   = bound(1, 64, `^v?[0-9]+(?:\.[0-9]+){0,3}(?:[._-]?[A-Za-z]+(?:[.-]?[0-9]+)?)?$`)
+	commitRE   = bound(40, 40, `^[0-9a-f]+$`)
+	filesRE    = bound(47, 47, `^h1:[A-Za-z0-9+/]+=$`)
+	pathCharRE = bound(1, 255, `^[A-Za-z0-9._/-]+$`)
 )
 
 // SourceHosts are the hosts a source is fetched from: PECL's and those of
@@ -97,15 +96,52 @@ var SourceHosts = map[string]bool{
 // Check says whether every field has its form and the entry names one
 // source with all that pins it.
 func (e Extension) Check() error {
-	if !nameRE.MatchString(e.Name) {
-		return fmt.Errorf("extension %q: a name is a letter, then letters, digits and _", e.Name)
+	if err := CheckName(e.Name); err != nil {
+		return err
 	}
 	err := e.checkSource()
 	if err == nil {
-		err = checkOptions(e.Options)
+		err = CheckOptions(e.Options)
 	}
 	if err != nil {
 		return fmt.Errorf("extension %s: %w", e.Name, err)
+	}
+	return nil
+}
+
+// CheckName says whether name is a module's name, as php -m lists it: a
+// letter, then letters, digits and _ (soap, pdo_pgsql).
+func CheckName(name string) error {
+	if !nameRE.MatchString(name) {
+		return fmt.Errorf("%q is not an extension's name: a letter, then letters, digits and _", name)
+	}
+	return nil
+}
+
+// CheckPECL says whether s names a package of pecl.php.net as cairo.yml
+// may: by its name (apcu), which is pinned to a version when it is added,
+// or as name-version (apcu-5.1.28).
+func CheckPECL(s string) error {
+	if !nameRE.MatchString(s) && !peclRE.MatchString(s) {
+		return fmt.Errorf("%q is not a PECL package: its name, or name-version such as apcu-5.1.28", s)
+	}
+	return nil
+}
+
+// CheckPackage says whether name is a package of Packagist as Composer
+// names one: vendor/package, in lowercase.
+func CheckPackage(name string) error {
+	if !packageRE.MatchString(name) {
+		return fmt.Errorf("%q is not a package of Packagist (vendor/package, in lowercase)", name)
+	}
+	return nil
+}
+
+// CheckPath says whether p is a folder inside the app's: relative to it,
+// written with slashes, in letters, digits and ._/-.
+func CheckPath(p string) error {
+	if !pathCharRE.MatchString(p) || !isLocal(p) {
+		return fmt.Errorf("%q is not a folder inside the app's (a relative path of letters, digits and ._/-)", p)
 	}
 	return nil
 }
@@ -136,17 +172,16 @@ func (e Extension) checkSource() error {
 	case PIE:
 		return e.checkPIE()
 	case Path:
-		if !pathCharRE.MatchString(e.Path) || !isLocal(e.Path) {
-			return fmt.Errorf("path %q is not a folder inside the app's", e.Path)
-		}
+		return CheckPath(e.Path)
 	}
 	return nil
 }
 
 func (e Extension) checkPIE() error {
+	if err := CheckPackage(e.PIE); err != nil {
+		return err
+	}
 	switch {
-	case !packageRE.MatchString(e.PIE):
-		return fmt.Errorf("pie %q is not a package name (vendor/package)", e.PIE)
 	case !pieVerRE.MatchString(e.Version):
 		return fmt.Errorf("version %q is not a version", e.Version)
 	case !commitRE.MatchString(e.Commit):

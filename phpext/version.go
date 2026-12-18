@@ -3,7 +3,6 @@ package phpext
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -27,12 +26,12 @@ const (
 	stabPatch
 )
 
-var versionRE = regexp.MustCompile(`(?i)^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?` +
+var versionRE = lazy(`(?i)^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?` +
 	`(?:[._-]?(stable|beta|b|rc|alpha|a|patch|pl|p)(?:[.-]?(\d{1,9}))?)?([.-]?dev)?$`)
 
 // ParseVersion reads a version. A branch (dev-main) is no version.
 func ParseVersion(s string) (Version, error) {
-	m := versionRE.FindStringSubmatch(strings.TrimSpace(s))
+	m := versionRE.re().FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return Version{}, fmt.Errorf("%q is not a version", s)
 	}
@@ -124,7 +123,7 @@ var errConstraint = errors.New("is not a version constraint")
 // never a constraint that holds.
 func ParseConstraint(s string) (Constraint, error) {
 	var c Constraint
-	for _, alt := range orRE.Split(strings.TrimSpace(s), -1) {
+	for _, alt := range orRE.re().Split(strings.TrimSpace(s), -1) {
 		conds, err := parseAll(alt)
 		if err != nil {
 			return Constraint{}, fmt.Errorf("%q %w", s, err)
@@ -136,27 +135,27 @@ func ParseConstraint(s string) (Constraint, error) {
 
 var (
 	// orRE separates alternatives: ^1.0 || ^2.0, and Composer's old ^1.0 | ^2.0.
-	orRE = regexp.MustCompile(`\s*\|\|?\s*`)
+	orRE = lazy(`\s*\|\|?\s*`)
 	// hyphenRE is a range, 1.0 - 2.0.
-	hyphenRE = regexp.MustCompile(`^(\S+) +- +(\S+)$`)
+	hyphenRE = lazy(`^(\S+) +- +(\S+)$`)
 	// opSpaceRE is an operator with spaces after it (>= 8.2).
-	opSpaceRE = regexp.MustCompile(`([<>=!^~]=?)\s+`)
+	opSpaceRE = lazy(`([<>=!^~]=?)\s+`)
 	// andRE separates the conditions that all must hold: a comma or spaces.
-	andRE = regexp.MustCompile(`\s*,\s*|\s+`)
+	andRE = lazy(`\s*,\s*|\s+`)
 )
 
 func parseAll(s string) ([]cond, error) {
 	if s == "" {
 		return nil, errConstraint
 	}
-	if m := hyphenRE.FindStringSubmatch(s); m != nil {
+	if m := hyphenRE.re().FindStringSubmatch(s); m != nil {
 		return parseRange(m[1], m[2])
 	}
 	// A comma, or spaces between two conditions, is an and; an operator
 	// may have spaces after it (>= 8.2).
-	s = opSpaceRE.ReplaceAllString(s, "$1")
+	s = opSpaceRE.re().ReplaceAllString(s, "$1")
 	var all []cond
-	for _, one := range andRE.Split(s, -1) {
+	for _, one := range andRE.re().Split(s, -1) {
 		conds, err := parseOne(one)
 		if err != nil {
 			return nil, err
@@ -183,13 +182,13 @@ func parseRange(from, to string) ([]cond, error) {
 	return []cond{low, {"<=", hi}}, nil
 }
 
-var opRE = regexp.MustCompile(`^(<=|>=|<|>|==|=|!=|\^|~)?(.+)$`)
+var opRE = lazy(`^(<=|>=|<|>|==|=|!=|\^|~)?(.+)$`)
 
 func parseOne(s string) ([]cond, error) {
 	if s == "*" {
 		return []cond{{">=", Version{stab: stabDev}}}, nil
 	}
-	m := opRE.FindStringSubmatch(s)
+	m := opRE.re().FindStringSubmatch(s)
 	if m == nil {
 		return nil, errConstraint
 	}
@@ -238,7 +237,7 @@ func parsePartial(s string) (Version, int, error) {
 	if err != nil {
 		return v, 0, err
 	}
-	m := versionRE.FindStringSubmatch(strings.TrimSpace(s))
+	m := versionRE.re().FindStringSubmatch(strings.TrimSpace(s))
 	parts := 0
 	for i := 1; i <= 4 && m[i] != ""; i++ {
 		parts++

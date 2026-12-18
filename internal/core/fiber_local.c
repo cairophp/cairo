@@ -198,8 +198,16 @@ static cairo_local_store *cairo_new_store(void)
 
 // Moves the values of the store that runs out of the slots, and those of
 // next (NULL: the boot store) in.
+// The tests' binary defines it (test/probe/switch_fault.go) to fail at a
+// fiber switch on purpose, which nothing else can make happen at a moment
+// of the test's choosing; no other binary has it.
+extern void cairo_switch_test_fault(void) __attribute__((weak));
+
 static void cairo_local_move(cairo_local_store *next)
 {
+	if (cairo_switch_test_fault != NULL) {
+		cairo_switch_test_fault();
+	}
 	if (next == cairo_live) {
 		return;
 	}

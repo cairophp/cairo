@@ -578,6 +578,10 @@ static int cairo_sock_waited(php_stream *stream, php_netstream_data_t *sock, int
 	int r = cairo_wait_fd(sock, write);
 	if (persistent) {
 		cairo_persistent_leave(&busy);
+		// The fiber came back in a new turn, in the middle of what it does
+		// on the stream (an answer read in pieces): it keeps that turn until
+		// it waits again, so no slice ends before its next read or write.
+		cairo_fiber_keeps_turn();
 	}
 	if (r == -1) {
 		sock->timeout_event = 1;

@@ -7,6 +7,19 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- A fiber keeps its turn on a persistent connection (`pfsockopen()`) from
+  a read or a write until it waits elsewhere, also after a read that waited
+  for its data: an answer read in pieces with work between them is the
+  fiber's whole, and another request that uses the connection meanwhile
+  gets the `RuntimeException` it gets while the fiber waits.
+- A fiber that a time slice makes give way takes PHP's last error of a call
+  along (`error_get_last()`, `json_last_error()`, `preg_last_error()`,
+  `libxml_get_errors()`, `openssl_error_string()`), so the code reads its
+  own after work of its own or a branch. Settings (`bcscale()`, the time
+  zone) stay the thread's, as across a wait.
+
 ### Changed
 
 - `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`

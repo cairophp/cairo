@@ -29,6 +29,7 @@
 
 #include "fiber_data.h"
 #include "fiber_local.h"
+#include "switch_guard.h"
 #include "worlds.h"
 
 // The ini settings a thread can have registered: each costs every switch
@@ -227,6 +228,11 @@ static void cairo_local_move(cairo_local_store *next)
 	}
 }
 
+static void local_move_to(void *next)
+{
+	cairo_local_move(next);
+}
+
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
@@ -242,7 +248,7 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (next == NULL && to != EG(main_fiber_context)) {
 		return;
 	}
-	cairo_local_move(next);
+	cairo_switch_guarded(local_move_to, next);   // a setting's value can pass memory_limit
 }
 
 void cairo_local_fiber_destroyed(cairo_fiber_data *d)

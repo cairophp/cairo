@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A fatal error (`memory_limit`) while a request's state moves at a fiber
+  switch, also on the way out of a task that has ended, ends that thread's
+  PHP as a fatal error does anywhere else: the thread is replaced and the
+  server goes on.
+
 - `PDO::rollBack()` on a PostgreSQL connection where another fiber waits
   inside a query fails with PDO's error (by the connection's error mode)
   and leaves libpq alone: the transaction ends with the connection. This

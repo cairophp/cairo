@@ -125,6 +125,12 @@ change the PHP API; patch versions do not.
 
 ### Security
 
+- Time slices: the places where a fiber may be made to give way are read
+  from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay
+  on for every PHP; on a newer one, turn them off (`CAIRO_TIME_SLICE=0`,
+  `--time-slice 0` or `App::timeSlice(0)`) until a release says that PHP was
+  checked.
+
 - Docker builds leave the checkout's `.git` and `.github` out of their
   context. Every workflow checks out with `persist-credentials: false`,
   `ci.yml` and `release.yml` grant `contents: read` and each job only what

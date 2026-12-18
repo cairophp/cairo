@@ -20,7 +20,13 @@ change the PHP API; patch versions do not.
 
 - The assets of a release have GitHub's build provenance attestations:
   `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
-  workflow run and commit built a file.
+  workflow run and commit built a file. The release carries them as
+  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
+  `cairo-builder`) have theirs beside them in the registry.
+- `install.sh` checks the downloads against the release's attestation where
+  GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
+  not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
+  checked so (a release from before attestations, or no `gh`).
 
 ### Security
 

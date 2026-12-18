@@ -184,12 +184,23 @@ jobs:
           gh release upload "$TAG" SHA256SUMS --clobber
       # Who built each asset, from which commit and workflow, signed by
       # GitHub: `gh attestation verify <file> --repo cairophp/cairo`.
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+      # One attestation covers every asset; it is on the release too, as
+      # attestation.sigstore.json, which install.sh and the cairo CLI read
+      # (`gh attestation verify <file> --bundle attestation.sigstore.json`).
+      - id: attest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
         with:
           subject-path: |
             dist/cairo-linux-*
             dist/cairo-php*-linux-*
             dist/cairo-skills.tar.gz
+      - name: Attach the attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" attestation.sigstore.json
+          gh release upload "$TAG" attestation.sigstore.json --clobber
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -245,6 +256,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/image.yml
     with:
       tag: ${{ inputs.version || github.ref_name }}

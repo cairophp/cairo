@@ -30,9 +30,14 @@ on:
         required: true
         type: string
 
+# Each image is attested (GitHub's build provenance, signed through
+# Sigstore, kept by GitHub and pushed beside the image): the cairo CLI
+# checks the image of an app's lock by its digest.
 permissions:
   contents: read
   packages: write
+  id-token: write       # the attestation's signing certificate
+  attestations: write
 
 jobs:
   # The PHP versions are the release's own, as its binaries name them.
@@ -96,7 +101,8 @@ jobs:
             type=semver,pattern={{version}},value=${{ inputs.tag }},enable=${{ env.NEWEST == 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag }},enable=${{ env.NEWEST == 'true' }}
             type=raw,value=latest,enable=${{ env.NEWEST == 'true' && !contains(inputs.tag, '-') }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false   # no .dockerbuild artifact, which counts against storage
         with:
@@ -107,6 +113,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ghcr.io/cairophp/cairo
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Check the pushed image
         env:
           VERSION: ${{ inputs.tag }}-php${{ matrix.php }}
@@ -152,7 +163,8 @@ jobs:
             type=semver,pattern={{version}},value=${{ inputs.tag }},suffix=-trixie,enable=${{ env.NEWEST == 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag }},suffix=-trixie,enable=${{ env.NEWEST == 'true' }}
             type=raw,value=trixie,enable=${{ env.NEWEST == 'true' && !contains(inputs.tag, '-') }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
@@ -165,6 +177,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ghcr.io/cairophp/cairo
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Check the pushed image
         env:
           VERSION: ${{ inputs.tag }}-php${{ matrix.php }}-trixie
@@ -263,6 +280,7 @@ jobs:
       # 0.6 when 8.4 is the newest. A prerelease gets only its full version.
       # Then the same for the image with Rust, with -rust behind each.
       - name: Name the two architectures as one image
+        id: tags
         run: |
           image=ghcr.io/cairophp/cairo-builder
           version="${TAG#v}"
@@ -277,4 +295,16 @@ jobs:
             docker buildx imagetools create "${tags[@]}" \
               "$image:$version-php$PHP$SUFFIX$rust-amd64" "$image:$version-php$PHP$SUFFIX$rust-arm64"
             docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust"
+            digest="$(docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust" --format '{{json .Manifest}}' | jq -r .digest)"
+            echo "digest${rust//-/_}=$digest" >> "$GITHUB_OUTPUT"
           done
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ghcr.io/cairophp/cairo-builder
+          subject-digest: ${{ steps.tags.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ghcr.io/cairophp/cairo-builder
+          subject-digest: ${{ steps.tags.outputs.digest_rust }}
+          push-to-registry: true

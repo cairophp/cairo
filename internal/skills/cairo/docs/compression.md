@@ -181,7 +181,9 @@ with gzip.
 
 That is why Server-Sent Events are never compressed. For a long stream of
 another type that should not pay it, send `Cache-Control: no-transform`
-with it.
+with it. And a server holds at most 128 open encoders: while that many
+answers go through one, the next leaves uncompressed, so many slow clients
+of a stream cost a server no more than that.
 
 A file that leaves compressed holds an encoder too, until it has left, and
 so does an answer of more than 4 MiB.

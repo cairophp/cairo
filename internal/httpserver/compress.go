@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -100,6 +101,22 @@ type compressor struct {
 	types    []mediaPattern
 	enc      *encoders
 	pace     time.Duration // how long a piece of a file has to leave through an encoder; 0 for no limit
+	streams  atomic.Int64  // the stream encoders open now
+}
+
+// maxStreams bounds the answers that go through a stream encoder at once
+// (a stream, a body with no length), which holds a megabyte or more for as
+// long as its client reads: past it, such an answer leaves uncompressed.
+const maxStreams = 128
+
+// takeStream reports whether an answer may open a stream encoder, and
+// counts it when it may.
+func (c *compressor) takeStream() bool {
+	if c.streams.Add(1) > maxStreams {
+		c.streams.Add(-1)
+		return false
+	}
+	return true
 }
 
 // newCompressor is nil for a server that does not compress. pace is the

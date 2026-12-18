@@ -37,17 +37,31 @@ var readAnswer = wire.DecoderOf[rustAnswer]()
 // its limits: the read here finds it in memory.
 func rustRoute(i int, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
+		if r.Context().Value(inRust{}) != nil {
+			rustRouteFailed(w, r, name, &funcs.Failure{Kind: funcs.Reentrant})
+			return
+		}
+		body, err := heldBody(r)
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
+		// The request is copied for the crate once it has a place: a
+		// request that waits holds its body once, which the server's
+		// budget for bodies counted.
+		place, failed := rustPlace(r.Context())
+		if failed != nil {
+			rustRouteFailed(w, r, name, failed)
+			return
+		}
 		args, ok := rustRequest(r, body)
 		if !ok {
+			rustLeave(place)
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		out, failed := rustWait(r.Context(), i, args, nil)
+		out, failed := rustUnder(r.Context(), i, int64(place)+1, args, nil)
+		rustLeave(place)
 		if failed != nil {
 			rustRouteFailed(w, r, name, failed)
 			return
@@ -60,6 +74,15 @@ func rustRoute(i int, name string) http.Handler {
 		}
 		answer.write(w)
 	})
+}
+
+// heldBody is the body that the server read for the route (it hands it over
+// with Bytes, not to be copied again), or what is left to read.
+func heldBody(r *http.Request) ([]byte, error) {
+	if held, ok := r.Body.(interface{ Bytes() []byte }); ok {
+		return held.Bytes(), nil
+	}
+	return io.ReadAll(r.Body)
 }
 
 // rustRequest is the request as the crate reads it: method, target,

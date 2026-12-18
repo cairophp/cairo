@@ -244,19 +244,31 @@ func rustWait(ctx context.Context, i int, args, out []byte) ([]byte, *funcs.Fail
 		// would ever be free again.
 		return nil, &funcs.Failure{Kind: funcs.Reentrant, Message: "a Rust function that waits was called from a handler that a Rust function that waits is waiting for: the first holds a place that this one would wait for"}
 	}
-	places := rustWaits()
-	var place int
-	select {
-	case place = <-places.free:
-	case <-ctx.Done():
-		return nil, &funcs.Failure{Kind: funcs.Failed, Message: "the call ended before a thread was free for it"}
+	place, failed := rustPlace(ctx)
+	if failed != nil {
+		return nil, failed
 	}
-	places.held[place] = ctx
-	defer func() {
-		places.held[place] = nil
-		places.free <- place
-	}()
+	defer rustLeave(place)
 	return rustUnder(ctx, i, int64(place)+1, args, out)
+}
+
+// rustPlace waits under ctx for one of the places, which rustLeave gives
+// back.
+func rustPlace(ctx context.Context) (int, *funcs.Failure) {
+	places := rustWaits()
+	select {
+	case place := <-places.free:
+		places.held[place] = ctx
+		return place, nil
+	case <-ctx.Done():
+		return 0, &funcs.Failure{Kind: funcs.Failed, Message: "the call ended before a thread was free for it"}
+	}
+}
+
+func rustLeave(place int) {
+	places := rustWaits()
+	places.held[place] = nil
+	places.free <- place
 }
 
 // rustUnder is one call of function i that is told of ctx: its deadline,

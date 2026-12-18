@@ -293,6 +293,11 @@ jobs:
           load: true
           tags: cairo-builder-rust
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
+      - name: The builder says what the cairo CLI may ask of it
+        run: |
+          for image in cairo-builder cairo-builder-rust; do
+            test "$(docker image inspect --format '{{index .Config.Labels "io.cairophp.cairo-build"}}' "$image")" = 2
+          done
       - name: What names no module is refused
         if: matrix.arch == 'amd64'
         run: |

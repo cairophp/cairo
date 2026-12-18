@@ -202,7 +202,8 @@ func testSymfonyKernel(t *testing.T, base, mode string) {
 		// The request is the client's own: the host and port it named, the query as it wrote it,
 		// and no Accept-Language where it sent none.
 		"http_host": strings.TrimPrefix(base, "http://"), "port": float64(portOf(t, base)), "uri": "/sf/7?page=2",
-		"language": nil, "class": "Symfony\\Component\\HttpFoundation\\Request",
+		"server_port": strconv.Itoa(portOf(t, base)),
+		"language":    nil, "class": "Symfony\\Component\\HttpFoundation\\Request",
 	}
 	if !reflect.DeepEqual(out, want) {
 		t.Errorf("symfony request:\n got  %v\n want %v", out, want)
@@ -252,5 +253,12 @@ func testSymfonyKernel(t *testing.T, base, mode string) {
 	}
 	if !reflect.DeepEqual(terminated, ran) {
 		t.Errorf("terminated = %s", b)
+	}
+	// SERVER_PORT is the listener's, as a web server sets it: a client that
+	// names another port in its Host does not choose it.
+	req, _ = http.NewRequest("GET", base+"/sf/9", nil)
+	req.Host = "example.com:8081"
+	if out, _ := doJSON(t, req, 202); out["server_port"] != strconv.Itoa(portOf(t, base)) {
+		t.Errorf("SERVER_PORT %v with Host example.com:8081, want the server's %d", out["server_port"], portOf(t, base))
 	}
 }

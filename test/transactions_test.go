@@ -209,6 +209,30 @@ func TestTransactionOfATaskThatOutlivesItsRequest(t *testing.T) {
 	}
 }
 
+// A task that its request started and did not wait for begins a
+// transaction while the request runs, and commits after the request has
+// ended: the request's end leaves it to the task, which commits it. On
+// SQLite, whose calls do not wait: on MySQL and PostgreSQL the task's next
+// query after its request has ended waits under the request's context,
+// which has ended, so such a task ends there in any case.
+func TestTransactionOfARunningTaskIsTheTasks(t *testing.T) {
+	for _, db := range []string{"sqlite"} {
+		t.Run(db, func(t *testing.T) {
+			s := serveOnOneThread(t, "../examples/transactions/server.php", "CAIRO_TIMEOUT=1", "CAIRO_TIME_SLICE=5ms")
+			first := s.kept(t, db)
+			if _, err := s.fetch("/task-in-flight?db=" + db); err != nil {
+				t.Fatal(err)
+			}
+			if how := s.said(t, "/outlives/said?db="+db); how != "committed" {
+				t.Fatalf("the task's transaction: %s, want it committed\n%s", how, s.logs.String())
+			}
+			if k := s.kept(t, db); k.InTransaction || (k.Rows != nil && *k.Rows != *first.Rows+1) {
+				t.Fatalf("after the task's commit the next request found %s, want no transaction and its row", k)
+			}
+		})
+	}
+}
+
 // An offload thread runs the jobs of every request in its one PHP request:
 // a transaction that a job left open on a connection the thread keeps is
 // rolled back when the job ends, and the next job finds none.

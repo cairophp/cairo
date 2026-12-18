@@ -198,6 +198,27 @@ $http->get('/outlives', function (Request $req, Context $ctx): Response {
     return Response::text("answered\n");
 });
 
+// A task that the request starts and does not wait for, which begins its
+// transaction while the request runs and commits after the request has
+// ended: the request's end leaves the task's transaction to the task. The
+// task computes in between, and a time slice lets the request end (a wait
+// would end with the request's context).
+$http->get('/task-in-flight', function (Request $req): Response {
+    $db = (string) $req->query('db');
+    Kept::$task[$db] = '';
+    async(static function () use ($db): void {
+        try {
+            $pdo = begin($db, 'in flight');
+            for ($until = hrtime(true) + 60_000_000; hrtime(true) < $until;) {
+            }
+            Kept::$task[$db] = $pdo->inTransaction() && $pdo->commit() ? 'committed' : 'its transaction was gone';
+        } catch (Throwable $e) {
+            Kept::$task[$db] = $e::class . ': ' . $e->getMessage();
+        }
+    });
+    return Response::text("answered\n");
+});
+
 $http->get('/outlives/said', fn (Request $req): Response => Response::text(Kept::$task[(string) $req->query('db')] ?? ''));
 
 // An offload job that leaves a transaction open on a connection its thread

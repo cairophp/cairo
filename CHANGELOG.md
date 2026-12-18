@@ -21,6 +21,8 @@ change the PHP API; patch versions do not.
   while the request runs, not its end: a Rust function that waits, called
   from such code inside a handler that a Rust function that waits called,
   is refused as `reentrant` at once, as it is from the handler itself.
+  Its operations also see the request's other Go values (those of Go
+  middleware) until the request has answered.
 
 - A fatal error (`memory_limit`) while a request's state moves at a fiber
   switch, also on the way out of a task that has ended, ends that thread's

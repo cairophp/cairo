@@ -175,6 +175,8 @@ func (r *reader) value(v reflect.Value, depth int) error {
 		case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8:
 			// An empty string is an empty slice: nil is what null gives.
 			v.SetBytes(append(make([]byte, 0, len(s)), s...))
+		case v.Kind() == reflect.Array && v.Type().Elem().Kind() == reflect.Uint8 && v.Len() == len(s):
+			reflect.Copy(v, reflect.ValueOf(s))
 		default:
 			return mismatch("a string", v)
 		}
@@ -189,11 +191,27 @@ func (r *reader) value(v reflect.Value, depth int) error {
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(s, v.Addr().Interface())
+		return jsonError(json.Unmarshal(s, v.Addr().Interface()))
 	}
 	return fmt.Errorf("wire: unknown tag %d", tag)
 }
 
+// jsonError is why JSON text was refused, without the value that
+// encoding/json quotes (as the Rust crate's json_error): an argument's value
+// can be a client's, and the message can reach one.
+func jsonError(err error) error {
+	var typed *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &typed):
+		return errors.New("wire: JSON text with a value that does not fit its type")
+	default:
+		return errors.New("wire: malformed JSON text")
+	}
+}
+
+// mismatch names what came and the type it was for, never the value.
 func mismatch(what string, v reflect.Value) error {
 	return fmt.Errorf("wire: %s does not fit a %s", what, v.Type())
 }
@@ -202,12 +220,12 @@ func setInt(v reflect.Value, i int64) error {
 	switch v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		if v.OverflowInt(i) {
-			return mismatch(fmt.Sprintf("the integer %d", i), v)
+			return mismatch("the integer", v)
 		}
 		v.SetInt(i)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		if i < 0 || v.OverflowUint(uint64(i)) {
-			return mismatch(fmt.Sprintf("the integer %d", i), v)
+			return mismatch("the integer", v)
 		}
 		v.SetUint(uint64(i))
 	case reflect.Float32, reflect.Float64:

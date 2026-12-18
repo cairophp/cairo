@@ -128,7 +128,12 @@ func plainEncoder(t reflect.Type) encoder {
 	case reflect.Float32, reflect.Float64:
 		return func(b []byte, v reflect.Value, _ int) ([]byte, error) { return AppendFloat(b, v.Float()), nil }
 	case reflect.String:
-		return func(b []byte, v reflect.Value, _ int) ([]byte, error) { return AppendString(b, v.String()), nil }
+		return func(b []byte, v reflect.Value, _ int) ([]byte, error) {
+			if uint64(v.Len()) > math.MaxUint32 {
+				return b, errTooLong
+			}
+			return AppendString(b, v.String()), nil
+		}
 	case reflect.Interface:
 		return func(b []byte, v reflect.Value, depth int) ([]byte, error) {
 			if v.IsNil() {
@@ -138,15 +143,33 @@ func plainEncoder(t reflect.Type) encoder {
 		}
 	case reflect.Pointer:
 		elem := encoderOf(t.Elem())
+		// A pointer to an interface or a pointer is how a value can hold
+		// itself (x = &x): such a level counts, so a cycle ends at MaxDepth
+		// and not with the stack.
+		step := 0
+		if k := t.Elem().Kind(); k == reflect.Interface || k == reflect.Pointer {
+			step = 1
+		}
 		return func(b []byte, v reflect.Value, depth int) ([]byte, error) {
 			if v.IsNil() {
 				return AppendNull(b), nil
 			}
-			return elem(b, v.Elem(), depth)
+			if depth+step > MaxDepth {
+				return b, errDeep
+			}
+			return elem(b, v.Elem(), depth+step)
 		}
 	case reflect.Slice:
 		return sliceEncoder(t)
 	case reflect.Array:
+		if t.Elem().Kind() == reflect.Uint8 {
+			// A string to PHP, as a slice of bytes is (phpType).
+			return func(b []byte, v reflect.Value, _ int) ([]byte, error) {
+				s := make([]byte, v.Len())
+				reflect.Copy(reflect.ValueOf(s), v)
+				return AppendBytes(b, s), nil
+			}
+		}
 		return listEncoder(t)
 	case reflect.Map:
 		return mapEncoder(t)
@@ -169,6 +192,9 @@ func sliceEncoder(t reflect.Type) encoder {
 		}
 	case t.Elem().Kind() == reflect.Uint8:
 		return func(b []byte, v reflect.Value, _ int) ([]byte, error) {
+			if uint64(v.Len()) > math.MaxUint32 {
+				return b, errTooLong
+			}
 			if v.IsNil() {
 				return AppendNull(b), nil // the nil that Unmarshal makes of null
 			}

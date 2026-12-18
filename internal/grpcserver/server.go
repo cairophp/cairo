@@ -33,6 +33,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
 	"github.com/cairophp/cairo/internal/telemetry"
@@ -346,9 +347,7 @@ func compileProtos(paths []string) (*protoregistry.Files, error) {
 			return nil, err
 		}
 		c := protocompile.Compiler{
-			Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{
-				ImportPaths: []string{filepath.Dir(abs)},
-			}),
+			Resolver: protocompile.WithStandardImports(codegen.Imports([]string{filepath.Dir(abs)})),
 		}
 		compiled, err := c.Compile(context.Background(), filepath.Base(abs))
 		if err != nil {

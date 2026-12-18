@@ -48,7 +48,7 @@ func Generate(protos []string, opts Options) ([]File, error) {
 			return nil, err
 		}
 		paths := append([]string{filepath.Dir(abs)}, opts.ImportPaths...)
-		c := protocompile.Compiler{Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{ImportPaths: paths})}
+		c := protocompile.Compiler{Resolver: protocompile.WithStandardImports(Imports(paths))}
 		files, err := c.Compile(context.Background(), filepath.Base(abs))
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", p, err)

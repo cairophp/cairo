@@ -23,8 +23,14 @@ var overloadModes = map[string][]string{
 // address.
 func startOverload(t *testing.T, env ...string) string {
 	t.Helper()
+	return serveOverload(t, "1", env...)
+}
+
+// serveOverload serves examples/overload on that many PHP threads.
+func serveOverload(t *testing.T, threads string, env ...string) string {
+	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/overload/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "serve", "../examples/overload/server.php", "--threads", threads, "--offload-threads", "1")
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

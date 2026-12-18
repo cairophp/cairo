@@ -570,6 +570,10 @@ namespace Cairo\Internal {
                 }
                 if ($this->isolated && !$this->script) {
                     $this->endAlone();
+                    // Only now does the thread get its next request: one
+                    // given at the answer would wait behind what ran after
+                    // it, out of the queue that other threads take from.
+                    \cairo_request_over($id);
                 }
                 $this->active--;
                 $this->served++;

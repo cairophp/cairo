@@ -2,6 +2,7 @@ package wire
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/bits"
 	"reflect"
@@ -254,11 +255,11 @@ func (p *structPlan) fill(r *reader, v reflect.Value, n, depth int) error {
 		}
 		f := &p.fields[here]
 		next = here + 1
-		var field reflect.Value
+		field := v
 		if len(f.index) == 1 {
 			field = v.Field(f.index[0])
-		} else {
-			field = v.FieldByIndex(f.index)
+		} else if field, err = fieldAt(v, f.index); err != nil {
+			return err
 		}
 		if r.i, err = f.dec(*r, field, depth+1); err != nil {
 			return err
@@ -279,4 +280,24 @@ func (p *structPlan) find(key []byte) int {
 		}
 	}
 	return -1
+}
+
+// fieldAt is the field of v at index, through the embedded pointers on
+// the way, which are made where they are nil, as encoding/json does. One
+// that cannot be set (an unexported embedded pointer) is an error, not
+// reflect's panic.
+func fieldAt(v reflect.Value, index []int) (reflect.Value, error) {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				if !v.CanSet() {
+					return reflect.Value{}, fmt.Errorf("wire: a field behind the unexported embedded %s", v.Type())
+				}
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
+	return v, nil
 }

@@ -141,7 +141,9 @@ func CtxError(ctx context.Context) string {
 // none. A request that PHP has answered comes with its sign turned
 // (-request): its fiber runs on (Context::defer(), work after
 // fastcgi_finish_request()), and its operations have no context of Go's
-// left, which ended with the answer, only the scope PHP gave them.
+// left, which ended with the answer, only the scope PHP gave them. Code
+// under withoutCancel() comes so too while its request runs: its
+// operations have the values of the request's context, and not its end.
 func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlong {
 	t := e.own(tid)
 	if t == nil {
@@ -157,6 +159,12 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 			return -1
 		}
 		run.ctx, run.request, run.probe = c.ctx, request, c.probe
+	} else if c := t.calls[-request]; c != nil {
+		// Under withoutCancel() while its request runs: not ended with the
+		// request, but with what the request's context carries (Go's
+		// middleware's values, and what a caller in Go said of itself,
+		// which rustWait reads).
+		run.ctx = context.WithoutCancel(c.ctx)
 	}
 	if scope != 0 {
 		var cancel context.CancelFunc

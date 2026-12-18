@@ -117,6 +117,14 @@ change the PHP API; patch versions do not.
   one. PHP's own source is checked the same way, against
   `scripts/php-sha256`; a PHP version that is not listed there needs
   `PHP_SHA256`.
+- PHP's source comes from php.net's archive of the release, the file
+  whose SHA-256 php.net lists, instead of the archive GitHub makes of a tag
+  when it is asked for, whose bytes GitHub does not promise to keep.
+- `Dockerfile.static` and `Dockerfile.gnu` build the C libraries in a step
+  of their own (`STAGE=libs` of `scripts/build-static.sh`), ahead of
+  `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
+  other extensions builds PHP again and finds ICU, curl, libpq and libzip
+  in Docker's cache.
 
 ### Added
 

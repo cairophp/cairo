@@ -212,7 +212,10 @@ jobs:
             PECL_EXTENSIONS=apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf
             EXTRA_EXTENSIONS=--enable-apcu --enable-shmop
           outputs: type=local,dest=dist
-          cache-from: type=gha,scope=static-extensions
+          # The static job's layers of the same PHP have the same libraries.
+          cache-from: |
+            type=gha,scope=static-extensions
+            type=gha,scope=static-musl-amd64-php8.5.13
           cache-to: ${{ env.WRITE_CACHE == 'true' && 'type=gha,scope=static-extensions,mode=max' || '' }}
       - name: Use them
         run: |
@@ -423,9 +426,11 @@ jobs:
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
           sudo tar -C / -xzf dist/cairo-dev.tar.gz
           sudo chown -R "$USER" "/opt/cairo/php$minor"
-          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o php-src.tar.gz \
-            "https://github.com/php/php-src/archive/refs/tags/php-${{ matrix.php }}.tar.gz"
-          tar -xzf php-src.tar.gz --strip-components=2 "php-src-php-${{ matrix.php }}/ext/shmop"
+          sum="$(awk -v v="${{ matrix.php }}" '$1 == v { print $2 }' scripts/php-sha256)"
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o php.tar.xz \
+            "https://www.php.net/distributions/php-${{ matrix.php }}.tar.xz"
+          echo "$sum  php.tar.xz" | sha256sum -c --quiet -
+          tar -xJf php.tar.xz --strip-components=2 "php-${{ matrix.php }}/ext/shmop"
           (cd shmop && "/opt/cairo/php$minor/bin/phpize" && ./configure --with-php-config="/opt/cairo/php$minor/bin/php-config" && make && make install)
           test "$(dist/cairo php -d extension=shmop -r 'echo extension_loaded("shmop") ? "shmop" : "none";')" = shmop
           echo "extension=shmop" > ext.ini

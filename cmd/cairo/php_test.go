@@ -105,17 +105,17 @@ func TestParsePHP(t *testing.T) {
 		"options without effect":     {[]string{"-q", "-C", "a.php"}, core.CLI{Mode: core.CLIFile, Args: []string{"a.php"}}},
 	}
 	for name, c := range cases {
-		got, help, err := parsePHP(c.args)
+		got, help, err := parsePHP(c.args, true)
 		if err != nil || help || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, help %v, err %v; want %+v", name, got, help, err, c.want)
 		}
 	}
 	for _, bad := range [][]string{{"-a"}, {"-S", "localhost:8000"}, {"--server"}, {"-d"}, {"--define"}, {"-I"}, {"-x", "curl"}} {
-		if _, _, err := parsePHP(bad); err == nil {
+		if _, _, err := parsePHP(bad, true); err == nil {
 			t.Errorf("%q: no error", bad)
 		}
 	}
-	if _, help, err := parsePHP([]string{"-h"}); !help || err != nil {
+	if _, help, err := parsePHP([]string{"-h"}, true); !help || err != nil {
 		t.Errorf("-h: help %v, err %v", help, err)
 	}
 }
@@ -123,7 +123,7 @@ func TestParsePHP(t *testing.T) {
 func TestParsePHPSchedulerFromTheEnvironment(t *testing.T) {
 	for value, off := range map[string]bool{"": false, "on": false, "off": true} {
 		t.Setenv("CAIRO_SCHEDULER", value)
-		if got, _, _ := parsePHP([]string{"a.php"}); got.NoScheduler != off {
+		if got, _, _ := parsePHP([]string{"a.php"}, true); got.NoScheduler != off {
 			t.Errorf("CAIRO_SCHEDULER=%q: NoScheduler = %v, want %v", value, got.NoScheduler, off)
 		}
 	}
@@ -131,13 +131,13 @@ func TestParsePHPSchedulerFromTheEnvironment(t *testing.T) {
 
 func TestParsePHPIniFromTheEnvironment(t *testing.T) {
 	t.Setenv("CAIRO_PHP_INI", "/etc/cairo/php.ini")
-	if got, _, _ := parsePHP([]string{"a.php"}); got.INIPath != "/etc/cairo/php.ini" {
+	if got, _, _ := parsePHP([]string{"a.php"}, true); got.INIPath != "/etc/cairo/php.ini" {
 		t.Errorf("php.ini = %q, want the one of CAIRO_PHP_INI", got.INIPath)
 	}
-	if got, _, _ := parsePHP([]string{"-c", "/tmp/php.ini", "a.php"}); got.INIPath != "/tmp/php.ini" {
+	if got, _, _ := parsePHP([]string{"-c", "/tmp/php.ini", "a.php"}, true); got.INIPath != "/tmp/php.ini" {
 		t.Errorf("php.ini = %q, want the one of -c", got.INIPath)
 	}
-	if got, _, _ := parsePHP([]string{"-n", "a.php"}); got.INIPath != "" {
+	if got, _, _ := parsePHP([]string{"-n", "a.php"}, true); got.INIPath != "" {
 		t.Errorf("php.ini = %q, want none with -n", got.INIPath)
 	}
 }

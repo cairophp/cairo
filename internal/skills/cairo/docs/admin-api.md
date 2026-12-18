@@ -17,7 +17,11 @@ cairo admin logs -f     # the last 1,000 log lines, then the new ones
 ```
 
 `cairo admin` is the runtime's own command, which finds the socket of the
-app in the current directory; `--socket PATH` names another. In a container,
+app in the current directory; `--socket PATH` names another. It speaks
+only to a socket of your user's in a directory that you alone may use, the
+same rule the server follows, so a socket that another user made in a
+shared directory is refused. `cairo admin logs` writes control characters
+as text (`\x1b`) when its output is a terminal. In a container,
 run it in there: `docker exec my-app cairo admin stats`.
 
 ## Where it listens
@@ -39,7 +43,8 @@ not in the app's. The socket is 0600, so the file
 system's permissions are the API's authentication: whoever can use the
 socket is the server's user. A server that finds a socket that answers
 leaves it alone and serves without one, with a warning; one that does not
-answer is replaced.
+answer is replaced. A path that names a file that is no socket is refused,
+and the file is left alone.
 
 ## The API
 

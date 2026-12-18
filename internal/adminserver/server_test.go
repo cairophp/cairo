@@ -187,3 +187,22 @@ func TestListenTakesAStaleSocket(t *testing.T) {
 	}
 	second.Close()
 }
+
+// A path that names a file that is no socket (a mistake in admin.socket) is
+// refused, and the file is left as it was.
+func TestListenLeavesAFileThatIsNoSocket(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "keys")
+	if err := os.WriteFile(path, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Listen(path, &fake{}, NewLogs(), slog.New(slog.DiscardHandler)); err == nil {
+		t.Error("Listen took the path of a file that is no socket")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "kept" {
+		t.Errorf("the file is now %q, %v; want it left as it was", b, err)
+	}
+}

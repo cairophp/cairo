@@ -12,7 +12,12 @@ is read by the runtime (`cairo serve`, `cairo php`) and by the CLI.
   current directory. `--config FILE` or `CAIRO_CONFIG` names another.
   The runtime does not look in the directories above; the CLI does.
 - `cairo php` in that directory has the same php.ini and `ini:` settings,
-  before its own `-d` (`-n` or `-c` leave the file's out).
+  before its own `-d` (`-n` or `-c` leave the file's out), when the file
+  is yours or root's; its `PHP_BINARY` children go by the same file. The
+  binary run as `php` (the images) or with PHP's own arguments reads only
+  the file `CAIRO_CONFIG` names, never the one in the current directory.
+- `ini:` values written in the file are php.ini syntax (expressions work);
+  values from `${VAR}` are quoted strings.
 - Precedence: a flag, then the environment (`CAIRO_*`), then `cairo.yml`,
   then Cairo's default.
 - A setting that both the file and `server.php` set stops the server with

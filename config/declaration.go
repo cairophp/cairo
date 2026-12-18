@@ -135,7 +135,10 @@ func (f *File) httpCalls(i int, h HTTP) [][]any {
 }
 
 // INILines is the file's ini settings as php.ini lines, in the order of their
-// names, so the same file starts PHP the same way.
+// names, so the same file starts PHP the same way. A value written in the
+// file is php.ini's own (E_ALL & ~E_DEPRECATED is an expression); one from
+// the environment is a string, quoted, so that a ; or a & of a password is
+// a character and not a comment or an operator, and its ${} is not PHP's.
 func (f *File) INILines() string {
 	keys := make([]string, 0, len(f.INI))
 	for k := range f.INI {
@@ -146,7 +149,11 @@ func (f *File) INILines() string {
 	for _, k := range keys {
 		b.WriteString(k)
 		b.WriteByte('=')
-		b.WriteString(f.INI[k])
+		if f.fromEnv["ini."+k] {
+			b.WriteString(`"` + iniQuoted.Replace(f.INI[k]) + `"`)
+		} else {
+			b.WriteString(f.INI[k])
+		}
 		b.WriteByte('\n')
 	}
 	return b.String()
@@ -187,3 +194,7 @@ func list(s []string) []string {
 	}
 	return s
 }
+
+// iniQuoted writes a value as a double-quoted php.ini string, in which \, "
+// and $ are escaped.
+var iniQuoted = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`)

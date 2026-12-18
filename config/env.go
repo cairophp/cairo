@@ -13,18 +13,18 @@ import (
 // address comes from, and the environment of each machine has it. $$ writes
 // a $. A name that is not set and has no default is an error: a server that
 // started with an empty password or address would fail later and further
-// from the cause.
-func expand(n *yaml.Node, lookup func(string) (string, bool)) error {
+// from the cause. from gets the text in the file of each value it changed.
+func expand(n *yaml.Node, lookup func(string) (string, bool), from map[*yaml.Node]string) error {
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
-			if err := expand(c, lookup); err != nil {
+			if err := expand(c, lookup, from); err != nil {
 				return err
 			}
 		}
 	case yaml.MappingNode:
 		for i := 1; i < len(n.Content); i += 2 {
-			if err := expand(n.Content[i], lookup); err != nil {
+			if err := expand(n.Content[i], lookup, from); err != nil {
 				return err
 			}
 		}
@@ -39,6 +39,7 @@ func expand(n *yaml.Node, lookup func(string) (string, bool)) error {
 		if strings.ContainsAny(v, "\n\r\x00") {
 			return fmt.Errorf("%d: the environment gives this value a line break or a NUL byte", n.Line)
 		}
+		from[n] = n.Value
 		n.Value, n.Tag = v, "!!str"
 	}
 	return nil

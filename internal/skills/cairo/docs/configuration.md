@@ -62,7 +62,14 @@ a working app with one.
   `app.entry`. The runtime does not look in the directories above; the
   [CLI](cairo-cli.md) does, and names the file it found.
 - `cairo php` in that directory starts PHP with the file's php.ini and its
-  `ini:` settings, before its own `-d` options.
+  `ini:` settings, before its own `-d` options, when the file belongs to
+  you or to root (name another user's with `CAIRO_CONFIG`). The PHP that
+  the script starts (`PHP_BINARY`) goes by the same file.
+- The binary run as PHP itself (installed as `php`, as in the images, or
+  started with PHP's own arguments) reads only the file that
+  `CAIRO_CONFIG` names, never one in the directory it runs in: `php -l`
+  or a tool in a checkout you do not trust does not take that checkout's
+  settings, as PHP's own command line takes no php.ini from there.
 - A flag comes first, then the environment (`CAIRO_THREADS`,
   `CAIRO_TIME_SLICE`), then the file, then Cairo's default.
   `cairo serve --listen ADDR` is the address of the file's first HTTP server.
@@ -85,6 +92,12 @@ php_ini: php.ini
 ini:
   memory_limit: ${PHP_MEMORY_LIMIT:-256M}
 ```
+
+A value written in the file is php.ini's own syntax (`E_ALL &
+~E_DEPRECATED` is an expression). A value that comes from the environment
+is a string: it is written quoted, so a `;`, a `"` or a `&` in a password
+is part of it. An error about a value from the environment names its
+`${NAME}`, never the value.
 
 `--php-ini` or `CAIRO_PHP_INI` still name another file. `ini:` cannot set
 `max_execution_time` or `max_input_time`: a request's deadline is

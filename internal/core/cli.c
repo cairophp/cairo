@@ -30,6 +30,7 @@
 #include <zend_stream.h>
 
 #include "cli.h"
+#include "extra_modules.h"
 #include "fixedmap.h"
 #include "module.h"
 #include "_cgo_export.h"
@@ -114,6 +115,7 @@ static void cli_ini_defaults(HashTable *configuration_hash)
 
 static int cli_startup(sapi_module_struct *sapi)
 {
+	cairo_extra_modules_hook();
 	cairo_fixedmap_guard(1);
 	int rc = php_module_startup(sapi, &cairo_module_entry);
 	cairo_fixedmap_guard(0);

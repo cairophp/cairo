@@ -479,6 +479,8 @@ static void took(cairo_mailbox *box, int tid, cairo_msg *m, int64_t now)
 	}
 }
 
+static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m);
+
 cairo_msg *cairo_loop_take_call(int tid)
 {
 	at_loop(tid);
@@ -486,7 +488,16 @@ cairo_msg *cairo_loop_take_call(int tid)
 	int64_t now = unix_ns();
 	int handed = came_back(box, tid, now);
 	cairo_msg *m;
-	while ((m = next_msg(box, -1, handed, &now)) == NULL) {
+	for (;;) {
+		while ((m = next_msg(box, -1, handed, &now)) == NULL) {
+			handed = 0;
+		}
+		// A call whose client left while it waited here is not served,
+		// as cairo_next_event() does not begin one.
+		if (!left_before(box, tid, m)) {
+			break;
+		}
+		event_done(tid, m);
 		handed = 0;
 	}
 	if (m->kind != CAIRO_EVENT_CALL) {

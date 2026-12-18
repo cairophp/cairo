@@ -150,11 +150,15 @@ static void timer_end(int tid)
 static void timeslice_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	pid_t watcher_now = atomic_load_explicit(&watcher_tid, memory_order_relaxed);
-	if (from != EG(main_fiber_context) || watcher_now == 0) {
+	if (from != EG(main_fiber_context) || (watcher_now == 0 && timer_state != TIMER)) {
 		return;
 	}
 	int tid = cairo_thread_id();
 	if (tid < 0 || tid >= CAIRO_MAX_THREADS || atomic_load_explicit(&cpu_clock[tid], memory_order_relaxed) == 0) {
+		return;
+	}
+	if (watcher_now == 0) {
+		timer_end(tid); // the watcher has stopped: the timer would signal a thread that is gone
 		return;
 	}
 	if (timer_state != NO_TIMER && timer_for != watcher_now) {

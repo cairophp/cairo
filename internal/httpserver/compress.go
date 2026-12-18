@@ -27,6 +27,12 @@ type Compression struct {
 	Types []string `json:"types"`
 	// Levels by encoding name; levelRange has their bounds.
 	Levels map[string]int `json:"levels"`
+	// SkipPrivate: an answer that is a signed-in client's own (it says
+	// Cache-Control: private or no-store, to a request with a cookie or an
+	// Authorization header) leaves as it is, so its compressed size tells
+	// nothing of a secret in it next to text another site made the client
+	// send (BREACH).
+	SkipPrivate bool `json:"skip_private"`
 }
 
 const (
@@ -102,6 +108,8 @@ type compressor struct {
 	enc      *encoders
 	pace     time.Duration // how long a piece of a file has to leave through an encoder; 0 for no limit
 	streams  atomic.Int64  // the stream encoders open now
+	// skipPrivate is Compression.SkipPrivate.
+	skipPrivate bool
 }
 
 // maxStreams bounds the answers that go through a stream encoder at once
@@ -125,7 +133,7 @@ func newCompressor(c *Compression, pace time.Duration) (*compressor, error) {
 	if c == nil {
 		return nil, nil
 	}
-	cp := &compressor{each: []encoding{encZstd, encGzip}, once: onceOrder, minBytes: c.MinBytes, pace: pace}
+	cp := &compressor{each: []encoding{encZstd, encGzip}, once: onceOrder, minBytes: c.MinBytes, pace: pace, skipPrivate: c.SkipPrivate}
 	if len(c.Encodings) > 0 {
 		cp.each, cp.once = nil, nil
 		for _, name := range c.Encodings {
@@ -198,6 +206,23 @@ func (c *compressor) encodable(status int, h http.Header) bool {
 		}
 	}
 	return true
+}
+
+// signedIn reports whether req carries what tells its client apart, for
+// SkipPrivate: a cookie or credentials.
+func (c *compressor) signedIn(req *http.Request) bool {
+	return c.skipPrivate && (len(req.Header["Cookie"]) > 0 || len(req.Header["Authorization"]) > 0)
+}
+
+// private reports whether the answer is its client's own: Cache-Control
+// private or no-store.
+func private(h http.Header) bool {
+	for _, v := range h["Cache-Control"] {
+		if hasToken(v, "private") || hasToken(v, "no-store") {
+			return true
+		}
+	}
+	return false
 }
 
 // hasToken reports whether the comma-separated list holds token, in any case.

@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- `compress(skipPrivate: true)` (cairo.yml `compress: {skip_private: true}`):
+  an answer with `Cache-Control: private` or `no-store` to a request that
+  has a cookie or an `Authorization` header leaves uncompressed, so a
+  signed-in user's pages do not leak a secret through their compressed size
+  (BREACH). Off by default.
+
 ### Fixed
 
 - `compress()` keeps at most 128 stream encoders open on a server; past

@@ -27,7 +27,7 @@ func (c *compressor) handler(next http.Handler) http.Handler {
 		}
 		q := parseAccept(req.Header["Accept-Encoding"])
 		restoreETags(req.Header, q)
-		cw := &compressWriter{ResponseWriter: w, c: c, enc: q.pick(c.each), head: req.Method == http.MethodHead}
+		cw := &compressWriter{ResponseWriter: w, c: c, enc: q.pick(c.each), head: req.Method == http.MethodHead, signedIn: c.signedIn(req)}
 		clean := false
 		defer func() { cw.finish(clean) }()
 		next.ServeHTTP(cw, req)
@@ -41,11 +41,14 @@ func (c *compressor) handler(next http.Handler) http.Handler {
 type compressWriter struct {
 	http.ResponseWriter
 	c      *compressor
-	enc    encoding      // what the client takes of the server's, or encNone
-	status int           // held back; 0 once it is sent, or when none was set
-	begun  bool          // the head is sent
-	head   bool          // a HEAD request: the head of the answer, and no body
-	stream streamEncoder // the body goes through it
+	enc    encoding // what the client takes of the server's, or encNone
+	status int      // held back; 0 once it is sent, or when none was set
+	begun  bool     // the head is sent
+	head   bool     // a HEAD request: the head of the answer, and no body
+	// signedIn: the request has a cookie or credentials, where the server
+	// leaves such a client's private answers as they are (SkipPrivate).
+	signedIn bool
+	stream   streamEncoder // the body goes through it
 }
 
 // Unwrap is for http.ResponseController: deadlines and what else this
@@ -82,7 +85,7 @@ func (w *compressWriter) begin(first []byte) (whole bool) {
 	if status == http.StatusNotModified {
 		vary(h) // a 304 has the head of its 200
 	}
-	if !w.c.encodable(status, h) {
+	if !w.c.encodable(status, h) || w.signedIn && private(h) {
 		w.ResponseWriter.WriteHeader(status)
 		return false
 	}

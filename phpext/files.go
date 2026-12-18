@@ -32,8 +32,9 @@ var configs = []string{"config.m4", "config0.m4", "config9.m4"}
 
 // SourceDir is the directory of an unpacked source that phpize runs in,
 // relative to root: build-path when the package's composer.json names one,
-// else root when it has a config.m4, else the one directory below it that
-// has one (a PECL archive keeps package.xml beside name-version/).
+// else the one directory nearest the top that has a config.m4, down to two
+// levels (a PECL archive keeps package.xml beside name-version/, and a few,
+// xhprof's, keep the extension in a folder of that one).
 func SourceDir(root fs.FS, version string) (string, error) {
 	meta, err := ReadMeta(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -46,26 +47,42 @@ func SourceDir(root fs.FS, version string) (string, error) {
 		}
 		return bp, nil
 	}
-	if hasConfig(root, ".") {
-		return ".", nil
-	}
-	dirs, err := fs.ReadDir(root, ".")
-	if err != nil {
-		return "", err
-	}
-	found := ""
-	for _, d := range dirs {
-		if d.IsDir() && hasConfig(root, d.Name()) {
-			if found != "" {
-				return "", fmt.Errorf("both %s and %s have a config.m4", found, d.Name())
-			}
-			found = d.Name()
+	level := []string{"."}
+	for depth := 0; depth <= 2 && len(level) > 0; depth++ {
+		found, next, err := configsAt(root, level)
+		if err != nil {
+			return "", err
+		}
+		switch len(found) {
+		case 0:
+			level = next
+		case 1:
+			return found[0], nil
+		default:
+			return "", fmt.Errorf("both %s and %s have a config.m4", found[0], found[1])
 		}
 	}
-	if found == "" {
-		return "", errors.New("no config.m4 at the top of the source or one level down")
+	return "", errors.New("no config.m4 at the top of the source or two levels down")
+}
+
+// configsAt returns the directories of level that have a config.m4, and
+// the directories one level below them.
+func configsAt(root fs.FS, level []string) (found, next []string, err error) {
+	for _, dir := range level {
+		if hasConfig(root, dir) {
+			found = append(found, dir)
+		}
+		entries, err := fs.ReadDir(root, dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, d := range entries {
+			if d.IsDir() {
+				next = append(next, path.Join(dir, d.Name()))
+			}
+		}
 	}
-	return found, nil
+	return found, next, nil
 }
 
 func hasConfig(root fs.FS, dir string) bool {

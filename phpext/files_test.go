@@ -41,6 +41,8 @@ func TestSourceDir(t *testing.T) {
 		{"at the top", fstest.MapFS{"config.m4": file}, "."},
 		{"config0.m4", fstest.MapFS{"config0.m4": file}, "."},
 		{"PECL", fstest.MapFS{"package.xml": file, "apcu-5.1.28/config.m4": file}, "apcu-5.1.28"},
+		{"PECL, a level down", fstest.MapFS{"package.xml": file, "xhprof-2.3.10/extension/config.m4": file, "xhprof-2.3.10/xhprof_lib/x.php": file}, "xhprof-2.3.10/extension"},
+		{"the nearest one", fstest.MapFS{"a/config.m4": file, "a/vendor/lib/config.m4": file}, "a"},
 		{"build-path", fstest.MapFS{"composer.json": {Data: []byte(`{"php-ext": {"build-path": "ext"}}`)}, "ext/config.m4": file, "config.m4": file}, "ext"},
 		{"build-path with the version", fstest.MapFS{"composer.json": {Data: []byte(`{"php-ext": {"build-path": "x-{version}"}}`)}, "x-1.2.3/config.m4": file}, "x-1.2.3"},
 	}
@@ -53,6 +55,8 @@ func TestSourceDir(t *testing.T) {
 	for name, src := range map[string]fstest.MapFS{
 		"none":                    {"redis.c": file},
 		"two":                     {"a/config.m4": file, "b/config.m4": file},
+		"two, a level down":       {"x/a/config.m4": file, "x/b/config.m4": file},
+		"three levels down":       {"x/y/z/config.m4": file},
 		"build-path above":        {"composer.json": {Data: []byte(`{"php-ext": {"build-path": "../x"}}`)}, "config.m4": file},
 		"build-path without one":  {"composer.json": {Data: []byte(`{"php-ext": {"build-path": "ext"}}`)}, "config.m4": file},
 		"a composer.json of junk": {"composer.json": {Data: []byte(`{`)}, "config.m4": file},

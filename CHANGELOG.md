@@ -17,6 +17,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Classic mode with no declaration (C-served requests): a request whose
+  client left while it waited in its thread's inbox is not run, as it is
+  not in fiber mode.
+- A thread's time-slice timer is deleted once the watcher has stopped,
+  and the moved output buffers of a fiber are libc's memory, so a fiber
+  switch never allocates against `memory_limit` for them. An isolated
+  request taken from the queue is marked placed before its thread can
+  answer it.
 - Native functions: an argument whose struct embeds a pointer to a struct
   is filled through it, which is made where it is nil, as encoding/json
   does; `cairo.Call` returns a decoder's panic as its error. A `[N]byte`

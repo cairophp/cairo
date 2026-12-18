@@ -188,6 +188,18 @@ PHP_FUNCTION(cairo_go_call)
 	}
 }
 
+// cairo_request_over(int $id): void. Request $id's PHP on this thread is
+// over, with what ran after its answer (cairo_request_over() in
+// extension.h).
+PHP_FUNCTION(cairo_request_over)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	cairo_request_over((int64_t)id);
+}
+
 PHP_FUNCTION(cairo_guard);
 PHP_FUNCTION(cairo_next_event);
 PHP_FUNCTION(cairo_stuck);
@@ -195,6 +207,10 @@ PHP_FUNCTION(cairo_hold_calls);
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_retire, 0, 0, 1)
 	ZEND_ARG_INFO(0, reason)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_request_over, 0, 0, 1)
+	ZEND_ARG_INFO(0, id)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_next_event, 0, 0, 1)
@@ -224,6 +240,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_run_script, arginfo_cairo_run_script)
 	PHP_FE(cairo_respond, arginfo_cairo_respond)
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
+	PHP_FE(cairo_request_over, arginfo_cairo_request_over)
 	PHP_FE(cairo_wait_socket, arginfo_cairo_wait_socket)
 	PHP_FE(cairo_wait_sockets, arginfo_cairo_wait_sockets)
 	PHP_FE(cairo_wake_socket, arginfo_cairo_wake_socket)

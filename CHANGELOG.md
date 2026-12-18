@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- In isolated and classic mode a thread is given its next request once its
+  request's PHP is over, with what runs after the answer (deferred work,
+  `afterRequest()`, the code after `fastcgi_finish_request()`): a request
+  that waits meanwhile stays in the queue, where `maxQueueWait()` and the
+  other threads reach it.
 - `Adapter::toSymfony()` sets `SERVER_PORT` to the port the server listens
   on, as a web server in front of PHP-FPM does, never to the port of the
   client's Host; the request event carries the listener's port (`port`).

@@ -241,6 +241,9 @@ void cairo_plain_answer_closed(void)
 	if (call != 0 && !sent) {
 		answer_with(none, sizeof(none), "", 0);
 	}
+	if (call != 0) {
+		cairo_request_over(call);   // its PHP has ended: the thread's slot takes the next one
+	}
 	smart_str_free(&out);
 	smart_str_free(&head);
 }

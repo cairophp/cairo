@@ -27,7 +27,7 @@ cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
 |---|---|
 | Container, PECL/core extensions (redis, imagick, mongodb...) | native image `ghcr.io/cairophp/cairo:{{minor}}-php8.5-trixie` + `docker-php-ext-install` / `pecl install` (as root, then `USER cairo`) |
 | A VM/server with glibc ≥ 2.36 | glibc binary (`CAIRO_LIBC=gnu`) + its dev kit (`phpize`, `php-config` in `/opt/cairo/phpA.B`) |
-| One static file | build a static binary with `EXTRA_EXTENSIONS`, `PECL_EXTENSIONS`, `APK_PACKAGES` (`Dockerfile.static`) |
+| One static file | compile them in with the builder: `cairo-build --extensions /app/cairo.lock` ([native.md](native.md#php-extensions-in-the-static-binary)), or `Dockerfile.static` with `EXTRA_EXTENSIONS`, `PECL_EXTENSIONS`, `APK_PACKAGES` |
 
 Extensions must be thread-safe (ZTS). In the native image, `php` is the
 official image's CLI: run app commands as `cairo php ...` (or

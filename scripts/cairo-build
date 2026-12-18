@@ -1,13 +1,27 @@
 #!/usr/bin/env bash
 # The entry point of the builder image (ghcr.io/cairophp/cairo-builder): a
-# static Cairo binary with an app's native functions compiled in: its Go
-# modules (cairo.Func) and its library in Rust (the crate cairo).
+# static Cairo binary with an app's native functions compiled in, its Go
+# modules (cairo.Func) and its library in Rust (the crate cairo), and with
+# the PHP extensions of its cairo.lock.
 #
 #   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6 \
 #     --with github.com/acme/geo@v1.2.0 --with /app/go/billing -o /app/bin/cairo
 #   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6-rust \
 #     --with-rust /app/rust -o /app/bin/cairo
 #
+# In two steps, the build itself needs no network: `cairo-build fetch` with
+# the same arguments but -o first fetches what the build needs (Go modules,
+# crates, the extensions' sources, each checked against its pin) and looks
+# for vulnerabilities; the build after it, in the same container, uses only
+# what is there (the cairo CLI runs it as the user builder, with no network).
+#
+#   cairo-build fetch --extensions /ext/cairo.lock
+#   cairo-build --extensions /ext/cairo.lock -o /out/cairo
+#
+#   --extensions LOCK  the absolute path of an app's cairo.lock, whose PHP
+#                   extensions are compiled in (scripts/cairo-ext): PHP's own,
+#                   PECL packages and PIE packages pinned by their hashes, and
+#                   folders of the app's, which are relative to the lock
 #   --with MODULE   a module to add, as module@version with a full version, or
 #                   the absolute path of the directory that has its go.mod
 #                   (scripts/go-modules checks each before anything runs)
@@ -16,10 +30,11 @@
 #                   Cargo.toml and its Cargo.lock. One for a binary. Needs
 #                   the image that has Rust (its tag ends in -rust)
 #   -o FILE         where the binary is written
-#   --strict        fail when a Go module that the build reaches, or a crate
-#                   of the Rust package's Cargo.lock, has a known
-#                   vulnerability (govulncheck, cargo audit); without it they
-#                   are reported
+#   --strict        fail when a Go module that the build reaches, a crate of
+#                   the Rust package's Cargo.lock or a PIE package of the
+#                   extensions has a known vulnerability (govulncheck, cargo
+#                   audit, Packagist's advisories), or when one could not be
+#                   looked for; without it they are reported
 #   --mercure       link the Mercure hub in, which is AGPL-3.0
 #
 # The image has the libraries, PHP and Cairo's source of its release, so the
@@ -28,20 +43,30 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: cairo-build [--with module@version|directory]... [--with-rust directory] [--strict] [--mercure] -o FILE" >&2
+  echo "usage: cairo-build [fetch] [--extensions cairo.lock] [--with module@version|directory]... [--with-rust directory] [--strict] [--mercure] -o FILE" >&2
   exit 2
 }
 
+stage=""
+if [ "${1:-}" = fetch ]; then
+  stage=fetch
+  shift
+fi
 modules=()
 rust=""
+lock=""
 out=""
 check=report
 tags=nomercure
 while [ $# -gt 0 ]; do
   case "$1" in
-    --with | -o)
+    --with | -o | --extensions)
       [ $# -ge 2 ] || usage
-      if [ "$1" = -o ]; then out="$2"; else modules+=("$2"); fi
+      case "$1" in
+        -o) out="$2" ;;
+        --extensions) lock="$2" ;;
+        *) modules+=("$2") ;;
+      esac
       shift 2 ;;
     --with-rust)
       [ $# -ge 2 ] || usage
@@ -57,7 +82,22 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
-[ -n "$out" ] || usage
+if [ "$stage" = fetch ]; then
+  [ -z "$out" ] || usage
+else
+  [ -n "$out" ] || usage
+fi
+if [ -n "$lock" ]; then
+  # The lock reaches a command as one argument, and cairo-ext reads it.
+  case "$lock" in
+    /*) ;;
+    *) echo "cairo-build: --extensions '$lock' is not the absolute path of a cairo.lock" >&2; exit 2 ;;
+  esac
+  if [ ! -f "$lock" ]; then
+    echo "cairo-build: --extensions '$lock' is not a file" >&2
+    exit 2
+  fi
+fi
 # The modules go on as one list separated by spaces.
 for module in ${modules[@]+"${modules[@]}"}; do
   case "$module" in
@@ -84,5 +124,5 @@ fi
 if [ "$tags" != nomercure ]; then
   echo "cairo-build: the Mercure hub (AGPL-3.0) is linked in: read its license before you give this binary, or a service that it runs, to others (third_party/NOTICES)" >&2
 fi
-GO_MODULES="${modules[*]-}" RUST_MODULE="$rust" GO_VULNCHECK="$check" CAIRO_TAGS="$tags" \
-  exec "$(dirname "$0")/build-static.sh" "$CAIRO_PHP_VERSION" "$out"
+STAGE="$stage" PHP_EXT_LOCK="$lock" GO_MODULES="${modules[*]-}" RUST_MODULE="$rust" GO_VULNCHECK="$check" CAIRO_TAGS="$tags" \
+  exec "$(dirname "$(readlink -f "$0")")/build-static.sh" "$CAIRO_PHP_VERSION" ${out:+"$out"}

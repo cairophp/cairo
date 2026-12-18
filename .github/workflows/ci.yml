@@ -273,6 +273,7 @@ jobs:
           go-version: "1.27"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the builder image
+        id: builder
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -357,6 +358,53 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: go test ./test -count=1 -v
+      # The PHP extensions of test/testdata/ext/cairo.lock compiled in, the
+      # way the cairo CLI builds them: one of PHP's own, a PECL package, a
+      # PIE package and a folder of the app's. The context has the lock and
+      # the app's extension folders alone; the sources are fetched and
+      # checked in one step, and the build is a step with no network, as
+      # the user builder, which cannot write the app's files. Then what the
+      # builder refuses: an archive that is not the one its pin names, and
+      # an extension that defines what libc and Cairo define.
+      - name: Build a binary with extensions
+        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
+        run: |
+          app="$(mktemp -d)"
+          cp -R test/testdata/ext/. "$app"
+          build() {
+            sed "s/LOCK/$1/g" > "$RUNNER_TEMP/Dockerfile.ext" <<'EOF'
+          FROM cairo-builder AS build
+          COPY . /app
+          USER builder
+          RUN ["cairo-build", "fetch", "--extensions", "/app/LOCK"]
+          RUN --network=none ["cairo-build", "--extensions", "/app/LOCK", "-o", "/work/out/cairo"]
+          FROM scratch
+          COPY --from=build /work/out/cairo /cairo
+          EOF
+            docker buildx build --builder default --progress plain -f "$RUNNER_TEMP/Dockerfile.ext" --output "type=local,dest=$2" "$app"
+          }
+          time build cairo.lock dist-ext
+          file dist-ext/cairo
+          ls -lh dist-ext/cairo
+          dist-ext/cairo version
+          test "$(dist-ext/cairo version | grep -c '^  extension ')" = 4
+          dist-ext/cairo version | grep -qx "  extension psr: pecl psr-1.2.0 sha256:9c3d2a0d9770916d86e2bc18dfe6513ad9b2bfe00f0d03c1531ef403bee38ebe"
+          dist-ext/cairo version | grep -q "^  extension redis: pie phpredis/phpredis 6.4.0RC3 commit:a56db95f3b6add7180ae810f9d2aa1754b9f6426 files:h1:"
+          test "$(dist-ext/cairo php -r 'echo function_exists("shmop_open") ? "shmop" : "-", " ", interface_exists("Psr\Log\LoggerInterface") ? "psr" : "-", " ", hello_world(), " ", hello_world();')" = "shmop psr hello 1 hello 2"
+          # phpredis's connection goes through Cairo's streams: refused at once.
+          test "$(dist-ext/cairo php -r 'try { (new Redis())->connect("127.0.0.1", 1, 1.0); } catch (RedisException $e) { echo "refused"; }')" = refused
+          refused() {
+            if build "$1" "$RUNNER_TEMP/refused" > refused.log 2>&1; then
+              echo "the builder built $1" >&2
+              exit 1
+            fi
+            grep -E 'cairo-ext|refused|define' refused.log | tail -20
+          }
+          refused bad-sum.lock
+          grep -q "and cairo.lock pins 0000000000000000000000000000000000000000000000000000000000000000" refused.log
+          refused clash.lock
+          grep -q "extension clash defines strlen, which libc" refused.log
+          grep -q "extension clash defines cairo_clash_probe, a name of Cairo's own" refused.log
 
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,

@@ -316,3 +316,45 @@ COPY --chown=cairo:cairo . /app
 - `cairo version` lists the added modules with checksums.
 - Compiled code runs with the server's rights; a module's `init()` runs at
   every start (`cairo php` too). Add only code you trust, pinned.
+
+## PHP extensions in the static binary
+
+The builder compiles the `extensions` of an app's `cairo.lock` into the
+binary, on the PHP and libraries it has: PHP's own that the release leaves
+out, PECL packages, PIE packages (Packagist's type `php-ext`) and folders of
+the app's. Each source is pinned and checked before it is unpacked:
+
+```json
+{"extensions": [
+  {"name": "soap"},
+  {"name": "psr", "pecl": "psr-1.2.0", "sha256": "<SHA-256 of the archive>"},
+  {"name": "redis", "pie": "phpredis/phpredis", "version": "6.4.0RC3",
+   "commit": "<40 hex>", "url": "https://api.github.com/repos/phpredis/phpredis/zipball/<commit>",
+   "files": "h1:<hash of the unpacked files>", "options": ["--disable-redis-json"]},
+  {"name": "hello", "path": "ext/hello", "options": ["--enable-hello"]}
+]}
+```
+
+```dockerfile
+FROM ghcr.io/cairophp/cairo-builder:{{minor}}-php8.6 AS build
+COPY cairo.lock /app/cairo.lock
+COPY ext/ /app/ext/
+USER builder
+RUN ["cairo-build", "fetch", "--extensions", "/app/cairo.lock"]
+RUN --network=none ["cairo-build", "--extensions", "/app/cairo.lock", "-o", "/work/out/cairo"]
+```
+
+- `cairo-build fetch` (same arguments, no `-o`) does all that needs the
+  network; the build after it in the same container needs none. Add
+  `--with`/`--with-rust` to both for native functions in the same binary.
+- Options are configure's own (`--enable-x`, `--with-x=value`), one each,
+  and only those the extension declares. Extensions build in list order;
+  one that needs another's headers comes after it.
+- Refused: a Zend extension (Xdebug: use the `-trixie` image or the glibc
+  binary), a PIE package that is not thread-safe or not for Linux, an
+  extension the binary has already, and one that defines a name the binary
+  defines (the build names both).
+- C libraries an extension needs: `apk add` (`apt-get install` on `-gnu`)
+  as root before `USER builder`, the static `.a` packages too.
+- `--strict` stops on a Packagist advisory of a PIE package; PECL has no
+  advisory feed. `cairo version` lists each extension with what pinned it.

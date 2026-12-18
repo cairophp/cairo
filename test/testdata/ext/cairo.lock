@@ -1,0 +1,16 @@
+{
+  "extensions": [
+    {"name": "shmop"},
+    {"name": "psr", "pecl": "psr-1.2.0", "sha256": "9c3d2a0d9770916d86e2bc18dfe6513ad9b2bfe00f0d03c1531ef403bee38ebe"},
+    {
+      "name": "redis",
+      "pie": "phpredis/phpredis",
+      "version": "6.4.0RC3",
+      "commit": "a56db95f3b6add7180ae810f9d2aa1754b9f6426",
+      "url": "https://api.github.com/repos/phpredis/phpredis/zipball/a56db95f3b6add7180ae810f9d2aa1754b9f6426",
+      "files": "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "options": ["--disable-redis-json"]
+    },
+    {"name": "hello", "path": "ext/hello", "options": ["--enable-hello"]}
+  ]
+}

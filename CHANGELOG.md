@@ -9,6 +9,8 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `cairo-build` is on the builder image's `PATH`, as a Dockerfile's
+  `RUN cairo-build ...` has it.
 - The admin client (`cairo admin`, and `admin.Dial` for the CLI) connects
   only to a socket of the user's in a directory that the user alone may
   use, the rule the server already followed (`admin.CheckDir`), and
@@ -65,6 +67,24 @@ change the PHP API; patch versions do not.
   GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
   not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
   checked so (a release from before attestations, or no `gh`).
+- The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
+  extensions into the static binary: `cairo-build --extensions LOCK` builds
+  the `extensions` of an app's `cairo.lock` on the PHP and libraries of the
+  image, so a build compiles the extensions and links, where a build of
+  `Dockerfile.static` with other extensions builds PHP and the Go packages
+  again. An extension is one of PHP's own that the
+  release leaves out, a PECL package pinned by the SHA-256 of its archive,
+  a PIE package (Packagist's type `php-ext`) pinned by its commit and the
+  hash of its files, or a folder of the app's; each source is checked
+  against its pin before it is unpacked, and nothing of PIE's own program
+  runs. A Zend extension, a PIE package that is not thread-safe or not for
+  Linux, an extension the binary has, and one that defines a name the
+  binary defines are refused, and the binary is run with its extensions
+  before it is kept. `cairo version` names each extension with what pinned
+  it. `cairo-build fetch` does what needs the network first, so that the
+  build after it needs none, and `--strict` also stops on Packagist's
+  advisories of a PIE package. An app's build runs as the image's user
+  `builder`, who cannot change its libraries and PHP.
 
 ### Security
 

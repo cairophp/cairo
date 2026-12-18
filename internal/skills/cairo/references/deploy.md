@@ -25,9 +25,10 @@ cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
 
 | Need | Use |
 |---|---|
-| Container, PECL/core extensions (redis, imagick, mongodb...) | native image `ghcr.io/cairophp/cairo:{{minor}}-php8.5-trixie` + `docker-php-ext-install` / `pecl install` (as root, then `USER cairo`) |
+| One static file, or an image of it (scratch) | the CLI: `cairo ext add` (PHP's own, `--pecl`, `--pie`, `--folder`), then `cairo build`, or `cairo docker [--scratch]` ([cli.md](cli.md)); by hand, the builder: `cairo-build --extensions /app/cairo.lock` ([native.md](native.md#php-extensions-in-the-static-binary)), or `Dockerfile.static` with `EXTRA_EXTENSIONS`, `PECL_EXTENSIONS` (`name-version=sha256`), `APK_PACKAGES` |
+| Container, PECL/core extensions (redis, imagick, mongodb...) | the same pins on the Debian image: `cairo build --debian`, `cairo docker --debian`; by hand, native image `ghcr.io/cairophp/cairo:{{minor}}-php8.5-trixie` + `docker-php-ext-install` / `pecl install` (as root, then `USER cairo`) |
 | A VM/server with glibc ≥ 2.36 | glibc binary (`CAIRO_LIBC=gnu`) + its dev kit (`phpize`, `php-config` in `/opt/cairo/phpA.B`) |
-| One static file | compile them in with the builder: `cairo-build --extensions /app/cairo.lock` ([native.md](native.md#php-extensions-in-the-static-binary)), or `Dockerfile.static` with `EXTRA_EXTENSIONS`, `PECL_EXTENSIONS`, `APK_PACKAGES` |
+| A Zend extension (Xdebug), or one shipped only as a `.so` (ionCube) | the native image or the glibc binary, which load it as a file (ZTS build for that PHP) |
 
 Extensions must be thread-safe (ZTS). In the native image, `php` is the
 official image's CLI: run app commands as `cairo php ...` (or

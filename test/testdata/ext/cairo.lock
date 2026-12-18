@@ -8,7 +8,7 @@
       "version": "6.4.0RC3",
       "commit": "a56db95f3b6add7180ae810f9d2aa1754b9f6426",
       "url": "https://api.github.com/repos/phpredis/phpredis/zipball/a56db95f3b6add7180ae810f9d2aa1754b9f6426",
-      "files": "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "files": "h1:6/XjYsXU381F2QCtfKPyCA2S3IABNEDhwQIk5EdFteY=",
       "options": ["--disable-redis-json"]
     },
     {"name": "hello", "path": "ext/hello", "options": ["--enable-hello"]}

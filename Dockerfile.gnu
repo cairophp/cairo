@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
+# The user that an app's build runs as in the builder image (below).
+RUN useradd --create-home --uid 10001 builder
 WORKDIR /src
 # The libraries and PHP, cached apart from Cairo's code as in Dockerfile.static.
 ARG PHP_VERSION=8.6.0
@@ -24,8 +26,13 @@ COPY scripts/php-sha256 scripts/
 COPY scripts/php-patches scripts/php-patches
 RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./
+# Go's modules are the builder's user's, who may add an app's.
+ENV GOPATH=/go
+RUN mkdir -p /go && chown builder /go
+USER builder
 RUN go mod download
-COPY . .
+USER root
+COPY --chown=builder . .
 ARG CAIRO_VERSION=dev
 # What the stages below build, and what the builder says of itself.
 ENV CAIRO_PHP_VERSION=$PHP_VERSION CAIRO_VERSION=$CAIRO_VERSION
@@ -35,13 +42,31 @@ ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 RUN --mount=type=cache,target=/root/.cache/go-build scripts/build-static.sh "$CAIRO_PHP_VERSION" /out/cairo
 
 # The builder, ghcr.io/cairophp/cairo-builder:0.18-php8.6-gnu: this build's
-# libraries, PHP and source, for a binary with an app's Go modules in it
-# (scripts/cairo-build, its entry point). One build here leaves Go's caches
+# libraries, PHP and source, for a binary with an app's Go modules and PHP
+# extensions in it (scripts/cairo-build, its entry point, also on PATH as
+# cairo-build). One build here leaves Go's caches
 # of Cairo's packages and of govulncheck in the image, so a build of an
 # app's is a compile of what it adds and a link. Not a stage of the binary:
 #   docker build -f Dockerfile.gnu --target builder -t cairo-builder .
 FROM source AS builder
+# An app's build runs as the user builder (the cairo CLI's): it writes what
+# a build makes, Go's build cache, WORK's outputs and the headers that one
+# extension installs for the next (PHP's include/php/ext), and cannot change
+# the libraries and PHP above. The image's user stays root, which older
+# CLIs run it as. cairo-ext builds the extensions (scripts/build-static.sh).
+RUN CGO_ENABLED=0 GOCACHE=/tmp/go-ext go build -trimpath -o /usr/local/bin/cairo-ext ./scripts/cairo-ext \
+    && rm -rf /tmp/go-ext \
+    && ln -s /src/scripts/cairo-build /usr/local/bin/cairo-build \
+    && mkdir /var/cache/go-build \
+    && chown builder /src /work /var/cache/go-build "/opt/cairo/php${CAIRO_PHP_VERSION%.*}/include/php/ext"
+ENV GOCACHE=/var/cache/go-build
+USER builder
 RUN scripts/cairo-build -o /tmp/cairo && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
+USER root
+# What the cairo CLI may ask of this builder: 2 is a build in two steps
+# (cairo-build fetch, then the build with no network, as the user builder)
+# and --extensions. A builder with no label is run whole, as root.
+LABEL io.cairophp.cairo-build="2"
 ENTRYPOINT ["/src/scripts/cairo-build"]
 
 # The builder with Rust, ghcr.io/cairophp/cairo-builder:0.18-php8.6-gnu-rust: the
@@ -51,10 +76,13 @@ ENTRYPOINT ["/src/scripts/cairo-build"]
 # an app's library shares with it in cargo's cache:
 #   docker build -f Dockerfile.gnu --target builder-rust -t cairo-builder-rust .
 FROM builder AS builder-rust
-RUN scripts/install-rust.sh
+RUN scripts/install-rust.sh && mkdir /var/cache/cargo && chown builder /var/cache/cargo
+ENV CARGO_HOME=/var/cache/cargo
+USER builder
 RUN scripts/cairo-build --with-rust /src/examples/native-rust -o /tmp/cairo \
     && /tmp/cairo funcs | grep -q monitor.uptime \
     && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
+USER root
 
 FROM scratch
 COPY --from=build /out/cairo /out/cairo-dev.tar.gz /

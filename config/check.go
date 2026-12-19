@@ -12,7 +12,6 @@ var (
 	versionRE = regexp.MustCompile(`^v?\d+\.\d+(\.\d+)?(-[0-9A-Za-z.]+)?$`)
 	phpRE     = regexp.MustCompile(`^8\.\d+(\.\d+)?$`)
 	iniKeyRE  = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,128}$`)
-	nameRE    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}$`)
 )
 
 // resolve makes the file's relative paths relative to dir, the file's own
@@ -176,23 +175,6 @@ func (f *File) checkTLS(at string, t *TLS) error {
 func (f *File) checkTracing() error {
 	if t := f.Tracing; t != nil && t.Sample != nil && (*t.Sample < 0 || *t.Sample > 1) {
 		return f.at("tracing.sample", "want a share between 0 and 1")
-	}
-	return nil
-}
-
-func (f *File) checkBuild() error {
-	for i, names := range [][]string{f.Build.Extensions, f.Build.PECL} {
-		key := []string{"build.extensions", "build.pecl"}[i]
-		for _, name := range names {
-			if !nameRE.MatchString(name) {
-				return f.at(key, "not an extension's name: %q", name)
-			}
-		}
-	}
-	for _, m := range f.Build.Go {
-		if m == "" || strings.ContainsAny(m, " \t\n\"'`$;&|<>") {
-			return f.at("build.go", "want module@version or a directory, got %q", m)
-		}
 	}
 	return nil
 }

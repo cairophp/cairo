@@ -93,9 +93,16 @@ tracing:
 admin:
   socket: auto                 # auto, a path, or false
 
-build:                         # read by the CLI to build a custom binary
-  extensions: [intl, gmp]
-  pecl: [redis]
+build:                         # read by the CLI to build the app's runtime
+  extensions: [soap, shmop]    # PHP's own that the release leaves out
+  pecl: [apcu]                 # name, or name-version (apcu-5.1.28)
+  pie:                         # Packagist packages of the type php-ext
+    - package: phpredis/phpredis
+      version: ^6.3            # a constraint; cairo.lock pins the version
+      options: [--enable-redis-zstd]
+  folders:                     # an extension in a folder of the app's
+    - path: ext/billing        # relative to the app, as cairo.lock has it
+  apk: [zstd-dev, zstd-static] # Alpine packages of the static libraries they need
   go: [example.com/geo@v1.2.3]
   rust: native/
 ```

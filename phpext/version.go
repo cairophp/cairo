@@ -65,6 +65,10 @@ func ParseVersion(s string) (Version, error) {
 	return v, nil
 }
 
+// Stable says whether v is a release that Composer takes as stable: no
+// alpha, beta, RC or -dev (a patch, 1.0.0-p1, is stable).
+func (v Version) Stable() bool { return v.stab >= stabStable && !v.dev }
+
 // Compare is -1, 0 or 1 as v is before, the same as or after w.
 func (v Version) Compare(w Version) int {
 	for i := range 4 {

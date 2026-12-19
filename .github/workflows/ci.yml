@@ -190,6 +190,31 @@ jobs:
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/ > answer 2>/dev/null && break; sleep 0.2; done
           docker logs app
           test "$(cat answer)" = shmop
+      # The extensions of test/testdata/ext's cairo.lock built on it, as the
+      # cairo CLI's Debian build does (cairo build --debian): cairo-ext
+      # sources fetches and checks each pinned source, and the image's own
+      # tools build them with no network.
+      - name: Build the extensions of a lock on it
+        run: |
+          app="$(mktemp -d)"
+          cp -R test/testdata/ext/. "$app"
+          cat > "$app/Dockerfile" <<'EOF'
+          FROM cairo-native
+          USER root
+          COPY cairo.lock /ext/cairo.lock
+          COPY ext/hello /ext/ext/hello
+          RUN ["docker-php-source", "extract"]
+          RUN ["cairo-ext", "sources", "-lock", "/ext/cairo.lock", "-into", "/usr/src/php/ext"]
+          RUN --network=none ["docker-php-ext-configure", "redis", "--disable-redis-json"]
+          RUN --network=none ["docker-php-ext-configure", "hello", "--enable-hello"]
+          RUN --network=none ["docker-php-ext-install", "shmop", "mailparse", "redis", "hello"]
+          RUN ["docker-php-source", "delete"]
+          USER cairo
+          EOF
+          docker buildx build --builder default --progress plain --load -t cairo-native-ext "$app"
+          test "$(docker run --rm --entrypoint cairo cairo-native-ext php -r '
+            foreach (["shmop", "mailparse", "redis", "hello"] as $e) { echo extension_loaded($e) ? $e : "no-$e", " "; }')" = "shmop mailparse redis hello "
+          test "$(docker image inspect --format '{{index .Config.Labels "io.cairophp.cairo-ext"}}' cairo-native)" = 1
 
   # A static binary with more extensions built in (Dockerfile.static's
   # PECL_EXTENSIONS and EXTRA_EXTENSIONS), for the newest PHP.

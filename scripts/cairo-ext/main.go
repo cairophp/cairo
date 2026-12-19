@@ -15,6 +15,12 @@
 // entries and the flags that link them, for scripts/build-static.sh. prove
 // runs the binary: php -m lists the release's modules and exactly the added
 // ones, php --ri answers for each, and a server answers on several threads.
+//
+// The Debian image has it for sources alone, which fetches and checks the
+// sources as fetch does and leaves each where docker-php-ext-install builds
+// one, for the image's PHP to build and load:
+//
+//	cairo-ext sources -lock /ext/cairo.lock -into /usr/src/php/ext
 package main
 
 import (
@@ -40,6 +46,8 @@ func main() {
 		err = buildCommand(os.Args[2:])
 	case "prove":
 		err = proveCommand(os.Args[2:])
+	case "sources":
+		err = sourcesCommand(os.Args[2:])
 	default:
 		usage()
 	}
@@ -50,7 +58,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: cairo-ext fetch|build|prove -lock cairo.lock ...")
+	fmt.Fprintln(os.Stderr, "usage: cairo-ext fetch|build|prove|sources -lock cairo.lock ...")
 	os.Exit(2)
 }
 

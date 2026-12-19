@@ -164,6 +164,15 @@ change the PHP API; patch versions do not.
   They are checked with the rules of `cairo.lock`'s entries, and so are
   `build.extensions` (a name is a letter, then letters, digits and `_`)
   and `build.pecl` (a name, or name-version).
+- The native image (`-trixie`) has `cairo-ext sources`, which fetches the
+  pinned sources of an app's `cairo.lock` and checks each as the builder
+  does, and leaves it where the image's `docker-php-ext-install` builds an
+  extension: the cairo CLI's Debian build (`cairo build --debian`) builds
+  the same sources as the static one.
+- The skills tell agents of the CLI's `cairo ext add --pie` and
+  `--folder`, `cairo ext update` and `check`, `cairo build --debian` and
+  `--strict` and `cairo docker --scratch`, and to show a person the
+  repository and commit of a new PIE package before its pin is committed.
 
 ### Security
 

@@ -149,7 +149,7 @@ func (f fetcher) fetch(e phpext.Extension) error {
 			return checkMeta(e, dir, f.php)
 		})
 	case phpext.Path:
-		return copyFolder(f.lockDir, e.Path, dir)
+		return phpext.CopyFolder(f.lockDir, e.Path, dir, nil)
 	}
 	return f.phpOwn(e, dir)
 }

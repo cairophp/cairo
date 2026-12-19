@@ -107,12 +107,12 @@ func (c compiler) compatLib() (string, error) {
 
 func (c compiler) compile(e phpext.Extension) (compiled, error) {
 	root := filepath.Join(c.src, strings.ToLower(e.Name))
-	rel, err := phpext.SourceDir(os.DirFS(root), c.versionOf(e))
+	rel, err := phpext.SourceDir(os.DirFS(root), versionOf(e, c.phpVersion))
 	if err != nil {
 		return compiled{}, err
 	}
 	dir := filepath.Join(root, filepath.FromSlash(rel))
-	if err := c.checkOptions(e, root, dir); err != nil {
+	if err := checkOptions(e, root, dir); err != nil {
 		return compiled{}, err
 	}
 	var files string
@@ -142,21 +142,22 @@ func (c compiler) compile(e phpext.Extension) (compiled, error) {
 	return one, err
 }
 
-// versionOf is the version build-path's {version} stands for.
-func (c compiler) versionOf(e phpext.Extension) string {
+// versionOf is the version build-path's {version} stands for: php is the
+// PHP's, for one of its own.
+func versionOf(e phpext.Extension, php string) string {
 	switch e.Kind() {
 	case phpext.PIE:
 		return e.Version
 	case phpext.PECL:
 		return e.PECL[strings.LastIndex(e.PECL, "-")+1:]
 	case phpext.PHP:
-		return c.phpVersion
+		return php
 	}
 	return ""
 }
 
 // checkOptions refuses an option that the extension does not declare.
-func (c compiler) checkOptions(e phpext.Extension, root, dir string) error {
+func checkOptions(e phpext.Extension, root, dir string) error {
 	declared, err := phpext.DeclaredOptions(os.DirFS(dir))
 	if err != nil {
 		return err

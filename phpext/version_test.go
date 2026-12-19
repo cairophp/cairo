@@ -30,6 +30,19 @@ func TestVersionOrder(t *testing.T) {
 	}
 }
 
+func TestStable(t *testing.T) {
+	for s, stable := range map[string]bool{"6.3.0": true, "v1.2": true, "1.0.0-p1": true,
+		"6.4.0RC3": false, "2.0.0-beta.2": false, "1.0.0alpha1": false, "1.2.0-dev": false, "1.2.0beta2-dev": false} {
+		v, err := ParseVersion(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Stable() != stable {
+			t.Errorf("%s: Stable() is %v", s, v.Stable())
+		}
+	}
+}
+
 func TestConstraintAllows(t *testing.T) {
 	tests := []struct {
 		constraint string

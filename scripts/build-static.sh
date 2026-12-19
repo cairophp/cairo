@@ -35,6 +35,18 @@
 #                       are removed
 #   STAGE=php           stop after PHP is built and its sources are removed
 #                       (Dockerfile.static caches each stage as its own layer)
+#   STAGE=fetch         do what needs the network and stop: the Go modules, the
+#                       crates of RUST_MODULE, the sources of PHP_EXT_LOCK and
+#                       the look for vulnerabilities. A build after it with the
+#                       same inputs and WORK needs no network (cairo-build fetch)
+#   PHP_EXT_LOCK        an app's cairo.lock, whose PHP extensions are compiled
+#                       in by scripts/cairo-ext: each source is fetched and
+#                       checked against its pin, built as PHP builds its own,
+#                       checked for symbols that the binary defines already,
+#                       linked whole, and the binary is run with them (php -m,
+#                       php --ri, a server on 4 threads). Needs a build without
+#                       extensions in WORK first, whose modules it lists
+#                       ($WORK/php-modules.txt)
 #   CAIRO_VERSION       what `cairo version` prints (default: dev)
 #   CAIRO_TAGS          Go build tags (default: deprecated_topic,deprecated_claim,
 #                       which the Mercure hub needs for clients of the protocol
@@ -81,7 +93,8 @@ else
   PREFIX="${PHP_PREFIX:-$WORK/php}"
 fi
 JOBS="$(nproc)"
-mkdir -p "$DEPS" "$(dirname "$OUT")"
+mkdir -p "$DEPS"
+[ -n "${STAGE:-}" ] || mkdir -p "$(dirname "$OUT")"
 
 # PHP has faster code for what a CPU can do beyond x86-64's baseline (SHA-NI
 # for SHA-256, SSSE3 and AVX2 for base64, SSE4.2 for crc32 and addslashes) and
@@ -121,10 +134,10 @@ built() { [ -e "$WORK/.built-$1" ]; }
 mark() { touch "$WORK/.built-$1"; }
 
 # Downloads the archive at $1 and unpacks it into $WORK, after checking it
-# against the SHA-256 in $2 when there is one. A server that answers with an
-# error once is asked again (GitHub's release downloads did, and failed the
-# build): into a file, because a retry into a pipe would send tar the first
-# bytes twice.
+# against the SHA-256 in $2 when there is one, and keeps it when $3 is keep.
+# A server that answers with an error once is asked again (GitHub's release
+# downloads did, and failed the build): into a file, because a retry into a
+# pipe would send tar the first bytes twice.
 fetch() {
   local archive="$WORK/${1##*/}"
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$1"
@@ -134,7 +147,7 @@ fetch() {
     [ "$sum" = "$2" ] || { echo "$1 has SHA-256 $sum, expected $2" >&2; exit 1; }
   fi
   tar -xf "$archive" -C "$WORK"
-  rm -f "$archive"
+  [ "${3:-}" = keep ] || rm -f "$archive"
 }
 
 # libcurl, built small: TLS through OpenSSL and zlib, nothing else (no LDAP,
@@ -249,13 +262,16 @@ if [ "${STAGE:-}" = libs ]; then
   exit 0
 fi
 
+PHP_SHA256="${PHP_SHA256:-$(awk -v v="$PHP_VERSION" '$1 == v { print $2 }' "$ROOT/scripts/php-sha256")}"
+# The archive of PHP's source stays in WORK: PHP's own extensions that the
+# build leaves out are built from it for an app (PHP_EXT_LOCK).
+PHP_ARCHIVE="$WORK/php-${PHP_VERSION}.tar.xz"
 if ! built "php-$PHP_VERSION"; then
 if [ -z "${PHP_SRC:-}" ]; then
-  PHP_SHA256="${PHP_SHA256:-$(awk -v v="$PHP_VERSION" '$1 == v { print $2 }' "$ROOT/scripts/php-sha256")}"
   [ -n "$PHP_SHA256" ] || { echo "PHP $PHP_VERSION: no SHA-256 in scripts/php-sha256 (or PHP_SHA256)" >&2; exit 1; }
   # php.net's archive is the release's own file, where GitHub makes its
   # archive of a tag when it is asked for and promises no identical bytes.
-  fetch "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz" "$PHP_SHA256"
+  fetch "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz" "$PHP_SHA256" keep
   PHP_SRC="$WORK/php-${PHP_VERSION}"
 fi
 
@@ -329,6 +345,10 @@ done
     $OPCACHE ${PHP_EXTENSIONS:-$DEFAULT_EXTENSIONS} ${EXTRA_EXTENSIONS:-}
   make -j"$JOBS"
   make install
+  # The directory of shared extensions, which make install leaves out where
+  # PHP has none: the kit below packs it, and an app's build in the builder
+  # runs as a user that cannot make it.
+  mkdir -p "$("$PREFIX/bin/php-config" --extension-dir)"
 )
 mark "php-$PHP_VERSION"
 fi
@@ -343,18 +363,36 @@ if [ -n "$PHP_CPU_PATHS" ] && [ "$(nm "$PREFIX/lib/libphp.a" 2>/dev/null | grep 
   exit 1
 fi
 
+# libpq's calls to poll() go to cairo_libpq_poll(), which parks the fiber
+# that waits for the server (internal/sapi/libpq_wait.c); nothing else in
+# the binary is renamed. Only now: PHP's configure links test programs with
+# libpq, which have no cairo_libpq_poll(). Once, where the archive still
+# calls poll(): a build after it may be one of a user that cannot write the
+# archive (the builder image's).
+if [ "$(nm "$DEPS/lib/libpq.a" 2>/dev/null | grep -c ' U poll$' || true)" != 0 ]; then
+  objcopy --redefine-sym poll=cairo_libpq_poll "$DEPS/lib/libpq.a"
+fi
+
 if [ "${STAGE:-}" = php ]; then
-  # Keep only what the Go build links: the installed libraries and PHP.
-  find "$WORK" -mindepth 1 -maxdepth 1 ! -name deps ! -name php ! -name '.built-*' -exec rm -rf {} +
+  # Keep only what the Go build links: the installed libraries and PHP, and
+  # PHP's source for the extensions an app adds.
+  find "$WORK" -mindepth 1 -maxdepth 1 ! -name deps ! -name php ! -name '.built-*' \
+    ! -name "php-$PHP_VERSION.tar.xz" -exec rm -rf {} +
   echo "libraries and PHP $PHP_VERSION built in $WORK"
   exit 0
 fi
 
-# libpq's calls to poll() go to cairo_libpq_poll(), which parks the fiber
-# that waits for the server (internal/sapi/libpq_wait.c); nothing else in
-# the binary is renamed. Only now: PHP's configure links test programs with
-# libpq, which have no cairo_libpq_poll(). Renaming twice changes nothing.
-objcopy --redefine-sym poll=cairo_libpq_poll "$DEPS/lib/libpq.a"
+# Splits library flags into those linked in ($static) and glibc's own, which
+# stay shared ($shared).
+split_glibc() {
+  local flag
+  for flag in "$@"; do
+    case "$flag" in
+      -lc | -lm | -ldl | -lrt | -lpthread | -lresolv | -lutil | -lcrypt | -pthread) shared="$shared $flag" ;;
+      *) static="$static $flag" ;;
+    esac
+  done
+}
 
 PHP_CONFIG="$PREFIX/bin/php-config"
 export CGO_ENABLED=1
@@ -372,20 +410,21 @@ if [ -z "$GLIBC" ]; then
   WRAP="$WRAP -Wl,--wrap=res_search -Wl,--wrap=getnameinfo"
   export CGO_LDFLAGS="$WRAP -Wl,--start-group $LIBS -Wl,--end-group -lstdc++ -lm"
   EXTLDFLAGS="-static -Wl,-Map=$WORK/cairo.map"
+  # What cairo-ext compares the symbols of an extension with: all of it.
+  EXT_CHECK_LIBS="-L$PREFIX/lib -L$DEPS/lib $LIBS -lstdc++ -lm -lc"
+  EXT_CHECK_SHARED=""
 else
   # Every library is linked in but glibc's own, which stay shared: a program
   # that links glibc statically cannot load an extension either. The
   # distro's .so files sit next to its .a files, so -Bstatic picks the
   # archives. --export-dynamic lets an extension find PHP's functions.
   static="" shared=""
-  for flag in $LIBS; do
-    case "$flag" in
-      -lc | -lm | -ldl | -lrt | -lpthread | -lresolv | -lutil | -lcrypt | -pthread) shared="$shared $flag" ;;
-      *) static="$static $flag" ;;
-    esac
-  done
+  # shellcheck disable=SC2086
+  split_glibc $LIBS
   export CGO_LDFLAGS="$WRAP -Wl,-Bstatic -Wl,--start-group $static -l:libstdc++.a -Wl,--end-group -Wl,-Bdynamic $shared -lm"
   EXTLDFLAGS="-Wl,--export-dynamic -static-libgcc"
+  EXT_CHECK_LIBS="-L$PREFIX/lib -L$DEPS/lib $static -l:libstdc++.a -l:libc_nonshared.a"
+  EXT_CHECK_SHARED="libc.so.6 libm.so.6 libresolv.so.2 libcrypt.so.1"
 fi
 
 cd "$ROOT"
@@ -399,12 +438,40 @@ if [ -n "$STATIC_MEMMOVE" ]; then
   fi
 fi
 TAGS="netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}"
+
+# What a fetch (STAGE=fetch) was made for. A build of the same inputs in the
+# same WORK after it does nothing that needs the network: the modules are in
+# go.mod and Go's cache, the crates in cargo's, the sources of the extensions
+# in WORK, and the look for vulnerabilities was made.
+fetch_key() {
+  printf '%s\n' "php $PHP_VERSION" "modules ${GO_MODULES:-}" "rust ${RUST_MODULE:-}" \
+    "check ${GO_VULNCHECK:-}" "tags ${CAIRO_TAGS:-}"
+  if [ -n "${PHP_EXT_LOCK:-}" ]; then sha256sum < "$PHP_EXT_LOCK"; fi
+  if [ -n "${RUST_MODULE:-}" ]; then sha256sum < "$RUST_MODULE/Cargo.lock"; fi
+}
+FETCHED=""
+if [ "${STAGE:-}" != fetch ] && [ -f "$WORK/fetched" ] && [ "$(cat "$WORK/fetched")" = "$(fetch_key)" ]; then
+  FETCHED=1
+  # Nothing is looked up again: what was not fetched fails at once.
+  export GOPROXY=off CARGO_NET_OFFLINE=true
+fi
+
+# scripts/cairo-ext builds the extensions: the builder image has it built.
+EXT_TOOL="$(command -v cairo-ext || true)"
+if [ -n "${PHP_EXT_LOCK:-}" ] && [ -z "$EXT_TOOL" ]; then
+  EXT_TOOL="$WORK/ext/cairo-ext"
+  mkdir -p "$WORK/ext"
+  CGO_ENABLED=0 go build -trimpath -o "$EXT_TOOL" ./scripts/cairo-ext
+fi
+
 if [ -n "${GO_MODULES:-}" ]; then
   # A module's go.mod cannot make the build fetch another Go.
   export GOTOOLCHAIN=local
-  # Split at spaces and nothing more: no pattern in a value is expanded.
-  read -r -a modules <<< "$GO_MODULES"
-  go run ./scripts/go-modules "${modules[@]}"
+  if [ -z "$FETCHED" ]; then
+    # Split at spaces and nothing more: no pattern in a value is expanded.
+    read -r -a modules <<< "$GO_MODULES"
+    go run ./scripts/go-modules "${modules[@]}"
+  fi
 fi
 if [ -n "${RUST_MODULE:-}" ]; then
   # cmd/cairo/rust.go links the library, which is built below.
@@ -433,7 +500,7 @@ looked() {
     *) echo "$tool could not look for known vulnerabilities (status $status); the build goes on" >&2 ;;
   esac
 }
-if [ -n "${GO_VULNCHECK:-}" ]; then
+if [ -n "${GO_VULNCHECK:-}" ] && [ -z "$FETCHED" ]; then
   # The version of the Makefile's vuln target, built with this Go. Without
   # the linker flags, which are the binary's: the tool itself would be
   # linked with them (--wrap of functions it calls), and reading the
@@ -442,23 +509,77 @@ if [ -n "${GO_VULNCHECK:-}" ]; then
   CGO_LDFLAGS="" GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "$TAGS" ./cmd/cairo || status=$?
   looked govulncheck "$status" 3
   if [ -n "${RUST_MODULE:-}" ]; then
-    # Before cargo builds, which runs the build scripts of the crates.
+    # Before cargo builds, which runs the build scripts of the crates. The
+    # database is the user's own, not in CARGO_HOME, which the image's users
+    # share: cargo audit reads no remote of a clone that another user owns,
+    # so root (who runs the image whole) could not update the builder's.
     status=0
-    cargo audit --file "$RUST_MODULE/Cargo.lock" || status=$?
+    cargo audit --db "$HOME/.cargo/advisory-db" --file "$RUST_MODULE/Cargo.lock" || status=$?
     looked "cargo audit" "$status" 1
   fi
+fi
+if [ -n "${PHP_EXT_LOCK:-}" ] && [ -z "$FETCHED" ]; then
+  if [ ! -f "$WORK/php-modules.txt" ]; then
+    echo "PHP_EXT_LOCK: no $WORK/php-modules.txt: build once without extensions in this WORK, whose modules it lists" >&2
+    exit 1
+  fi
+  rm -rf "$WORK/ext/src"
+  mkdir -p "$WORK/ext"
+  strict=""
+  if [ "${GO_VULNCHECK:-}" = strict ]; then strict=-strict; fi
+  # The one step of the extensions with the network: no code of theirs runs.
+  CAIRO_PHP_VERSION="$PHP_VERSION" "$EXT_TOOL" fetch -lock "$PHP_EXT_LOCK" -out "$WORK/ext/src" \
+    -builtin "$WORK/php-modules.txt" -php-archive "$PHP_ARCHIVE" -php-sha256 "$PHP_SHA256" ${strict:+"$strict"}
+fi
+if [ "${STAGE:-}" = fetch ]; then
+  if [ -n "${RUST_MODULE:-}" ]; then
+    cargo fetch --locked --manifest-path "$RUST_MODULE/Cargo.toml"
+  fi
+  fetch_key > "$WORK/fetched"
+  echo "what the build needs from the network is in $WORK and Go's and cargo's caches"
+  exit 0
 fi
 if [ -n "${RUST_MODULE:-}" ]; then
   scripts/rust-lib.sh "$RUST_MODULE" "$WORK/rust"
 fi
+EXT_PROVENANCE=""
+if [ -n "${PHP_EXT_LOCK:-}" ]; then
+  rm -rf "$WORK/ext/build"
+  CC="${CC:-cc}" PHP_CPU_PATHS="$PHP_CPU_PATHS" CAIRO_PHP_VERSION="$PHP_VERSION" "$EXT_TOOL" build \
+    -lock "$PHP_EXT_LOCK" -src "$WORK/ext/src" -work "$WORK/ext/build" -php-config "$PHP_CONFIG" \
+    -libs "$EXT_CHECK_LIBS" -shared "$EXT_CHECK_SHARED"
+  link="$WORK/ext/build/link"
+  read -r ext_objects < "$link/objects"
+  read -r ext_libs < "$link/libraries"
+  read -r EXT_PROVENANCE < "$link/provenance"
+  # The extensions' archives whole, after everything else, then the
+  # libraries again for what only they need: no Go package is compiled
+  # again, as it would be for a change of CGO_LDFLAGS.
+  if [ -z "$GLIBC" ]; then
+    EXTLDFLAGS="$EXTLDFLAGS $ext_objects -Wl,--start-group $ext_libs $LIBS -Wl,--end-group -lstdc++ -lm"
+  else
+    static="" shared=""
+    # shellcheck disable=SC2086
+    split_glibc $ext_libs $LIBS
+    EXTLDFLAGS="$EXTLDFLAGS $ext_objects -Wl,-Bstatic -Wl,--start-group $static -l:libstdc++.a -Wl,--end-group -Wl,-Bdynamic $shared -lm"
+  fi
+fi
 go build -trimpath -tags "$TAGS" \
-  -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -linkmode external -extldflags '$EXTLDFLAGS'" \
+  -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -X main.extensions=$EXT_PROVENANCE -linkmode external -extldflags '$EXTLDFLAGS'" \
   -o "$OUT" ./cmd/cairo
 echo "cairo ${CAIRO_VERSION:-dev} with PHP $PHP_VERSION: $OUT"
 if [ -n "${RUST_MODULE:-}" ]; then
   # A library built on the crate of another release of Cairo stops the
   # binary when it starts: better here than on a server.
   "$OUT" funcs > /dev/null
+fi
+if [ -n "${PHP_EXT_LOCK:-}" ]; then
+  # The binary lists the extensions under their names and no other module
+  # more, says what each was built from, and serves with them on threads.
+  "$EXT_TOOL" prove -lock "$PHP_EXT_LOCK" -bin "$OUT" -builtin "$WORK/php-modules.txt"
+else
+  # What a build with PHP_EXT_LOCK compares its binary with.
+  "$OUT" php -n -m > "$WORK/php-modules.txt"
 fi
 
 # The linker lists each member it took from an archive: libc's own routine

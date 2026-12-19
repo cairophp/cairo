@@ -157,6 +157,13 @@ change the PHP API; patch versions do not.
   build after it needs none, and `--strict` also stops on Packagist's
   advisories of a PIE package. An app's build runs as the image's user
   `builder`, who cannot change its libraries and PHP.
+- `cairo.yml`'s `build:` names what the builder compiles in:
+  `build.pie` (a PIE package, with a version constraint and configure
+  options), `build.folders` (an extension in a folder of the app's) and
+  `build.apk` (the Alpine packages of the static libraries they need).
+  They are checked with the rules of `cairo.lock`'s entries, and so are
+  `build.extensions` (a name is a letter, then letters, digits and `_`)
+  and `build.pecl` (a name, or name-version).
 
 ### Security
 

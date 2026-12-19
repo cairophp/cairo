@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"strings"
 )
 
@@ -13,7 +12,7 @@ import (
 // --disable-x, --with-x or --without-x, and a value of plain characters for
 // enable and with. configure reads it as one argument; the characters keep
 // a value from meaning anything to the scripts that read it.
-var optionRE = regexp.MustCompile(`^--(enable|disable|with|without)-([a-z0-9][a-z0-9_-]{0,63})(?:(=)([A-Za-z0-9._/+-]{0,255}))?$`)
+var optionRE = lazy(`^--(enable|disable|with|without)-([a-z0-9][a-z0-9_-]*)(?:(=)([A-Za-z0-9._/+-]*))?$`)
 
 type option struct {
 	verb, feature string
@@ -21,8 +20,8 @@ type option struct {
 }
 
 func parseOption(s string) (option, error) {
-	m := optionRE.FindStringSubmatch(s)
-	if m == nil {
+	m := optionRE.re().FindStringSubmatch(s)
+	if m == nil || len(m[2]) > 64 || len(m[4]) > 255 {
 		return option{}, fmt.Errorf("option %q is not --enable-, --disable-, --with- or --without- a feature, with a value of letters, digits and ._/+-", s)
 	}
 	o := option{verb: m[1], feature: m[2], hasValue: m[3] != ""}
@@ -41,7 +40,10 @@ func (o option) switchOf() string {
 	return "with"
 }
 
-func checkOptions(opts []string) error {
+// CheckOptions says whether each option has a form that configure may be
+// given and no two set one feature. Whether the extension declares them is
+// checked with its source (CheckDeclared).
+func CheckOptions(opts []string) error {
 	if len(opts) > 32 {
 		return fmt.Errorf("%d options: 32 at most", len(opts))
 	}
@@ -63,7 +65,7 @@ func checkOptions(opts []string) error {
 // m4ArgRE is a declaration of an option in an extension's m4 files:
 // PHP_ARG_ENABLE([redis-igbinary], ...), PHP_ARG_WITH(imagick, ...), or
 // autoconf's own AC_ARG_ENABLE and AC_ARG_WITH.
-var m4ArgRE = regexp.MustCompile(`\b(?:PHP|AC)_ARG_(ENABLE|WITH)\(\s*\[?\s*([A-Za-z0-9_-]+)\s*\]?\s*,`)
+var m4ArgRE = lazy(`\b(?:PHP|AC)_ARG_(ENABLE|WITH)\(\s*\[?\s*([A-Za-z0-9_-]+)\s*\]?\s*,`)
 
 // Limits of what is read of an extension's m4 files.
 const (
@@ -99,7 +101,7 @@ func readM4(src fs.FS, name string, declared map[string]bool) error {
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 0, 64<<10), maxM4Size)
 	for scan.Scan() {
-		for _, m := range m4ArgRE.FindAllStringSubmatch(scan.Text(), -1) {
+		for _, m := range m4ArgRE.re().FindAllStringSubmatch(scan.Text(), -1) {
 			declared[strings.ToLower(m[1])+" "+strings.ToLower(m[2])] = true
 		}
 	}

@@ -36,11 +36,17 @@
 #include "world_repeats.h"
 #include "worlds.h"
 
+// A world that does not run keeps only the values that are not the declared
+// ones, each with the number of its slot: a booted app changes a few dozen
+// of its statics in a request, and a world that kept all of them copied and
+// freed every one (1,851 in a Laravel app) for each world it made.
 typedef struct cairo_world {
 	zend_long id;
-	uint32_t refs;   // its Cairo\World, and each fiber bound to it
-	uint32_t count;  // the slots it has a value for
-	zval *values;    // those values; stale while the world is live: they are in the slots
+	uint32_t refs;      // its Cairo\World, and each fiber bound to it
+	uint32_t count;     // the values it keeps; 0 while it is live: they are in the slots
+	uint32_t room;      // what values and slot have room for
+	zval *values;       // those values
+	uint32_t *slot;     // the slot of each
 	struct cairo_world *next_dead;
 } cairo_world;
 
@@ -215,15 +221,16 @@ static void settle(void)
 	}
 }
 
-// The values a world holds while it does not run, with its array.
+// The values a world keeps while it does not run, with its arrays.
 static void free_values(cairo_world *w)
 {
-	for (uint32_t i = 0; i < w->count; i++) {
-		cairo_leave_property(&w->values[i], infos[i]);
-		zval_ptr_dtor(&w->values[i]);
+	for (uint32_t k = 0; k < w->count; k++) {
+		cairo_leave_property(&w->values[k], infos[w->slot[k]]);
+		zval_ptr_dtor(&w->values[k]);
 	}
 	if (w->values != NULL) {
 		efree(w->values);
+		efree(w->slot);
 	}
 }
 
@@ -248,8 +255,29 @@ static void release(cairo_world *w)
 	dead = w;
 }
 
+// Whether a slot holds its declared value: the same type, flags and value,
+// and so the same array, string or object, which a world that comes back
+// gets again as a copy of the declared one. An array or a string that two
+// hold is separated before it is written, so the declared one never changes.
+static bool as_declared(const zval *slot, const zval *declared_value)
+{
+	return Z_TYPE_INFO_P(slot) == Z_TYPE_INFO_P(declared_value)
+		&& Z_EXTRA_P(slot) == Z_EXTRA_P(declared_value)
+		&& (Z_TYPE_P(slot) <= IS_TRUE || memcmp(&slot->value, &declared_value->value, sizeof(slot->value)) == 0);
+}
+
+static void make_room(cairo_world *w)
+{
+	w->room = w->room == 0 ? 32 : w->room * 2;
+	w->values = safe_erealloc(w->values, w->room, sizeof(*w->values), 0);
+	w->slot = safe_erealloc(w->slot, w->room, sizeof(*w->slot), 0);
+}
+
 // Moves the values of the world that runs out of the slots, and those of
-// next (NULL: the base) in.
+// next (NULL: the base) in. The world that leaves keeps the values that are
+// not the declared ones and leaves the declared ones in their slots, which
+// is where the world that comes in starts from: it then puts back the
+// values it kept.
 static void world_move(cairo_world *next)
 {
 	if (next == live) {
@@ -263,31 +291,36 @@ static void world_move(cairo_world *next)
 	}
 	cairo_world *out = live != NULL ? live : &base;
 	cairo_world *in = next != NULL ? next : &base;
-	if (out->count < nslots) {
-		out->values = safe_erealloc(out->values, nslots, sizeof(zval), 0);
-		out->count = nslots;
+	uint32_t n = 0;
+	for (uint32_t i = 0; i < nslots; i++) {
+		zval *slot = slots[i];
+		if (as_declared(slot, &declared[i])) {
+			continue;
+		}
+		if (n == out->room) {
+			make_room(out);
+		}
+		out->slot[n] = i;
+		out->values[n++] = *slot;  // with the flags of an object's property
+		ZVAL_COPY(slot, &declared[i]);
+		Z_EXTRA_P(slot) = Z_EXTRA(declared[i]);
 	}
-	uint32_t had = in->count;
-	if (had < nslots) {
-		in->values = safe_erealloc(in->values, nslots, sizeof(zval), 0);
-		in->count = nslots;
-	}
-	uint32_t i = 0;
-	for (; i < had; i++) {
-		out->values[i] = *slots[i];  // with the flags of an object's property
-		*slots[i] = in->values[i];
+	out->count = n;
+	for (uint32_t k = 0; k < in->count; k++) {
+		uint32_t i = in->slot[k];
+		zval *slot = slots[i];
+		// A copy of the declared value, which declared[i] holds as well: no
+		// destructor runs here.
+		zval_ptr_dtor_nogc(slot);
+		*slot = in->values[k];
 		// It left with the expression, and PHP has evaluated it since, for
 		// another world: PHP evaluates a class once.
-		if (UNEXPECTED(Z_TYPE_P(slots[i]) == IS_CONSTANT_AST) && Z_TYPE(declared[i]) != IS_CONSTANT_AST) {
-			zval_ptr_dtor_nogc(slots[i]);
-			ZVAL_COPY(slots[i], &declared[i]);
+		if (UNEXPECTED(Z_TYPE_P(slot) == IS_CONSTANT_AST) && Z_TYPE(declared[i]) != IS_CONSTANT_AST) {
+			zval_ptr_dtor_nogc(slot);
+			ZVAL_COPY(slot, &declared[i]);
 		}
 	}
-	for (; i < nslots; i++) {
-		out->values[i] = *slots[i];
-		ZVAL_COPY(slots[i], &declared[i]);
-		Z_EXTRA_P(slots[i]) = Z_EXTRA(declared[i]);
-	}
+	in->count = 0;  // its values are in the slots now
 	live = next;
 	if (out != &base && out->refs == 0) {
 		out->next_dead = dead;
@@ -553,10 +586,11 @@ void cairo_worlds_shutdown(void)
 	} ZEND_HASH_FOREACH_END();
 	free_dead();
 	// The values of the world that runs are in the statics, PHP's to free
-	// with them: its array is only memory.
+	// with them: its arrays are only memory.
 	cairo_world *runs = live != NULL ? live : &base;
 	if (runs->values != NULL) {
 		efree(runs->values);
+		efree(runs->slot);
 	}
 	if (live != NULL) {
 		efree(live);

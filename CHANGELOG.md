@@ -111,6 +111,13 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **A new world costs what its requests change.** A world that does not run
+  keeps only the values of the static properties that are not the declared
+  ones, each with its slot, where it kept every one: a booted Laravel app
+  has 1,851 of them and changes a few dozen in a request, and each new
+  world copied all of them in and freed all of them again. A switch
+  between two worlds still looks at every slot.
+
 - `Cairo\Native::call()` takes one or two arguments, as its signature says:
   a third throws `ArgumentCountError`, as for every internal function.
 - `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`

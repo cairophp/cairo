@@ -35,7 +35,10 @@ func TestFatalErrorAtAFiberSwitchEndsOneThread(t *testing.T) {
 	if err := waitFor(addr, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	// A connection for each request: a client that keeps them can dial one
+	// that it never uses (its last one came back meanwhile), and the server's
+	// stop waits 5 s for a connection that has sent nothing (net/http).
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	if resp, err := client.Get("http://" + addr + "/fail"); err == nil {
 		resp.Body.Close()
 	}
@@ -57,7 +60,8 @@ func TestFatalErrorAtAFiberSwitchEndsOneThread(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !strings.Contains(logs.String(), "made by a test") {
-		t.Errorf("the log does not tell of the fatal error")
-	}
+	// The server's log reaches the buffer through a pipe, after the answers.
+	waitUntil(t, "the log telling of the fatal error", func() bool {
+		return strings.Contains(logs.String(), "made by a test")
+	})
 }

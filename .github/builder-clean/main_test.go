@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -144,4 +146,50 @@ func mustDigest(t *testing.T, l v1.Layer) v1.Hash {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// A read of a layer that breaks off in the middle, as one of a large layer
+// from ghcr.io did, is read again: the tags on the layer are cleaned, not
+// left as they were.
+func TestALayerReadThatBreaksOffIsReadAgain(t *testing.T) {
+	src := layerOf(t, map[string]string{
+		"src/.git/config": "[core]\n",
+		"src/go.mod":      strings.Repeat("module x\n", 4096),
+	})
+	path := "/blobs/" + mustDigest(t, src).String()
+	broken := false
+	reg := registry.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, path) || broken {
+			reg.ServeHTTP(w, r)
+			return
+		}
+		broken = true
+		size, _ := src.Size()
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		rc, _ := src.Compressed()
+		defer rc.Close()
+		io.CopyN(w, rc, size/2) // and no more: the client reads an unexpected EOF
+	}))
+	t.Cleanup(srv.Close)
+	repo := strings.TrimPrefix(srv.URL, "http://") + "/cairo-builder"
+	img, err := mutate.AppendLayers(empty.Image, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := name.NewRepository(repo)
+	if err := remote.Write(r.Tag("9.9.9"), img); err != nil {
+		t.Fatal(err)
+	}
+
+	report := filepath.Join(t.TempDir(), "r.json")
+	if err := run(repo, `^9\.`, "", true, report); err != nil {
+		t.Fatal(err)
+	}
+	var results []result
+	b, _ := os.ReadFile(report)
+	json.Unmarshal(b, &results)
+	if !broken || len(results) != 1 || results[0].New == "" || results[0].Why != "" {
+		t.Fatalf("broken %v, results %+v: want the tag cleaned", broken, results)
+	}
 }

@@ -1,6 +1,7 @@
 name: clean-builders
 # Once, by hand: takes the checkout's .git directory out of the published
-# builder images (ghcr.io/cairophp/cairo-builder 0.14.0 to 0.18.0), which
+# builder images (ghcr.io/cairophp/cairo-builder 0.14.0 to 0.18.0, and the
+# short tags of each minor version: 0.18, 0.18-php8.6 and so on), which
 # the `COPY . .` layer carried before .dockerignore left it out, and points
 # every tag at the cleaned image (.github/builder-clean). Only the layer
 # that held src/.git is new; every other layer and the image's settings
@@ -18,7 +19,7 @@ on:
       match:
         description: The tags to clean (a regular expression)
         type: string
-        default: '^0\.1[4-8]\.'
+        default: '^0\.1[4-8]($|[-.])'
 
 permissions:
   contents: read
@@ -63,7 +64,7 @@ jobs:
             .github/builder-clean/check.sh "ghcr.io/cairophp/cairo-builder:$v" "v$v"
             docker image prune -af >/dev/null
           done
-          .github/builder-clean/check.sh ghcr.io/cairophp/cairo-builder:0.18.0-php8.3-gnu-rust-arm64 v0.18.0 nobuild
+          .github/builder-clean/check.sh ghcr.io/cairophp/cairo-builder:0.18.0-php8.3-gnu-rust-arm64 v0.18.0 linux/arm64
       - name: Old and new digests
         if: always()
         run: |

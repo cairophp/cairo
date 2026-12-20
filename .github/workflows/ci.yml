@@ -505,7 +505,8 @@ jobs:
       # network, as the user builder. Each extension is called, and then
       # what the builder refuses: an archive that is not the one its pin
       # names, an extension that defines what libc and Cairo define, and a
-      # configure that reaches the network (a build of it passes with none).
+      # configure that has a route to a network (a build of it passes with
+      # none).
       - name: Build the builder image
         id: builder
         if: ${{ !cancelled() && steps.binary.outcome == 'success' }}
@@ -562,7 +563,7 @@ jobs:
               echo "the builder built $1" >&2
               exit 1
             fi
-            grep -E 'cairo-ext|refused|define|reached' refused.log | tail -20
+            grep -E 'cairo-ext|refused|define|route' refused.log | tail -20
           }
           refused bad-sum.lock
           grep -q "and cairo.lock pins 0000000000000000000000000000000000000000000000000000000000000000" refused.log
@@ -570,7 +571,7 @@ jobs:
           grep -q "extension clash defines getaddrinfo, which libc" refused.log
           grep -q "extension clash defines cairo_clash_probe, a name of Cairo's own" refused.log
           refused offline.lock default
-          grep -q "configure reached the network" refused.log
+          grep -q "configure has a route to a network" refused.log
           build offline.lock "$RUNNER_TEMP/offline"
           test "$("$RUNNER_TEMP/offline/cairo" php -r 'echo extension_loaded("offline") ? "offline" : "-";')" = offline
       - name: Test the binary with extensions

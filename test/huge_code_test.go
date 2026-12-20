@@ -3,6 +3,7 @@ package test
 import (
 	"bufio"
 	"debug/elf"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,29 +57,14 @@ func sanitized(t *testing.T) bool {
 // code, so the server moves its code; pieces of 2 MiB may.
 func copyOfBinary(t *testing.T, piece int) string {
 	t.Helper()
-	from, err := os.Open(cairoBin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer from.Close()
-	path := filepath.Join(t.TempDir(), "cairo")
-	to, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, piece)
-	for {
-		n, err := from.Read(buf)
-		if n > 0 {
-			if _, err := to.Write(buf[:n]); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
-	if err := to.Close(); err != nil {
+	return copyInPieces(t, cairoBin, piece)
+}
+
+// copyInPieces is copyOfBinary for any file, whose name the copy keeps.
+func copyInPieces(t *testing.T, file string, piece int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), filepath.Base(file))
+	if err := inPieces(file, path, piece); err != nil {
 		t.Fatal(err)
 	}
 	real, err := filepath.EvalSymlinks(path) // as /proc/PID/smaps names it
@@ -86,6 +72,36 @@ func copyOfBinary(t *testing.T, piece int) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// inPieces writes the file from to the new file to, piece bytes at a time.
+func inPieces(from, to string, piece int) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o755)
+	if err != nil {
+		return err
+	}
+	buf := make([]byte, piece)
+	for {
+		n, err := io.ReadFull(in, buf)
+		if n > 0 {
+			if _, err := out.Write(buf[:n]); err != nil {
+				out.Close()
+				return err
+			}
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return out.Close()
+		}
+		if err != nil {
+			out.Close()
+			return err
+		}
+	}
 }
 
 // code is what a process's /proc/PID/smaps says of the code of the binary

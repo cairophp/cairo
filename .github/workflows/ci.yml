@@ -23,6 +23,10 @@ concurrency:
 # cached. A pull request that changes how PHP is built builds it each time.
 env:
   WRITE_CACHE: ${{ github.event_name != 'pull_request' }}
+  # The suite runs a copy of the binary that the kernel has no huge page of,
+  # so its servers run code that moved onto huge pages, whatever the runner's
+  # kernel does with a file that was just written (test/e2e_test.go).
+  CAIRO_TEST_MOVED_CODE: "1"
 
 # What every job needs is to read the code; a job that needs more says so.
 permissions:
@@ -162,6 +166,17 @@ jobs:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cairo
+          POSTGRES_PASSWORD: cairo
+          POSTGRES_DB: cairo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cairo"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -190,6 +205,25 @@ jobs:
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/ > answer 2>/dev/null && break; sleep 0.2; done
           docker logs app
           test "$(cat answer)" = shmop
+      # This PHP loads pdo_pgsql as an extension, so the binary finds libpq's
+      # PQsocket() among the loaded libraries, and no test of the suite runs
+      # on such a PHP: a rollback on a connection that a task waits on is
+      # refused before it reaches the socket, and the log says why
+      # (TestRollbackLeavesAConnectionThatATaskWaitsOn, on this image).
+      - name: A rollback leaves a connection that a task waits on
+        run: |
+          docker run -d --name tx --network host -v "$PWD/examples/transactions:/app:ro" \
+            -e CAIRO_HTTP=127.0.0.1:8081 -e CAIRO_TIMEOUT=2 \
+            -e CAIRO_TEST_PGSQL='pgsql:host=127.0.0.1;port=5432;dbname=cairo' \
+            -e CAIRO_TEST_PGSQL_USER=cairo -e CAIRO_TEST_PGSQL_PASSWORD=cairo \
+            cairo-native serve server.php --threads 1 --offload-threads 1
+          for _ in $(seq 1 50); do curl -sS -o /dev/null http://127.0.0.1:8081/ 2>/dev/null && break; sleep 0.2; done
+          test "$(curl -sS 'http://127.0.0.1:8081/rollback-while-a-task-waits?db=pgsql')" = answered
+          want='another fiber waits on this connection: its transaction ends with the connection'
+          for _ in $(seq 1 50); do docker logs tx 2>&1 | grep -qF "$want" && break; sleep 0.2; done
+          docker logs tx
+          docker logs tx 2>&1 | grep -qF "$want"
+          if docker logs tx 2>&1 | grep -qF 'socket is already in use by another fiber'; then exit 1; fi
       # The extensions of test/testdata/ext's cairo.lock built on it, as the
       # cairo CLI's Debian build does (cairo build --debian): cairo-ext
       # sources fetches and checks each pinned source, and the image's own

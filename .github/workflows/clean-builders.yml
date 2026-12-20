@@ -9,6 +9,10 @@ name: clean-builders
 #
 # Run it first with push off: it cleans one image into a registry of the
 # job's own and checks it there. Then with push on.
+#
+# With prune on, it cleans nothing and lists the versions of the package
+# that no tag uses (the old manifests, their images and attestations);
+# with push on as well, it deletes them and checks the releases again.
 on:
   workflow_dispatch:
     inputs:
@@ -20,6 +24,10 @@ on:
         description: The tags to clean (a regular expression)
         type: string
         default: '^0\.1[4-8]($|[-.])'
+      prune:
+        description: Instead, list the versions no tag uses (with push on, delete them)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,19 +52,28 @@ jobs:
           cache: false
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - name: Clean one image into the job's registry
-        if: ${{ !inputs.push }}
+        if: ${{ !inputs.push && !inputs.prune }}
         working-directory: .github/builder-clean
         run: go run . -match '^0\.18\.0-php8\.6-amd64$' -to localhost:5000/cairo-builder -report "$RUNNER_TEMP/dry.json"
       - name: Check it
-        if: ${{ !inputs.push }}
+        if: ${{ !inputs.push && !inputs.prune }}
         run: .github/builder-clean/check.sh localhost:5000/cairo-builder:0.18.0-php8.6-amd64 v0.18.0
       - name: Clean the tags
-        if: ${{ inputs.push }}
+        if: ${{ inputs.push && !inputs.prune }}
         working-directory: .github/builder-clean
         env:
           REGISTRY_TOKEN: ${{ github.token }}
           MATCH: ${{ inputs.match }}
         run: go run . -match "$MATCH" -push -report "$RUNNER_TEMP/clean.json"
+      - name: The versions no tag uses
+        if: ${{ inputs.prune }}
+        working-directory: .github/builder-clean
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          PUSH: ${{ inputs.push }}
+        run: |
+          if [ "$PUSH" = true ]; then set -- -push; fi
+          go run . -prune "$@" -report "$RUNNER_TEMP/prune.json"
       - name: Check one image of each release
         if: ${{ inputs.push }}
         run: |
@@ -68,6 +85,10 @@ jobs:
       - name: Old and new digests
         if: always()
         run: |
+          if [ -f "$RUNNER_TEMP/prune.json" ]; then
+            jq -r 'map(.action | sub(" sha256:.*"; "")) | group_by(.) | .[] | "- \(.[0]): \(length)"' "$RUNNER_TEMP/prune.json" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           f="$(ls "$RUNNER_TEMP"/*.json 2>/dev/null | head -n 1)"
           [ -n "$f" ] || exit 0
           {

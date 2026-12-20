@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -310,7 +311,18 @@ func (c *cleaner) layer(l v1.Descriptor) *layerFix {
 		c.layers[l.Digest] = fix
 	}
 	c.mu.Unlock()
-	fix.once.Do(func() { fix.err = c.scan(l, fix) })
+	// A read of a large layer can break off (unexpected EOF, seen on
+	// ghcr.io), and the tags on it would be left as they were: read again.
+	fix.once.Do(func() {
+		for try := 1; ; try++ {
+			fix.stray, fix.newBlob = "", nil
+			if fix.err = c.scan(l, fix); fix.err == nil || try == 3 {
+				return
+			}
+			log.Printf("layer %s, read %d: %v", l.Digest, try, fix.err)
+			time.Sleep(time.Duration(try) * time.Second)
+		}
+	})
 	return fix
 }
 

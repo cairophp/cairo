@@ -2,6 +2,7 @@ package test
 
 import (
 	"bufio"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -46,10 +47,18 @@ func canCollapseShared(t *testing.T) bool {
 // id.
 func startHugePages(t *testing.T, args ...string) int {
 	t.Helper()
+	return serveWithPages(t, cairoBin, nil, os.Stderr, args...)
+}
+
+// serveWithPages serves examples/overload with the binary bin, env added to
+// the test's environment and its output written to log, and returns the
+// server's process id once it has answered a request.
+func serveWithPages(t *testing.T, bin string, env []string, log io.Writer, args ...string) int {
+	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, append([]string{"serve", "../examples/overload/server.php", "--threads", "1"}, args...)...)
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd := exec.Command(bin, append([]string{"serve", "../examples/overload/server.php", "--threads", "1"}, args...)...)
+	cmd.Env = append(append(os.Environ(), env...), "CAIRO_HTTP="+addr)
+	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

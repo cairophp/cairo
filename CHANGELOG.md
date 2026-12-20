@@ -111,6 +111,23 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **`cairo serve` runs its code on huge pages.** Before Go starts, the
+  server copies the code that requests run (Go's, Cairo's and PHP's, in the
+  binary or in `libphp.so`) into memory that the kernel puts on pages of
+  2 MiB, and the copy takes the code's place: the CPU caches the addresses
+  of a few hundred pages of code, a request runs through more than that of
+  4 KiB each, and on huge pages a Laravel, a Symfony and a plain PHP page
+  measured 1.3 to 3.6% less CPU (2.4 to 3.6% on Laravel and Symfony). Each
+  server has the code in its own memory then (28 MiB of the static binary;
+  its RSS grew by 9 to 12 MB) and starts in the same time.
+  `--huge-pages=false` and `CAIRO_HUGE_PAGES=off` leave it in its files, and
+  `cairo php` always does, as does a server whose kernel maps a file's code
+  on huge pages by itself (a file just written, on a file system and a
+  kernel that cache it in pages that large). A profiler such as `perf` finds
+  no symbols for the code that moved: profile a server with
+  `--huge-pages=false`. Where the move fails, the server says so and runs
+  the code as it was.
+
 - **A new world costs what its requests change.** A world that does not run
   keeps only the values of the static properties that are not the declared
   ones, each with its slot, where it kept every one: a booted Laravel app

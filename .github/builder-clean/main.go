@@ -12,11 +12,13 @@
 // one does is left alone and reported. An index gets the new digests of
 // its images and loses its attestations, which describe the old ones.
 //
-// Nothing is deleted: the old manifests stay in the registry, untagged.
-// Run it again and it finds nothing left to clean.
+// Cleaning deletes nothing: the old manifests stay in the registry,
+// untagged. Run it again and it finds nothing left to clean. -prune then
+// deletes the versions of the package that no tag uses (prune.go).
 //
-//	builder-clean -repo ghcr.io/cairophp/cairo-builder -match '^0\.1[4-8]\.' [-push]
+//	builder-clean -repo ghcr.io/cairophp/cairo-builder -match '^0\.1[4-8]($|[-.])' [-push]
 //	builder-clean -repo ... -match '^0\.18\.0-php8\.6-amd64$' -to localhost:5000/cairo-builder
+//	builder-clean -repo ghcr.io/cairophp/cairo-builder -prune [-push]
 package main
 
 import (
@@ -46,12 +48,20 @@ import (
 
 func main() {
 	repo := flag.String("repo", "ghcr.io/cairophp/cairo-builder", "the repository of the images")
-	match := flag.String("match", `^0\.1[4-8]\.`, "the tags to clean (a regular expression)")
+	match := flag.String("match", `^0\.1[4-8]($|[-.])`, "the tags to clean (a regular expression)")
 	to := flag.String("to", "", "write the cleaned images to this repository instead (a dry run against a local registry)")
-	push := flag.Bool("push", false, "write over the tags of -repo")
+	push := flag.Bool("push", false, "write over the tags of -repo (with -prune: delete)")
 	report := flag.String("report", "builder-clean.json", "where the old and new digests are written")
+	pruneOld := flag.Bool("prune", false, "instead of cleaning, list the versions of the package that no tag uses (delete them with -push)")
+	api := flag.String("api", "https://api.github.com", "GitHub's API, for -prune")
 	flag.Parse()
-	if err := run(*repo, *match, *to, *push, *report); err != nil {
+	var err error
+	if *pruneOld {
+		err = prune(*repo, *api, *push, *report)
+	} else {
+		err = run(*repo, *match, *to, *push, *report)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }

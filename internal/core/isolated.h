@@ -53,4 +53,11 @@ void cairo_isolated_policy(int64_t newest_after_ns);
 // maxQueueWait and the other threads cannot reach it.
 void cairo_isolated_over(int tid, int64_t id);
 
+// Request id is over for slot, whose thread ended before its PHP could say
+// so (a fatal error or exit() after the answer, or before it): the slot
+// takes the next request, unless it holds another request by now. By the
+// slot and not by the thread: Go calls this after the thread has ended,
+// when its number may be another thread's.
+void cairo_isolated_ended(int slot, int64_t id);
+
 #endif

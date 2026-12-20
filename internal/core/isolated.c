@@ -286,6 +286,13 @@ void cairo_isolated_over(int tid, int64_t id)
 	}
 }
 
+void cairo_isolated_ended(int slot, int64_t id)
+{
+	if (id != 0) {
+		release(slot, id);
+	}
+}
+
 void cairo_request_over(int64_t id)
 {
 	cairo_isolated_over(cairo_thread_id(), id);

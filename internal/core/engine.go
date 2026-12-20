@@ -141,6 +141,9 @@ type thread struct {
 	pool     pool
 	slot     int // index in its pool
 	inflight atomic.Int64
+	// The request it was given last in isolated mode: the one whose pool
+	// slot it can still hold when it ends (threadExited).
+	last atomic.Int64
 
 	// What the thread's loop reads and writes without a call into Go: its
 	// inbox, and since when it runs PHP.

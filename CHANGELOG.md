@@ -17,6 +17,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A request thread of isolated or classic mode that ends after it answered
+  (a fatal error or `exit()` in `Context::defer()` work, in what follows
+  `fastcgi_finish_request()` or in an `afterRequest()` callback) gives its
+  place among the request threads back: the thread that starts in its place
+  takes the next request. The place was given back by the request's PHP
+  alone, so each such end took one thread's worth of requests off the
+  server until none was answered.
+
 - A Rust route's request body counts twice against `maxBodies()` while its
   function runs, once for the server's copy and once for the function's
   own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the

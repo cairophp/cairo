@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Context;
 use Cairo\Context\Canceled;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
@@ -55,8 +56,8 @@ function exhaust_memory(): never
 }
 
 $app = new App();
-if (getenv('CAIRO_CONCURRENCY') === 'isolated') {
-    $app->concurrency('isolated');
+if (in_array(getenv('CAIRO_CONCURRENCY'), ['isolated', 'classic'], true)) {
+    $app->concurrency(getenv('CAIRO_CONCURRENCY'));
 }
 $app->maxRequests((int) (getenv('CAIRO_MAX_REQUESTS') ?: 0))
     ->maxMemory(getenv('CAIRO_MAX_MEMORY') ?: 0)
@@ -123,6 +124,19 @@ $http->get('/exit', function (): never {
         }
     });
     exit(1);
+});
+
+// The same two ends after the answer, in the work a request leaves for
+// afterwards: the client has its 200, and the thread still ends.
+$http->get('/crash/after', function (): Response {
+    Context::defer(static fn () => exhaust_memory());
+    return Response::text(Boot::$id);
+});
+$http->get('/exit/after', function (): Response {
+    Context::defer(static function (): never {
+        exit(0);
+    });
+    return Response::text(Boot::$id);
 });
 
 // Its client leaves, and it still has work to do: PHP for a while, then a

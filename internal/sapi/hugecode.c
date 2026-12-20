@@ -40,6 +40,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE // mremap()'s flags
 #endif
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -63,6 +64,9 @@
 #define SMALL 4096UL
 #define HUGE (512 * SMALL)
 #define ARGS_MAX 65536 // of the command line that is read
+#define PATH_LINE 4352 // a line of /proc/self/maps with a path of PATH_MAX
+#define SECTIONS_MAX 4096 // of a file whose code is looked for
+#define CODE (SHF_ALLOC | SHF_EXECINSTR) // a section's flags
 
 // swap() runs while a part of the code is gone, so it sits in a section of
 // its own, whose pages are never moved, and calls nothing: its system calls
@@ -256,29 +260,81 @@ static bool huge_on(void)
 
 // Reads the lines of /proc/self/maps or smaps up to the mapping that holds
 // addr, which must be code of a file (not a copy that moved already). False
-// when none does.
-static bool find_code(FILE *f, uintptr_t addr, uintptr_t *lo, uintptr_t *hi)
+// when none does. Where path is given, it gets the file's path (empty when the
+// line was too long to hold it) and off the offset in the file that the
+// mapping begins at.
+static bool find_code(FILE *f, uintptr_t addr, uintptr_t *lo, uintptr_t *hi, unsigned long *off, char *path)
 {
-	char line[512];
+	char line[PATH_LINE];
 	while (fgets(line, sizeof(line), f) != NULL) {
-		if (strchr(line, '\n') == NULL) {
+		char *nl = strchr(line, '\n');
+		if (nl == NULL) {
 			// A path longer than the line: the rest is no line of its own.
 			for (int c = 0; c != '\n' && c != EOF;) {
 				c = fgetc(f);
 			}
 		}
-		unsigned long from, to, inode;
+		unsigned long from, to, at, inode;
 		char perms[5];
-		if (sscanf(line, "%lx-%lx %4s %*s %*s %lu", &from, &to, perms, &inode) == 4 && addr >= from && addr < to) {
+		int end = 0;
+		if (sscanf(line, "%lx-%lx %4s %lx %*s %lu %n", &from, &to, perms, &at, &inode, &end) == 5 && addr >= from &&
+		    addr < to) {
 			*lo = from;
 			*hi = to;
+			if (path != NULL) {
+				*off = at;
+				path[0] = '\0';
+				if (nl != NULL && end > 0) {
+					*nl = '\0';
+					snprintf(path, PATH_LINE, "%s", line + end);
+				}
+			}
 			return strcmp(perms, "r-xp") == 0 && inode != 0;
 		}
 	}
 	return false;
 }
 
-// The code mapping that holds addr, cut to whole huge pages. False when that
+// Where the code is in the mapping [lo, hi) of the file at path, which maps
+// the file from offset off: from the first of the file's sections of code to
+// the end of the last. Linkers for arm64 put the read-only data in the same
+// mapping as the code (amd64's put it in one of its own), and a copy of it
+// would be memory that was never measured to gain anything. False where the
+// file does not say: the whole mapping is the code then.
+static bool code_in(const char *path, uintptr_t lo, uintptr_t hi, unsigned long off, uintptr_t *first, uintptr_t *last)
+{
+	int fd = path[0] == '/' ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+	if (fd < 0) {
+		return false;
+	}
+	Elf64_Ehdr eh;
+	bool ok = pread(fd, &eh, sizeof(eh), 0) == (ssize_t)sizeof(eh) && memcmp(eh.e_ident, ELFMAG, SELFMAG) == 0 &&
+	          eh.e_ident[EI_CLASS] == ELFCLASS64 && eh.e_shentsize == sizeof(Elf64_Shdr) && eh.e_shnum > 0 &&
+	          eh.e_shnum <= SECTIONS_MAX;
+	uint64_t size = hi - lo;
+	*first = hi;
+	*last = lo;
+	for (unsigned i = 0; ok && i < eh.e_shnum; i++) {
+		Elf64_Shdr sh;
+		ok = pread(fd, &sh, sizeof(sh), (off_t)(eh.e_shoff + (uint64_t)i * sizeof(sh))) == (ssize_t)sizeof(sh);
+		if (!ok || sh.sh_type == SHT_NOBITS || sh.sh_size == 0 || (sh.sh_flags & CODE) != CODE || sh.sh_offset < off ||
+		    sh.sh_offset - off > size || sh.sh_size > size - (sh.sh_offset - off)) {
+			continue;
+		}
+		uintptr_t from = lo + (uintptr_t)(sh.sh_offset - off);
+		if (from < *first) {
+			*first = from;
+		}
+		if (from + sh.sh_size > *last) {
+			*last = from + sh.sh_size;
+		}
+	}
+	close(fd);
+	return ok && *last > *first;
+}
+
+// The code mapping that holds addr, cut to whole huge pages: those of its
+// code, the last of them with what follows the code in it. False when that
 // leaves none.
 static bool code_range(uintptr_t addr, uintptr_t *from, uintptr_t *to)
 {
@@ -286,11 +342,18 @@ static bool code_range(uintptr_t addr, uintptr_t *from, uintptr_t *to)
 	if (maps == NULL) {
 		return false;
 	}
-	uintptr_t lo = 0, hi = 0;
-	bool found = find_code(maps, addr, &lo, &hi);
+	uintptr_t lo = 0, hi = 0, first, last;
+	unsigned long off = 0;
+	char path[PATH_LINE];
+	bool found = find_code(maps, addr, &lo, &hi, &off, path);
 	fclose(maps);
 	*from = (lo + HUGE - 1) & ~(HUGE - 1);
 	*to = hi & ~(HUGE - 1);
+	if (found && code_in(path, lo, hi, off, &first, &last)) {
+		uintptr_t code_from = first & ~(HUGE - 1), code_to = (last + HUGE - 1) & ~(HUGE - 1);
+		*from = code_from > *from ? code_from : *from;
+		*to = code_to < *to ? code_to : *to;
+	}
 	return found && *to > *from;
 }
 
@@ -310,7 +373,7 @@ static bool file_huge(uintptr_t from, uintptr_t to)
 	}
 	uintptr_t lo = 0, hi = 0;
 	unsigned long kb = 0;
-	if (find_code(smaps, from, &lo, &hi)) {
+	if (find_code(smaps, from, &lo, &hi, NULL, NULL)) {
 		char line[128];
 		// The mapping's fields, up to the last of them.
 		while (fgets(line, sizeof(line), smaps) != NULL && strncmp(line, "VmFlags:", 8) != 0 &&

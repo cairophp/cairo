@@ -91,52 +91,96 @@ func copyOfBinary(t *testing.T, piece int) string {
 // code is what a process's /proc/PID/smaps says of the code of the binary
 // bin, in kB: how much moved into the process's own memory and how much of
 // that is on huge pages, and how much of the file is mapped as huge pages.
-// Code that moved sits where it was, after a mapping of its file (the rest
-// of its code, or the part of the file before it).
 type code struct{ moved, movedHuge, fileHuge int }
 
-func codeOf(t *testing.T, smaps, bin string) code {
+// mapping is one mapping of /proc/PID/smaps, with its fields in kB.
+type mapping struct {
+	from, to  uint64
+	perms     string
+	path      string // an anonymous mapping's is its name or ""
+	anonymous bool
+	kB        map[string]int
+}
+
+func mappingsOf(t *testing.T, smaps string) []mapping {
 	t.Helper()
-	var c code
-	var kind string // of the mapping whose fields are read: moved, file or none
-	var file string // of the last mapping that had one
+	var maps []mapping
 	for lines := bufio.NewScanner(strings.NewReader(smaps)); lines.Scan(); {
 		fields := strings.Fields(lines.Text())
 		if len(fields) >= 5 && strings.Contains(fields[0], "-") && len(fields[1]) == 4 {
 			// A mapping: its address, permissions, offset, device, inode
 			// and path, which an anonymous one has none of, or its name.
-			path := strings.Join(fields[5:], " ")
-			anonymous := fields[4] == "0" && (path == "" || path == "[anon:cairo code]")
-			switch {
-			case fields[1] == "r-xp" && anonymous && file == bin:
-				kind = "moved"
-			case fields[1] == "r-xp" && path == bin:
-				kind = "file"
-			default:
-				kind = ""
+			from, to, _ := strings.Cut(fields[0], "-")
+			m := mapping{perms: fields[1], path: strings.Join(fields[5:], " "), kB: map[string]int{}}
+			m.anonymous = fields[4] == "0" && (m.path == "" || m.path == "[anon:cairo code]")
+			var err error
+			if m.from, err = strconv.ParseUint(from, 16, 64); err != nil {
+				t.Fatal(err)
 			}
-			if !anonymous {
-				file = path
+			if m.to, err = strconv.ParseUint(to, 16, 64); err != nil {
+				t.Fatal(err)
 			}
+			maps = append(maps, m)
 			continue
 		}
-		if kind == "" || len(fields) != 3 || fields[2] != "kB" {
+		if len(maps) == 0 || len(fields) != 3 || fields[2] != "kB" {
 			continue
 		}
 		kb, err := strconv.Atoi(fields[1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		switch kind + " " + fields[0] {
-		case "moved Size:":
-			c.moved += kb
-		case "moved AnonHugePages:":
-			c.movedHuge += kb
-		case "file FilePmdMapped:":
-			c.fileHuge += kb
+		maps[len(maps)-1].kB[fields[0]] = kb
+	}
+	return maps
+}
+
+func codeOf(t *testing.T, smaps, bin string) code {
+	t.Helper()
+	var c code
+	maps := mappingsOf(t, smaps)
+	for i, m := range maps {
+		switch {
+		case m.perms == "r-xp" && m.path == bin:
+			c.fileHuge += m.kB["FilePmdMapped:"]
+		case m.perms == "r-xp" && m.anonymous && besideFile(maps, i, bin):
+			c.moved += m.kB["Size:"]
+			c.movedHuge += m.kB["AnonHugePages:"]
 		}
 	}
 	return c
+}
+
+// besideFile says whether the mapping maps[i] adjoins a mapping of the file
+// bin. Code that moved sits where it was: after the part of its mapping
+// before it, before the part after it, or both, where the pages of swap()
+// stayed.
+func besideFile(maps []mapping, i int, bin string) bool {
+	return i > 0 && maps[i-1].path == bin && maps[i-1].to == maps[i].from ||
+		i+1 < len(maps) && maps[i+1].path == bin && maps[i+1].from == maps[i].to
+}
+
+// codeSize is how much of the binary bin is its code, in kB: from its first
+// section of code to the end of its last.
+func codeSize(t *testing.T, bin string) int {
+	t.Helper()
+	f, err := elf.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var first, last uint64 = ^uint64(0), 0
+	for _, s := range f.Sections {
+		if s.Flags&elf.SHF_EXECINSTR == 0 || s.Type == elf.SHT_NOBITS {
+			continue
+		}
+		first = min(first, s.Offset)
+		last = max(last, s.Offset+s.Size)
+	}
+	if last <= first {
+		t.Fatalf("%s has no section of code", bin)
+	}
+	return int((last - first) >> 10)
 }
 
 func smapsOf(t *testing.T, pid int) string {
@@ -159,6 +203,12 @@ func TestServerCodeOnHugePages(t *testing.T) {
 		t.Fatalf("%d kB of the server's code moved, want 2 MiB at least", c.moved)
 	}
 	t.Logf("%d kB of code moved, %d kB of it on huge pages so far", c.moved, c.movedHuge)
+	// The huge pages of the code and no more: the first and the last may hold
+	// what is around the code (on arm64, the read-only data is in the same
+	// mapping), but not the rest of it.
+	if most := codeSize(t, bin) + 2*hugePage>>10; c.moved > most {
+		t.Errorf("%d kB moved, more than the binary's %d kB of code and two huge pages", c.moved, most-2*hugePage>>10)
+	}
 	for name, pid := range map[string]int{
 		"--huge-pages=false":   serveWithPages(t, bin, nil, os.Stderr, "--huge-pages=false"),
 		"CAIRO_HUGE_PAGES=off": serveWithPages(t, bin, []string{"CAIRO_HUGE_PAGES=off"}, os.Stderr),

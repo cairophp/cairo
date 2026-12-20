@@ -12,6 +12,8 @@
 // Not where the PHP request is the request's own (classic mode, a script of
 // `cairo php`): PHP ends the connections there, as under PHP-FPM.
 
+#include <dlfcn.h>
+#include <pthread.h>
 #include <string.h>
 
 #include <php.h>
@@ -75,8 +77,20 @@ void cairo_pdo_commit(zif_handler commit, INTERNAL_FUNCTION_PARAMETERS)
 	}
 }
 
-// libpq's, where the binary has it.
+// libpq's PQsocket(). The binary has it where libpq is linked in (the
+// static binary, a PHP with pdo_pgsql built in). Where pdo_pgsql is an
+// extension that PHP loaded, libpq came with it after the binary's own
+// references were bound, and a weak one stays NULL: the function is looked
+// up among the loaded libraries then. Once, at the first rollback on a
+// pgsql connection, by when the driver is loaded and libpq with it.
 extern int PQsocket(const void *conn) __attribute__((weak));
+static int (*pq_socket)(const void *conn);
+static pthread_once_t pq_socket_once = PTHREAD_ONCE_INIT;
+
+static void find_pq_socket(void)
+{
+	pq_socket = PQsocket != NULL ? PQsocket : (int (*)(const void *))dlsym(RTLD_DEFAULT, "PQsocket");
+}
 
 // Whether a fiber waits inside libpq on the connection of dbh, a pdo_pgsql
 // one: a rollback now would enter libpq a second time on that connection,
@@ -85,12 +99,13 @@ extern int PQsocket(const void *conn) __attribute__((weak));
 // static PHP does not install).
 static bool pgsql_in_use(pdo_dbh_t *dbh)
 {
-	if (PQsocket == NULL || dbh == NULL || dbh->driver == NULL || dbh->driver_data == NULL
+	if (dbh == NULL || dbh->driver == NULL || dbh->driver_data == NULL
 		|| strcmp(dbh->driver->driver_name, "pgsql") != 0) {
 		return false;
 	}
+	pthread_once(&pq_socket_once, find_pq_socket);
 	void *conn = *(void **)dbh->driver_data;
-	return conn != NULL && cairo_socket_armed(PQsocket(conn));
+	return pq_socket != NULL && conn != NULL && cairo_socket_armed(pq_socket(conn));
 }
 
 void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS)

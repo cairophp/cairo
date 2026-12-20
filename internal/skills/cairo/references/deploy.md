@@ -136,8 +136,10 @@ opcache; `opcache.jit = disable` turns the JIT off.
   (`/sys/kernel/mm/transparent_hugepage/enabled`; a container has its
   host's setting), and Linux 6.1 for opcache's memory; otherwise nothing
   changes. Off: `--huge-pages=false` or `CAIRO_HUGE_PAGES=off`, also to
-  profile the server with `perf`, which finds no symbols for code that
-  moved.
+  profile or trace the server: a tool that finds code by its file (`perf`,
+  an eBPF profiler such as Parca or Pyroscope, a uprobe or `bpftrace` on a
+  function of the binary) finds none for code that moved, and a security
+  agent that reports executable memory with no file reports the copy.
 - `GOMAXPROCS` and `GOGC` (400) are tuned automatically when unset.
 
 ## Reload and stop

@@ -23,6 +23,9 @@ import (
 // itself, for the part of that memory that is in use (hugepages.c), while the
 // server runs: opcache fills as requests come.
 //
+// The binary's own code is moved onto huge pages before Go starts, by a
+// constructor that reads the same switches (hugecode.c).
+//
 // Not PHP's heaps (USE_ZEND_ALLOC_HUGE_PAGES): with opcache's memory on huge
 // pages already, they measured nothing more on a Laravel, a Symfony or a
 // plain PHP page, for 2 to 4 MiB of memory a thread.

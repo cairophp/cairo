@@ -129,10 +129,15 @@ opcache; `opcache.jit = disable` turns the JIT off.
 - Huge pages: `cairo serve` asks the kernel for 2 MiB pages for opcache's
   memory, the compiled scripts and the JIT's code (6% less CPU for a
   Laravel request, 2 to 3% for Symfony), at a few MiB more memory in
-  use. It needs transparent huge pages at `madvise` or `always` on the
-  host (`/sys/kernel/mm/transparent_hugepage/enabled`; a container has its
-  host's setting) and Linux 6.1; otherwise nothing changes. Off:
-  `--huge-pages=false` or `CAIRO_HUGE_PAGES=off`.
+  use, and runs its code (Cairo's and PHP's) from a copy on such pages (1
+  to 4% less CPU on every page), at the code's size in memory for each
+  server (28 MiB of the static binary). It needs transparent huge pages at
+  `madvise` or `always` on the host
+  (`/sys/kernel/mm/transparent_hugepage/enabled`; a container has its
+  host's setting), and Linux 6.1 for opcache's memory; otherwise nothing
+  changes. Off: `--huge-pages=false` or `CAIRO_HUGE_PAGES=off`, also to
+  profile the server with `perf`, which finds no symbols for code that
+  moved.
 - `GOMAXPROCS` and `GOGC` (400) are tuned automatically when unset.
 
 ## Reload and stop

@@ -37,6 +37,15 @@ func HugePages() {
 	hugePages = true
 }
 
+// HugeCodeAsked says whether Cairo's code was moved for a server with huge
+// pages on, which a constructor decides before Go's runtime starts, from the
+// command line as it reads it (hugecode.c), and whether this build moves
+// code at all. The command asks, to say when its flags say otherwise.
+func HugeCodeAsked() (on, known bool) {
+	asked := C.cairo_hugecode_asked()
+	return asked == 1, asked >= 0
+}
+
 func init() {
 	core.RegisterStart(func(e *core.Engine) error {
 		if hugePages {

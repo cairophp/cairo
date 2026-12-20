@@ -277,3 +277,140 @@ func TestServerCodeAfterAFailedMove(t *testing.T) {
 		t.Error("the code was not put back as a copy: was the move tried?")
 	}
 }
+
+// Code that the kernel lets nobody replace (sealed memory): the move is
+// refused before anything of the code is gone, so the server says that the
+// code stays where it is and serves from the file's pages.
+func TestServerCodeThatIsSealed(t *testing.T) {
+	needsHugeCode(t)
+	needsNative(t)
+	bin := copyOfBinary(t, 4096)
+	var log syncBuffer
+	pid := serveWithPages(t, bin, []string{"CAIRO_TEST_HUGECODE_FAULT=seal"}, &log)
+	if strings.Contains(log.String(), "cairo test: mseal:") {
+		t.Skip("this kernel seals no memory (Linux 6.10)")
+	}
+	if !strings.Contains(log.String(), "cairo: the code stays on pages of 4 KiB") {
+		t.Errorf("the refusal is not in the log:\n%s", log.String())
+	}
+	if c := codeOf(t, smapsOf(t, pid), bin); c.moved != 0 {
+		t.Errorf("%d kB of sealed code moved", c.moved)
+	}
+}
+
+// swap() runs while the code is gone from its place, so it may call nothing:
+// not a function of the binary's, and not one that the compiler put there
+// for a loop (memcpy). In the object that the compiler makes of hugecode.c,
+// whatever the code of swap()'s section names is a relocation, and each one
+// must name read-only data (its message), never a function or code.
+func TestTheCodeSwapCallsNothing(t *testing.T) {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		t.Skip("Cairo's code moves onto huge pages on Linux, amd64 and arm64")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("the test needs a C compiler")
+	}
+	for _, flags := range [][]string{{"-O2"}, {"-O2", "-fPIC"}, {"-O3", "-fPIC"}} {
+		obj := filepath.Join(t.TempDir(), "hugecode.o")
+		build := append(flags, "-D_GNU_SOURCE", "-c", "../internal/sapi/hugecode.c", "-o", obj)
+		if out, err := exec.Command(cc, build...).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, name := range namedBySwap(t, obj) {
+			t.Errorf("%v: swap() names %s: it runs while the code is gone", flags, name)
+		}
+	}
+}
+
+// namedBySwap returns what the code in the section of swap() in obj refers
+// to other than read-only data.
+func namedBySwap(t *testing.T, obj string) []string {
+	t.Helper()
+	f, err := elf.Open(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	symbols, err := f.Symbols()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := -1
+	for i, s := range f.Sections {
+		if s.Name == "cairo_hugecode" {
+			code = i
+		}
+	}
+	if code < 0 {
+		t.Fatal("hugecode.c has no section cairo_hugecode: is swap() still in it?")
+	}
+	var named []string
+	for _, s := range f.Sections {
+		if s.Type != elf.SHT_RELA || int(s.Info) != code {
+			continue
+		}
+		data, err := s.Data()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ; len(data) >= 24; data = data[24:] {
+			sym := symbols[f.ByteOrder.Uint64(data[8:16])>>32-1] // Symbols() leaves the first, empty one out
+			of := "an undefined symbol"
+			if int(sym.Section) < len(f.Sections) && sym.Section != elf.SHN_UNDEF {
+				of = f.Sections[sym.Section].Name
+			}
+			if elf.ST_TYPE(sym.Info) == elf.STT_FUNC || !strings.HasPrefix(of, ".rodata") {
+				named = append(named, sym.Name+" ("+of+")")
+			}
+		}
+	}
+	return named
+}
+
+// --huge-pages is read twice: by the constructor that moves the code,
+// before Go starts, and by the command's flags. The two read a command line
+// the same way wherever the switch stands, and where they cannot (it stands
+// as the value of another flag) the server says so.
+func TestHugePagesSwitchIsReadTheSameTwice(t *testing.T) {
+	needsHugeCode(t)
+	bin := copyOfBinary(t, 4096)
+	dir := plainApp(t)
+	const differ = "--huge-pages was read in two ways"
+	cases := []struct {
+		env  string
+		args func(addr string) []string
+		on   bool
+	}{
+		{"", func(addr string) []string { return []string{dir, "--listen", addr} }, true},
+		{"", func(addr string) []string { return []string{dir, "--listen", addr, "--huge-pages=false"} }, false},
+		{"", func(addr string) []string { return []string{"--huge-pages=false", dir, "--listen", addr} }, false},
+		{"", func(addr string) []string { return []string{"--listen", addr, dir, "--huge-pages=false"} }, false},
+		{"", func(addr string) []string {
+			return []string{"--huge-pages=false", dir, "--listen", addr, "--huge-pages"}
+		}, true},
+		{"", func(addr string) []string { return []string{"-huge-pages=0", "--listen", addr, "--", dir} }, false},
+		{"CAIRO_HUGE_PAGES=off", func(addr string) []string { return []string{dir, "--listen", addr} }, false},
+		{"CAIRO_HUGE_PAGES=off", func(addr string) []string { return []string{"--listen", addr, dir, "--huge-pages"} }, true},
+	}
+	for _, c := range cases {
+		addr := freeAddr()
+		args := append([]string{"serve", "--threads", "1"}, c.args(addr)...)
+		var log syncBuffer
+		pid := serveArgs(t, bin, []string{c.env}, &log, addr, args...)
+		if moved := codeOf(t, smapsOf(t, pid), bin).moved != 0; moved != c.on {
+			t.Errorf("%s %q: the code moved: %v, want %v", c.env, args, moved, c.on)
+		}
+		if strings.Contains(log.String(), differ) {
+			t.Errorf("%s %q: the two readings differ:\n%s", c.env, args, log.String())
+		}
+	}
+
+	// The value of --php-ini here: off for the code, on for the flags.
+	addr := freeAddr()
+	var log syncBuffer
+	serveArgs(t, bin, nil, &log, addr, "serve", "--threads", "1", "--listen", addr, "--php-ini", "--huge-pages=false", dir)
+	if !strings.Contains(log.String(), differ) {
+		t.Errorf("a switch that is another flag's value: the log does not say that it was read in two ways:\n%s", log.String())
+	}
+}

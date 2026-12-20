@@ -52,13 +52,16 @@ FROM source AS builder
 # An app's build runs as the user builder (the cairo CLI's): it writes what
 # a build makes, Go's build cache, WORK's outputs and the headers that one
 # extension installs for the next (PHP's include/php/ext), and cannot change
-# the libraries and PHP above. The image's user stays root, which older
+# the libraries and PHP above, or put others in their place: WORK stays
+# root's, with the sticky bit, so the user makes its own files there and
+# moves none of root's (CI tries). The image's user stays root, which older
 # CLIs run it as. cairo-ext builds the extensions (scripts/build-static.sh).
 RUN CGO_ENABLED=0 GOCACHE=/tmp/go-ext go build -trimpath -o /usr/local/bin/cairo-ext ./scripts/cairo-ext \
     && rm -rf /tmp/go-ext \
     && ln -s /src/scripts/cairo-build /usr/local/bin/cairo-build \
     && mkdir /var/cache/go-build \
-    && chown builder /src /work /var/cache/go-build "/opt/cairo/php${CAIRO_PHP_VERSION%.*}/include/php/ext"
+    && chown builder /src /var/cache/go-build "/opt/cairo/php${CAIRO_PHP_VERSION%.*}/include/php/ext" \
+    && chmod 1777 /work
 ENV GOCACHE=/var/cache/go-build
 USER builder
 RUN scripts/cairo-build -o /tmp/cairo && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz

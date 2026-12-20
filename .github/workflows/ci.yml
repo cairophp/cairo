@@ -520,6 +520,21 @@ jobs:
           load: true
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
+      # The user of an app's build writes its own files in the work
+      # directory and cannot move the libraries or PHP out of the way to
+      # put its own there.
+      - name: The builder's user cannot replace the libraries or PHP
+        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
+        run: |
+          docker run --rm --user builder --entrypoint sh cairo-builder -c '
+            for dir in /work/deps /work/php /opt/cairo; do
+              [ -e "$dir" ] || continue
+              if mv "$dir" "$dir.moved" 2>/dev/null || touch "$dir/probe" 2>/dev/null; then
+                echo "the user builder changed $dir" >&2
+                exit 1
+              fi
+            done
+            touch /work/probe && rm /work/probe'
       - name: Build a binary with extensions
         id: extensions
         if: ${{ !cancelled() && steps.builder.outcome == 'success' }}

@@ -217,9 +217,13 @@ change the PHP API; patch versions do not.
   `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
   `cairo-builder`) have theirs beside them in the registry.
 - `install.sh` checks the downloads against the release's attestation where
-  GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
-  not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
-  checked so (a release from before attestations, or no `gh`).
+  GitHub's CLI (`gh`) is installed and signed in: made by the release
+  workflow at the commit of the release's tag, and it refuses what that does
+  not vouch for. Every release after 0.18.0 has an attestation, so one that
+  shows none is refused with or without `gh`. Without `gh` the script says
+  that it goes by `SHA256SUMS` alone. `CAIRO_REQUIRE_ATTESTATION=1` installs
+  nothing that was not checked (a release from before attestations, or no
+  `gh`), and `=0` also installs a release whose attestation is missing.
 - The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
   extensions into the static binary: `cairo-build --extensions LOCK` builds
   the `extensions` of an app's `cairo.lock` on the PHP and libraries of the

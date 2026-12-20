@@ -398,7 +398,8 @@ jobs:
   # fully static) and glibc (Dockerfile.gnu, which loads extensions: an
   # extension built with its kit is loaded in the command line and a server).
   # Then the builder of the same PHP compiles the PHP extensions of
-  # test/testdata/ext into a binary, and the suite runs against that one too.
+  # test/testdata/ext into a binary, and the suite runs against that one too:
+  # whole for the newest PHP, a part of it for the others.
   static:
     name: static (${{ matrix.php }}, ${{ matrix.arch }}${{ matrix.libc == 'gnu' && ', gnu' || '' }})
     needs: versions
@@ -574,6 +575,12 @@ jobs:
           grep -q "configure has a route to a network" refused.log
           build offline.lock "$RUNNER_TEMP/offline"
           test "$("$RUNNER_TEMP/offline/cairo" php -r 'echo extension_loaded("offline") ? "offline" : "-";')" = offline
+      # What the extensions change is the link, which is the same for every
+      # PHP: the whole suite runs against that binary for the newest PHP,
+      # on each libc, and for the others a part of it that goes through
+      # every mode, the hooks, the databases, the reload and the checks of
+      # the binary itself. The suite ran whole against the binary without
+      # extensions above.
       - name: Test the binary with extensions
         if: ${{ !cancelled() && steps.extensions.outcome == 'success' && matrix.arch == 'amd64' }}
         env:
@@ -585,7 +592,14 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -v
+          WHOLE: ${{ matrix.php == needs.versions.outputs.newest && '1' || '' }}
+          PART: "^Test(HTTPRouteAnswersFromPHP|OneThreadServesThousand|OffloadKeeps|Hooked|PDOPgsql|GRPCUnaryFromPHP|TLSThroughGo|StaticBinary|StaticMemmove|PHPBuildHas|Classic|Isolated|Plain|Reload|TimeSlice|NonBlocking|SharedPhpredis|PHPCLI|World|ServerCode|Opcache|Transaction)"
+        run: |
+          if [ -n "$WHOLE" ]; then
+            go test ./test -count=1 -v
+          else
+            go test ./test -count=1 -v -run "$PART"
+          fi
       # Kept for main only: a pull request's binary is of no use once its
       # tests have run, and every one counts against the artifact storage.
       # Tags upload theirs in release.yml.

@@ -549,6 +549,10 @@ Cairo is a server: per-request code runs millions of times.
    tag), tagged `x.y.z-phpA.B` and `x.y-phpA.B` for each PHP, with `-gnu`
    behind for glibc, and `x.y.z` and `x.y` for the newest, and each of
    them with Rust in it (the stage `builder-rust`), with `-rust` behind.
+   A builder tag of a release is pushed once: the cairo CLI writes the
+   builder's digest into an app's `cairo.lock`, so a tag pushed again
+   leaves locks that name an image no tag keeps. What is wrong with a
+   released builder is fixed in a new version.
 5. The same run publishes the stubs under the same tag (job `stubs`, with
    a token of the org's GitHub App: the variable `STUBS_APP_ID` and the
    secret `STUBS_APP_KEY`). By hand, should it fail:

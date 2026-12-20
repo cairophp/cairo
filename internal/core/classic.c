@@ -14,6 +14,7 @@
 #include "loop.h"
 #include "parked.h"
 #include "sockets.h"
+#include "switch_guard.h"
 #include "worlds.h"
 
 static __thread bool again;
@@ -27,6 +28,7 @@ void cairo_request_ended(void)
 	cairo_fibers_request_end();
 	cairo_local_request_end();
 	cairo_worlds_request_end();
+	cairo_switch_request_end();
 	cairo_fiber_output_request_end();
 	cairo_parked_request_end();
 	cairo_loop_request_end();

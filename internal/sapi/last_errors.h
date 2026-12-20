@@ -30,10 +30,21 @@ typedef struct {
 	void *ssl, *ssl_mark;    // openssl's errors and their mark (persistent)
 } cairo_last_errors;
 
-// Takes the thread's state into *into and leaves the thread with none.
-void cairo_last_errors_take(cairo_last_errors *into);
+// Takes the thread's state and leaves the thread with none. The state is
+// the thread's to keep until cairo_last_errors_end(): on its list, and not
+// on the stack of the fiber that waits, which is gone when a fatal error
+// ends the thread's PHP under it. NULL when there is no memory for it, with
+// the thread's state as it was.
+cairo_last_errors *cairo_last_errors_take(void);
 
-// Gives the thread the state of *from again, in place of what it has.
-void cairo_last_errors_give(cairo_last_errors *from);
+// The fiber that took own goes on (back): the thread gets the state again,
+// in place of what it has. Or it is being destroyed, and what the thread
+// has is that of the code that runs now: own is let go of.
+void cairo_last_errors_end(cairo_last_errors *own, bool back);
+
+// As the thread's PHP request shuts down: lets go of the states whose
+// fibers never went on. What they hold outside the request's memory
+// (openssl's errors, libxml's strings) would stay with the process.
+void cairo_last_errors_shutdown(void);
 
 #endif

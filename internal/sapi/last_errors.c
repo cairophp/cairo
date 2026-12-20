@@ -104,8 +104,26 @@ static void clear(void)
 	PG(last_error_lineno) = 0;
 }
 
-void cairo_last_errors_take(cairo_last_errors *into)
+// A state that was taken and is not back yet, in the thread's list of them.
+typedef struct kept {
+	cairo_last_errors errors;   // first: a state's address is its entry's
+	struct kept *prev, *next;
+} kept;
+static __thread kept *first;
+
+cairo_last_errors *cairo_last_errors_take(void)
 {
+	kept *k = malloc(sizeof(*k));
+	if (k == NULL) {
+		return NULL;
+	}
+	k->prev = NULL;
+	k->next = first;
+	if (first != NULL) {
+		first->prev = k;
+	}
+	first = k;
+	cairo_last_errors *into = &k->errors;
 	into->type = PG(last_error_type);
 	into->lineno = (uint32_t)PG(last_error_lineno);
 	into->message = PG(last_error_message);
@@ -124,9 +142,10 @@ void cairo_last_errors_take(cairo_last_errors *into)
 	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
 	take_xml(into);
 	take_ssl(into);
+	return into;
 }
 
-void cairo_last_errors_give(cairo_last_errors *from)
+static void give(cairo_last_errors *from)
 {
 	clear();
 	PG(last_error_type) = from->type;
@@ -141,4 +160,61 @@ void cairo_last_errors_give(cairo_last_errors *from)
 	PCRE_G(error_code) = from->pcre;
 	give_xml(from);
 	give_ssl(from);
+}
+
+// Lets go of what a state holds. After a fatal error the request's memory
+// is PHP's to drop as it is: only what is outside it is freed then.
+static void drop(cairo_last_errors *e, bool request_memory)
+{
+	if (request_memory) {
+		if (e->message != NULL) {
+			zend_string_release(e->message);
+		}
+		if (e->file != NULL) {
+			zend_string_release(e->file);
+		}
+		smart_str_free(&e->xml_message);
+		if (e->xml) {
+			zend_llist_destroy(&e->xml_errors);
+		}
+	} else if (e->xml && e->xml_errors.dtor != NULL) {
+		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
+			e->xml_errors.dtor(el->data);   // libxml's own strings
+		}
+	}
+	if (e->ssl != NULL) {
+		pefree(e->ssl, 1);
+	}
+	if (e->ssl_mark != NULL) {
+		pefree(e->ssl_mark, 1);
+	}
+}
+
+void cairo_last_errors_end(cairo_last_errors *own, bool back)
+{
+	kept *k = (kept *)own;
+	if (back) {
+		give(own);
+	} else {
+		drop(own, true);
+	}
+	if (k->prev != NULL) {
+		k->prev->next = k->next;
+	} else {
+		first = k->next;
+	}
+	if (k->next != NULL) {
+		k->next->prev = k->prev;
+	}
+	free(k);
+}
+
+void cairo_last_errors_shutdown(void)
+{
+	while (first != NULL) {
+		kept *k = first;
+		first = k->next;
+		drop(&k->errors, !CG(unclean_shutdown));
+		free(k);
+	}
 }

@@ -104,10 +104,14 @@ func (w *writer) zip(f *os.File) error {
 		return fmt.Errorf("more than %d entries", w.lim.Files)
 	}
 	entries := make([]entry, 0, len(z.File))
+	var total int64
 	for _, zf := range z.File {
 		e, err := zipEntry(zf, w.lim)
 		if err != nil {
 			return err
+		}
+		if total += e.size; total > w.lim.Bytes {
+			return fmt.Errorf("more than %d bytes", w.lim.Bytes)
 		}
 		entries = append(entries, e)
 	}
@@ -138,16 +142,22 @@ func zipEntry(zf *zip.File, lim Limits) (entry, error) {
 }
 
 // tarGz reads a .tgz twice: a tar is read in order, and which directory to
-// leave out is known once every name is.
+// leave out is known once every name is. The first time writes nothing and
+// already refuses an archive past the limits, by what its entries say of
+// their sizes.
 func (w *writer) tarGz(file string) error {
 	var entries []entry
-	err := walkTar(file, func(h *tar.Header, _ io.Reader) error {
+	var total int64
+	err := walkTar(file, w.lim, func(h *tar.Header, _ io.Reader) error {
 		e, skip, err := tarEntry(h, w.lim)
 		if err != nil || skip {
 			return err
 		}
 		if len(entries) >= w.lim.Files {
 			return fmt.Errorf("more than %d entries", w.lim.Files)
+		}
+		if total += e.size; total > w.lim.Bytes {
+			return fmt.Errorf("more than %d bytes", w.lim.Bytes)
 		}
 		entries = append(entries, e)
 		return nil
@@ -157,7 +167,7 @@ func (w *writer) tarGz(file string) error {
 	}
 	w.strip = commonDir(entries)
 	i := 0
-	return walkTar(file, func(h *tar.Header, r io.Reader) error {
+	return walkTar(file, w.lim, func(h *tar.Header, r io.Reader) error {
 		e, skip, err := tarEntry(h, w.lim)
 		if err != nil || skip {
 			return err
@@ -271,7 +281,37 @@ func clean(name string) (string, error) {
 	return n, nil
 }
 
-func walkTar(file string, each func(*tar.Header, io.Reader) error) error {
+// What a tar has around its files, for the bound on what is decompressed:
+// for each entry a header, the padding of its file and a pax header of an
+// ordinary size, and once the archive's own headers and its end.
+const (
+	tarAroundEntry = 4096
+	tarAroundAll   = 1 << 20
+)
+
+// capped reads up to left bytes of r, and fails past them.
+type capped struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errors.New("more decompressed bytes than its files and their headers can be")
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+// walkTar calls each for every entry of the .tgz at file. What it
+// decompresses is bounded by lim, whatever the entries are: the tar reader
+// takes pax headers in by itself, any number of them, and a few bytes of
+// gzip are megabytes of them.
+func walkTar(file string, lim Limits, each func(*tar.Header, io.Reader) error) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -281,7 +321,7 @@ func walkTar(file string, each func(*tar.Header, io.Reader) error) error {
 	if err != nil {
 		return err
 	}
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(&capped{r: gz, left: lim.Bytes + int64(lim.Files)*tarAroundEntry + tarAroundAll})
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {

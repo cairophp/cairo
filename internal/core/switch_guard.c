@@ -32,3 +32,8 @@ void cairo_switch_fatal(void)
 		zend_bailout();
 	}
 }
+
+void cairo_switch_request_end(void)
+{
+	caught = false;
+}

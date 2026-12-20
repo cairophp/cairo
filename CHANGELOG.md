@@ -17,6 +17,21 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `cairo serve` and `cairo admin` read their flags on either side of the
+  server file (or the request): `cairo serve --threads 1 . --listen :8098`
+  dropped `--listen` without a word, as it dropped every flag after the
+  file when one stood before it, and served on the default address. A
+  second file is an error that names both, and after `--` nothing is a
+  flag.
+
+- Where the kernel lets nobody replace the binary's code (sealed memory),
+  `cairo serve` leaves the code where it is and says so, as for any other
+  refusal: it took the refusal for code that was lost and ended with
+  status 70. `--huge-pages` is read the same way by the code's move, which
+  happens before the flags are read, and by the flags; where it cannot be
+  (the switch as the value of another flag), the server's log says that
+  it was read in two ways.
+
 - A request thread of isolated or classic mode that ends after it answered
   (a fatal error or `exit()` in `Context::defer()` work, in what follows
   `fastcgi_finish_request()` or in an `afterRequest()` callback) gives its
@@ -46,7 +61,9 @@ change the PHP API; patch versions do not.
   inside a query fails with PDO's error (by the connection's error mode)
   and leaves libpq alone: the transaction ends with the connection. This
   is what a request's end does with a transaction that its task's query
-  shares.
+  shares. Also where pdo_pgsql is an extension that PHP loaded (the Debian
+  image, the glibc binary with an extension built for it), where libpq
+  comes with the extension.
 - The binary's own `mmap()` checks its arguments as libc's does before the
   system call: a negative or unaligned offset, and a length past
   `PTRDIFF_MAX`, are refused.

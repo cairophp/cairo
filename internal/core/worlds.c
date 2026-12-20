@@ -266,11 +266,15 @@ static bool as_declared(const zval *slot, const zval *declared_value)
 		&& (Z_TYPE_P(slot) <= IS_TRUE || memcmp(&slot->value, &declared_value->value, sizeof(slot->value)) == 0);
 }
 
+// The room counts once both lists have it: an allocation past memory_limit
+// leaves here as a fatal error, and the world is still used on the way out
+// of the thread's PHP, by its old room then.
 static void make_room(cairo_world *w)
 {
-	w->room = w->room == 0 ? 32 : w->room * 2;
-	w->values = safe_erealloc(w->values, w->room, sizeof(*w->values), 0);
-	w->slot = safe_erealloc(w->slot, w->room, sizeof(*w->slot), 0);
+	uint32_t room = w->room == 0 ? 32 : w->room * 2;
+	w->values = safe_erealloc(w->values, room, sizeof(*w->values), 0);
+	w->slot = safe_erealloc(w->slot, room, sizeof(*w->slot), 0);
+	w->room = room;
 }
 
 // Moves the values of the world that runs out of the slots, and those of

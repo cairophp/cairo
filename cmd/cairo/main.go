@@ -197,16 +197,9 @@ func serve(args []string) error {
 	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
-	// Accept the server file before or after the flags.
-	var file string
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
-		file, args = args[0], args[1:]
-	}
-	if err := fs.Parse(args); err != nil {
+	file, err := oneArgument(fs, args)
+	if err != nil {
 		return err
-	}
-	if file == "" {
-		file = fs.Arg(0)
 	}
 	proj, err := loadProject(*configFile)
 	if err != nil {
@@ -233,6 +226,10 @@ func serve(args []string) error {
 	logs := adminserver.NewLogs()
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logs), nil))
 	proj.warnVersions(log)
+	if moved, known := sapi.HugeCodeAsked(); known && moved != *hugePages {
+		log.Warn("--huge-pages was read in two ways: Cairo's code is placed before the flags are read, by every --huge-pages on the command line, the value of another flag included; write it as an argument of its own",
+			"code", moved, "opcache", *hugePages)
+	}
 	listenInFile := proj.listen(*listen)
 	var decls declarations
 	validate := func(s *spec.Spec) error {

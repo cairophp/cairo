@@ -125,6 +125,10 @@ return $app;
 cairo serve server.php --watch      # development: reloads on file changes
 ```
 
+Flags stand on either side of the file (`cairo serve --threads 4 server.php
+--watch` reads both); a second file is an error, and after `--` nothing is a
+flag.
+
 ## Settings in cairo.yml
 
 An app may keep its settings beside its code in `cairo.yml` (versions,

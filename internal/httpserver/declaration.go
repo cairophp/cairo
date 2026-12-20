@@ -148,6 +148,9 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 			if err := d.Routes[i].resolve(); err != nil {
 				return fmt.Errorf("route %s: %w", key, err)
 			}
+			if err := d.holdsTwice(d.Routes[i].native); err != nil {
+				return fmt.Errorf("route %s: %w", key, err)
+			}
 			continue
 		}
 		if err := claims.Handler(r.ID); err != nil {
@@ -166,6 +169,22 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
 	return d.validateOps(seen)
+}
+
+// holdsTwice refuses a Rust route on a server whose budget for bodies is
+// under twice the largest body: the route's function gets a copy of its
+// own, so such a body would be refused whenever it came, on an idle server
+// too. With no post_max_size the budget is the only bound, and a body past
+// half of it is answered as too large.
+func (d *Declaration) holdsTwice(r *funcs.Route) error {
+	budget := d.MaxBodies
+	if budget <= 0 {
+		budget = defaultBodies
+	}
+	if r.Lang != funcs.Rust || !r.WholeBody || 2*d.Inputs.PostMaxSize <= budget {
+		return nil
+	}
+	return fmt.Errorf("maxBodies() is %d bytes and post_max_size %d: a Rust route's function gets a copy of the body, so maxBodies() must be twice post_max_size at least", budget, d.Inputs.PostMaxSize)
 }
 
 // validateMercure refuses the routes and endpoints that the hub would hide.

@@ -6,10 +6,13 @@
 # CAIRO_INSTALL_DIR where it goes (default: /usr/local/bin), and CAIRO_LIBC=gnu
 # the glibc binary, which loads extensions, with the kit to build them
 # unpacked in /opt/cairo. The downloads are checked against the release's
-# SHA256SUMS before anything is installed and, where GitHub's CLI (gh) is
-# installed and signed in, against the release's attestation: built by
-# cairophp/cairo's release workflow. CAIRO_REQUIRE_ATTESTATION=1 installs
-# nothing that was not checked so.
+# SHA256SUMS before anything is installed, and against the release's
+# attestation: built by cairophp/cairo's release workflow, at the commit of
+# the release's tag. That check needs GitHub's CLI (gh), installed and signed
+# in; without it the script says so and goes by SHA256SUMS. Every release
+# after 0.18.0 has an attestation, so one that shows none is refused.
+# CAIRO_REQUIRE_ATTESTATION=1 installs nothing that was not checked so, and
+# =0 also installs a release whose attestation is missing.
 set -euo pipefail
 
 version="${CAIRO_VERSION:-latest}"
@@ -36,11 +39,17 @@ case "$(uname -m)" in
 esac
 
 releases="https://github.com/cairophp/cairo/releases"
+# The release's tag first, so that every file is that release's.
 if [ "$version" = "latest" ]; then
-    url="$releases/latest/download"
-else
-    url="$releases/download/$version"
+    version="$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$releases/latest")"
+    version="${version##*/}"
 fi
+case "$version" in
+    "" | *[!0-9A-Za-z.-]*) echo "$version is no release of cairophp/cairo" >&2; exit 1 ;;
+    v[0-9]*) ;;
+    *) echo "$version is no release of cairophp/cairo (a release is named as v0.18.0)" >&2; exit 1 ;;
+esac
+url="$releases/download/$version"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -66,27 +75,44 @@ for file in $files; do
     }
 done
 
-# Who built them: a release from before attestations has none, and a check
-# that cannot be made is said, unless CAIRO_REQUIRE_ATTESTATION=1.
+# Who built them. The releases up to 0.18.0 are from before attestations and
+# have none. Every later one has its own: where it is missing it was taken
+# away, which is refused as an attestation that does not vouch is. A check
+# that cannot be made here (no gh) is said.
+require="${CAIRO_REQUIRE_ATTESTATION:-}"
+case "$version" in
+    v0.[0-9].* | v0.1[0-7].* | v0.18.0) attested="" ;;
+    *) attested=1 ;;
+esac
 unchecked() {
-    if [ "${CAIRO_REQUIRE_ATTESTATION:-}" = 1 ]; then
+    if [ "$require" = 1 ]; then
         echo "$files $1, and CAIRO_REQUIRE_ATTESTATION=1 refuses it; nothing was installed" >&2
         exit 1
     fi
     echo "warning: $files $1: checked by SHA256SUMS alone" >&2
 }
-if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/attestation.sigstore.json" "$url/attestation.sigstore.json" 2>/dev/null; then
+code="$(curl -sSL --proto '=https' --tlsv1.2 -o "$tmp/attestation.sigstore.json" -w '%{http_code}' "$url/attestation.sigstore.json" 2>/dev/null)" || code=000
+if [ "$code" = 404 ] && [ -n "$attested" ] && [ "$require" != 0 ]; then
+    echo "$files of $version has no attestation, and every release after 0.18.0 has one; nothing was installed (CAIRO_REQUIRE_ATTESTATION=0 installs it by SHA256SUMS alone)" >&2
+    exit 1
+elif [ "$code" = 404 ]; then
     unchecked "has no attestation"
+elif [ "$code" != 200 ]; then
+    unchecked "could not be checked (its attestation could not be downloaded)"
 elif ! command -v gh >/dev/null 2>&1; then
     unchecked "could not be checked (install GitHub's CLI, gh, to check it)"
 elif ! gh auth status >/dev/null 2>&1; then
     unchecked "could not be checked (gh is not signed in: gh auth login)"
+elif ! commit="$(gh api "repos/cairophp/cairo/commits/tags/$version" --jq .sha 2>/dev/null)" || [ "${#commit}" != 40 ]; then
+    unchecked "could not be checked (the commit of $version could not be read)"
 else
+    # The workflow vouched for every release it made: --source-digest is
+    # what makes this attestation the one of this release.
     for file in $files; do
         gh attestation verify "$tmp/$file" --bundle "$tmp/attestation.sigstore.json" --repo cairophp/cairo \
-            --signer-workflow cairophp/cairo/.github/workflows/release.yml >"$tmp/verify.log" 2>&1 || {
+            --signer-workflow cairophp/cairo/.github/workflows/release.yml --source-digest "$commit" >"$tmp/verify.log" 2>&1 || {
             cat "$tmp/verify.log" >&2
-            echo "$file is not vouched for by the release's attestation; nothing was installed" >&2
+            echo "$file is not vouched for by the attestation of $version; nothing was installed" >&2
             exit 1
         }
     done

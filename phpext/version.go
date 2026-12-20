@@ -108,6 +108,16 @@ func (v Version) lowest() Version {
 	return Version{nums: v.nums, stab: stabDev}
 }
 
+// from is the lower bound that v names: v-dev for a version with no
+// stability of its own, and v itself for one that has it, so that
+// ^1.2.3-beta2 leaves out 1.2.3-beta1.
+func (v Version) from() Version {
+	if v.stab == stabStable && !v.dev {
+		return v.lowest()
+	}
+	return v
+}
+
 // A Constraint is a set of versions as Composer writes one: alternatives
 // (| or ||) of conditions that all hold (separated by a comma or a space),
 // each an operator and a version (>=8.2, <8.7, ^6.0, ~1.2, 8.1.*, *, or a
@@ -178,7 +188,7 @@ func parseRange(from, to string) ([]cond, error) {
 	if err != nil {
 		return nil, errConstraint
 	}
-	low := cond{">=", lo.lowest()}
+	low := cond{">=", lo.from()}
 	if parts < 4 && hi.stab == stabStable && !hi.dev {
 		// 1.0 - 2.0 takes every 2.0.x.
 		return []cond{low, {"<", bump(hi, parts-1).lowest()}}, nil
@@ -219,11 +229,11 @@ func parseOne(s string) ([]cond, error) {
 		for at < parts-1 && v.nums[at] == 0 {
 			at++
 		}
-		return []cond{{">=", v.lowest()}, {"<", bump(v, at).lowest()}}, nil
+		return []cond{{">=", v.from()}, {"<", bump(v, at).lowest()}}, nil
 	case "~":
 		// ~1.2 is up to 2.0, ~1.2.3 up to 1.3.
 		at := max(parts-2, 0)
-		return []cond{{">=", v.lowest()}, {"<", bump(v, at).lowest()}}, nil
+		return []cond{{">=", v.from()}, {"<", bump(v, at).lowest()}}, nil
 	case "<", ">=":
 		if plain {
 			v = v.lowest()

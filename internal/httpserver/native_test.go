@@ -31,6 +31,38 @@ func init() {
 	})})
 	// A Rust route as the registry has it: what answers is no matter here.
 	funcs.RegisterRoute(funcs.Route{Name: "test.rusty", Lang: funcs.Rust, Handler: http.NotFoundHandler()})
+	funcs.RegisterRoute(funcs.Route{Name: "test.rusty.whole", Lang: funcs.Rust, WholeBody: true, Handler: http.NotFoundHandler()})
+}
+
+// A Rust route's function gets a copy of its body: a server whose budget
+// for bodies is under twice the largest body would refuse that body
+// whenever it came, so it does not start.
+func TestARustRouteNeedsItsBodyTwice(t *testing.T) {
+	for _, c := range []struct {
+		settings string
+		err      string
+	}{
+		{`"inputs":{"post_max_size":8388608},"max_bodies":10485760`, "maxBodies() is 10485760 bytes and post_max_size 8388608"},
+		{`"inputs":{"post_max_size":8388608},"max_bodies":16777216`, ""},
+		{`"inputs":{"post_max_size":8388608}`, ""},
+		{`"inputs":{"post_max_size":268435456}`, "maxBodies() is 268435456 bytes"},
+		{`"inputs":{"post_max_size":0},"max_bodies":1024`, ""},
+	} {
+		for route, refused := range map[string]bool{`"rust":"test.rusty.whole"`: true, `"go":"test.whole"`: false} {
+			s, err := spec.Parse([]byte(`{"extensions":{"http":[{"listen":":8080",` + c.settings + `,"routes":[{"method":"POST","path":"/a",` + route + `}]}]}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Declared(s, &spec.Claims{})
+			want := ""
+			if refused {
+				want = c.err
+			}
+			if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("%s with %s: err = %v, want %q", route, c.settings, err, want)
+			}
+		}
+	}
 }
 
 func TestNativeRoutesAreChecked(t *testing.T) {

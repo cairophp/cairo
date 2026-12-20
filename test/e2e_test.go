@@ -40,6 +40,7 @@ var (
 	httpAddr string
 	grpcAddr string
 	cairoBin string // the binary built for this test run
+	suitePid int    // the server that TestMain starts
 )
 
 func TestMain(m *testing.M) {
@@ -91,6 +92,20 @@ func run(m *testing.M) (int, error) {
 			return 0, fmt.Errorf("build cairo: %w", err)
 		}
 	}
+	if os.Getenv("CAIRO_TEST_MOVED_CODE") != "" {
+		// A copy that the kernel has no huge page of the file of, so the
+		// servers of the suite run code that moved (huge_code_moved_test.go).
+		moved := filepath.Join(dir, "moved", "cairo")
+		if err := os.Mkdir(filepath.Dir(moved), 0o755); err != nil {
+			return 0, err
+		}
+		if err := inPieces(bin, moved, 4096); err != nil {
+			return 0, err
+		}
+		if bin, err = filepath.EvalSymlinks(moved); err != nil {
+			return 0, err
+		}
+	}
 	cairoBin = bin
 
 	httpAddr, grpcAddr = freeAddr(), freeAddr()
@@ -100,6 +115,7 @@ func run(m *testing.M) (int, error) {
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
+	suitePid = cmd.Process.Pid
 	defer func() {
 		_ = cmd.Process.Signal(os.Interrupt)
 		_ = cmd.Wait()

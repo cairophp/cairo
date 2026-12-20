@@ -58,8 +58,8 @@ func (r *Route) resolve() error {
 // its handler: path parameters that stay in their place, and php.ini's
 // post_max_size on the body. A handler that reads the body as a stream is
 // stopped there; for one that takes it whole the server reads it as it
-// does for PHP (in), so the bodies in memory have the same bound, and a
-// Rust route's body counts twice for its function's own copy.
+// does for PHP (in), so the bodies in memory have the same bound, and the
+// copy that such a handler makes of it counts as well (heldBody.Copy).
 func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 	if in == nil {
 		in = newIntake(defaultInputs, 0, 0)
@@ -74,22 +74,14 @@ func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 		}
 		switch {
 		case whole:
-			body, held, err := in.readBody(w, req)
+			body, took, err := in.readBody(w, req)
 			if err != nil {
 				refuse(w, err)
 				return
 			}
-			defer in.bodies.give(held)
-			// A Rust route's function gets a copy of its own inside its call
-			// (http::Request<Vec<u8>>): that counts against the budget too.
-			if r.native.Lang == funcs.Rust {
-				if !in.bodies.take(held) {
-					refuse(w, errBodiesFull)
-					return
-				}
-				defer in.bodies.give(held)
-			}
-			req.Body, req.ContentLength = &heldBody{bytes.NewReader(body), body}, int64(len(body))
+			held := &heldBody{Reader: bytes.NewReader(body), b: body, budget: &in.bodies, took: took}
+			defer held.Done()
+			req.Body, req.ContentLength = held, int64(len(body))
 		case limit > 0 && req.ContentLength > limit:
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
@@ -120,11 +112,49 @@ func nativeHandler(r Route, in *intake, log *slog.Logger) http.Handler {
 // handler as it is (Bytes): a Rust route sends it on without a copy.
 type heldBody struct {
 	*bytes.Reader
-	b []byte
+	b      []byte
+	budget *bodies
+	took   int64 // from the budget: the body, and the copy its handler asked for
 }
 
 func (h *heldBody) Bytes() []byte { return h.b }
 func (h *heldBody) Close() error  { return nil }
+
+// Done gives back what the body took from the budget. The server calls it
+// when the handler returns; a handler that bounds its calls calls it before
+// it lets the next one in (a Rust route, before it leaves its place), so
+// that the next call's copy finds the room this one had.
+func (h *heldBody) Done() {
+	h.budget.give(h.took)
+	h.took = 0
+}
+
+// Copy takes room in the budget for the copy that the handler is about to
+// make of the body, or answers the request and returns false. A Rust route
+// asks once its call has a place, because its function gets a body of its
+// own: a request that waits for a place holds its body once and is counted
+// once. A body that the budget could never hold twice is too large (413),
+// and one that finds the budget taken comes again (503).
+func (h *heldBody) Copy(w http.ResponseWriter) bool {
+	n := int64(len(h.b))
+	switch {
+	case h.took+n > h.budget.max:
+		refuse(w, errBodyTooLarge)
+	case !h.budget.take(n):
+		refuse(w, errBodiesFull)
+	default:
+		h.took += n
+		return true
+	}
+	return false
+}
+
+// Drop lets go of the server's own bytes, for a handler that has made its
+// copy and reads the body no more: what Copy counted is then what there is.
+func (h *heldBody) Drop() {
+	h.b = nil
+	h.Reset(nil)
+}
 
 // paced gives a body that a Go handler reads by itself the time a body has
 // to arrive for PHP (bodyWait, where the server has no read timeout): a

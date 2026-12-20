@@ -15,4 +15,9 @@ void cairo_switch_guarded(void (*fn)(void *), void *arg);
 // From the VM's interrupt: raises a fatal error that a switch caught.
 void cairo_switch_fatal(void);
 
+// The thread's PHP request has ended: an error that a switch caught and no
+// safe point raised before the end is that request's, and the next PHP
+// request on the thread (classic mode) does not get it.
+void cairo_switch_request_end(void);
+
 #endif

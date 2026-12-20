@@ -57,7 +57,8 @@ opcache and the extensions built in. Nothing else is needed at run time, not eve
 libc. Each release also has a binary and an image for PHP 8.3, 8.4 and 8.5
 (`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.18-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
 it against the release's `SHA256SUMS` and, where GitHub's CLI (`gh`) is there,
-against the release's attestation (`CAIRO_REQUIRE_ATTESTATION=1` requires it):
+against the release's attestation (`CAIRO_REQUIRE_ATTESTATION=1` requires it;
+a release after 0.18.0 that shows no attestation is refused either way):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | bash

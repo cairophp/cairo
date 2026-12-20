@@ -130,10 +130,13 @@ func (e *Engine) threadExited(t *thread, status int) {
 	t.retired, t.gone = t.retired || retiring, retiring
 	failed := e.failCalls(t, retiring)
 	t.sendMu.Unlock()
-	if e.isolated && failed > 0 && t.pool == poolWorker {
-		// Its request will never be answered: the slot takes the next. Not
-		// here, where the thread's answers are collected.
-		go releaseSlot(t.slot)
+	if e.isolated && t.pool == poolWorker {
+		if id := t.held(); id != 0 {
+			// Its PHP will never say that the request is over: the slot
+			// takes the next. Not here, where the thread's answers are
+			// collected.
+			go endedHolding(t.slot, id)
+		}
 	}
 	if retiring {
 		close(t.left)

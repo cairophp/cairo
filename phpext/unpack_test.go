@@ -164,3 +164,44 @@ func TestUnpackRefusesWhatIsNoArchive(t *testing.T) {
 		t.Fatal("taken")
 	}
 }
+
+// An archive past the limit on its bytes is refused before a file of it is
+// written, by what its entries say of their sizes.
+func TestUnpackWritesNothingOfAnArchivePastTheLimit(t *testing.T) {
+	items := []item{{name: "a/1", body: "123456"}, {name: "a/2", body: "123456"}}
+	for kind, file := range map[string]string{"tgz": writeTgz(t, items), "zip": writeZip(t, items)} {
+		dir := t.TempDir()
+		if _, err := Unpack(file, dir, Limits{Files: 3, Bytes: 10, File: 6}); err == nil {
+			t.Errorf("%s: taken", kind)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Errorf("%s: %d entries were written before the refusal", kind, len(left))
+		}
+	}
+}
+
+// What is decompressed is bounded whatever the entries are: pax headers are
+// no entries, and megabytes of them are a few bytes of gzip.
+func TestUnpackBoundsWhatItDecompresses(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for i := 0; i < 4096; i++ {
+		h := &tar.Header{Typeflag: tar.TypeXGlobalHeader, PAXRecords: map[string]string{"comment": "x"}}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tw.WriteHeader(&tar.Header{Name: "a/config.m4", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg})
+	tw.Write([]byte("x"))
+	tw.Close()
+	gz.Close()
+	file := filepath.Join(t.TempDir(), "a.tgz")
+	os.WriteFile(file, buf.Bytes(), 0o644)
+	if _, err := Unpack(file, t.TempDir(), Limits{Files: 3, Bytes: 10, File: 6}); err == nil || !strings.Contains(err.Error(), "decompressed") {
+		t.Errorf("4 MiB of pax headers around one byte: %v", err)
+	}
+	if _, err := Unpack(file, t.TempDir(), DefaultLimits); err != nil {
+		t.Errorf("the same archive within the default limits: %v", err)
+	}
+}

@@ -118,11 +118,14 @@ start the runtime with it.
   release the app pins.
 - Never download a runtime by hand for an app that has a lock: `cairo install`
   checks it against the lock, the release's `SHA256SUMS` and its
-  attestation (built by Cairo's release workflow). A warning that a release
-  "has no attestation" is expected for Cairo 0.18 and older; a refusal
-  ("not vouched for") means the file is not the release's: do not work
-  around it. `CAIRO_REQUIRE_ATTESTATION=1` makes every missing check a
-  refusal (for CI).
+  attestation (built by Cairo's release workflow, at the commit of the
+  release's tag). A warning that a release "has no attestation" is expected
+  for Cairo 0.18.0 and older. A newer release is refused when it has none or
+  when the check could not be made, and any release when its attestation
+  does not vouch ("not vouched for"): the file may not be the release's, so
+  do not work around it. Only where the network cannot reach Sigstore,
+  `CAIRO_REQUIRE_ATTESTATION=0` installs by the SHA-256 with a warning;
+  `=1` refuses the older releases too.
 - Change versions with `cairo upgrade`, extensions with `cairo ext`, and
   rebuild with `cairo build`; they keep `cairo.yml`'s comments. Never edit
   the pins of `cairo.lock` by hand: the first pin of a PIE package is

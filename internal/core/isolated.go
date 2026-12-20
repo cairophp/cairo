@@ -115,6 +115,7 @@ func (e *Engine) queueIsolated(c *call, data, tail []byte) error {
 	t := acquireSlot(e.workers, int(s))
 	c.thread = t
 	t.inflight.Add(1)
+	t.last.Store(c.id)
 	if err := t.begin(c, data, tail); err != nil {
 		t.inflight.Add(-1)
 		C.cairo_isolated_release(s)
@@ -142,10 +143,30 @@ func unqueue(c *call) bool {
 	return false
 }
 
-// releaseSlot is the end of the request that held slot, for a thread that
-// ended without answering it.
-func releaseSlot(slot int) {
-	C.cairo_isolated_release(C.int(slot))
+// endedHolding is the end of request id for the slot of a thread that has
+// ended, which cannot say so itself any more: the slot takes the next
+// request, unless it is another request's by now.
+func endedHolding(slot int, id int64) {
+	C.cairo_isolated_ended(C.int(slot), C.int64_t(id))
+}
+
+// held returns the request that thread t, which has ended, can still hold
+// its pool slot for: the last one it was given, whether it answered it or
+// not, because a request is over only once its PHP said so, after the
+// answer. Not one that still waits in its inbox (failCalls left it in the
+// table): the thread that starts in its place serves that one. 0: none.
+func (t *thread) held() int64 {
+	id := t.last.Load()
+	if id == 0 {
+		return 0
+	}
+	t.mu.Lock()
+	_, queued := t.calls[id]
+	t.mu.Unlock()
+	if queued {
+		return 0
+	}
+	return id
 }
 
 // goIsolatedTake gives call id, which waited in C's queue under ref, to the
@@ -163,6 +184,7 @@ func goIsolatedTake(slot C.int, id C.int64_t, ref C.int32_t) C.int {
 	t := acquireSlot(engine.workers, int(slot))
 	c.thread = t
 	t.inflight.Add(1)
+	t.last.Store(c.id)
 	// Placed before the thread has it: once it does, it can answer, and
 	// the call can be another request's (requests are pooled) before this
 	// goroutine runs again, so nothing here touches c after begin.

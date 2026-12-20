@@ -261,8 +261,12 @@ func fileSum(file string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// advisoriesURL is Packagist's, and a test's own server in the tests.
+var advisoriesURL = phpext.AdvisoriesURL
+
 // advise reports the advisories of the PIE packages' versions; strict makes
-// one, or advisories that cannot be read, fail the build.
+// one that applies, one whose versions cannot be read (it may apply), or
+// advisories that could not be asked for, fail the build.
 func advise(ctx context.Context, exts []phpext.Extension, strict bool) error {
 	versions := map[string]string{}
 	for _, e := range exts {
@@ -273,7 +277,7 @@ func advise(ctx context.Context, exts []phpext.Extension, strict bool) error {
 	if len(versions) == 0 {
 		return nil
 	}
-	found, err := phpext.Advisories(ctx, &http.Client{Timeout: time.Minute}, phpext.AdvisoriesURL, versions)
+	found, err := phpext.Advisories(ctx, &http.Client{Timeout: time.Minute}, advisoriesURL, versions)
 	if err != nil {
 		if strict {
 			return fmt.Errorf("%w: nothing is built (--strict)", err)
@@ -281,15 +285,26 @@ func advise(ctx context.Context, exts []phpext.Extension, strict bool) error {
 		fmt.Fprintf(os.Stderr, "cairo-ext: %v; the build goes on (--strict would stop it)\n", err)
 		return nil
 	}
+	unread := 0
 	for _, a := range found {
+		if a.Unread {
+			unread++
+			fmt.Fprintf(os.Stderr, "cairo-ext: %s %s: advisory %s names its versions as %q, which cannot be read here: it may apply (%s) %s\n",
+				a.Package, versions[a.Package], a.ID, a.Affected, a.Title, a.Link)
+			continue
+		}
 		fmt.Fprintf(os.Stderr, "cairo-ext: %s %s: %s (%s, %s) %s\n", a.Package, versions[a.Package], a.Title, a.Severity, a.ID, a.Link)
+	}
+	what := fmt.Sprintf("%d known vulnerabilities in the versions pinned", len(found)-unread)
+	if unread > 0 {
+		what += fmt.Sprintf(" and %d advisories that could not be read", unread)
 	}
 	switch {
 	case len(found) == 0:
 		return nil
 	case strict:
-		return fmt.Errorf("%d known vulnerabilities in the versions pinned: nothing is built (--strict)", len(found))
+		return fmt.Errorf("%s: nothing is built (--strict)", what)
 	}
-	fmt.Fprintf(os.Stderr, "cairo-ext: %d known vulnerabilities above; the build goes on (--strict would stop it)\n", len(found))
+	fmt.Fprintf(os.Stderr, "cairo-ext: %s, above; the build goes on (--strict would stop it)\n", what)
 	return nil
 }

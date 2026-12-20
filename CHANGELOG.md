@@ -17,10 +17,38 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `cairo serve` and `cairo admin` read their flags on either side of the
+  server file (or the request): `cairo serve --threads 1 . --listen :8098`
+  dropped `--listen` without a word, as it dropped every flag after the
+  file when one stood before it, and served on the default address. A
+  second file is an error that names both, and after `--` nothing is a
+  flag.
+
+- Where the kernel lets nobody replace the binary's code (sealed memory),
+  `cairo serve` leaves the code where it is and says so, as for any other
+  refusal: it took the refusal for code that was lost and ended with
+  status 70. `--huge-pages` is read the same way by the code's move, which
+  happens before the flags are read, and by the flags; where it cannot be
+  (the switch as the value of another flag), the server's log says that
+  it was read in two ways.
+
+- A request thread of isolated or classic mode that ends after it answered
+  (a fatal error or `exit()` in `Context::defer()` work, in what follows
+  `fastcgi_finish_request()` or in an `afterRequest()` callback) gives its
+  place among the request threads back: the thread that starts in its place
+  takes the next request. The place was given back by the request's PHP
+  alone, so each such end took one thread's worth of requests off the
+  server until none was answered.
+
 - A Rust route's request body counts twice against `maxBodies()` while its
   function runs, once for the server's copy and once for the function's
   own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the
-  client gets the usual 503 with `Retry-After`.
+  client gets the usual 503 with `Retry-After`. It counts once while the
+  call waits for a place, and the server lets go of its own bytes once the
+  function's copy is made. A server with a Rust route does not start with a
+  `maxBodies()` under twice `post_max_size`, where the largest body would
+  be refused whenever it came; with no `post_max_size`, a body past half of
+  `maxBodies()` is answered 413.
 
 - Code under `withoutCancel()` has its request's context values in Go
   while the request runs, not its end: a Rust function that waits, called
@@ -38,7 +66,9 @@ change the PHP API; patch versions do not.
   inside a query fails with PDO's error (by the connection's error mode)
   and leaves libpq alone: the transaction ends with the connection. This
   is what a request's end does with a transaction that its task's query
-  shares.
+  shares. Also where pdo_pgsql is an extension that PHP loaded (the Debian
+  image, the glibc binary with an extension built for it), where libpq
+  comes with the extension.
 - The binary's own `mmap()` checks its arguments as libc's does before the
   system call: a negative or unaligned offset, and a length past
   `PTRDIFF_MAX`, are refused.
@@ -109,6 +139,33 @@ change the PHP API; patch versions do not.
   own after work of its own or a branch. Settings (`bcscale()`, the time
   zone) stay the thread's, as across a wait.
 
+- A build checks the struct layouts that Cairo copied from PHP's
+  extensions (libxml's and openssl's last errors, pdo_pgsql's connection)
+  against the headers of the PHP it builds with, and stops where a field
+  is elsewhere (`scripts/check-layouts.sh`, run by `scripts/build-php.sh`,
+  `scripts/build-static.sh` and the native image's build). They were
+  guarded by their size alone.
+
+- Per-thread state is let go of where its use ends: the mark of a fatal
+  error at a fiber switch at the end of a classic request, and the last
+  errors that a fiber took along when it gave way, which were kept past a
+  fatal error of another fiber and handed to other code by a fiber that
+  was destroyed while it waited.
+
+- `phpext.Unpack` bounds what an archive holds before it writes a file,
+  and what it decompresses of one, so a crafted archive costs neither the
+  disk nor minutes of CPU before it is refused.
+
+- Version constraints are read as Composer reads them where a lower bound
+  names a stability: `^1.2.3-beta2`, `~0.5.4-beta` and `1.2-beta - 2.3`
+  took the versions before that stability too (`1.2.3-beta1`). The parser
+  is now compared with composer/semver's answers for the versions and
+  constraints of its own tests.
+
+- A security advisory whose affected versions cannot be read no longer
+  hides the others: it is reported by its id as one that may apply, beside
+  those that do, and `--strict` stops on either.
+
 ### Changed
 
 - **`cairo serve` runs its code on huge pages.** Before Go starts, the
@@ -160,9 +217,13 @@ change the PHP API; patch versions do not.
   `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
   `cairo-builder`) have theirs beside them in the registry.
 - `install.sh` checks the downloads against the release's attestation where
-  GitHub's CLI (`gh`) is installed and signed in, and refuses what it does
-  not vouch for. `CAIRO_REQUIRE_ATTESTATION=1` installs nothing that was not
-  checked so (a release from before attestations, or no `gh`).
+  GitHub's CLI (`gh`) is installed and signed in: made by the release
+  workflow at the commit of the release's tag, and it refuses what that does
+  not vouch for. Every release after 0.18.0 has an attestation, so one that
+  shows none is refused with or without `gh`. Without `gh` the script says
+  that it goes by `SHA256SUMS` alone. `CAIRO_REQUIRE_ATTESTATION=1` installs
+  nothing that was not checked (a release from before attestations, or no
+  `gh`), and `=0` also installs a release whose attestation is missing.
 - The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
   extensions into the static binary: `cairo-build --extensions LOCK` builds
   the `extensions` of an app's `cairo.lock` on the PHP and libraries of the
@@ -180,7 +241,9 @@ change the PHP API; patch versions do not.
   it. `cairo-build fetch` does what needs the network first, so that the
   build after it needs none, and `--strict` also stops on Packagist's
   advisories of a PIE package. An app's build runs as the image's user
-  `builder`, who cannot change its libraries and PHP.
+  `builder`, who cannot change its libraries and PHP, or put others in
+  their place: the directory that holds both stays root's, and the user
+  only makes its own files there.
 - `cairo.yml`'s `build:` names what the builder compiles in:
   `build.pie` (a PIE package, with a version constraint and configure
   options), `build.folders` (an extension in a folder of the app's) and

@@ -23,6 +23,10 @@ concurrency:
 # cached. A pull request that changes how PHP is built builds it each time.
 env:
   WRITE_CACHE: ${{ github.event_name != 'pull_request' }}
+  # The suite runs a copy of the binary that the kernel has no huge page of,
+  # so its servers run code that moved onto huge pages, whatever the runner's
+  # kernel does with a file that was just written (test/e2e_test.go).
+  CAIRO_TEST_MOVED_CODE: "1"
 
 # What every job needs is to read the code; a job that needs more says so.
 permissions:
@@ -85,7 +89,7 @@ jobs:
           scripts/build-php.sh "${{ matrix.php }}" /opt/php-zts
       - name: Keep PHP for the next runs
         if: steps.php-cache.outputs.cache-hit != 'true' && env.WRITE_CACHE == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /opt/php-zts
           key: ${{ steps.php-cache.outputs.cache-primary-key }}
@@ -162,6 +166,17 @@ jobs:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cairo
+          POSTGRES_PASSWORD: cairo
+          POSTGRES_DB: cairo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cairo"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -190,6 +205,25 @@ jobs:
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/ > answer 2>/dev/null && break; sleep 0.2; done
           docker logs app
           test "$(cat answer)" = shmop
+      # This PHP loads pdo_pgsql as an extension, so the binary finds libpq's
+      # PQsocket() among the loaded libraries, and no test of the suite runs
+      # on such a PHP: a rollback on a connection that a task waits on is
+      # refused before it reaches the socket, and the log says why
+      # (TestRollbackLeavesAConnectionThatATaskWaitsOn, on this image).
+      - name: A rollback leaves a connection that a task waits on
+        run: |
+          docker run -d --name tx --network host -v "$PWD/examples/transactions:/app:ro" \
+            -e CAIRO_HTTP=127.0.0.1:8081 -e CAIRO_TIMEOUT=2 \
+            -e CAIRO_TEST_PGSQL='pgsql:host=127.0.0.1;port=5432;dbname=cairo' \
+            -e CAIRO_TEST_PGSQL_USER=cairo -e CAIRO_TEST_PGSQL_PASSWORD=cairo \
+            cairo-native serve server.php --threads 1 --offload-threads 1
+          for _ in $(seq 1 50); do curl -sS -o /dev/null http://127.0.0.1:8081/ 2>/dev/null && break; sleep 0.2; done
+          test "$(curl -sS 'http://127.0.0.1:8081/rollback-while-a-task-waits?db=pgsql')" = answered
+          want='another fiber waits on this connection: its transaction ends with the connection'
+          for _ in $(seq 1 50); do docker logs tx 2>&1 | grep -qF "$want" && break; sleep 0.2; done
+          docker logs tx
+          docker logs tx 2>&1 | grep -qF "$want"
+          if docker logs tx 2>&1 | grep -qF 'socket is already in use by another fiber'; then exit 1; fi
       # The extensions of test/testdata/ext's cairo.lock built on it, as the
       # cairo CLI's Debian build does (cairo build --debian): cairo-ext
       # sources fetches and checks each pinned source, and the image's own
@@ -398,7 +432,8 @@ jobs:
   # fully static) and glibc (Dockerfile.gnu, which loads extensions: an
   # extension built with its kit is loaded in the command line and a server).
   # Then the builder of the same PHP compiles the PHP extensions of
-  # test/testdata/ext into a binary, and the suite runs against that one too.
+  # test/testdata/ext into a binary, and the suite runs against that one too:
+  # whole for the newest PHP, a part of it for the others.
   static:
     name: static (${{ matrix.php }}, ${{ matrix.arch }}${{ matrix.libc == 'gnu' && ', gnu' || '' }})
     needs: versions
@@ -519,6 +554,21 @@ jobs:
           load: true
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
+      # The user of an app's build writes its own files in the work
+      # directory and cannot move the libraries or PHP out of the way to
+      # put its own there.
+      - name: The builder's user cannot replace the libraries or PHP
+        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
+        run: |
+          docker run --rm --user builder --entrypoint sh cairo-builder -c '
+            for dir in /work/deps /work/php /opt/cairo; do
+              [ -e "$dir" ] || continue
+              if mv "$dir" "$dir.moved" 2>/dev/null || touch "$dir/probe" 2>/dev/null; then
+                echo "the user builder changed $dir" >&2
+                exit 1
+              fi
+            done
+            touch /work/probe && rm /work/probe'
       - name: Build a binary with extensions
         id: extensions
         if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
@@ -574,6 +624,12 @@ jobs:
           grep -q "configure has a route to a network" refused.log
           build offline.lock "$RUNNER_TEMP/offline"
           test "$("$RUNNER_TEMP/offline/cairo" php -r 'echo extension_loaded("offline") ? "offline" : "-";')" = offline
+      # What the extensions change is the link, which is the same for every
+      # PHP: the whole suite runs against that binary for the newest PHP,
+      # on each libc, and for the others a part of it that goes through
+      # every mode, the hooks, the databases, the reload and the checks of
+      # the binary itself. The suite ran whole against the binary without
+      # extensions above.
       - name: Test the binary with extensions
         if: ${{ !cancelled() && steps.extensions.outcome == 'success' && matrix.arch == 'amd64' }}
         env:
@@ -585,7 +641,14 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -v
+          WHOLE: ${{ matrix.php == needs.versions.outputs.newest && '1' || '' }}
+          PART: "^Test(HTTPRouteAnswersFromPHP|OneThreadServesThousand|OffloadKeeps|Hooked|PDOPgsql|GRPCUnaryFromPHP|TLSThroughGo|StaticBinary|StaticMemmove|PHPBuildHas|Classic|Isolated|Plain|Reload|TimeSlice|NonBlocking|SharedPhpredis|PHPCLI|World|ServerCode|Opcache|Transaction)"
+        run: |
+          if [ -n "$WHOLE" ]; then
+            go test ./test -count=1 -v
+          else
+            go test ./test -count=1 -v -run "$PART"
+          fi
       # Kept for main only: a pull request's binary is of no use once its
       # tests have run, and every one counts against the artifact storage.
       # Tags upload theirs in release.yml.

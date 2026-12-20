@@ -22,12 +22,17 @@ type Advisory struct {
 	CVE      string `json:"cve"`
 	Link     string `json:"link"`
 	Severity string `json:"severity"`
+	// Unread: the affected versions are in a form that phpext does not
+	// read, so nothing says that the advisory leaves the version out. It
+	// counts as one that applies until somebody has looked.
+	Unread bool `json:"-"`
 }
 
 // Advisories asks Packagist (base, AdvisoriesURL outside the tests) for
 // the advisories of the PIE packages in versions (package to version) and
-// returns those whose affected versions take the version. One that cannot
-// be read is returned as an error, not left out.
+// returns those whose affected versions take the version, and those whose
+// affected versions cannot be read (Unread): one of those is neither left
+// out nor an error that hides the others.
 func Advisories(ctx context.Context, client *http.Client, base string, versions map[string]string) ([]Advisory, error) {
 	if len(versions) == 0 {
 		return nil, nil
@@ -71,10 +76,7 @@ func affecting(all map[string][]Advisory, versions map[string]string) ([]Advisor
 		}
 		for _, a := range list {
 			c, err := ParseConstraint(a.Affected)
-			if err != nil {
-				return nil, fmt.Errorf("advisory %s of %s: %w", a.ID, pkg, err)
-			}
-			if c.Allows(v) {
+			if a.Unread = err != nil; a.Unread || c.Allows(v) {
 				a.Package = pkg
 				found = append(found, a)
 			}

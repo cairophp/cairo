@@ -464,16 +464,22 @@ static bool give_way(zend_string *file)
 	}
 	ZVAL_DOUBLE(&args[1], (double)slice_ns / 1e9);
 	ZVAL_UNDEF(&ret);
-	gave_way = EG(current_fiber_context);
 	int tid = cairo_thread_id();
 	// The fiber can be anywhere, also between a call and the read of its
-	// error: the state of that error goes with it.
-	cairo_last_errors own;
-	cairo_last_errors_take(&own);
-	atomic_fetch_add(&behind[tid], 1);
-	call_user_function(NULL, NULL, &fn, &ret, 2, args);
-	atomic_fetch_sub(&behind[tid], 1);
-	cairo_last_errors_give(&own);
+	// error: the state of that error goes with it. With no memory to keep
+	// it in, the fiber keeps its turn.
+	cairo_last_errors *own = cairo_last_errors_take();
+	if (own != NULL) {
+		gave_way = EG(current_fiber_context);
+		atomic_fetch_add(&behind[tid], 1);
+		call_user_function(NULL, NULL, &fn, &ret, 2, args);
+		atomic_fetch_sub(&behind[tid], 1);
+		// A fiber that PHP destroys while it waits comes back here to
+		// unwind, inside whatever code let go of it: the thread's state is
+		// that code's then.
+		zend_fiber *fiber = EG(active_fiber);
+		cairo_last_errors_end(own, fiber == NULL || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED) == 0);
+	}
 	bool gave = Z_TYPE(ret) == IS_TRUE;
 	zval_ptr_dtor(&fn);
 	zval_ptr_dtor(&args[0]);
@@ -571,6 +577,7 @@ static const zend_function_entry timeslice_functions[] = {
 const cairo_extension cairo_timeslice = {
 	.startup = cairo_timeslice_startup,
 	.request_end = cairo_timeslice_thread_end,
+	.request_shutdown = cairo_last_errors_shutdown,
 	.interrupt = cairo_timeslice_interrupt,
 	.functions = timeslice_functions,
 };

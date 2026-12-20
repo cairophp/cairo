@@ -13,6 +13,7 @@ FROM golang:1.27-trixie AS go
 
 FROM ${PHP_IMAGE} AS build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev \
+        libxml2-dev libssl-dev libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
@@ -22,6 +23,11 @@ RUN go mod download
 COPY . .
 ARG CAIRO_VERSION=dev
 ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
+# The struct layouts that Cairo copied from PHP's extensions are those of
+# this image's PHP (internal/sapi/copied_layouts.h), by its own source.
+# pdo_pgsql is added to the image below, so this PHP's own configuration
+# does not name it.
+RUN scripts/check-layouts.sh /usr/local/bin/php-config /usr/src/php.tar.xz -DHAVE_PDO_PGSQL
 RUN --mount=type=cache,target=/root/.cache/go-build \
     make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" TAGS="$CAIRO_TAGS" \
     && CGO_ENABLED=0 go build -trimpath -o bin/cairo-ext ./scripts/cairo-ext

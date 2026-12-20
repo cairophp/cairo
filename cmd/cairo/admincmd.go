@@ -22,11 +22,8 @@ func adminCommand(args []string) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	socket := fs.String("socket", "", "the admin socket (default: the one of the cairo.yml in the current directory)")
 	follow := fs.Bool("f", false, "logs: go on with the new lines")
-	var what string
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
-		what, args = args[0], args[1:]
-	}
-	if err := fs.Parse(args); err != nil {
+	what, err := oneArgument(fs, args)
+	if err != nil {
 		return err
 	}
 	if *socket == "" {
@@ -54,7 +51,6 @@ func adminCommand(args []string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var v any
-	var err error
 	switch what {
 	case "info":
 		v, err = c.Info(ctx)

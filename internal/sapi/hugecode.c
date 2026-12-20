@@ -111,7 +111,11 @@ static const char lost[] = "cairo: the code could not be put back after a failed
 // Puts the copy in the place of the code. Returns 0, or the error of mremap()
 // (as -errno) with an exact copy of the code in its place: mremap() can fail
 // after it has unmapped the code, so the copy is written there whatever the
-// error, which needs no word of the kernel's on what is still mapped.
+// error, which needs no word of the kernel's on what is still mapped. Where
+// the kernel refuses that too, the code may never have left (memory that was
+// sealed, which nothing replaces): it has not when the kernel takes advice
+// for the whole range, which it refuses for a range with a hole, and every
+// word there is the copy's. Only otherwise is there no code to go on with.
 SWAP_SECTION static long swap(char *copy, char *code, size_t len, bool fault)
 {
 	long ret;
@@ -124,12 +128,21 @@ SWAP_SECTION static long swap(char *copy, char *code, size_t len, bool fault)
 			return 0;
 		}
 	}
-	if (sys(SYS_mmap, (long)code, (long)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) !=
-	    (long)code) {
-		goto gone;
-	}
 	volatile uint64_t *to = (volatile uint64_t *)code;
 	const uint64_t *from = (const uint64_t *)copy;
+	if (sys(SYS_mmap, (long)code, (long)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) !=
+	    (long)code) {
+		if (sys(SYS_madvise, (long)code, (long)len, MADV_NORMAL, 0, 0, 0) != 0) {
+			goto gone;
+		}
+		for (size_t i = 0; i < len / sizeof(uint64_t); i++) {
+			if (to[i] != from[i]) {
+				goto gone;
+			}
+		}
+		sys(SYS_munmap, (long)copy, (long)len, 0, 0, 0, 0);
+		return ret;
+	}
 	for (size_t i = 0; i < len / sizeof(uint64_t); i++) {
 		to[i] = from[i];
 	}
@@ -197,9 +210,11 @@ static bool is_true(const char *v)
 
 // Whether this process is `cairo serve` with huge pages on, as cmd/cairo
 // decides: on unless CAIRO_HUGE_PAGES=off, and the last --huge-pages after
-// that. Every argument after serve is looked at, which is more than the flags
-// that Go reads, so a --huge-pages=false that Go would take for the server
-// file keeps the code where it is too.
+// that, among the arguments after serve up to a "--", where Go reads the
+// flags on either side of the server file (oneArgument). This reads no
+// flag's value, so a --huge-pages=false that Go takes for the value of the
+// flag before it counts here and not there: cmd/cairo asks what was taken
+// (cairo_hugecode_asked()) and says so when its own answer is another.
 static bool wanted(void)
 {
 	static char args[ARGS_MAX];
@@ -224,7 +239,7 @@ static bool wanted(void)
 	}
 	const char *env = getenv("CAIRO_HUGE_PAGES");
 	bool on = env == NULL || strcmp(env, "off") != 0;
-	for (arg += strlen(arg) + 1; arg < end; arg += strlen(arg) + 1) {
+	for (arg += strlen(arg) + 1; arg < end && strcmp(arg, "--") != 0; arg += strlen(arg) + 1) {
 		const char *flag = arg[0] == '-' && arg[1] == '-' ? arg + 2 : arg + 1;
 		if (arg[0] != '-' || strncmp(flag, "huge-pages", 10) != 0) {
 			continue;
@@ -413,9 +428,17 @@ static int move_code(uintptr_t addr, bool fault)
 // is a library of its own (a build against a system's PHP).
 extern int php_request_startup(void);
 
+static int asked;
+
+int cairo_hugecode_asked(void)
+{
+	return asked;
+}
+
 __attribute__((constructor)) static void hugecode_startup(void)
 {
-	if (!wanted() || !huge_on()) {
+	asked = wanted();
+	if (!asked || !huge_on()) {
 		return;
 	}
 	bool fault = cairo_hugecode_test_fault != NULL && cairo_hugecode_test_fault();
@@ -430,4 +453,11 @@ __attribute__((constructor)) static void hugecode_startup(void)
 	}
 }
 
+#endif
+
+#ifndef CAIRO_HUGECODE
+int cairo_hugecode_asked(void)
+{
+	return -1;
+}
 #endif

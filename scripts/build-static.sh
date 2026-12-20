@@ -437,6 +437,14 @@ if [ -n "$STATIC_MEMMOVE" ]; then
     exit 1
   fi
 fi
+# The struct layouts that Cairo copied from PHP's extensions are this PHP's
+# (internal/sapi/copied_layouts.h): compared with PHP's own headers, from
+# its source where this build has it and else from the archive that stays
+# in WORK. Not left to the PHP stage, which a change of the copies does not
+# build again.
+layouts="$PHP_ARCHIVE"
+if [ -d "${PHP_SRC:-}" ]; then layouts="$PHP_SRC"; fi
+scripts/check-layouts.sh "$PHP_CONFIG" "$layouts" -I"$DEPS/include" -I"$DEPS/include/libxml2"
 TAGS="netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}"
 
 # What a fetch (STAGE=fetch) was made for. A build of the same inputs in the

@@ -359,5 +359,5 @@ RUN --network=none ["cairo-build", "--extensions", "/app/cairo.lock", "-o", "/wo
   defines (the build names both).
 - C libraries an extension needs: `apk add` (`apt-get install` on `-gnu`)
   as root before `USER builder`, the static `.a` packages too.
-- `--strict` stops on a Packagist advisory of a PIE package; PECL has no
-  advisory feed. `cairo version` lists each extension with what pinned it.
+- `--strict` stops on a Packagist advisory of a PIE package, and on one
+  whose versions it cannot read (it may apply); PECL has no advisory feed. `cairo version` lists each extension with what pinned it.

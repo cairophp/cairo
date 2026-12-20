@@ -156,6 +156,16 @@ change the PHP API; patch versions do not.
   and what it decompresses of one, so a crafted archive costs neither the
   disk nor minutes of CPU before it is refused.
 
+- Version constraints are read as Composer reads them where a lower bound
+  names a stability: `^1.2.3-beta2`, `~0.5.4-beta` and `1.2-beta - 2.3`
+  took the versions before that stability too (`1.2.3-beta1`). The parser
+  is now compared with composer/semver's answers for the versions and
+  constraints of its own tests.
+
+- A security advisory whose affected versions cannot be read no longer
+  hides the others: it is reported by its id as one that may apply, beside
+  those that do, and `--strict` stops on either.
+
 ### Changed
 
 - **`cairo serve` runs its code on huge pages.** Before Go starts, the

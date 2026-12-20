@@ -38,12 +38,33 @@ func TestAdvisories(t *testing.T) {
 	}
 }
 
-func TestAdvisoriesFailsWhenItCannotRead(t *testing.T) {
+// An advisory whose affected versions cannot be read may apply: it is
+// returned, marked, beside the ones that do apply, and hides none of them.
+func TestAnAdvisoryThatCannotBeReadIsReturned(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"advisories": {"a/b": [{"advisoryId": "X", "affectedVersions": "dev-main"}]}}`))
+		w.Write([]byte(`{"advisories": {"a/b": [
+			{"advisoryId": "X", "affectedVersions": "dev-main"},
+			{"advisoryId": "Y", "affectedVersions": "<1.0.1"},
+			{"advisoryId": "Z", "affectedVersions": ">=2.0"}
+		]}}`))
 	}))
 	defer srv.Close()
-	if _, err := Advisories(context.Background(), srv.Client(), srv.URL, map[string]string{"a/b": "1.0.0", "c/d": "1.0.0"}); err == nil {
-		t.Fatal("an advisory that cannot be read was left out")
+	got, err := Advisories(context.Background(), srv.Client(), srv.URL, map[string]string{"a/b": "1.0.0", "c/d": "1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "X" || !got[0].Unread || got[1].ID != "Y" || got[1].Unread {
+		t.Fatalf("got %+v, want X as unread and Y as one that applies", got)
+	}
+}
+
+// A pinned version that is no version is an error: nothing can be compared.
+func TestAdvisoriesOfAVersionThatIsNone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"advisories": {"a/b": [{"advisoryId": "Y", "affectedVersions": "<1.0.1"}]}}`))
+	}))
+	defer srv.Close()
+	if _, err := Advisories(context.Background(), srv.Client(), srv.URL, map[string]string{"a/b": "dev-main"}); err == nil {
+		t.Fatal("no error for a version that cannot be compared")
 	}
 }

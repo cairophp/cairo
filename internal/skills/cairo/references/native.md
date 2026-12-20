@@ -159,7 +159,10 @@ $http->get('/api/orders/{id}', new Cairo\Http\RustRoute('orders.show'));
   `CAIRO_NATIVE_WAITS` (64), told of the end by `ctx.done()`. A request
   still waiting for a place at its timeout gets 504.
 - The body arrives whole: Cairo reads it first within `post_max_size`
-  (413) and `maxBodies()` (503), as for a PHP route.
+  (413) and `maxBodies()` (503), as for a PHP route. It counts twice
+  against `maxBodies()` while the function runs (the function gets its own
+  copy), so `maxBodies()` must be twice `post_max_size` at least: the
+  server does not start otherwise.
 - A path parameter that is not UTF-8 is a 400 before the function runs; a
   panic is a 500, logged with the route's name.
 - Same rules as Go routes otherwise: what runs around it, what is refused,

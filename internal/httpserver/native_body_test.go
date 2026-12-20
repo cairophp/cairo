@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log/slog"
@@ -97,66 +98,114 @@ func TestAWholeBodyIsHandedOverAsRead(t *testing.T) {
 	}
 }
 
-// A Rust route's body counts twice against the bodies the server holds,
-// once for the server's copy and once for the function's own, while the
-// call runs: where two bodies of a Go route fit, the second of a Rust route
-// is refused with a 503. All of it is given back after the calls.
-func TestARustRoutesBodyCountsTwice(t *testing.T) {
-	for _, tc := range []struct {
-		lang funcs.Lang
-		want int
-	}{{funcs.Go, http.StatusOK}, {funcs.Rust, http.StatusServiceUnavailable}} {
-		t.Run(string(tc.lang), func(t *testing.T) {
-			inside, release := make(chan struct{}, 2), make(chan struct{})
-			r := Route{Path: "/up", native: &funcs.Route{Name: "test.up", Lang: tc.lang, WholeBody: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				inside <- struct{}{}
-				<-release
-			})}}
-			in := newIntake(defaultInputs, 1000, 0)
-			srv := httptest.NewServer(nativeHandler(r, in, slog.New(slog.DiscardHandler)))
-			t.Cleanup(srv.Close)
-			body := strings.Repeat("x", 400)
-			first := make(chan int, 1)
-			go func() {
-				res, err := http.Post(srv.URL+"/up", "text/plain", strings.NewReader(body))
-				if err != nil {
-					first <- 0
-					return
-				}
-				res.Body.Close()
-				first <- res.StatusCode
-			}()
-			<-inside // the first call runs, its body held
-			second := make(chan int, 1)
-			go func() {
-				res, err := http.Post(srv.URL+"/up", "text/plain", strings.NewReader(body))
-				if err != nil {
-					second <- 0
-					return
-				}
-				res.Body.Close()
-				second <- res.StatusCode
-			}()
-			select {
-			case <-inside:
-				close(release)
-				if s := <-second; s != tc.want {
-					t.Errorf("the second body: %d, want %d", s, tc.want)
-				}
-			case s := <-second:
-				close(release)
-				if s != tc.want {
-					t.Errorf("the second body: %d, want %d", s, tc.want)
-				}
-			}
-			if s := <-first; s != http.StatusOK {
-				t.Errorf("the first body: %d", s)
-			}
-			for deadline := time.Now().Add(2 * time.Second); in.bodies.held.Load() != 0; time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatalf("%d bytes still held after the calls", in.bodies.held.Load())
-				}
-			}
+// post is one request with a body, and its status (0: no answer).
+func post(url, body string) int {
+	res, err := http.Post(url, "text/plain", strings.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// rustLike is a route that does with its body what a Rust route does: it
+// waits for a place (until place is closed), has the copy for its function
+// counted, lets go of the server's bytes and then runs until done is closed.
+func rustLike(place, done chan struct{}, waiting chan<- struct{}) Route {
+	return Route{Path: "/up", native: &funcs.Route{Name: "test.up", Lang: funcs.Rust, WholeBody: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		held := req.Body.(interface {
+			Copy(http.ResponseWriter) bool
+			Drop()
 		})
+		waiting <- struct{}{}
+		<-place
+		if !held.Copy(w) {
+			return
+		}
+		held.Drop()
+		<-done
+	})}}
+}
+
+func heldAfter(t *testing.T, in *intake, want int64) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); in.bodies.held.Load() != want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d bytes held, want %d", in.bodies.held.Load(), want)
+		}
+	}
+}
+
+// A Rust route's body counts once while its call waits for a place and
+// twice from then on, for the function's own copy: two bodies that fit the
+// budget once are both taken in, the first gets its place and its copy, and
+// the second, which finds no room for its copy, is told to come again. All
+// of it is given back after the calls.
+func TestARustRoutesBodyCountsTwiceOnceItHasAPlace(t *testing.T) {
+	waiting := make(chan struct{}, 2)
+	places := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	done := make(chan struct{})
+	in := newIntake(defaultInputs, 1300, 0)
+	mux := http.NewServeMux()
+	for i := range places {
+		mux.Handle(fmt.Sprintf("/up/%d", i), nativeHandler(rustLike(places[i], done, waiting), in, slog.New(slog.DiscardHandler)))
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	open := func(c chan struct{}) {
+		select {
+		case <-c:
+		default:
+			close(c)
+		}
+	}
+	t.Cleanup(func() { open(places[0]); open(places[1]); open(done) }) // a test that failed leaves no handler waiting
+	body := strings.Repeat("x", 400)
+	status := []chan int{make(chan int, 1), make(chan int, 1)}
+	for i := range status {
+		go func() { status[i] <- post(fmt.Sprintf("%s/up/%d", srv.URL, i), body) }()
+		select {
+		case <-waiting:
+		case s := <-status[i]:
+			t.Fatalf("body %d was answered %d while it waited for a place: it is held once", i, s)
+		}
+	}
+	heldAfter(t, in, 800)
+	open(places[0])
+	heldAfter(t, in, 1200)
+	open(places[1])
+	if s := <-status[1]; s != http.StatusServiceUnavailable {
+		t.Errorf("the second body, with no room for its copy: %d, want 503", s)
+	}
+	open(done)
+	if s := <-status[0]; s != http.StatusOK {
+		t.Errorf("the first body: %d", s)
+	}
+	heldAfter(t, in, 0)
+}
+
+// A body that the budget could never hold twice is too large for a Rust
+// route, whatever else the server holds: a 503 would have its client come
+// again for nothing.
+func TestARustRoutesBodyThatNeverFitsTwice(t *testing.T) {
+	place, done := make(chan struct{}), make(chan struct{})
+	close(place)
+	close(done)
+	in := newIntake(defaultInputs, 1000, 0)
+	srv := httptest.NewServer(nativeHandler(rustLike(place, done, make(chan struct{}, 1)), in, slog.New(slog.DiscardHandler)))
+	t.Cleanup(srv.Close)
+	if s := post(srv.URL+"/up", strings.Repeat("x", 600)); s != http.StatusRequestEntityTooLarge {
+		t.Errorf("a body of 600 bytes with 1000 for all: %d, want 413", s)
+	}
+	heldAfter(t, in, 0)
+}
+
+// The server's own bytes are let go of once the handler has its copy.
+func TestAHeldBodyIsDropped(t *testing.T) {
+	in := newIntake(defaultInputs, 1000, 0)
+	held := &heldBody{Reader: bytes.NewReader([]byte("hello")), b: []byte("hello"), budget: &in.bodies}
+	held.Drop()
+	if b, _ := io.ReadAll(held); held.Bytes() != nil || len(b) != 0 {
+		t.Errorf("after Drop the body still has %q and reads %q", held.Bytes(), b)
 	}
 }

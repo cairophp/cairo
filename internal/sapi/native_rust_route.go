@@ -41,27 +41,44 @@ func rustRoute(i int, name string) http.Handler {
 			rustRouteFailed(w, r, name, &funcs.Failure{Kind: funcs.Reentrant})
 			return
 		}
-		body, err := heldBody(r)
+		held, _ := r.Body.(serverBody)
+		body, err := wholeBody(r, held)
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
 		// The request is copied for the crate once it has a place: a
-		// request that waits holds its body once, which the server's
-		// budget for bodies counted.
+		// request that waits holds its body once, and the server's budget
+		// for bodies counts the copy from here (Copy, which answers a
+		// request that it has no room for).
 		place, failed := rustPlace(r.Context())
 		if failed != nil {
 			rustRouteFailed(w, r, name, failed)
 			return
 		}
-		args, ok := rustRequest(r, body)
-		if !ok {
+		// The body's room goes back before the place does: the next call's
+		// copy finds what this one had.
+		leave := func() {
+			if held != nil {
+				held.Done()
+			}
 			rustLeave(place)
+		}
+		if held != nil && !held.Copy(w) {
+			leave()
+			return
+		}
+		args, ok := rustRequest(r, body)
+		if held != nil {
+			held.Drop() // the crate reads its own copy out of args
+		}
+		if !ok {
+			leave()
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
 		out, failed := rustUnder(r.Context(), i, int64(place)+1, args, nil)
-		rustLeave(place)
+		leave()
 		if failed != nil {
 			rustRouteFailed(w, r, name, failed)
 			return
@@ -76,10 +93,22 @@ func rustRoute(i int, name string) http.Handler {
 	})
 }
 
-// heldBody is the body that the server read for the route (it hands it over
-// with Bytes, not to be copied again), or what is left to read.
-func heldBody(r *http.Request) ([]byte, error) {
-	if held, ok := r.Body.(interface{ Bytes() []byte }); ok {
+// serverBody is a body that the HTTP server read whole for the route and
+// counted against its budget for bodies: it hands the bytes over as they
+// are (Bytes, not to be copied again), counts the copy that the crate gets
+// (Copy), lets go of its own once that copy is made (Drop) and gives back
+// what it counted when the call is over (Done).
+type serverBody interface {
+	Bytes() []byte
+	Copy(http.ResponseWriter) bool
+	Drop()
+	Done()
+}
+
+// wholeBody is the body the server read, or what is left to read of a
+// request that came another way.
+func wholeBody(r *http.Request, held serverBody) ([]byte, error) {
+	if held != nil {
 		return held.Bytes(), nil
 	}
 	return io.ReadAll(r.Body)

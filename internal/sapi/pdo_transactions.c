@@ -20,6 +20,7 @@
 #include <SAPI.h>
 #include <ext/pdo/php_pdo_driver.h>
 
+#include "copied_layouts.h"
 #include "extension.h"
 #include "pdo_transactions.h"
 
@@ -94,9 +95,8 @@ static void find_pq_socket(void)
 
 // Whether a fiber waits inside libpq on the connection of dbh, a pdo_pgsql
 // one: a rollback now would enter libpq a second time on that connection,
-// in the middle of the first fiber's call. The PGconn is the first field of
-// the driver's handle from PHP 8.3 to 8.6 (php_pdo_pgsql_int.h, which a
-// static PHP does not install).
+// in the middle of the first fiber's call. The PGconn is a field of the
+// driver's handle (copied_layouts.h).
 static bool pgsql_in_use(pdo_dbh_t *dbh)
 {
 	if (dbh == NULL || dbh->driver == NULL || dbh->driver_data == NULL
@@ -104,7 +104,7 @@ static bool pgsql_in_use(pdo_dbh_t *dbh)
 		return false;
 	}
 	pthread_once(&pq_socket_once, find_pq_socket);
-	void *conn = *(void **)dbh->driver_data;
+	void *conn = ((cairo_pgsql_handle *)dbh->driver_data)->server;
 	return pq_socket != NULL && conn != NULL && cairo_socket_armed(pq_socket(conn));
 }
 

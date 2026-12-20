@@ -2,20 +2,7 @@
 // see last_errors.h.
 
 #include "last_errors.h"
-
-// The start of libxml's and openssl's globals, the same from PHP 8.3 to 8.6.
-// Their headers are not among those a static PHP installs, and libxml's
-// needs libxml2's own.
-typedef struct {
-	zval stream_context;
-	smart_str error_buffer;
-	zend_llist *error_list;
-} libxml_errors;
-
-typedef struct {
-	void *errors;
-	void *errors_mark;
-} openssl_errors;
+#include "copied_layouts.h"
 
 // The globals of the extension name on this thread, at least size bytes,
 // or NULL where PHP was built without it. libxml's are static to its file:
@@ -31,7 +18,7 @@ static void *globals_of(const char *name, size_t size)
 
 static void take_xml(cairo_last_errors *into)
 {
-	libxml_errors *g = globals_of("libxml", sizeof(libxml_errors));
+	cairo_libxml_errors *g = globals_of("libxml", sizeof(cairo_libxml_errors));
 	into->xml = g != NULL && g->error_list != NULL;
 	if (g == NULL) {
 		return;
@@ -46,7 +33,7 @@ static void take_xml(cairo_last_errors *into)
 
 static void give_xml(cairo_last_errors *from)
 {
-	libxml_errors *g = globals_of("libxml", sizeof(libxml_errors));
+	cairo_libxml_errors *g = globals_of("libxml", sizeof(cairo_libxml_errors));
 	if (g == NULL) {
 		return;
 	}
@@ -65,7 +52,7 @@ static void give_xml(cairo_last_errors *from)
 
 static void take_ssl(cairo_last_errors *into)
 {
-	openssl_errors *g = globals_of("openssl", sizeof(openssl_errors));
+	cairo_openssl_errors *g = globals_of("openssl", sizeof(cairo_openssl_errors));
 	into->ssl = g != NULL ? g->errors : NULL;
 	into->ssl_mark = g != NULL ? g->errors_mark : NULL;
 	if (g != NULL) {
@@ -76,7 +63,7 @@ static void take_ssl(cairo_last_errors *into)
 
 static void give_ssl(cairo_last_errors *from)
 {
-	openssl_errors *g = globals_of("openssl", sizeof(openssl_errors));
+	cairo_openssl_errors *g = globals_of("openssl", sizeof(cairo_openssl_errors));
 	if (g == NULL) {
 		return;
 	}

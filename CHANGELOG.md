@@ -139,6 +139,23 @@ change the PHP API; patch versions do not.
   own after work of its own or a branch. Settings (`bcscale()`, the time
   zone) stay the thread's, as across a wait.
 
+- A build checks the struct layouts that Cairo copied from PHP's
+  extensions (libxml's and openssl's last errors, pdo_pgsql's connection)
+  against the headers of the PHP it builds with, and stops where a field
+  is elsewhere (`scripts/check-layouts.sh`, run by `scripts/build-php.sh`,
+  `scripts/build-static.sh` and the native image's build). They were
+  guarded by their size alone.
+
+- Per-thread state is let go of where its use ends: the mark of a fatal
+  error at a fiber switch at the end of a classic request, and the last
+  errors that a fiber took along when it gave way, which were kept past a
+  fatal error of another fiber and handed to other code by a fiber that
+  was destroyed while it waited.
+
+- `phpext.Unpack` bounds what an archive holds before it writes a file,
+  and what it decompresses of one, so a crafted archive costs neither the
+  disk nor minutes of CPU before it is refused.
+
 ### Changed
 
 - **`cairo serve` runs its code on huge pages.** Before Go starts, the

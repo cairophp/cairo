@@ -17,6 +17,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A PHP that a script of `cairo php` starts (`PHP_BINARY`), or a
+  `cairo serve` it starts, reads the cairo.yml that `cairo php` or
+  `cairo admin` found in the current directory with the same checks as
+  they do: the file must still be the user's or root's, and a file, when
+  it is read again. A file that is named in `CAIRO_CONFIG` is read as
+  before. The runtime marks a found file in `CAIRO_CONFIG_FOUND`, for that
+  path alone.
 - The builder (`cairo-build`, scripts/cairo-ext) looks a PIE package's
   security advisories up by the tagged versions that Packagist has for its
   pinned commit, and says when the version that cairo.lock names is another

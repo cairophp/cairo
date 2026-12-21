@@ -319,6 +319,8 @@ change the PHP API; patch versions do not.
 - A release is made from a tag on a commit of `main` whose name is a version:
   the release workflow starts only from a tag push and checks both before it
   builds.
+- The image workflow builds and pushes only at the release's tag: called by
+  the release's run, or run by hand from the tag.
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

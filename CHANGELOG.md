@@ -20,6 +20,13 @@ change the PHP API; patch versions do not.
 - A native function's argument that PHP refuses (a `TypeError`) is no
   longer read before the error is thrown: a bool, integer or float
   argument starts with a value of its own.
+- The last error of a call is each request's own for more of PHP's readers
+  too, in fiber and isolated mode and from one offload job to the next:
+  `libxml_get_last_error()` where it reads libxml2's own error (PHP 8.3,
+  and later PHP with internal errors off), `intl_get_error_code()` and
+  `intl_get_error_message()`, `mysqli_connect_errno()` and
+  `mysqli_connect_error()`, `socket_last_error()` with no socket, and
+  `posix_get_last_error()`.
 - An offload job begins with what a request begins with: the output
   buffers, the values of the `RequestLocal` statics and the default locale
   of ext/intl that the offload thread had before its first job, and no

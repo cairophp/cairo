@@ -24,9 +24,16 @@ func TestEveryCopiedFieldIsChecked(t *testing.T) {
 	if len(structs) == 0 {
 		t.Fatal("no struct found in copied_layouts.h")
 	}
-	field := regexp.MustCompile(`(\w+);`)
+	// A line is a field, a preprocessor line (#if: the fields of each branch
+	// need their lines all the same) or a comment; a field's own comment
+	// follows it.
+	field := regexp.MustCompile(`(\w+);\s*$`)
 	for _, s := range structs {
 		for _, line := range strings.Split(strings.TrimSpace(s[1]), "\n") {
+			line, _, _ = strings.Cut(line, "//")
+			if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
 			name := field.FindStringSubmatch(line)
 			if name == nil {
 				t.Fatalf("%s: no field in %q", s[2], line)

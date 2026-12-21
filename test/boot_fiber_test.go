@@ -46,6 +46,7 @@ func TestAFiberOfServerPHPRunsAsARequestsDoes(t *testing.T) {
 	}
 
 	t.Run("a fatal error", func(t *testing.T) {
+		needsMemoryLimit(t)
 		ends(t, "fatal.php", "PHP Fatal error:  Allowed memory size")
 	})
 

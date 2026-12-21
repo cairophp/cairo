@@ -17,6 +17,9 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A native function's argument that PHP refuses (a `TypeError`) is no
+  longer read before the error is thrown: a bool, integer or float
+  argument starts with a value of its own.
 - The last error of a call is each request's own for more of PHP's readers
   too, in fiber and isolated mode and from one offload job to the next:
   `libxml_get_last_error()` where it reads libxml2's own error (PHP 8.3,

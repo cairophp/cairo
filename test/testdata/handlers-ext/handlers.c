@@ -4,6 +4,10 @@
 // process's, so between the two steps another thread reads PHP's free
 // handler and no offset there.
 
+// Before the system's headers: PHP's own use memrchr().
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdatomic.h>
 #include <unistd.h>
 

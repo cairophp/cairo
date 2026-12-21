@@ -17,6 +17,9 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A native function's argument that PHP refuses (a `TypeError`) is no
+  longer read before the error is thrown: a bool, integer or float
+  argument starts with a value of its own.
 - An offload job begins with what a request begins with: the output
   buffers, the values of the `RequestLocal` statics and the default locale
   of ext/intl that the offload thread had before its first job, and no

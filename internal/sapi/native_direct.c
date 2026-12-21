@@ -92,19 +92,19 @@ static int read_arg(const direct_param *p, uint32_t i, zval *z, direct_arg *arg)
 	bool ok = true, is_null = false;
 	switch (p->kind & KIND_MASK) {
 	case KIND_BOOL: {
-		bool b;
+		bool b = false;   // what PHP refused leaves it unset
 		ok = zend_parse_arg_bool(z, &b, &is_null, false, i + 1);
 		ZVAL_BOOL(&arg->scalar, b);
 		break;
 	}
 	case KIND_INT: {
-		zend_long l;
+		zend_long l = 0;
 		ok = zend_parse_arg_long(z, &l, &is_null, false, i + 1);
 		ZVAL_LONG(&arg->scalar, l);
 		break;
 	}
 	case KIND_FLOAT: {
-		double d;
+		double d = 0;
 		ok = zend_parse_arg_double(z, &d, &is_null, false, i + 1);
 		ZVAL_DOUBLE(&arg->scalar, d);
 		break;

@@ -57,8 +57,32 @@ $http->get('/other', function (): Response {
 
 $http->get('/read', fn (): Response => Response::text((error_get_last()['message'] ?? 'none') . ' ' . json_last_error()));
 
-// In the tests' binary: what Cairo's own PHP left on the main context (test/probe/main_errors.go).
+// In the tests' binary: what Cairo's own PHP left on the main context, and
+// what the thread keeps for the requests in flight (test/probe/main_errors.go).
 $http->get('/main-errors', fn (): Response => Response::text(json_encode(Cairo\Native::call('probe.main_errors'))));
+$http->get('/entries', fn (): Response => Response::text(json_encode(Cairo\Native::call('probe.request_entries'))));
+
+// A task that outlives its request (under withoutCancel()), makes an error
+// after the request ended, and waits with it while other requests run.
+$http->get('/outlive', function (Request $req, Cairo\Context $ctx): Response {
+    Cairo\async(static fn () => $ctx->withoutCancel(5)->run(static function (): void {
+        sleep(0.05);
+        @trigger_error('task', E_USER_WARNING);
+        json_decode('{');
+        sleep(0.1);
+    }));
+    return Response::text('ok');
+});
+
+// An error whose state finds no memory at the switch to the next request:
+// the second take from here, after the one of the tests' check of the main
+// context (test/probe/main_errors.go) as this request waits.
+$http->get('/no-memory', function (): Response {
+    @trigger_error('mine', E_USER_WARNING);
+    Cairo\Native::call('probe.no_memory_at_take', ['n' => 2]);
+    sleep(0.3);
+    return Response::text(error_get_last()['message'] ?? 'none');
+});
 
 return $app;
 `
@@ -122,6 +146,51 @@ func TestCairosOwnPHPLeavesNoLastError(t *testing.T) {
 	}
 	if got.Left != 0 {
 		t.Errorf("Cairo's own PHP left a last error on the main context %d of %d times", got.Left, got.Seen)
+	}
+}
+
+// Tasks that outlive their requests and make errors after them leave
+// nothing that the thread keeps: what it holds for the requests in flight
+// does not grow with the number of such tasks.
+func TestATaskThatOutlivesItsRequestLeavesNothing(t *testing.T) {
+	needsNative(t)
+	read := lastErrorsServer(t)
+	kept := func(n int) (got struct{ Entries, Held int }) {
+		for i := 0; i < n; i++ {
+			if r := read("/outlive"); r != "ok" {
+				t.Fatalf("/outlive: %s", r)
+			}
+		}
+		time.Sleep(500 * time.Millisecond) // every task has ended
+		if err := json.Unmarshal([]byte(read("/entries")), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	few, many := kept(20), kept(200)
+	if many.Entries > few.Entries || many.Held != 0 {
+		t.Errorf("kept for the requests after 20 tasks that outlived them: %+v, after 200 more: %+v", few, many)
+	}
+}
+
+// A state that finds no memory when its request waits is cleared: the
+// request beside it reads none of it, and the request that made it loses it.
+func TestALastErrorThatCannotBeKeptIsNobodys(t *testing.T) {
+	needsNative(t)
+	read := lastErrorsServer(t)
+	var mine string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mine = read("/no-memory")
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if got := read("/read"); got != "none 0" {
+		t.Errorf("a request while another's state found no memory: %q, want none", got)
+	}
+	<-done
+	if mine != "none" {
+		t.Errorf("the request whose state found no memory read %q after its wait, want none", mine)
 	}
 }
 

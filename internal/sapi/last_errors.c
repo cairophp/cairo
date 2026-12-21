@@ -98,9 +98,44 @@ typedef struct kept {
 } kept;
 static __thread kept *first;
 
+// The tests' binary defines it (test/probe/main_errors.go) to have the
+// next take find no memory, which no test can make happen otherwise.
+extern bool cairo_last_errors_test_no_memory(void) __attribute__((weak));
+
+// What a switch between requests could not take is cleared: the request
+// that runs next reads none of it, and the one it was left by loses it.
+static void forget(void)
+{
+	clear();
+#if PHP_VERSION_ID >= 80600
+	php_json_error_details_clear(&JSON_G(error_details));
+#else
+	JSON_G(error_code) = PHP_JSON_ERROR_NONE;
+#endif
+	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
+	cairo_libxml_errors *xml = globals_of("libxml", sizeof(cairo_libxml_errors));
+	if (xml != NULL) {
+		smart_str_free(&xml->error_buffer);
+		if (xml->error_list != NULL) {
+			zend_llist_clean(xml->error_list);
+		}
+	}
+	cairo_openssl_errors *ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
+	if (ssl != NULL) {
+		if (ssl->errors != NULL) {
+			pefree(ssl->errors, 1);
+			ssl->errors = NULL;
+		}
+		if (ssl->errors_mark != NULL) {
+			pefree(ssl->errors_mark, 1);
+			ssl->errors_mark = NULL;
+		}
+	}
+}
+
 cairo_last_errors *cairo_last_errors_take(void)
 {
-	kept *k = malloc(sizeof(*k));
+	kept *k = cairo_last_errors_test_no_memory != NULL && cairo_last_errors_test_no_memory() ? NULL : malloc(sizeof(*k));
 	if (k == NULL) {
 		return NULL;
 	}
@@ -229,7 +264,11 @@ static bool empty(void)
 
 static void *keep_take(void)
 {
-	return cairo_last_errors_take();
+	cairo_last_errors *taken = cairo_last_errors_take();
+	if (taken == NULL) {
+		forget();
+	}
+	return taken;
 }
 
 static void keep_give(void *state)

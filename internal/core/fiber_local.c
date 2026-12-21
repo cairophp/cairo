@@ -62,75 +62,159 @@ static __thread cairo_local_store *cairo_ini_live;  // whose settings PHP has no
 
 // What each request keeps of the thread's state that the extensions name
 // (cairo_request_keeps): the running request's is in PHP's globals, and a
-// request's that another switched out waits in a record of the thread until
-// one of its fibers runs again or the request ends. A record is libc's
-// memory: it is made inside a fiber switch. What it points to is the
-// extension's, which frees it as the PHP request shuts down, so the thread
-// forgets the records then (cairo_local_request_end()) and frees nothing
-// of theirs.
+// request's that another switched out waits in the request's entry until
+// one of its fibers runs again or the request ends. A thread has an entry
+// for each request that a fiber of it is bound to, in buckets by the
+// request's low bits: a switch looks one up without walking every request
+// in flight. An entry counts the fibers bound to its request and goes with
+// the last of them once the request has ended, so a task that outlives its
+// request keeps none past its own end; what such a task leaves is nobody's.
+// Entries are libc's memory: a switch reads them, and the binding of a fiber
+// makes them. What an entry's states point to is the extension's, which
+// frees it as the PHP request shuts down, so the thread forgets the entries
+// then (cairo_local_request_end()) and frees nothing of theirs.
 #define CAIRO_REQUEST_STATES_MAX 4
+#define CAIRO_REQUEST_BUCKETS 256
 static const cairo_request_keeps *cairo_states[CAIRO_REQUEST_STATES_MAX];
 static int cairo_state_count;
 
-typedef struct cairo_kept_state {
+typedef struct cairo_request_entry {
 	zend_long request;
+	uint32_t fibers;   // bound to the request
+	bool ended;
+	bool held;         // its states wait for it to run again
 	void *states[CAIRO_REQUEST_STATES_MAX];
-	struct cairo_kept_state *next;
-} cairo_kept_state;
-static __thread cairo_kept_state *cairo_kept;    // the requests' that wait
+	struct cairo_request_entry *next;
+} cairo_request_entry;
+static __thread cairo_request_entry *cairo_entries[CAIRO_REQUEST_BUCKETS];
+static __thread uint32_t cairo_entry_count;
+static __thread uint32_t cairo_held_count;      // entries whose states wait
 static __thread zend_long cairo_state_request;   // whose is in PHP's globals; 0: nobody's
 
-// The record of request, taken off the list, or NULL.
-static cairo_kept_state *cairo_kept_take(zend_long request)
+static cairo_request_entry **cairo_bucket(zend_long request)
 {
-	for (cairo_kept_state **at = &cairo_kept; *at != NULL; at = &(*at)->next) {
-		cairo_kept_state *k = *at;
-		if (k->request == request) {
-			*at = k->next;
-			return k;
+	return &cairo_entries[(zend_ulong)request & (CAIRO_REQUEST_BUCKETS - 1)];
+}
+
+static cairo_request_entry *cairo_entry(zend_long request)
+{
+	for (cairo_request_entry *e = *cairo_bucket(request); e != NULL; e = e->next) {
+		if (e->request == request) {
+			return e;
 		}
 	}
 	return NULL;
 }
 
+static void cairo_entry_drop_states(cairo_request_entry *e)
+{
+	if (!e->held) {
+		return;
+	}
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (e->states[i] != NULL) {
+			cairo_states[i]->drop(e->states[i]);
+			e->states[i] = NULL;
+		}
+	}
+	e->held = false;
+	cairo_held_count--;
+}
+
+static void cairo_entry_remove(cairo_request_entry *e)
+{
+	cairo_entry_drop_states(e);
+	for (cairo_request_entry **at = cairo_bucket(e->request); *at != NULL; at = &(*at)->next) {
+		if (*at == e) {
+			*at = e->next;
+			break;
+		}
+	}
+	free(e);
+	cairo_entry_count--;
+}
+
+// A fiber is bound to request (0: to none) instead of old.
+static void cairo_entry_rebind(zend_long old, zend_long request)
+{
+	if (old == request) {
+		return;
+	}
+	if (request != 0) {
+		cairo_request_entry *e = cairo_entry(request);
+		if (e == NULL && (e = calloc(1, sizeof(*e))) != NULL) {
+			e->request = request;
+			e->next = *cairo_bucket(request);
+			*cairo_bucket(request) = e;
+			cairo_entry_count++;
+		}
+		// With no memory for an entry, the request keeps no state over a switch.
+		if (e != NULL) {
+			e->fibers++;
+		}
+	}
+	cairo_request_entry *o = old != 0 ? cairo_entry(old) : NULL;
+	if (o != NULL && o->fibers > 0 && --o->fibers == 0 && o->ended) {
+		cairo_entry_remove(o);
+	}
+}
+
 // A fiber of request runs: the state of the request that ran before goes to
-// its record, and the one request left comes back. A switch inside one
-// request compares two numbers.
+// its entry, and the one request left comes back. A switch inside one
+// request compares two numbers. A state that an extension could not take
+// (no memory) it has cleared: the outgoing request loses it, and the
+// incoming one does not read it.
 static void cairo_state_enter(zend_long request)
 {
-	cairo_kept_state *out = NULL;
+	cairo_request_entry *out = NULL;
+	bool looked = false;
 	for (int i = 0; i < cairo_state_count; i++) {
 		if (cairo_states[i]->empty()) {
 			continue;
 		}
 		void *state = cairo_states[i]->take();
 		if (state == NULL) {
-			continue;  // no memory: the thread keeps it, and the request that comes in sees it
+			continue;
 		}
-		if (out == NULL && cairo_state_request != 0) {
-			out = calloc(1, sizeof(*out));
+		if (!looked) {
+			out = cairo_state_request != 0 ? cairo_entry(cairo_state_request) : NULL;
+			if (out != NULL && out->ended) {
+				out = NULL;  // a task that outlived its request: nobody's
+			}
+			looked = true;
 		}
 		if (out == NULL) {
 			cairo_states[i]->drop(state);  // nobody's: a request that ended, or the thread's own code
 			continue;
 		}
+		if (!out->held) {
+			out->held = true;
+			cairo_held_count++;
+		} else if (out->states[i] != NULL) {
+			cairo_states[i]->drop(out->states[i]);
+		}
 		out->states[i] = state;
 	}
-	if (out != NULL) {
-		out->request = cairo_state_request;
-		out->next = cairo_kept;
-		cairo_kept = out;
-	}
-	cairo_kept_state *in = cairo_kept != NULL ? cairo_kept_take(request) : NULL;
-	if (in != NULL) {
+	cairo_request_entry *in = cairo_held_count > 0 ? cairo_entry(request) : NULL;
+	if (in != NULL && in->held) {
 		for (int i = 0; i < cairo_state_count; i++) {
 			if (in->states[i] != NULL) {
 				cairo_states[i]->give(in->states[i]);
+				in->states[i] = NULL;
 			}
 		}
-		free(in);
+		in->held = false;
+		cairo_held_count--;
 	}
 	cairo_state_request = request;
+}
+
+// For the tests' binary (test/probe/main_errors.go): how many requests the
+// thread has an entry for, and how many of those hold a state.
+void cairo_local_request_entries(unsigned int *entries, unsigned int *held)
+{
+	*entries = cairo_entry_count;
+	*held = cairo_held_count;
 }
 
 // Cairo's own PHP that runs on PHP's main context between the fibers of the
@@ -380,6 +464,10 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 
 void cairo_local_fiber_destroyed(cairo_fiber_data *d)
 {
+	if (cairo_state_count > 0) {
+		cairo_entry_rebind(d->request, 0);
+		d->request = 0;
+	}
 	cairo_release(d->local);
 	d->local = NULL;
 }
@@ -492,6 +580,7 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 	if (cairo_state_count > 0) {
 		cairo_fiber_data *d = cairo_fiber_data_for(ctx);
 		if (d != NULL) {
+			cairo_entry_rebind(d->request, request);
 			d->request = request;
 			if (ctx == EG(current_fiber_context) && request != 0 && request != cairo_state_request) {
 				cairo_state_enter(request);  // the running fiber is bound anew
@@ -532,14 +621,14 @@ PHP_FUNCTION(cairo_local_end)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
-	cairo_kept_state *k = cairo_kept != NULL ? cairo_kept_take(request) : NULL;
-	if (k != NULL) {
-		for (int i = 0; i < cairo_state_count; i++) {
-			if (k->states[i] != NULL) {
-				cairo_states[i]->drop(k->states[i]);
-			}
+	cairo_request_entry *e = cairo_entry_count > 0 ? cairo_entry(request) : NULL;
+	if (e != NULL) {
+		e->ended = true;  // a fiber of it that runs on leaves nothing
+		if (e->fibers == 0) {
+			cairo_entry_remove(e);
+		} else {
+			cairo_entry_drop_states(e);
 		}
-		free(k);
 	}
 	if (cairo_state_request == request) {
 		cairo_state_request = 0;  // what it left in PHP's globals is nobody's: dropped at the next move
@@ -597,11 +686,14 @@ void cairo_local_request_end(void)
 {
 	cairo_main_checked = false;  // what it held, the extensions freed as the PHP request shut down
 	memset(cairo_main_held, 0, sizeof(cairo_main_held));
-	while (cairo_kept != NULL) {
-		cairo_kept_state *k = cairo_kept;
-		cairo_kept = k->next;
-		free(k);  // what it pointed to, the extensions freed as the PHP request shut down
+	for (int b = 0; b < CAIRO_REQUEST_BUCKETS; b++) {
+		while (cairo_entries[b] != NULL) {
+			cairo_request_entry *e = cairo_entries[b];
+			cairo_entries[b] = e->next;
+			free(e);  // what its states pointed to, the extensions freed as the PHP request shut down
+		}
 	}
+	cairo_entry_count = cairo_held_count = 0;
 	cairo_state_request = 0;
 	cairo_slots = NULL;
 	cairo_slot_infos = NULL;

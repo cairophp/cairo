@@ -43,7 +43,7 @@ typedef struct cairo_cserver {
 // back (give, drop) or frees it as the PHP request shuts down.
 typedef struct cairo_request_keeps {
 	bool (*empty)(void);          // the thread holds nothing of it
-	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, the thread keeps it
+	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
 	void (*give)(void *state);    // back to the thread, in place of what it holds
 	void (*drop)(void *state);    // one that no request takes back
 } cairo_request_keeps;

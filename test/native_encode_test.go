@@ -27,3 +27,26 @@ echo json_encode($got);`
 		t.Errorf("got %s, %v; want the object as it was when packing began", out, err)
 	}
 }
+
+// An array is held while it is packed: a JsonSerializable inside it that
+// grows it through a reference writes a copy of its own, and what crosses is
+// the array as it was.
+func TestAnArrayThatGrowsWhileItIsPacked(t *testing.T) {
+	needsNative(t)
+	script := `
+$inner = [];
+$inner[] = new class implements JsonSerializable {
+    public function jsonSerialize(): mixed {
+        global $inner;
+        for ($i = 0; $i < 64; $i++) { $inner[] = str_repeat('x', 64); }
+        return 'grown';
+    }
+};
+$inner[] = 'tail';
+$got = Cairo\Native::call('probe.echo', ['v' => &$inner]);
+echo json_encode($got), ' ', count($inner);`
+	out, err := exec.Command(cairoBin, "php", "-r", script).CombinedOutput()
+	if err != nil || string(out) != `{"v":["grown","tail"]} 66` {
+		t.Errorf("got %s, %v; want the array as it was when packing began, and the app's array grown", out, err)
+	}
+}

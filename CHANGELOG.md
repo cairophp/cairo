@@ -17,6 +17,9 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `Cairo\Pool::put()` inside a context of `run()` that has ended (its
+  deadline, a cancel) drops the connection instead of giving it back, as
+  `with()` does: a wait on it may have been cut off.
 - The development image (`docker build .`) builds and starts again. It had
   not built since PHP was built with pdo_pgsql and the check of the copied
   layouts (no libpq, and the check's files were not in the build), it
@@ -295,6 +298,13 @@ change the PHP API; patch versions do not.
   user or root owns: the owner is read from the file that was opened, and
   those are the bytes that are parsed (`config.Read`). A FIFO or a device is
   refused without being read.
+- An array that crosses to Go (a native function's arguments, an operation's)
+  is held while it is packed: PHP code that runs meanwhile (a
+  `JsonSerializable` inside it) and writes the array through a reference
+  changes a copy of its own, and what crosses is the array as it was.
+- `opcache.huge_code_pages` is off in `cairo serve` and `cairo php` whatever
+  a php.ini, `cairo.yml` or `-d` says: Cairo moves its own code onto huge
+  pages (`--huge-pages`).
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

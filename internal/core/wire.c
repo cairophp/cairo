@@ -334,8 +334,16 @@ static int encode_value(smart_str *out, zval *v, int depth)
 	case IS_STRING:
 		smart_str_appendc(out, TAG_STRING);
 		return put_bytes(out, Z_STRVAL_P(v), Z_STRLEN_P(v));
-	case IS_ARRAY:
-		return encode_table(out, Z_ARRVAL_P(v), zend_array_is_list(Z_ARRVAL_P(v)), depth);
+	case IS_ARRAY: {
+		// Held while it is walked: PHP code that runs meanwhile (a
+		// JsonSerializable inside) and writes the array through a reference
+		// separates a copy of its own, and the walk goes on over this one.
+		HashTable *ht = Z_ARRVAL_P(v);
+		GC_TRY_ADDREF(ht);
+		int ok = encode_table(out, ht, zend_array_is_list(ht), depth);
+		zend_array_release(ht);
+		return ok;
+	}
 	case IS_OBJECT:
 		if (Z_OBJCE_P(v) == zend_standard_class_def) {
 			// As json_encode() takes them: the table is held while it is
@@ -361,7 +369,10 @@ static int encoded(int status)
 
 int cairo_wire_encode(HashTable *args, smart_str *out)
 {
-	return encoded(encode_table(out, args, zend_array_is_list(args), 0));
+	GC_TRY_ADDREF(args);   // held while it is walked, as in encode_value()
+	int ok = encode_table(out, args, zend_array_is_list(args), 0);
+	zend_array_release(args);
+	return encoded(ok);
 }
 
 int cairo_wire_encode_value(zval *value, smart_str *out)

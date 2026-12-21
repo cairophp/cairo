@@ -142,7 +142,9 @@ namespace Cairo {
         /** Give the current fiber's connection back before the fiber ends. */
         public function put(): void
         {
-            $this->release(Context::own());
+            // Under a context of run() that has ended (its deadline, a
+            // cancel), a wait on the connection may have been cut off.
+            $this->release(Context::own(), Context::current()->err() !== null);
         }
 
         /** Drop the current fiber's connection (it broke); the pool may open a new one. */
@@ -237,13 +239,13 @@ namespace Cairo {
                 || ($this->maxIdleTime > 0 && $now - $entry->idleSince >= $this->maxIdleTime);
         }
 
-        private function release(Context $own): void
+        private function release(Context $own, bool $ended = false): void
         {
             if (($entry = $this->held[$own] ?? null) === null) {
                 return;
             }
             $this->held[$own] = null;
-            if ($own->err() !== null || $entry->cut !== $own->cut()) {
+            if ($ended || $own->err() !== null || $entry->cut !== $own->cut()) {
                 // Cancelled or past its deadline: an I/O wait on the
                 // connection may have been cut off, so it is not reused.
                 $this->drop($entry);

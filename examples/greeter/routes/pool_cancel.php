@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+use Cairo\Context;
+use Cairo\Context\DeadlineExceeded;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Pool;
@@ -32,4 +34,22 @@ return function ($http): void {
     });
 
     $http->get('/pool/hold-stats', fn (): Response => Response::json(['opened' => $opened->n] + $pool->stats()));
+
+    // A connection given back with put() inside a context of run() whose
+    // deadline ended its wait is dropped, not handed out again.
+    $timed = new Pool(fn (): stdClass => new stdClass(), max: 1);
+    $http->get('/pool/put-after-deadline', function (Request $req, Context $ctx) use ($timed): Response {
+        try {
+            $ctx->withTimeout(0.05)->run(function () use ($timed): void {
+                $timed->get();
+                try {
+                    sleep(5);
+                } finally {
+                    $timed->put();
+                }
+            });
+        } catch (DeadlineExceeded) {
+        }
+        return Response::json($timed->stats());
+    });
 };

@@ -17,6 +17,10 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `admin.socket` in cairo.yml and `--admin-socket` take `off`, `no`,
+  `false` and `0` in any case for no admin API (`config.Off`), as
+  `CAIRO_HUGE_PAGES` does: `Off`, `OFF` or `0` make no socket of that
+  name.
 - A native function's argument that PHP refuses (a `TypeError`) is no
   longer read before the error is thrown: a bool, integer or float
   argument starts with a value of its own.

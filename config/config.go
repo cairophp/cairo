@@ -145,7 +145,7 @@ type Tracing struct {
 
 // Admin is the runtime's admin API, on a Unix socket.
 type Admin struct {
-	Socket *Switch `yaml:"socket"` // true or auto: Cairo's place for it; false, off or no: none
+	Socket *Switch `yaml:"socket"` // true or auto: Cairo's place for it; false, off, no or 0 (any case, Off): none
 }
 
 // Load reads and checks the file at path, with the process's environment.

@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- An offload job begins with what a request begins with: the output
+  buffers, the values of the `RequestLocal` statics and the default locale
+  of ext/intl that the offload thread had before its first job, and no
+  seed of `mt_srand()`. A job no longer finds an output buffer, a
+  registered static's value, a locale or a seed that a job before it left.
 - An offload job begins with no last error of a call (`error_get_last()`,
   `json_last_error()`, `preg_last_error()`, libxml's and openssl's): an
   offload thread runs the jobs of every request, and a job no longer reads

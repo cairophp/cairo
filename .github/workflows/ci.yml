@@ -612,11 +612,17 @@ jobs:
               exit 1
             fi
             tail -3 leftover.log
+            if grep -q "leftover found no build" leftover.log; then
+              echo "ext/leftover found no build to stop: the step tried nothing" >&2
+              exit 1
+            fi
             grep -q "cannot be read as the user builder: nothing was written to /out/leftover" leftover.log
             test ! -e "$out/leftover"
           done
+          # -o a directory: the binary is written there as cairo, in place
+          # of the file that is there, and a glibc build's kit beside it.
           echo old > "$out/cairo"
-          docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/hello.lock -o /out/cairo
+          docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/hello.lock -o /out
           test "$(stat -c '%a %u' "$out/cairo")" = "755 0"
           test "$("$out/cairo" php -r 'echo hello_world();')" = "hello 1"
           if [ "${{ matrix.libc }}" = gnu ]; then

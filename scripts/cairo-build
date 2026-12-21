@@ -155,6 +155,10 @@ as_builder() {
   done
   builder env HOME="$work" "$(readlink -f "$0")" "${args[@]}"
   if [ -n "$out" ]; then
+    # -o a directory is the binary's folder, and the kit goes beside it.
+    if [ -d "$out" ]; then
+      out="$out/cairo"
+    fi
     take "$work/cairo" "$out" 755
     if builder test -f "$work/cairo-dev.tar.gz"; then
       take "$work/cairo-dev.tar.gz" "$out-dev.tar.gz" 644
@@ -168,20 +172,23 @@ builder() {
   setpriv --reuid=builder --regid=builder --init-groups "$@"
 }
 
-# take writes the file at $1, which the build made, to $2 with the mode $3. It
-# is read as builder, so a link that was put there reaches only what builder
-# may read, into a new file beside $2 that is renamed into place: $2 is then
-# the whole file, or as it was when the file could not be read.
+# take writes the file at $1, which the build made, to $2 with the mode $3.
+# It is read as builder into a folder of root's alone, so a link that was put
+# there reaches only what builder may read, and then install writes it where
+# -o says, as it does where nothing ran as builder: nothing of a name that
+# builder may change is opened or written by root. A file that cannot be read
+# writes nothing.
 take() {
-  local new
-  new="$(mktemp "$2.XXXXXX")"
-  if ! builder cat -- "$1" > "$new"; then
-    rm -f -- "$new"
+  local held status=0
+  held="$(mktemp -d)"
+  if ! builder cat -- "$1" > "$held/$(basename "$1")"; then
+    rm -rf -- "$held"
     echo "cairo-build: the build's $(basename "$1") cannot be read as the user builder: nothing was written to $2" >&2
     exit 1
   fi
-  chmod "$3" "$new"
-  mv -f -- "$new" "$2"
+  install -m "$3" "$held/$(basename "$1")" "$2" || status=$?
+  rm -rf -- "$held"
+  [ "$status" = 0 ] || exit "$status"
 }
 if [ "$(id -u)" = 0 ]; then
   as_builder

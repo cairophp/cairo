@@ -18,7 +18,7 @@ ENV PATH=/usr/local/go/bin:$PATH
 RUN useradd --create-home --uid 10001 builder
 WORKDIR /src
 # The libraries and PHP, cached apart from Cairo's code as in Dockerfile.static.
-ARG PHP_VERSION=8.6.0
+ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"

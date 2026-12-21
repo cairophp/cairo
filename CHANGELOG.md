@@ -263,6 +263,20 @@ change the PHP API; patch versions do not.
 
 ### Security
 
+- The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
+  (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
+  2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,
+  which the `gb18030` character set got around (CVE-2026-151070), and
+  mysqlnd reading past a server's greeting and column packets
+  (CVE-2026-151083); shell escaping that old character sets got around
+  (CVE-2026-128988) and that could hang a request on a thread-safe PHP,
+  which Cairo's is (CVE-2026-150185); temporary files that an aborted
+  request left behind (CVE-2024-8928); a loop without end in
+  `DateTimeZone::getTransitions()` (CVE-2026-150739); what the session
+  files handler told of a path in strict mode (CVE-2026-150728); and two
+  flaws in opcache's shared cache and its JIT (CVE-2026-150690,
+  CVE-2026-150691).
+
 - Time slices: the places where a fiber may be made to give way are read
   from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay
   on for every PHP; on a newer one, turn them off (`CAIRO_TIME_SLICE=0`,

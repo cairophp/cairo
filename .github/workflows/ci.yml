@@ -267,14 +267,14 @@ jobs:
           context: .
           file: Dockerfile.static
           build-args: |
-            PHP_VERSION=8.5.13
+            PHP_VERSION=8.5.14
             PECL_EXTENSIONS=apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf
             EXTRA_EXTENSIONS=--enable-apcu --enable-shmop
           outputs: type=local,dest=dist
           # The static job's layers of the same PHP have the same libraries.
           cache-from: |
             type=gha,scope=static-extensions
-            type=gha,scope=static-musl-amd64-php8.5.13
+            type=gha,scope=static-musl-amd64-php8.5.14
           cache-to: ${{ env.WRITE_CACHE == 'true' && 'type=gha,scope=static-extensions,mode=max' || '' }}
       - name: Use them
         run: |

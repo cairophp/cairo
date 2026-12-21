@@ -66,7 +66,7 @@
 #                       and when a check could not be made
 set -euo pipefail
 
-PHP_VERSION="${1:-8.6.0}"
+PHP_VERSION="${1:-8.6.1}"
 OUT="${2:-dist/cairo}"
 # Each library with the SHA-256 of the archive that is downloaded for it:
 # another version needs its own.

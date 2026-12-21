@@ -14,7 +14,7 @@ WORKDIR /src
 # The libraries and PHP take most of the build. They depend only on the
 # script, its patches and PHP_VERSION, so these layers stay cached while
 # Cairo's code changes. The default is the newest of .github/php-versions.json.
-ARG PHP_VERSION=8.6.0
+ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 # The C libraries first, in a layer of their own: nothing below changes

@@ -709,10 +709,13 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 
 // Settings no php.ini may change: each worker thread is one PHP request that
 // lasts as long as the server, so PHP's own time limits would end it. Request
-// deadlines are Cairo's (Middleware::timeout()).
+// deadlines are Cairo's (Middleware::timeout()). opcache's huge code pages
+// would remap the binary's code, Go's runtime with it, while Go's threads
+// run: Cairo moves its code itself (hugecode.c, --huge-pages).
 static const char cairo_forced_ini[] =
 	"max_execution_time=0\n"
-	"max_input_time=-1\n";
+	"max_input_time=-1\n"
+	"opcache.huge_code_pages=0\n";
 
 static size_t cairo_ub_write(const char *str, size_t len)
 {

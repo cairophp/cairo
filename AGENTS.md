@@ -558,8 +558,8 @@ Cairo is a server: per-request code runs millions of times.
    builder's digest into an app's `cairo.lock`, so a tag pushed again
    leaves locks that name an image no tag keeps. What is wrong with a
    released builder is fixed in a new version.
-   To build a release's images again by hand, run `image` from the
-   release's tag (Actions, "Use workflow from: Tags") with that tag: it
+   To build a release's images again by hand, run `image` at the
+   release's tag (`gh workflow run image.yml --ref vx.y.z -f tag=vx.y.z`): it
    stops unless it runs at the tag, since an image's attestation names the
    tag it was built at and the cairo CLI takes no other.
 5. The same run publishes the stubs under the same tag (job `stubs`, with

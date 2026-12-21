@@ -7,8 +7,8 @@ name: image
 # the official php image (Dockerfile.native), where an app adds extensions:
 # the same tags with -trixie behind them (0.6-php8.4-trixie, and 0.6-trixie
 # and trixie for the newest PHP). release.yml calls it once a release is
-# public. Run it by hand only for the newest release, and from that
-# release's tag ("Use workflow from: Tags"): it moves the `latest`, `trixie`
+# public. Run it by hand only for the newest release, and at that release's
+# tag (gh workflow run image.yml --ref vX.Y.Z -f tag=vX.Y.Z): it moves the `latest`, `trixie`
 # and `phpX.Y` tags to the release it is given. It stops before it builds
 # anything unless it runs at that tag (github.ref, which is the caller's
 # when release.yml calls it): an image's attestation names the tag it was
@@ -56,7 +56,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
-            echo "It runs at $GITHUB_REF: run it from the tag $TAG (Use workflow from: Tags)" >&2
+            echo "It runs at $GITHUB_REF: run it at the tag (gh workflow run image.yml --ref $TAG -f tag=$TAG)" >&2
             exit 1
           fi
       - id: list

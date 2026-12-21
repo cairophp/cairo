@@ -27,6 +27,7 @@
 #include <zend_ini.h>
 #include <zend_observer.h>
 
+#include "extension.h"
 #include "fiber_data.h"
 #include "fiber_local.h"
 #include "switch_guard.h"
@@ -58,6 +59,79 @@ static __thread cairo_local_store *cairo_dead;  // unreferenced, freed at the ne
 static __thread zend_ini_entry *cairo_inis[CAIRO_LOCAL_INI_MAX];  // the registered ini settings
 static __thread uint32_t cairo_ini_count;
 static __thread cairo_local_store *cairo_ini_live;  // whose settings PHP has now; NULL: nobody's that still runs
+
+// What each request keeps of the thread's state that the extensions name
+// (cairo_request_keeps): the running request's is in PHP's globals, and a
+// request's that another switched out waits in a record of the thread until
+// one of its fibers runs again or the request ends. A record is libc's
+// memory: it is made inside a fiber switch. What it points to is the
+// extension's, which frees it as the PHP request shuts down, so the thread
+// forgets the records then (cairo_local_request_end()) and frees nothing
+// of theirs.
+#define CAIRO_REQUEST_STATES_MAX 4
+static const cairo_request_keeps *cairo_states[CAIRO_REQUEST_STATES_MAX];
+static int cairo_state_count;
+
+typedef struct cairo_kept_state {
+	zend_long request;
+	void *states[CAIRO_REQUEST_STATES_MAX];
+	struct cairo_kept_state *next;
+} cairo_kept_state;
+static __thread cairo_kept_state *cairo_kept;    // the requests' that wait
+static __thread zend_long cairo_state_request;   // whose is in PHP's globals; 0: nobody's
+
+// The record of request, taken off the list, or NULL.
+static cairo_kept_state *cairo_kept_take(zend_long request)
+{
+	for (cairo_kept_state **at = &cairo_kept; *at != NULL; at = &(*at)->next) {
+		cairo_kept_state *k = *at;
+		if (k->request == request) {
+			*at = k->next;
+			return k;
+		}
+	}
+	return NULL;
+}
+
+// A fiber of request runs: the state of the request that ran before goes to
+// its record, and the one request left comes back. A switch inside one
+// request compares two numbers.
+static void cairo_state_enter(zend_long request)
+{
+	cairo_kept_state *out = NULL;
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (cairo_states[i]->empty()) {
+			continue;
+		}
+		void *state = cairo_states[i]->take();
+		if (state == NULL) {
+			continue;  // no memory: the thread keeps it, and the request that comes in sees it
+		}
+		if (out == NULL && cairo_state_request != 0) {
+			out = calloc(1, sizeof(*out));
+		}
+		if (out == NULL) {
+			cairo_states[i]->drop(state);  // nobody's: a request that ended, or the thread's own code
+			continue;
+		}
+		out->states[i] = state;
+	}
+	if (out != NULL) {
+		out->request = cairo_state_request;
+		out->next = cairo_kept;
+		cairo_kept = out;
+	}
+	cairo_kept_state *in = cairo_kept != NULL ? cairo_kept_take(request) : NULL;
+	if (in != NULL) {
+		for (int i = 0; i < cairo_state_count; i++) {
+			if (in->states[i] != NULL) {
+				cairo_states[i]->give(in->states[i]);
+			}
+		}
+		free(in);
+	}
+	cairo_state_request = request;
+}
 
 static cairo_local_store *cairo_running(void)
 {
@@ -236,6 +310,13 @@ static void local_move_to(void *next)
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
+	if (cairo_state_count > 0) {
+		// To PHP's main context, or a fiber the app made: nothing moves.
+		cairo_fiber_data *d = cairo_fiber_data_of(to);
+		if (d != NULL && d->request != 0 && d->request != cairo_state_request) {
+			cairo_state_enter(d->request);
+		}
+	}
 	if (cairo_slot_count == 0 && cairo_ini_count == 0) {
 		return;
 	}
@@ -362,6 +443,15 @@ PHP_FUNCTION(cairo_local_register)
 
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 {
+	if (cairo_state_count > 0) {
+		cairo_fiber_data *d = cairo_fiber_data_for(ctx);
+		if (d != NULL) {
+			d->request = request;
+			if (ctx == EG(current_fiber_context) && request != 0 && request != cairo_state_request) {
+				cairo_state_enter(request);  // the running fiber is bound anew
+			}
+		}
+	}
 	if (cairo_slot_count == 0 && cairo_ini_count == 0) {
 		return;
 	}
@@ -396,6 +486,18 @@ PHP_FUNCTION(cairo_local_end)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
+	cairo_kept_state *k = cairo_kept != NULL ? cairo_kept_take(request) : NULL;
+	if (k != NULL) {
+		for (int i = 0; i < cairo_state_count; i++) {
+			if (k->states[i] != NULL) {
+				cairo_states[i]->drop(k->states[i]);
+			}
+		}
+		free(k);
+	}
+	if (cairo_state_request == request) {
+		cairo_state_request = 0;  // what it left in PHP's globals is nobody's: dropped at the next move
+	}
 	if (!cairo_requests_init) {
 		return;
 	}
@@ -447,6 +549,12 @@ void cairo_local_shutdown(void)
 
 void cairo_local_request_end(void)
 {
+	while (cairo_kept != NULL) {
+		cairo_kept_state *k = cairo_kept;
+		cairo_kept = k->next;
+		free(k);  // what it pointed to, the extensions freed as the PHP request shut down
+	}
+	cairo_state_request = 0;
 	cairo_slots = NULL;
 	cairo_slot_infos = NULL;
 	cairo_slot_count = 0;
@@ -459,5 +567,6 @@ void cairo_local_request_end(void)
 
 void cairo_fiber_local_startup(void)
 {
+	cairo_state_count = cairo_extensions_request_keeps(cairo_states, CAIRO_REQUEST_STATES_MAX);
 	zend_observer_fiber_switch_register(cairo_local_switch);
 }

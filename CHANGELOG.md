@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The last error of a call (`error_get_last()`, `json_last_error()`,
+  `preg_last_error()`, libxml's errors, `openssl_error_string()`) is its
+  request's in fiber and isolated mode: a request starts with none, and
+  after a wait of any kind it reads its own, whatever the thread's other
+  requests did meanwhile. Fibers of one request share it, as in PHP.
 - `Cairo\Pool::put()` inside a context of `run()` that has ended (its
   deadline, a cancel) drops the connection instead of giving it back, as
   `with()` does: a wait on it may have been cut off.

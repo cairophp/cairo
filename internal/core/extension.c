@@ -73,6 +73,17 @@ bool cairo_extensions_output(const char *str, size_t len)
 	return false;
 }
 
+int cairo_extensions_request_keeps(const cairo_request_keeps **out, int max)
+{
+	int n = 0;
+	for (int i = 0; i < extension_count && n < max; i++) {
+		if (extensions[i]->request_keeps != NULL) {
+			out[n++] = extensions[i]->request_keeps;
+		}
+	}
+	return n;
+}
+
 void cairo_extensions_flush(void)
 {
 	for (int i = 0; i < extension_count; i++) {

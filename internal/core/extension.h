@@ -36,6 +36,18 @@ typedef struct cairo_cserver {
 	int (*send_headers)(void *headers);   // a sapi_headers_struct (an untagged struct); a SAPI_HEADER_* result
 } cairo_cserver;
 
+// What PHP keeps once for the thread and is the running request's own (the
+// last error of a call): fiber_local.c moves it at a switch between fibers
+// of two requests, as it moves a registered static, and a request starts
+// with none. The extension owns each state it hands out until it gets it
+// back (give, drop) or frees it as the PHP request shuts down.
+typedef struct cairo_request_keeps {
+	bool (*empty)(void);          // the thread holds nothing of it
+	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, the thread keeps it
+	void (*give)(void *state);    // back to the thread, in place of what it holds
+	void (*drop)(void *state);    // one that no request takes back
+} cairo_request_keeps;
+
 // The C side of an extension: what the SAPI module (cairo.c) does on its
 // behalf, so that the module names no extension. An extension defines one
 // and its Go file adds it from init() with RegisterC. Every member may be
@@ -49,6 +61,7 @@ typedef struct cairo_extension {
 	void (*flush)(void);        // a server's PHP called flush()
 	const struct _zend_function_entry *functions;   // PHP functions it adds
 	const cairo_cserver *cserver;   // at most one extension has one
+	const cairo_request_keeps *request_keeps;   // what each request keeps of the thread's, see above
 } cairo_extension;
 
 // Adds an extension; returns -1 when the table is full. Extensions start in
@@ -193,6 +206,8 @@ void cairo_extensions_request_shutdown(void);
 void cairo_extensions_interrupt(int tid);
 bool cairo_extensions_output(const char *str, size_t len);   // false: no extension took it
 void cairo_extensions_flush(void);
+// The extensions' request states, up to max of them, in out; their number.
+int cairo_extensions_request_keeps(const cairo_request_keeps **out, int max);
 const cairo_cserver *cairo_extensions_cserver(void);
 
 #endif

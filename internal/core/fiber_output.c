@@ -89,6 +89,23 @@ static void drop(zend_stack *handlers)
 	}
 }
 
+PHP_FUNCTION(cairo_output_drop)
+{
+	zend_long level;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(level)
+	ZEND_PARSE_PARAMETERS_END();
+	php_output_handler **top;
+	while (zend_stack_count(&OG(handlers)) > level && (top = zend_stack_top(&OG(handlers))) != NULL) {
+		php_output_handler *handler = *top;
+		zend_stack_del_top(&OG(handlers));
+		php_output_handler_free(&handler);
+	}
+	top = zend_stack_top(&OG(handlers));
+	OG(active) = top != NULL ? *top : NULL;
+	OG(running) = NULL;
+}
+
 void cairo_fiber_output_idle(void)
 {
 	if (apart && OG(active) != NULL) {

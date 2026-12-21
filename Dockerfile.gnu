@@ -6,10 +6,13 @@
 # Built on Debian 13, so it runs where glibc is 2.41 or newer.
 FROM golang:1.27-trixie AS go
 
+# libzstd-dev is for Debian 13's OpenSSL, whose static libraries need zstd
+# (certificate compression): without it no link test of PHP's configure
+# passes after OpenSSL's.
 FROM debian:trixie AS source
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf bison flex re2c pkg-config cmake curl ca-certificates xz-utils perl patch file \
-      libssl-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \
+      libssl-dev libzstd-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \
       libsodium-dev libgmp-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libbrotli-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go

@@ -92,8 +92,12 @@ func TestClassicServerVarsAtShutdown(t *testing.T) {
 			client := &http.Client{Jar: jar}
 			want := ""
 			for _, query := range []string{"first=1", "second=" + strings.Repeat("x", 64), "third"} {
-				if _, body := classicGet(t, client, base+"/noted.php?"+query); body != "before="+want+"\n" {
+				resp, body := classicGet(t, client, base+"/noted.php?"+query)
+				if body != "before="+want+"\n" {
 					t.Fatalf("?%.12s: %.60q, want before=%.40s", query, body, want)
+				}
+				if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+					t.Fatalf("?%.12s: Content-Type %q: the query is echoed, so it is no HTML", query, ct)
 				}
 				want = query + " from 127.0.0.1"
 			}

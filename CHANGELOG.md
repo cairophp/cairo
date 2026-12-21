@@ -290,6 +290,11 @@ change the PHP API; patch versions do not.
   Cairo's are its commands whatever files the current directory holds: the
   binary takes a first argument for a PHP script only when it names no
   command (the list is the one the commands are run from).
+- `cairo php` and `cairo admin` read `cairo.yml` of the current directory
+  when it is a file that the user or root owns, and a link to it that the
+  user or root owns: the owner is read from the file that was opened, and
+  those are the bytes that are parsed (`config.Read`). A FIFO or a device is
+  refused without being read.
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

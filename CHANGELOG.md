@@ -222,6 +222,8 @@ change the PHP API; patch versions do not.
 - The Go modules are their newest releases, among them
   `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
   `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
+- CI tests against MariaDB 13.1, PostgreSQL 19 and Redis 8.12 (11.4, 16 and
+  7.4 before).
 
 ### Added
 

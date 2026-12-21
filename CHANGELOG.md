@@ -17,6 +17,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The builder started as root (`docker run` of the image, as its header
+  shows) reads the binary, and a glibc build's kit, with the rights of the
+  user `builder` that built them, and writes them to a new file beside -o
+  that is renamed into place: a link that the build left at the binary's
+  name reaches nothing that `builder` cannot read, and such a build writes
+  nothing to -o and fails. The build's folder is removed as `builder` too.
 - `admin.socket` in cairo.yml and `--admin-socket` take `off`, `no`,
   `false` and `0` in any case for no admin API (`config.Off`), as
   `CAIRO_HUGE_PAGES` does: `Off`, `OFF` or `0` make no socket of that

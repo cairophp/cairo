@@ -127,20 +127,22 @@ fi
 # run lines above), an extension's configure and make and a Rust crate's
 # build script run as builder, who can change neither the image's PHP and
 # libraries nor what is mounted, and root only writes the binary (and the
-# kit of a glibc build).
+# kit of a glibc build). The build's folder is builder's, and so is anything
+# that the build left running there: root reads and removes what is in it
+# with builder's rights (builder, take), never through a name of it.
 as_builder() {
   local work input
   local -a args=()
   for input in "$lock" "$rust" ${modules[@]+"${modules[@]}"}; do
     case "$input" in
-      /*) setpriv --reuid=builder --regid=builder --init-groups test -r "$input" || {
+      /*) builder test -r "$input" || {
             echo "cairo-build: the build runs as the user builder, who cannot read $input: give it read access" >&2
             exit 2
           } ;;
     esac
   done
   work="$(mktemp -d)"
-  trap 'rm -rf "$work"' EXIT
+  trap 'builder rm -rf -- "$work"' EXIT
   chown builder: "$work"
   while [ ${#given[@]} -gt 0 ]; do
     args+=("${given[0]}")
@@ -151,14 +153,35 @@ as_builder() {
       given=("${given[@]:1}")
     fi
   done
-  setpriv --reuid=builder --regid=builder --init-groups env HOME="$work" "$(readlink -f "$0")" "${args[@]}"
+  builder env HOME="$work" "$(readlink -f "$0")" "${args[@]}"
   if [ -n "$out" ]; then
-    install -m 755 "$work/cairo" "$out"
-    if [ -f "$work/cairo-dev.tar.gz" ]; then
-      install -m 644 "$work/cairo-dev.tar.gz" "$out-dev.tar.gz"
+    take "$work/cairo" "$out" 755
+    if builder test -f "$work/cairo-dev.tar.gz"; then
+      take "$work/cairo-dev.tar.gz" "$out-dev.tar.gz" 644
     fi
   fi
   exit 0
+}
+
+# builder runs a command as the user builder.
+builder() {
+  setpriv --reuid=builder --regid=builder --init-groups "$@"
+}
+
+# take writes the file at $1, which the build made, to $2 with the mode $3. It
+# is read as builder, so a link that was put there reaches only what builder
+# may read, into a new file beside $2 that is renamed into place: $2 is then
+# the whole file, or as it was when the file could not be read.
+take() {
+  local new
+  new="$(mktemp "$2.XXXXXX")"
+  if ! builder cat -- "$1" > "$new"; then
+    rm -f -- "$new"
+    echo "cairo-build: the build's $(basename "$1") cannot be read as the user builder: nothing was written to $2" >&2
+    exit 1
+  fi
+  chmod "$3" "$new"
+  mv -f -- "$new" "$2"
 }
 if [ "$(id -u)" = 0 ]; then
   as_builder

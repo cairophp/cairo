@@ -1,0 +1,5 @@
+{
+  "extensions": [
+    {"name": "leftover", "path": "ext/leftover", "options": ["--enable-leftover"]}
+  ]
+}

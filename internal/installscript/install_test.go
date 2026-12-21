@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -56,6 +57,21 @@ case "$1 $2" in
 esac
 `
 
+// fakeTar is the system's tar, with / as $FAKE_ROOT/root: the kit of a glibc release
+// is unpacked at /. fakeSudo runs what it is given.
+const fakeTar = `#!/bin/sh
+for a in "$@"; do
+  shift
+  if [ "$a" = / ]; then a="$FAKE_ROOT/root"; /usr/bin/mkdir -p "$a"; fi
+  set -- "$@" "$a"
+done
+exec /usr/bin/tar "$@"
+`
+
+const fakeSudo = `#!/bin/sh
+exec "$@"
+`
+
 const commit = "0123456789abcdef0123456789abcdef01234567"
 
 type machine struct {
@@ -63,6 +79,7 @@ type machine struct {
 	root, bin string // the releases, and where the runtime is installed
 	path      string // the tools the script finds
 	asset     string
+	script    string // install.sh, or a copy with a release of the test pinned
 }
 
 // newMachine is a machine with the shell tools install.sh uses, the curl
@@ -72,13 +89,13 @@ func newMachine(t *testing.T, withGH bool) *machine {
 	if runtime.GOOS != "linux" {
 		t.Skip("install.sh is for Linux")
 	}
-	m := &machine{t: t, root: t.TempDir(), bin: t.TempDir(), path: t.TempDir()}
+	m := &machine{t: t, root: t.TempDir(), bin: t.TempDir(), path: t.TempDir(), script: "../../install.sh"}
 	arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
 	if arch == "" {
 		t.Skipf("no build for %s", runtime.GOARCH)
 	}
 	m.asset = "cairo-linux-" + arch
-	for _, tool := range []string{"bash", "sh", "uname", "mktemp", "rm", "cat", "grep", "install", "sha256sum", "cp"} {
+	for _, tool := range []string{"bash", "sh", "uname", "mktemp", "rm", "cat", "grep", "install", "sha256sum", "cp", "awk", "cut", "gzip"} {
 		real := systemTool(tool)
 		if real == "" {
 			t.Skipf("the machine has no %s", tool)
@@ -87,7 +104,7 @@ func newMachine(t *testing.T, withGH bool) *machine {
 			t.Fatal(err)
 		}
 	}
-	scripts := map[string]string{"curl": curl}
+	scripts := map[string]string{"curl": curl, "tar": fakeTar, "sudo": fakeSudo}
 	if withGH {
 		scripts["gh"] = gh
 	}
@@ -136,10 +153,33 @@ func (m *machine) release(tag string, attested bool) {
 // well.
 func (m *machine) install(env ...string) (string, bool) {
 	m.t.Helper()
-	cmd := exec.Command(filepath.Join(m.path, "bash"), "../../install.sh")
+	cmd := exec.Command(filepath.Join(m.path, "bash"), m.script)
 	cmd.Env = append([]string{"PATH=" + m.path, "HOME=" + m.t.TempDir(), "CAIRO_INSTALL_DIR=" + m.bin, "FAKE_ROOT=" + m.root, "FAKE_COMMIT=" + commit}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
+}
+
+// pin has the machine run a copy of install.sh in which the release tag, one
+// of those from before attestations, has the SHA-256 of the test's SHA256SUMS.
+func (m *machine) pin(tag string) {
+	m.t.Helper()
+	sums, err := os.ReadFile(filepath.Join(m.root, tag, "SHA256SUMS"))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	script, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	sum := sha256.Sum256(sums)
+	line := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(tag) + ` [0-9a-f]{64}$`)
+	if !line.Match(script) {
+		m.t.Fatalf("install.sh has no SHA256SUMS of %s", tag)
+	}
+	m.script = filepath.Join(m.t.TempDir(), "install.sh")
+	if err := os.WriteFile(m.script, line.ReplaceAll(script, []byte(tag+" "+hex.EncodeToString(sum[:]))), 0o644); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 // installed is the release of the runtime on the machine, or "".
@@ -153,30 +193,34 @@ func (m *machine) installed() string {
 
 func TestAReleaseAndItsAttestation(t *testing.T) {
 	for name, c := range map[string]struct {
-		tag           string
-		attested, gh  bool
-		env           []string
-		installed     bool
-		says, saysNot string
+		tag                  string
+		attested, gh, pinned bool
+		env                  []string
+		installed            bool
+		says, saysNot        string
 	}{
-		"from before attestations":                 {tag: "v0.18.0", installed: true, says: "warning: ASSET has no attestation: checked by SHA256SUMS alone"},
-		"an early release":                         {tag: "v0.9.3", installed: true, says: "warning: ASSET has no attestation"},
-		"a release of 0.17":                        {tag: "v0.17.2", installed: true, says: "warning: ASSET has no attestation"},
-		"a patch after the last without":           {tag: "v0.18.1", says: "has no attestation, and every release after 0.18.0 has one"},
-		"a release of 1.0":                         {tag: "v1.0.0", says: "has no attestation, and every release after 0.18.0 has one"},
-		"from before attestations, required":       {tag: "v0.18.0", env: []string{"CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
-		"an attestation that is missing":           {tag: "v0.19.0", gh: true, env: []string{"FAKE_SIGNED_IN=1"}, says: "has no attestation, and every release after 0.18.0 has one; nothing was installed"},
-		"an attestation that is missing, taken":    {tag: "v0.19.0", env: []string{"CAIRO_REQUIRE_ATTESTATION=0"}, installed: true, says: "warning: ASSET has no attestation"},
-		"no gh":                                    {tag: "v0.19.0", attested: true, installed: true, says: "could not be checked (install GitHub's CLI"},
-		"no gh, required":                          {tag: "v0.19.0", attested: true, env: []string{"CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
-		"gh is not signed in":                      {tag: "v0.19.0", attested: true, gh: true, installed: true, says: "gh is not signed in"},
-		"the tag's commit cannot be read":          {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_COMMIT=none"}, installed: true, says: "the commit of v0.19.0 could not be read"},
-		"vouched for at the tag's commit":          {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit}, installed: true, saysNot: "warning"},
-		"an attestation of another release":        {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + strings.Repeat("a", 40)}, says: "is not vouched for by the attestation of v0.19.0; nothing was installed"},
-		"an attestation of another release, taken": {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + strings.Repeat("a", 40), "CAIRO_REQUIRE_ATTESTATION=0"}, says: "is not vouched for"},
+		"from before attestations":                          {tag: "v0.18.0", pinned: true, installed: true, says: "warning: ASSET is from before attestations: checked by SHA256SUMS alone"},
+		"from before attestations, with another SHA256SUMS": {tag: "v0.18.0", says: "SHA256SUMS of v0.18.0 is not the one it was released with; nothing was installed"},
+		"a name of before attestations that was no release": {tag: "v0.17.2", says: "has no attestation, and only the releases up to 0.18.0 are without one"},
+		"an early name that was no release":                 {tag: "v0.9.3", says: "has no attestation, and only the releases up to 0.18.0 are without one"},
+		"a patch after the last without":                    {tag: "v0.18.1", says: "has no attestation, and only the releases up to 0.18.0 are without one"},
+		"a release of 1.0":                                  {tag: "v1.0.0", says: "has no attestation, and only the releases up to 0.18.0 are without one"},
+		"from before attestations, required":                {tag: "v0.18.0", pinned: true, env: []string{"CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
+		"an attestation that is missing":                    {tag: "v0.19.0", gh: true, env: []string{"FAKE_SIGNED_IN=1"}, says: "has no attestation, and only the releases up to 0.18.0 are without one; nothing was installed"},
+		"an attestation that is missing, taken":             {tag: "v0.19.0", env: []string{"CAIRO_REQUIRE_ATTESTATION=0"}, installed: true, says: "warning: ASSET has no attestation"},
+		"no gh":                                             {tag: "v0.19.0", attested: true, installed: true, says: "could not be checked (install GitHub's CLI"},
+		"no gh, required":                                   {tag: "v0.19.0", attested: true, env: []string{"CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
+		"gh is not signed in":                               {tag: "v0.19.0", attested: true, gh: true, installed: true, says: "gh is not signed in"},
+		"the tag's commit cannot be read":                   {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_COMMIT=none"}, installed: true, says: "the commit of v0.19.0 could not be read"},
+		"vouched for at the tag's commit":                   {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit}, installed: true, saysNot: "warning"},
+		"an attestation of another release":                 {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + strings.Repeat("a", 40)}, says: "is not vouched for by the attestation of v0.19.0; nothing was installed"},
+		"an attestation of another release, taken":          {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + strings.Repeat("a", 40), "CAIRO_REQUIRE_ATTESTATION=0"}, says: "is not vouched for"},
 	} {
 		m := newMachine(t, c.gh)
 		m.release(c.tag, c.attested)
+		if c.pinned {
+			m.pin(c.tag)
+		}
 		out, ok := m.install(append(c.env, "CAIRO_VERSION="+c.tag)...)
 		want := ""
 		if c.installed {
@@ -200,6 +244,7 @@ func TestTheNewestRelease(t *testing.T) {
 	m := newMachine(t, false)
 	m.release("v0.17.0", false)
 	m.release("v0.18.0", false)
+	m.pin("v0.18.0")
 	if out, ok := m.install("FAKE_LATEST=v0.18.0"); !ok || m.installed() != "v0.18.0" {
 		t.Fatalf("installed %q:\n%s", m.installed(), out)
 	}

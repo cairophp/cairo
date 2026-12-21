@@ -305,6 +305,19 @@ change the PHP API; patch versions do not.
 - `opcache.huge_code_pages` is off in `cairo serve` and `cairo php` whatever
   a php.ini, `cairo.yml` or `-d` says: Cairo moves its own code onto huge
   pages (`--huge-pages`).
+- `install.sh` installs a release from before attestations (up to 0.18.0)
+  only with the `SHA256SUMS` that its release published, whose SHA-256 the
+  script carries, and refuses any other release that has no attestation. The
+  kit of a glibc release is unpacked only when each of its members is a plain
+  file or folder in `/opt/cairo/phpA.B`, and with no owner or mode of the
+  archive's.
+- The static build names the PHP version in its cgo flags, as `make build`
+  does: Go's build cache keeps the cgo code of each PHP apart.
+- `cairo-build` started as root (the image's own user) runs the build as the
+  user `builder` and only writes the binary where `-o` says: an extension's
+  configure and make and a Rust crate's build script run as `builder`.
+- A release is made from a tag on a commit of `main` whose name is a version:
+  the release workflow checks both before it builds.
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

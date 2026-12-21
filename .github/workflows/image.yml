@@ -223,8 +223,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     strategy:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
@@ -292,6 +290,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     strategy:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}

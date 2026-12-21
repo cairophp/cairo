@@ -31,6 +31,9 @@ static const struct {
 	{"capture_peer_cert", OPT_CAPTURE}, {"capture_peer_cert_chain", OPT_CAPTURE},
 	{"security_level", OPT_LEVEL},
 	{"crypto_method", OPT_NO_EFFECT}, // read below, for the transports that take it
+	// No option of ext/openssl's, which ignores it: Predis sets it beside the
+	// method it passes to stream_socket_enable_crypto(), which is what counts.
+	{"crypto_type", OPT_NO_EFFECT},
 	// Go chooses the ciphers of a version itself, all of them safe ones,
 	// never compresses, resumes no session and sends no early data.
 	{"ciphers", OPT_NO_EFFECT}, {"disable_compression", OPT_NO_EFFECT},
@@ -74,6 +77,22 @@ static bool can_capture(void)
 	return zend_hash_str_exists(EG(function_table), "openssl_x509_read", sizeof("openssl_x509_read") - 1);
 }
 
+// The authorities of php.ini (openssl.cafile, openssl.capath) where the
+// context names none, each on its own, as ext/openssl takes them.
+static void ini_roots(zval *out)
+{
+	static const char *const names[][2] = {{"cafile", "openssl.cafile"}, {"capath", "openssl.capath"}};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (zend_hash_str_exists(Z_ARRVAL_P(out), names[i][0], strlen(names[i][0]))) {
+			continue;
+		}
+		const char *value = zend_ini_string((char *)names[i][1], strlen(names[i][1]), 0);
+		if (value != NULL && value[0] != '\0') {
+			add_assoc_string(out, names[i][0], value);
+		}
+	}
+}
+
 void cairo_tls_options(php_stream *stream, int method, zval *out)
 {
 	array_init(out);
@@ -87,6 +106,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 	}
 	if (group == NULL || Z_TYPE_P(group) != IS_ARRAY) {
 		add_assoc_long(out, "method", method != 0 ? method : STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT);
+		ini_roots(out);
 		return;
 	}
 	zend_string *name;
@@ -141,6 +161,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				refuse(out, name);
 		}
 	} ZEND_HASH_FOREACH_END();
+	ini_roots(out);
 }
 
 static bool wants(php_stream_context *ctx, const char *option)

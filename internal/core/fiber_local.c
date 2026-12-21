@@ -133,6 +133,49 @@ static void cairo_state_enter(zend_long request)
 	cairo_state_request = request;
 }
 
+// Cairo's own PHP that runs on PHP's main context between the fibers of the
+// requests (the scheduler) runs with the state of the request that ran last,
+// which nothing moves: it must leave no last error, or that request would
+// find it. The tests' binary defines this (test/probe/main_errors.go), and
+// then the main context runs with no request's state, and what it left
+// there is told to it and dropped, so a change that leaves one fails a test
+// (test/last_errors_test.go). No other binary has it: one load and a branch.
+extern void cairo_main_errors_test_seen(bool left) __attribute__((weak));
+static __thread void *cairo_main_held[CAIRO_REQUEST_STATES_MAX];
+static __thread bool cairo_main_checked;
+
+static void cairo_main_errors_check(zend_fiber_context *to)
+{
+	if (to == EG(main_fiber_context)) {
+		if (!cairo_main_checked && cairo_state_request != 0) {
+			for (int i = 0; i < cairo_state_count; i++) {
+				cairo_main_held[i] = cairo_states[i]->empty() ? NULL : cairo_states[i]->take();
+			}
+			cairo_main_checked = true;
+		}
+		return;
+	}
+	if (!cairo_main_checked) {
+		return;
+	}
+	bool left = false;
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (!cairo_states[i]->empty()) {
+			void *state = cairo_states[i]->take();
+			if (state != NULL) {
+				cairo_states[i]->drop(state);
+			}
+			left = true;
+		}
+		if (cairo_main_held[i] != NULL) {
+			cairo_states[i]->give(cairo_main_held[i]);
+			cairo_main_held[i] = NULL;
+		}
+	}
+	cairo_main_checked = false;
+	cairo_main_errors_test_seen(left);
+}
+
 static cairo_local_store *cairo_running(void)
 {
 	return cairo_live != NULL ? cairo_live : &cairo_boot;
@@ -310,6 +353,9 @@ static void local_move_to(void *next)
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
+	if (cairo_main_errors_test_seen != NULL && cairo_state_count > 0) {
+		cairo_main_errors_check(to);
+	}
 	if (cairo_state_count > 0) {
 		// To PHP's main context, or a fiber the app made: nothing moves.
 		cairo_fiber_data *d = cairo_fiber_data_of(to);
@@ -549,6 +595,8 @@ void cairo_local_shutdown(void)
 
 void cairo_local_request_end(void)
 {
+	cairo_main_checked = false;  // what it held, the extensions freed as the PHP request shut down
+	memset(cairo_main_held, 0, sizeof(cairo_main_held));
 	while (cairo_kept != NULL) {
 		cairo_kept_state *k = cairo_kept;
 		cairo_kept = k->next;

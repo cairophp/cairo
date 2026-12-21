@@ -2,6 +2,7 @@ package test
 
 import (
 	"bufio"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -56,6 +57,9 @@ $http->get('/other', function (): Response {
 
 $http->get('/read', fn (): Response => Response::text((error_get_last()['message'] ?? 'none') . ' ' . json_last_error()));
 
+// In the tests' binary: what Cairo's own PHP left on the main context (test/probe/main_errors.go).
+$http->get('/main-errors', fn (): Response => Response::text(json_encode(Cairo\Native::call('probe.main_errors'))));
+
 return $app;
 `
 
@@ -90,6 +94,41 @@ func slowServer(t *testing.T) string {
 // made it give way included, whatever another request did meanwhile. One
 // PHP thread, so the requests share it.
 func TestLastErrorIsTheRequestsOwn(t *testing.T) {
+	read := lastErrorsServer(t)
+	if got := read("/other"); got != "ok" {
+		t.Fatalf("/other: %s", got)
+	}
+	if got := read("/read"); got != "none 0" {
+		t.Errorf("a request after another that made errors: %q, want none", got)
+	}
+	waitEachWay(t, read)
+}
+
+// Cairo's own PHP that runs on PHP's main context between the fibers of the
+// requests (the scheduler) runs with the state of the request that ran last,
+// which nothing moves: a last error it left there would be that request's.
+// It must leave none, through waits of each kind. The tests' binary checks
+// each time the main context gives way to a request's fiber.
+func TestCairosOwnPHPLeavesNoLastError(t *testing.T) {
+	needsNative(t)
+	read := lastErrorsServer(t)
+	waitEachWay(t, read)
+	var got struct{ Seen, Left int64 }
+	if err := json.Unmarshal([]byte(read("/main-errors")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Seen == 0 {
+		t.Fatal("the main context was never checked")
+	}
+	if got.Left != 0 {
+		t.Errorf("Cairo's own PHP left a last error on the main context %d of %d times", got.Left, got.Seen)
+	}
+}
+
+// lastErrorsServer serves lastErrorsApp on one PHP thread, so the requests
+// share it, and returns what a GET of a path answers.
+func lastErrorsServer(t *testing.T) func(path string) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "server.php"), []byte(lastErrorsApp), 0o644); err != nil {
 		t.Fatal(err)
@@ -97,18 +136,16 @@ func TestLastErrorIsTheRequestsOwn(t *testing.T) {
 	addr := freeAddr()
 	startIn(t, dir, addr, []string{"SLOW_ADDR=" + slowServer(t)}, "server.php", "--threads", "1")
 	base := "http://" + addr
-	read := func(path string) string {
+	return func(path string) string {
 		_, got := body(t, base+path)
 		return strings.TrimSpace(string(got))
 	}
+}
 
-	if got := read("/other"); got != "ok" {
-		t.Fatalf("/other: %s", got)
-	}
-	if got := read("/read"); got != "none 0" {
-		t.Errorf("a request after another that made errors: %q, want none", got)
-	}
-
+// waitEachWay has a request make an error and wait in each way while another
+// request reads and makes its own: each finds only its own.
+func waitEachWay(t *testing.T, read func(path string) string) {
+	t.Helper()
 	hows := []string{"sleep", "await", "go", "slice"}
 	if os.Getenv("CAIRO_TEST_MYSQL") != "" {
 		hows = append(hows, "database")

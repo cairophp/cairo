@@ -19,7 +19,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # The headers that no PHP installs. Those that it does install are read
 # where it installed them, which comes first below.
-private=(ext/openssl/php_openssl.h ext/pdo_pgsql/php_pdo_pgsql_int.h ext/libxml/php_libxml.h)
+private=(ext/openssl/php_openssl.h ext/pdo_pgsql/php_pdo_pgsql_int.h ext/libxml/php_libxml.h
+	ext/intl/php_intl.h ext/intl/intl_error.h ext/intl/collator/collator_sort.h ext/posix/php_posix.h)
 tmp=""
 trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 if [ -f "$source" ]; then
@@ -36,7 +37,7 @@ done
 
 libs=()
 if command -v pkg-config >/dev/null; then
-	for lib in libxml-2.0 openssl libpq; do
+	for lib in libxml-2.0 openssl libpq icu-uc; do
 		if pkg-config --exists "$lib"; then
 			read -r -a flags <<<"$(pkg-config --cflags "$lib")"
 			libs+=("${flags[@]}")

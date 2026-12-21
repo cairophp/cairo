@@ -7,10 +7,14 @@
 #include <zend_llist.h>
 #include <zend_smart_str.h>
 #include "extension.h"
+#include "copied_layouts.h"
 
 // What PHP keeps for the thread of the last error of a call, which code reads
 // right after the call: error_get_last(), json_last_error(),
-// preg_last_error(), libxml_get_errors() and openssl_error_string(). A fiber
+// preg_last_error(), libxml_get_errors() and libxml_get_last_error() (PHP's
+// list, and libxml2's own last error of the thread),
+// openssl_error_string(), intl_get_error_code(), mysqli_connect_errno(),
+// socket_last_error() and posix_get_last_error(). A fiber
 // that is made to give way takes its own along (timeslice.c), so the other
 // fibers neither read it nor change it. Settings stay the thread's
 // (libxml_use_internal_errors(), bcscale(), the time zone).
@@ -29,6 +33,12 @@ typedef struct {
 	zend_llist xml_errors;   // its errors, moved out of the list
 	smart_str xml_message;   // the message libxml is putting together
 	void *ssl, *ssl_mark;    // openssl's errors and their mark (persistent)
+	void *xml_last;          // a copy of libxml2's own (libc memory), or NULL
+	cairo_intl_error intl;   // intl's last error (its message in request memory)
+	zend_long mysqli_errno;  // the error of mysqli's last connect
+	char *mysqli_message;    // (request memory)
+	int sockets_errno;       // socket_last_error()
+	int posix_errno;         // posix_get_last_error()
 } cairo_last_errors;
 
 // Takes the thread's state and leaves the thread with none. The state is

@@ -18,9 +18,80 @@ static void *globals_of(const char *name, size_t size)
 	return TSRMG_BULK(*m->globals_id_ptr, void *);
 }
 
+// libxml2's own last error, which libxml_get_last_error() reads on PHP 8.3,
+// and from 8.4 on where the app has not asked for internal errors: the
+// library's, per thread, and no part of PHP's globals. The binary has the
+// functions where libxml2 is linked in; where it came with a library that
+// PHP loaded, a weak reference stays NULL and they are looked up among the
+// loaded libraries. NULL where PHP has no libxml. The thread's own error is
+// libxml2's memory, which xmlGetLastError() points to while it holds one:
+// a state keeps a copy (xmlCopyError(), libxml2's allocator), and is given
+// back into that same place.
+extern void xmlResetLastError(void) __attribute__((weak));
+extern void *xmlGetLastError(void) __attribute__((weak));
+extern int xmlCopyError(const void *from, void *to) __attribute__((weak));
+extern void xmlResetError(void *err) __attribute__((weak));
+extern void *__xmlLastError(void) __attribute__((weak));
+static struct {
+	cairo_xml_error *(*own)(void);   // the thread's own, set or not (2.9 to 2.13 have it)
+	void (*reset_last)(void);
+	cairo_xml_error *(*get_last)(void);
+	int (*copy)(const cairo_xml_error *from, cairo_xml_error *to);
+	void (*reset)(cairo_xml_error *err);
+} xml2;
+static pthread_once_t xml2_once = PTHREAD_ONCE_INIT;
+static __thread cairo_xml_error *xml2_own;   // the thread's own, once seen
+
+static void find_xml2(void)
+{
+	void (*reset_last)(void) = xmlResetLastError != NULL ? xmlResetLastError : (void (*)(void))dlsym(RTLD_DEFAULT, "xmlResetLastError");
+	void *get_last = xmlGetLastError != NULL ? (void *)xmlGetLastError : dlsym(RTLD_DEFAULT, "xmlGetLastError");
+	void *copy = xmlCopyError != NULL ? (void *)xmlCopyError : dlsym(RTLD_DEFAULT, "xmlCopyError");
+	void *reset = xmlResetError != NULL ? (void *)xmlResetError : dlsym(RTLD_DEFAULT, "xmlResetError");
+	void *own = __xmlLastError != NULL ? (void *)__xmlLastError : dlsym(RTLD_DEFAULT, "__xmlLastError");
+	if (reset_last != NULL && get_last != NULL && copy != NULL && reset != NULL) {
+		xml2.own = (cairo_xml_error *(*)(void))own;
+		xml2.reset_last = reset_last;
+		xml2.get_last = (cairo_xml_error *(*)(void))get_last;
+		xml2.copy = (int (*)(const cairo_xml_error *, cairo_xml_error *))copy;
+		xml2.reset = (void (*)(cairo_xml_error *))reset;
+	}
+}
+
+// The globals of the extensions on this thread, looked up once a thread:
+// the module registry is complete before any thread starts, a shared
+// extension's included, and PHP has no dl() in a server.
+typedef struct {
+	bool looked;
+	cairo_libxml_errors *xml;
+	cairo_openssl_errors *ssl;
+	cairo_intl_errors *intl;
+	cairo_mysqli_errors *mysqli;
+	cairo_errno_global *sockets, *posix;
+} extension_globals;
+static __thread extension_globals seen;
+
+static extension_globals *globals(void)
+{
+	if (!seen.looked) {
+		seen.xml = globals_of("libxml", sizeof(cairo_libxml_errors));
+		seen.ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
+		seen.intl = globals_of("intl", sizeof(cairo_intl_errors));
+		seen.mysqli = globals_of("mysqli", sizeof(cairo_mysqli_errors));
+		seen.sockets = globals_of("sockets", sizeof(cairo_errno_global));
+		seen.posix = globals_of("posix", sizeof(cairo_errno_global));
+		pthread_once(&xml2_once, find_xml2);
+		if (xml2.own != NULL) {
+			xml2_own = xml2.own();
+		}
+		seen.looked = true;
+	}
+	return &seen;
+}
+
 static void take_xml(cairo_last_errors *into)
 {
-	cairo_libxml_errors *g = globals_of("libxml", sizeof(cairo_libxml_errors));
+	cairo_libxml_errors *g = globals()->xml;
 	into->xml = g != NULL && g->error_list != NULL;
 	if (g == NULL) {
 		return;
@@ -35,7 +106,7 @@ static void take_xml(cairo_last_errors *into)
 
 static void give_xml(cairo_last_errors *from)
 {
-	cairo_libxml_errors *g = globals_of("libxml", sizeof(cairo_libxml_errors));
+	cairo_libxml_errors *g = globals()->xml;
 	if (g == NULL) {
 		return;
 	}
@@ -54,7 +125,7 @@ static void give_xml(cairo_last_errors *from)
 
 static void take_ssl(cairo_last_errors *into)
 {
-	cairo_openssl_errors *g = globals_of("openssl", sizeof(cairo_openssl_errors));
+	cairo_openssl_errors *g = globals()->ssl;
 	into->ssl = g != NULL ? g->errors : NULL;
 	into->ssl_mark = g != NULL ? g->errors_mark : NULL;
 	if (g != NULL) {
@@ -65,7 +136,7 @@ static void take_ssl(cairo_last_errors *into)
 
 static void give_ssl(cairo_last_errors *from)
 {
-	cairo_openssl_errors *g = globals_of("openssl", sizeof(cairo_openssl_errors));
+	cairo_openssl_errors *g = globals()->ssl;
 	if (g == NULL) {
 		return;
 	}
@@ -104,19 +175,62 @@ static __thread kept *first;
 // next take find no memory, which no test can make happen otherwise.
 extern bool cairo_last_errors_test_no_memory(void) __attribute__((weak));
 
-// libxml2's own last error, which libxml_get_last_error() reads on PHP 8.3,
-// and from 8.4 on where the app has not asked for internal errors: the
-// library's, per thread, and no part of PHP's globals. The binary has
-// xmlResetLastError() where libxml2 is linked in; where it came with a
-// library that PHP loaded, a weak reference stays NULL and the function is
-// looked up among the loaded libraries. NULL where PHP has no libxml.
-extern void xmlResetLastError(void) __attribute__((weak));
-static void (*xml_reset_last)(void);
-static pthread_once_t xml_reset_once = PTHREAD_ONCE_INIT;
-
-static void find_xml_reset(void)
+// The thread's own, as a copy that the thread no longer holds. NULL when
+// it holds none, or when there is no memory for the copy: then it is
+// cleared all the same, as a state that cannot be taken is.
+static void *take_xml2(void)
 {
-	xml_reset_last = xmlResetLastError != NULL ? xmlResetLastError : (void (*)(void))dlsym(RTLD_DEFAULT, "xmlResetLastError");
+	globals();
+	cairo_xml_error *own = xml2_own != NULL ? (xml2_own->code != 0 ? xml2_own : NULL)
+		: xml2.get_last != NULL ? xml2.get_last() : NULL;
+	if (own == NULL) {
+		return NULL;
+	}
+	xml2_own = own;
+	cairo_xml_error *copy = calloc(1, sizeof(*copy));
+	if (copy != NULL && xml2.copy(own, copy) != 0) {
+		xml2.reset(copy);
+		free(copy);
+		copy = NULL;
+	}
+	xml2.reset_last();
+	return copy;
+}
+
+static void drop_xml2(void *copy)
+{
+	if (copy != NULL) {
+		xml2.reset(copy);
+		free(copy);
+	}
+}
+
+static void give_xml2(void *copy)
+{
+	pthread_once(&xml2_once, find_xml2);
+	if (xml2.reset_last != NULL) {
+		xml2.reset_last();
+	}
+	if (copy != NULL && xml2_own != NULL) {
+		xml2.copy(copy, xml2_own);
+	}
+	drop_xml2(copy);
+}
+
+// intl's last error. Its message is the request's memory, a zend_string
+// from PHP 8.5 on and a char * before, freed only where intl says so.
+static void free_intl(cairo_intl_error *e)
+{
+#if PHP_VERSION_ID >= 80500
+	if (e->custom_error_message != NULL) {
+		zend_string_release_ex(e->custom_error_message, false);
+	}
+#else
+	if (e->free_custom_error_message && e->custom_error_message != NULL) {
+		efree(e->custom_error_message);
+	}
+#endif
+	memset(e, 0, sizeof(*e));
 }
 
 // What a switch between requests could not take is cleared: the request
@@ -124,9 +238,29 @@ static void find_xml_reset(void)
 static void forget(void)
 {
 	clear();
-	pthread_once(&xml_reset_once, find_xml_reset);
-	if (xml_reset_last != NULL) {
-		xml_reset_last();
+	pthread_once(&xml2_once, find_xml2);
+	if (xml2.reset_last != NULL) {
+		xml2.reset_last();
+	}
+	cairo_intl_errors *intl = globals()->intl;
+	if (intl != NULL) {
+		free_intl(&intl->g_error);
+	}
+	cairo_mysqli_errors *mysqli = globals()->mysqli;
+	if (mysqli != NULL) {
+		if (mysqli->error_msg != NULL) {
+			efree(mysqli->error_msg);
+		}
+		mysqli->error_msg = NULL;
+		mysqli->error_no = 0;
+	}
+	cairo_errno_global *sockets = globals()->sockets;
+	if (sockets != NULL) {
+		sockets->last_error = 0;
+	}
+	cairo_errno_global *posix = globals()->posix;
+	if (posix != NULL) {
+		posix->last_error = 0;
 	}
 #if PHP_VERSION_ID >= 80600
 	php_json_error_details_clear(&JSON_G(error_details));
@@ -134,14 +268,14 @@ static void forget(void)
 	JSON_G(error_code) = PHP_JSON_ERROR_NONE;
 #endif
 	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
-	cairo_libxml_errors *xml = globals_of("libxml", sizeof(cairo_libxml_errors));
+	cairo_libxml_errors *xml = globals()->xml;
 	if (xml != NULL) {
 		smart_str_free(&xml->error_buffer);
 		if (xml->error_list != NULL) {
 			zend_llist_clean(xml->error_list);
 		}
 	}
-	cairo_openssl_errors *ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
+	cairo_openssl_errors *ssl = globals()->ssl;
 	if (ssl != NULL) {
 		if (ssl->errors != NULL) {
 			pefree(ssl->errors, 1);
@@ -185,6 +319,31 @@ cairo_last_errors *cairo_last_errors_take(void)
 	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
 	take_xml(into);
 	take_ssl(into);
+	into->xml_last = take_xml2();
+	cairo_intl_errors *intl = globals()->intl;
+	if (intl != NULL) {
+		into->intl = intl->g_error;
+		memset(&intl->g_error, 0, sizeof(intl->g_error));
+	} else {
+		memset(&into->intl, 0, sizeof(into->intl));
+	}
+	cairo_mysqli_errors *mysqli = globals()->mysqli;
+	into->mysqli_errno = mysqli != NULL ? mysqli->error_no : 0;
+	into->mysqli_message = mysqli != NULL ? mysqli->error_msg : NULL;
+	if (mysqli != NULL) {
+		mysqli->error_no = 0;
+		mysqli->error_msg = NULL;
+	}
+	cairo_errno_global *sockets = globals()->sockets;
+	into->sockets_errno = sockets != NULL ? sockets->last_error : 0;
+	if (sockets != NULL) {
+		sockets->last_error = 0;
+	}
+	cairo_errno_global *posix = globals()->posix;
+	into->posix_errno = posix != NULL ? posix->last_error : 0;
+	if (posix != NULL) {
+		posix->last_error = 0;
+	}
 	return into;
 }
 
@@ -203,6 +362,33 @@ static void give(cairo_last_errors *from)
 	PCRE_G(error_code) = from->pcre;
 	give_xml(from);
 	give_ssl(from);
+	give_xml2(from->xml_last);
+	from->xml_last = NULL;
+	cairo_intl_errors *intl = globals()->intl;
+	if (intl != NULL) {
+		free_intl(&intl->g_error);
+		intl->g_error = from->intl;
+	} else {
+		free_intl(&from->intl);
+	}
+	cairo_mysqli_errors *mysqli = globals()->mysqli;
+	if (mysqli != NULL) {
+		if (mysqli->error_msg != NULL) {
+			efree(mysqli->error_msg);
+		}
+		mysqli->error_no = from->mysqli_errno;
+		mysqli->error_msg = from->mysqli_message;
+	} else if (from->mysqli_message != NULL) {
+		efree(from->mysqli_message);
+	}
+	cairo_errno_global *sockets = globals()->sockets;
+	if (sockets != NULL) {
+		sockets->last_error = from->sockets_errno;
+	}
+	cairo_errno_global *posix = globals()->posix;
+	if (posix != NULL) {
+		posix->last_error = from->posix_errno;
+	}
 }
 
 // Lets go of what a state holds. After a fatal error the request's memory
@@ -220,6 +406,10 @@ static void drop(cairo_last_errors *e, bool request_memory)
 		if (e->xml) {
 			zend_llist_destroy(&e->xml_errors);
 		}
+		free_intl(&e->intl);
+		if (e->mysqli_message != NULL) {
+			efree(e->mysqli_message);
+		}
 	} else if (e->xml && e->xml_errors.dtor != NULL) {
 		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
 			e->xml_errors.dtor(el->data);   // libxml's own strings
@@ -231,6 +421,8 @@ static void drop(cairo_last_errors *e, bool request_memory)
 	if (e->ssl_mark != NULL) {
 		pefree(e->ssl_mark, 1);
 	}
+	drop_xml2(e->xml_last);
+	e->xml_last = NULL;
 }
 
 void cairo_last_errors_end(cairo_last_errors *own, bool back)
@@ -269,18 +461,33 @@ static bool empty(void)
 		return false;
 	}
 #endif
-	static __thread bool looked;
-	static __thread cairo_libxml_errors *xml;
-	static __thread cairo_openssl_errors *ssl;
-	if (!looked) {
-		xml = globals_of("libxml", sizeof(cairo_libxml_errors));
-		ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
-		looked = true;
-	}
+	extension_globals *g = globals();
+	cairo_libxml_errors *xml = g->xml;
+	cairo_openssl_errors *ssl = g->ssl;
+	cairo_intl_errors *intl = g->intl;
+	cairo_mysqli_errors *mysqli = g->mysqli;
+	cairo_errno_global *sockets = g->sockets, *posix = g->posix;
 	if (xml != NULL && ((xml->error_list != NULL && zend_llist_count(xml->error_list) > 0) || xml->error_buffer.s != NULL)) {
 		return false;
 	}
-	return ssl == NULL || ssl->errors == NULL;
+	if (ssl != NULL && ssl->errors != NULL) {
+		return false;
+	}
+	if (intl != NULL && (intl->g_error.code != 0 || intl->g_error.custom_error_message != NULL)) {
+		return false;
+	}
+	if (mysqli != NULL && (mysqli->error_no != 0 || mysqli->error_msg != NULL)) {
+		return false;
+	}
+	if ((sockets != NULL && sockets->last_error != 0) || (posix != NULL && posix->last_error != 0)) {
+		return false;
+	}
+	// libxml2's own: a read of its code where the thread's error is known
+	// (__xmlLastError()), and a call only where libxml2 does not export it.
+	if (xml2_own != NULL) {
+		return xml2_own->code == 0;
+	}
+	return xml2.get_last == NULL || xml2.get_last() == NULL;
 }
 
 static void *keep_take(void)
@@ -317,6 +524,7 @@ const cairo_request_keeps cairo_last_errors_state = {
 
 void cairo_last_errors_shutdown(void)
 {
+	seen.looked = false;   // looked up again for the thread's next PHP request
 	while (first != NULL) {
 		kept *k = first;
 		first = k->next;

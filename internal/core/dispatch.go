@@ -423,6 +423,9 @@ func (t *thread) begin(c *call, data, tail []byte) error {
 	defer t.sendMu.RUnlock()
 	t.mu.Lock()
 	t.calls[c.id] = c
+	// With the call in the table, under the same lock: held() never sees
+	// the request it names without its call.
+	t.last.Store(c.id)
 	t.mu.Unlock()
 	err := t.pushCall(c.id, data, tail)
 	if err != nil {

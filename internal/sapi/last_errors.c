@@ -98,9 +98,44 @@ typedef struct kept {
 } kept;
 static __thread kept *first;
 
+// The tests' binary defines it (test/probe/main_errors.go) to have the
+// next take find no memory, which no test can make happen otherwise.
+extern bool cairo_last_errors_test_no_memory(void) __attribute__((weak));
+
+// What a switch between requests could not take is cleared: the request
+// that runs next reads none of it, and the one it was left by loses it.
+static void forget(void)
+{
+	clear();
+#if PHP_VERSION_ID >= 80600
+	php_json_error_details_clear(&JSON_G(error_details));
+#else
+	JSON_G(error_code) = PHP_JSON_ERROR_NONE;
+#endif
+	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
+	cairo_libxml_errors *xml = globals_of("libxml", sizeof(cairo_libxml_errors));
+	if (xml != NULL) {
+		smart_str_free(&xml->error_buffer);
+		if (xml->error_list != NULL) {
+			zend_llist_clean(xml->error_list);
+		}
+	}
+	cairo_openssl_errors *ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
+	if (ssl != NULL) {
+		if (ssl->errors != NULL) {
+			pefree(ssl->errors, 1);
+			ssl->errors = NULL;
+		}
+		if (ssl->errors_mark != NULL) {
+			pefree(ssl->errors_mark, 1);
+			ssl->errors_mark = NULL;
+		}
+	}
+}
+
 cairo_last_errors *cairo_last_errors_take(void)
 {
-	kept *k = malloc(sizeof(*k));
+	kept *k = cairo_last_errors_test_no_memory != NULL && cairo_last_errors_test_no_memory() ? NULL : malloc(sizeof(*k));
 	if (k == NULL) {
 		return NULL;
 	}
@@ -195,6 +230,60 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back)
 	}
 	free(k);
 }
+
+// Whether the thread holds no last error: what a switch between two
+// requests asks first (fiber_local.c), and the answer is nearly always yes.
+// libxml's and openssl's globals are looked up once a thread.
+static bool empty(void)
+{
+	if (PG(last_error_message) != NULL || PG(last_error_type) != 0 || PCRE_G(error_code) != PHP_PCRE_NO_ERROR) {
+		return false;
+	}
+#if PHP_VERSION_ID >= 80600
+	if (JSON_G(error_details).code != PHP_JSON_ERROR_NONE) {
+		return false;
+	}
+#else
+	if (JSON_G(error_code) != PHP_JSON_ERROR_NONE) {
+		return false;
+	}
+#endif
+	static __thread bool looked;
+	static __thread cairo_libxml_errors *xml;
+	static __thread cairo_openssl_errors *ssl;
+	if (!looked) {
+		xml = globals_of("libxml", sizeof(cairo_libxml_errors));
+		ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
+		looked = true;
+	}
+	if (xml != NULL && ((xml->error_list != NULL && zend_llist_count(xml->error_list) > 0) || xml->error_buffer.s != NULL)) {
+		return false;
+	}
+	return ssl == NULL || ssl->errors == NULL;
+}
+
+static void *keep_take(void)
+{
+	cairo_last_errors *taken = cairo_last_errors_take();
+	if (taken == NULL) {
+		forget();
+	}
+	return taken;
+}
+
+static void keep_give(void *state)
+{
+	cairo_last_errors_end(state, true);
+}
+
+static void keep_drop(void *state)
+{
+	cairo_last_errors_end(state, false);
+}
+
+const cairo_request_keeps cairo_last_errors_state = {
+	.empty = empty, .take = keep_take, .give = keep_give, .drop = keep_drop,
+};
 
 void cairo_last_errors_shutdown(void)
 {

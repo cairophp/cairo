@@ -26,6 +26,7 @@ typedef struct {
 	zend_object *context;     // fibers.c: the Cairo\Context it is bound to (a reference), or NULL
 	void *local;              // fiber_local.c: its request's store, or NULL
 	void *output;             // fiber_output.c: the output buffers it left open, or NULL
+	zend_long request;        // fiber_local.c: the request it runs for, 0 for none
 	cairo_fiber_state state;  // cairo.c
 } cairo_fiber_data;
 

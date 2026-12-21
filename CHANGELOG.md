@@ -40,6 +40,11 @@ change the PHP API; patch versions do not.
   `SHA256SUMS` lists.
 - The examples that echo request data say their Content-Type
   (`text/plain` or `application/json`).
+- The last error of a call (`error_get_last()`, `json_last_error()`,
+  `preg_last_error()`, libxml's errors, `openssl_error_string()`) is its
+  request's in fiber and isolated mode: a request starts with none, and
+  after a wait of any kind it reads its own, whatever the thread's other
+  requests did meanwhile. Fibers of one request share it, as in PHP.
 - Predis connects over TLS: the `ssl` option `crypto_type`, which Predis
   sets and PHP's ext/openssl does not know, has no effect, as under PHP.
   Where a stream's context names no `cafile` or `capath`, php.ini's

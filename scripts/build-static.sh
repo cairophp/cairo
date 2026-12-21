@@ -396,7 +396,10 @@ split_glibc() {
 
 PHP_CONFIG="$PREFIX/bin/php-config"
 export CGO_ENABLED=1
-export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ $PHP_CPU_PATHS $STATIC_MEMMOVE"
+# PHP's headers are at the same path for every PHP version, and Go's build
+# cache does not see them change: the version in the flags keeps a build for
+# one PHP from linking the cgo code that was compiled against another's.
+export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_PHP_VERNUM=$($PHP_CONFIG --vernum) -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ $PHP_CPU_PATHS $STATIC_MEMMOVE"
 # libphp.a first, then what it needs. The group lets the linker go back and
 # forth between libraries that need each other. ext/intl is C++.
 # Cairo's curl hook takes over two libcurl functions by renaming calls to

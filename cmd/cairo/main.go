@@ -73,32 +73,36 @@ func usage() {
   cairo version`)
 }
 
+// commands are Cairo's own: run dispatches on them, and phpCommand never
+// takes one for a script, whatever file of its name the directory holds.
+var commands = map[string]func([]string) error{
+	"help":    help,
+	"-h":      help,
+	"--help":  help,
+	"version": func([]string) error { printVersion(); return nil },
+	"serve":   serve,
+	"gen":     gen,
+	"funcs":   listFuncs,
+	"skills":  publishSkills,
+	"admin":   adminCommand,
+}
+
+func help([]string) error {
+	usage()
+	return nil
+}
+
 func run(args []string) error {
 	if len(args) == 0 {
 		usage()
 		return errors.New("missing command")
 	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		usage()
-		return nil
-	case "version":
-		printVersion()
-		return nil
-	case "serve":
-		return serve(args[1:])
-	case "gen":
-		return gen(args[1:])
-	case "funcs":
-		return listFuncs(args[1:])
-	case "skills":
-		return publishSkills(args[1:])
-	case "admin":
-		return adminCommand(args[1:])
-	default:
+	command, ok := commands[args[0]]
+	if !ok {
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+	return command(args[1:])
 }
 
 type multiFlag []string

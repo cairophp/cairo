@@ -150,15 +150,21 @@ type Admin struct {
 
 // Load reads and checks the file at path, with the process's environment.
 func Load(path string) (*File, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.Open(abs)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return Read(f)
+}
+
+// Read reads and checks the open file f, with the process's environment: a
+// caller that checked what it opened parses those bytes and no others.
+func Read(f *os.File) (*File, error) {
+	abs, err := filepath.Abs(f.Name())
+	if err != nil {
+		return nil, err
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 	if err != nil {
 		return nil, err

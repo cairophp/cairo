@@ -2,8 +2,10 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -42,14 +44,53 @@ func ownProject() (project, error) {
 	if path := os.Getenv("CAIRO_CONFIG"); path != "" {
 		return loadFile(path)
 	}
-	info, err := os.Stat(config.Name)
-	if err != nil {
+	f, err := openOwn(config.Name)
+	if errors.Is(err, fs.ErrNotExist) {
 		return project{}, nil
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || (int(st.Uid) != os.Getuid() && st.Uid != 0) {
-		return project{}, fmt.Errorf("%s here belongs to another user: name it with CAIRO_CONFIG to use it", config.Name)
+	if err != nil {
+		return project{}, err
 	}
-	return loadFile(config.Name)
+	defer f.Close()
+	file, err := config.Read(f)
+	if err != nil {
+		return project{}, err
+	}
+	_ = os.Setenv("CAIRO_CONFIG", file.Path)
+	return project{file}, nil
+}
+
+// openOwn opens name when this user or root owns it: a link must be theirs
+// too, and the owner is read from the file that was opened, whose bytes are
+// the ones parsed, so nothing can take its place between the check and the
+// read. It does not wait on a FIFO.
+func openOwn(name string) (*os.File, error) {
+	link, err := os.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !ours(link) {
+		return nil, fmt.Errorf("%s here belongs to another user: name it with CAIRO_CONFIG to use it", name)
+	}
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !ours(info)) {
+		err = fmt.Errorf("%s here is not a file of this user's: name it with CAIRO_CONFIG to use it", name)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// ours says whether this user or root owns what info describes.
+func ours(info fs.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (int(st.Uid) == os.Getuid() || st.Uid == 0)
 }
 
 // namedProject is the file of the binary run as PHP (the name php, or

@@ -20,14 +20,24 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The headers that no PHP installs. Those that it does install are read
 # where it installed them, which comes first below.
 private=(ext/openssl/php_openssl.h ext/pdo_pgsql/php_pdo_pgsql_int.h ext/libxml/php_libxml.h
-	ext/intl/php_intl.h ext/intl/intl_error.h ext/intl/collator/collator_sort.h ext/posix/php_posix.h)
+	ext/intl/php_intl.h ext/intl/intl_error.h ext/intl/collator/collator_sort.h ext/posix/php_posix.h
+	ext/sockets/php_sockets.h ext/mysqli/php_mysqli_structs.h ext/mysqli/mysqli_mysqlnd.h)
+# And a directory of them: mysqli's header needs mysqlnd's, which a PHP
+# installs only where it was built with mysqlnd.
+private_dirs=(ext/mysqlnd)
 tmp=""
 trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 if [ -f "$source" ]; then
 	tmp="$(mktemp -d)"
-	tar -xJf "$source" -C "$tmp" --strip-components=1 --wildcards "${private[@]/#/*/}"
+	tar -xJf "$source" -C "$tmp" --strip-components=1 --wildcards "${private[@]/#/*/}" "${private_dirs[@]/#/*/}"
 	source="$tmp"
 fi
+for dir in "${private_dirs[@]}"; do
+	if [ ! -d "$source/$dir" ]; then
+		echo "check-layouts: $source has no $dir: give the directory or the archive of PHP's source" >&2
+		exit 1
+	fi
+done
 for header in "${private[@]}"; do
 	if [ ! -f "$source/$header" ]; then
 		echo "check-layouts: $source has no $header: give the directory or the archive of PHP's source" >&2

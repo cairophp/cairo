@@ -8,11 +8,13 @@
 // The fields that Cairo reads of structs of PHP's extensions, and of one of
 // libxml2's, whose headers a static PHP does not install, or does not with
 // what they include (libxml's needs libxml2's own, intl's ICU's): each is
-// the start of the struct, as each PHP from 8.3 to 8.6 has it. Nothing here may be taken on trust: a field that
-// moved would have Cairo read and write another, with no error.
-// scripts/check-layouts.sh compiles scripts/php-layouts/check.c, which
-// compares every field here with PHP's own header, and both build scripts
-// run it for the PHP they build. A new field here needs its line there.
+// the start of the struct, as each PHP from 8.3 to 8.6 has it. Nothing here
+// may be taken on trust: a field that moved would have Cairo read and write
+// another, with no error. scripts/check-layouts.sh compiles
+// scripts/php-layouts/check.c, which compares every field here with PHP's
+// own header and libxml2's, and the build scripts and the native image's
+// build run it for the PHP they build. A new field here needs its line
+// there.
 
 // ext/libxml/php_libxml.h: zend_libxml_globals.
 typedef struct {

@@ -58,9 +58,10 @@ static void find_xml2(void)
 	}
 }
 
-// The globals of the extensions on this thread, looked up once a thread:
-// the module registry is complete before any thread starts, a shared
-// extension's included, and PHP has no dl() in a server.
+// The globals of the extensions on this thread, looked up once a PHP request
+// (cairo_last_errors_shutdown() forgets them): the module registry is
+// complete before any thread starts, a shared extension's included, and PHP
+// has no dl() in a server.
 typedef struct {
 	bool looked;
 	cairo_libxml_errors *xml;
@@ -233,41 +234,85 @@ static void free_intl(cairo_intl_error *e)
 	memset(e, 0, sizeof(*e));
 }
 
+static void take_intl(cairo_last_errors *into)
+{
+	cairo_intl_errors *g = globals()->intl;
+	if (g == NULL) {
+		memset(&into->intl, 0, sizeof(into->intl));
+		return;
+	}
+	into->intl = g->g_error;
+	memset(&g->g_error, 0, sizeof(g->g_error));
+}
+
+static void give_intl(cairo_last_errors *from)
+{
+	cairo_intl_errors *g = globals()->intl;
+	if (g == NULL) {
+		free_intl(&from->intl);
+		return;
+	}
+	free_intl(&g->g_error);
+	g->g_error = from->intl;
+}
+
+// mysqli's error of the last connect, its message in request memory.
+static void take_mysqli(cairo_last_errors *into)
+{
+	cairo_mysqli_errors *g = globals()->mysqli;
+	into->mysqli_errno = g != NULL ? g->error_no : 0;
+	into->mysqli_message = g != NULL ? g->error_msg : NULL;
+	if (g != NULL) {
+		g->error_no = 0;
+		g->error_msg = NULL;
+	}
+}
+
+static void give_mysqli(cairo_last_errors *from)
+{
+	cairo_mysqli_errors *g = globals()->mysqli;
+	if (g == NULL) {
+		if (from->mysqli_message != NULL) {
+			efree(from->mysqli_message);
+		}
+		return;
+	}
+	if (g->error_msg != NULL) {
+		efree(g->error_msg);
+	}
+	g->error_no = from->mysqli_errno;
+	g->error_msg = from->mysqli_message;
+}
+
+// The sockets' and posix's errno of the thread's last call.
+static void take_errnos(cairo_last_errors *into)
+{
+	extension_globals *g = globals();
+	into->sockets_errno = g->sockets != NULL ? g->sockets->last_error : 0;
+	into->posix_errno = g->posix != NULL ? g->posix->last_error : 0;
+	if (g->sockets != NULL) {
+		g->sockets->last_error = 0;
+	}
+	if (g->posix != NULL) {
+		g->posix->last_error = 0;
+	}
+}
+
+static void give_errnos(cairo_last_errors *from)
+{
+	extension_globals *g = globals();
+	if (g->sockets != NULL) {
+		g->sockets->last_error = from->sockets_errno;
+	}
+	if (g->posix != NULL) {
+		g->posix->last_error = from->posix_errno;
+	}
+}
+
 // What a switch between requests could not take is cleared: the request
 // that runs next reads none of it, and the one it was left by loses it.
-static void forget(void)
+static void forget_xml(void)
 {
-	clear();
-	pthread_once(&xml2_once, find_xml2);
-	if (xml2.reset_last != NULL) {
-		xml2.reset_last();
-	}
-	cairo_intl_errors *intl = globals()->intl;
-	if (intl != NULL) {
-		free_intl(&intl->g_error);
-	}
-	cairo_mysqli_errors *mysqli = globals()->mysqli;
-	if (mysqli != NULL) {
-		if (mysqli->error_msg != NULL) {
-			efree(mysqli->error_msg);
-		}
-		mysqli->error_msg = NULL;
-		mysqli->error_no = 0;
-	}
-	cairo_errno_global *sockets = globals()->sockets;
-	if (sockets != NULL) {
-		sockets->last_error = 0;
-	}
-	cairo_errno_global *posix = globals()->posix;
-	if (posix != NULL) {
-		posix->last_error = 0;
-	}
-#if PHP_VERSION_ID >= 80600
-	php_json_error_details_clear(&JSON_G(error_details));
-#else
-	JSON_G(error_code) = PHP_JSON_ERROR_NONE;
-#endif
-	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
 	cairo_libxml_errors *xml = globals()->xml;
 	if (xml != NULL) {
 		smart_str_free(&xml->error_buffer);
@@ -275,6 +320,10 @@ static void forget(void)
 			zend_llist_clean(xml->error_list);
 		}
 	}
+}
+
+static void forget_ssl(void)
+{
 	cairo_openssl_errors *ssl = globals()->ssl;
 	if (ssl != NULL) {
 		if (ssl->errors != NULL) {
@@ -286,6 +335,27 @@ static void forget(void)
 			ssl->errors_mark = NULL;
 		}
 	}
+}
+
+static void forget(void)
+{
+	cairo_last_errors none = {0};
+	clear();
+	pthread_once(&xml2_once, find_xml2);
+	if (xml2.reset_last != NULL) {
+		xml2.reset_last();
+	}
+	give_intl(&none);
+	give_mysqli(&none);
+	give_errnos(&none);
+#if PHP_VERSION_ID >= 80600
+	php_json_error_details_clear(&JSON_G(error_details));
+#else
+	JSON_G(error_code) = PHP_JSON_ERROR_NONE;
+#endif
+	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
+	forget_xml();
+	forget_ssl();
 }
 
 cairo_last_errors *cairo_last_errors_take(void)
@@ -320,30 +390,9 @@ cairo_last_errors *cairo_last_errors_take(void)
 	take_xml(into);
 	take_ssl(into);
 	into->xml_last = take_xml2();
-	cairo_intl_errors *intl = globals()->intl;
-	if (intl != NULL) {
-		into->intl = intl->g_error;
-		memset(&intl->g_error, 0, sizeof(intl->g_error));
-	} else {
-		memset(&into->intl, 0, sizeof(into->intl));
-	}
-	cairo_mysqli_errors *mysqli = globals()->mysqli;
-	into->mysqli_errno = mysqli != NULL ? mysqli->error_no : 0;
-	into->mysqli_message = mysqli != NULL ? mysqli->error_msg : NULL;
-	if (mysqli != NULL) {
-		mysqli->error_no = 0;
-		mysqli->error_msg = NULL;
-	}
-	cairo_errno_global *sockets = globals()->sockets;
-	into->sockets_errno = sockets != NULL ? sockets->last_error : 0;
-	if (sockets != NULL) {
-		sockets->last_error = 0;
-	}
-	cairo_errno_global *posix = globals()->posix;
-	into->posix_errno = posix != NULL ? posix->last_error : 0;
-	if (posix != NULL) {
-		posix->last_error = 0;
-	}
+	take_intl(into);
+	take_mysqli(into);
+	take_errnos(into);
 	return into;
 }
 
@@ -364,31 +413,9 @@ static void give(cairo_last_errors *from)
 	give_ssl(from);
 	give_xml2(from->xml_last);
 	from->xml_last = NULL;
-	cairo_intl_errors *intl = globals()->intl;
-	if (intl != NULL) {
-		free_intl(&intl->g_error);
-		intl->g_error = from->intl;
-	} else {
-		free_intl(&from->intl);
-	}
-	cairo_mysqli_errors *mysqli = globals()->mysqli;
-	if (mysqli != NULL) {
-		if (mysqli->error_msg != NULL) {
-			efree(mysqli->error_msg);
-		}
-		mysqli->error_no = from->mysqli_errno;
-		mysqli->error_msg = from->mysqli_message;
-	} else if (from->mysqli_message != NULL) {
-		efree(from->mysqli_message);
-	}
-	cairo_errno_global *sockets = globals()->sockets;
-	if (sockets != NULL) {
-		sockets->last_error = from->sockets_errno;
-	}
-	cairo_errno_global *posix = globals()->posix;
-	if (posix != NULL) {
-		posix->last_error = from->posix_errno;
-	}
+	give_intl(from);
+	give_mysqli(from);
+	give_errnos(from);
 }
 
 // Lets go of what a state holds. After a fatal error the request's memory
@@ -446,7 +473,8 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back)
 
 // Whether the thread holds no last error: what a switch between two
 // requests asks first (fiber_local.c), and the answer is nearly always yes.
-// libxml's and openssl's globals are looked up once a thread.
+// The extensions' globals are looked up once a PHP request (globals()), and
+// libxml2's own error is a read of its code, not a call.
 static bool empty(void)
 {
 	if (PG(last_error_message) != NULL || PG(last_error_type) != 0 || PCRE_G(error_code) != PHP_PCRE_NO_ERROR) {

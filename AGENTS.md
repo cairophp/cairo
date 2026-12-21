@@ -535,7 +535,9 @@ Cairo is a server: per-request code runs millions of times.
    admins can: the ruleset "release tags" keeps every other push from
    creating, moving or deleting a `v*` tag. The tag push is the only way
    the `release` workflow starts, and its first job stops unless the tag
-   is a version (`vx.y.z` or `vx.y.z-rc.1`) on a commit of `main`.
+   is a version (`vx.y.z` or `vx.y.z-rc.1`) on a commit of `main`. A
+   published release cannot be changed (immutable releases): what is wrong
+   in it is fixed in a new version.
 4. `.github/workflows/release.yml` builds the static binaries for amd64 and
    arm64 and each PHP of `.github/php-versions.json`, on musl and on glibc
    (`-gnu`, with its `-gnu-dev.tar.gz` kit), with `cairo version`

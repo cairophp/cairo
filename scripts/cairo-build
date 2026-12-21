@@ -47,6 +47,7 @@ usage() {
   exit 2
 }
 
+given=("$@")
 stage=""
 if [ "${1:-}" = fetch ]; then
   stage=fetch
@@ -120,6 +121,48 @@ if [ -n "$rust" ]; then
   fi
 fi
 : "${CAIRO_PHP_VERSION:?cairo-build runs in the builder image, which names its PHP}"
+
+# as_builder runs this build again as the user builder and writes what it
+# made where -o says: started as root (the image's own user, as in the docker
+# run lines above), an extension's configure and make and a Rust crate's
+# build script run as builder, who can change neither the image's PHP and
+# libraries nor what is mounted, and root only writes the binary (and the
+# kit of a glibc build).
+as_builder() {
+  local work input
+  local -a args=()
+  for input in "$lock" "$rust" ${modules[@]+"${modules[@]}"}; do
+    case "$input" in
+      /*) setpriv --reuid=builder --regid=builder --init-groups test -r "$input" || {
+            echo "cairo-build: the build runs as the user builder, who cannot read $input: give it read access" >&2
+            exit 2
+          } ;;
+    esac
+  done
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  chown builder: "$work"
+  while [ ${#given[@]} -gt 0 ]; do
+    args+=("${given[0]}")
+    if [ "${given[0]}" = -o ]; then
+      args+=("$work/cairo")
+      given=("${given[@]:2}")
+    else
+      given=("${given[@]:1}")
+    fi
+  done
+  setpriv --reuid=builder --regid=builder --init-groups env HOME="$work" "$(readlink -f "$0")" "${args[@]}"
+  if [ -n "$out" ]; then
+    install -m 755 "$work/cairo" "$out"
+    if [ -f "$work/cairo-dev.tar.gz" ]; then
+      install -m 644 "$work/cairo-dev.tar.gz" "$out-dev.tar.gz"
+    fi
+  fi
+  exit 0
+}
+if [ "$(id -u)" = 0 ]; then
+  as_builder
+fi
 
 if [ "$tags" != nomercure ]; then
   echo "cairo-build: the Mercure hub (AGPL-3.0) is linked in: read its license before you give this binary, or a service that it runs, to others (third_party/NOTICES)" >&2

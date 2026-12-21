@@ -17,6 +17,9 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A fatal error or a native function inside a Fiber that server.php starts
+  ends the start with PHP's fatal error, or answers, as it does on a request
+  thread, in the glibc builds as in the static ones.
 - `admin.socket: off` and `admin.socket: no` in cairo.yml mean no admin
   API, as `false` does, and so do `--admin-socket=off`, `false` and `no`.
 - `CAIRO_HUGE_PAGES=0`, `false` and `no` (in any case) turn huge pages off,
@@ -28,8 +31,8 @@ change the PHP API; patch versions do not.
 - A world whose arrays cannot grow as it leaves (an allocation past
   memory_limit) puts back the values it had moved: the move is undone, not
   half done.
-- `\cairo_request_over()` refuses an id of 0 or less: 0 matches whichever
-  request holds the thread's slot.
+- `\cairo_request_over()` takes only the id of a request: 0 or less is a
+  `ValueError`.
 - In isolated mode the request a thread was given last is stored with its
   call, under the same lock, so a thread that ends never frees the slot of a
   request still to be served.

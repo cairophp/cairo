@@ -65,4 +65,3 @@ func TestFatalErrorAtAFiberSwitchEndsOneThread(t *testing.T) {
 		return strings.Contains(logs.String(), "made by a test")
 	})
 }
-

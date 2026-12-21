@@ -1102,9 +1102,38 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	return status;
 }
 
-// PHP worker threads are created here in C, not by Go. PHP runs each fiber
-// on its own C stack, and Go only accepts callbacks from a foreign stack on
-// threads it did not create, so cairo_* functions called inside a fiber work.
+// PHP's threads are created here in C, not by Go: the request threads, the
+// thread that boots PHP and runs server.php (cairo_boot_start()), and
+// `cairo php`'s (cli.c). PHP runs each fiber on its own C stack, and Go
+// accepts a call from a stack it does not know only on a thread it did not
+// create: on one of its own it keeps the stack bounds it made, and a call
+// from a fiber's stack fails Go's stack check and ends the process. So
+// cairo_* functions and the log called inside a fiber work on each of them.
+int cairo_php_thread(pthread_t *th, void *(*fn)(void *), void *arg, bool detached)
+{
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
+	if (detached) {
+		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	}
+	int rc = pthread_create(th, &attr, fn, arg);
+	pthread_attr_destroy(&attr);
+	return rc;
+}
+
+// SIGPROF (Go's CPU profiler, a process-wide timer) goes to Go's own
+// threads: Go's handler aborts when it lands on a C thread while that runs
+// Go code from a callback. Cairo sets max_execution_time=0 and stops PHP at
+// deadlines itself, so PHP has no use for it here.
+static void cairo_php_thread_signals(void)
+{
+	sigset_t prof;
+	sigemptyset(&prof);
+	sigaddset(&prof, SIGPROF);
+	pthread_sigmask(SIG_BLOCK, &prof, NULL);
+}
+
 struct cairo_thread_arg {
 	int tid;
 	char *file;
@@ -1113,14 +1142,7 @@ struct cairo_thread_arg {
 static void *cairo_thread_main(void *p)
 {
 	struct cairo_thread_arg *arg = p;
-	// SIGPROF (Go's CPU profiler, a process-wide timer) goes to Go's own
-	// threads: Go's handler aborts when it lands on this C thread while it
-	// runs Go code from a callback. Cairo sets max_execution_time=0 and stops
-	// PHP at deadlines itself, so PHP has no use for it here.
-	sigset_t prof;
-	sigemptyset(&prof);
-	sigaddset(&prof, SIGPROF);
-	pthread_sigmask(SIG_BLOCK, &prof, NULL);
+	cairo_php_thread_signals();
 	int status = cairo_thread_run(arg->tid, arg->file);
 	int tid = arg->tid;
 	free(arg->file);
@@ -1137,18 +1159,72 @@ int cairo_thread_start(int tid, const char *runtime_file)
 	}
 	arg->tid = tid;
 	arg->file = strdup(runtime_file);
-
-	pthread_attr_t attr;
-	pthread_attr_init(&attr);
-	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	pthread_t th;
-	int rc = pthread_create(&th, &attr, cairo_thread_main, arg);
-	pthread_attr_destroy(&attr);
-	if (rc != 0) {
+	if (cairo_php_thread(&th, cairo_thread_main, arg, true) != 0) {
 		free(arg->file);
 		free(arg);
 		return -1;
 	}
 	return 0;
+}
+
+// The thread that boots PHP, runs server.php and, at the end, shuts PHP
+// down: PHP wants both on the same thread. Made in C as the request
+// threads are (cairo_php_thread()), it boots while cairo_boot_start()
+// waits, then waits for cairo_boot_stop().
+static struct {
+	pthread_t th;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	const char *file, *php_ini, *ini;
+	bool no_ini, booted, stop;
+	int status;
+} cairo_booting = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+
+static void *cairo_boot_main(void *p)
+{
+	(void)p;
+	cairo_php_thread_signals();
+	int status = cairo_boot(cairo_booting.file, cairo_booting.php_ini, cairo_booting.no_ini, cairo_booting.ini);
+	pthread_mutex_lock(&cairo_booting.mu);
+	cairo_booting.status = status;
+	cairo_booting.booted = true;
+	pthread_cond_broadcast(&cairo_booting.cv);
+	while (!cairo_booting.stop) {
+		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
+	}
+	pthread_mutex_unlock(&cairo_booting.mu);
+	cairo_shutdown();
+	return NULL;
+}
+
+// Runs cairo_boot() on the boot thread and returns its status; -1 when the
+// thread could not be made. The strings stay the caller's until
+// cairo_boot_stop() has returned.
+int cairo_boot_start(const char *runtime_file, const char *php_ini, bool no_ini, const char *ini)
+{
+	cairo_booting.file = runtime_file;
+	cairo_booting.php_ini = php_ini;
+	cairo_booting.no_ini = no_ini;
+	cairo_booting.ini = ini;
+	if (cairo_php_thread(&cairo_booting.th, cairo_boot_main, NULL, false) != 0) {
+		return -1;
+	}
+	pthread_mutex_lock(&cairo_booting.mu);
+	while (!cairo_booting.booted) {
+		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
+	}
+	int status = cairo_booting.status;
+	pthread_mutex_unlock(&cairo_booting.mu);
+	return status;
+}
+
+// Has the boot thread shut PHP down, and waits until it has.
+void cairo_boot_stop(void)
+{
+	pthread_mutex_lock(&cairo_booting.mu);
+	cairo_booting.stop = true;
+	pthread_cond_broadcast(&cairo_booting.cv);
+	pthread_mutex_unlock(&cairo_booting.mu);
+	pthread_join(cairo_booting.th, NULL);
 }

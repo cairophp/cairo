@@ -414,7 +414,6 @@ func (e *Engine) Spec() *spec.Spec { return e.spec }
 func Logger() *slog.Logger { return engine.log }
 
 func (e *Engine) bootThread() {
-	runtime.LockOSThread()
 	cfile := C.CString(e.runtimeFile)
 	defer C.free(unsafe.Pointer(cfile))
 
@@ -425,7 +424,9 @@ func (e *Engine) bootThread() {
 	}
 	cextra := C.CString(e.ini)
 	defer C.free(unsafe.Pointer(cextra))
-	status := C.cairo_boot(cfile, cini, C.bool(e.noINI), cextra)
+	// On a thread made in C, as the request threads are: Go takes the calls
+	// that a fiber of server.php makes from its own stack only there.
+	status := C.cairo_boot_start(cfile, cini, C.bool(e.noINI), cextra)
 	switch {
 	case status != 0:
 		e.bootDone <- fmt.Errorf("server.php failed during the declare phase (exit status %d)", int(status))
@@ -437,8 +438,8 @@ func (e *Engine) bootThread() {
 
 	<-e.shutdownCh
 	e.threadsWG.Wait()
-	e.outbox.Close() // ends collect: no thread is left to send
-	C.cairo_shutdown()
+	e.outbox.Close()    // ends collect: no thread is left to send
+	C.cairo_boot_stop() // cairo_shutdown() on the boot thread, which then ends
 	os.RemoveAll(filepath.Dir(e.runtimeFile))
 	close(e.stopped)
 }

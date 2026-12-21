@@ -29,6 +29,7 @@
 #include <zend_signal.h>
 #include <zend_stream.h>
 
+#include "cairo.h"
 #include "cli.h"
 #include "extra_modules.h"
 #include "fixedmap.h"
@@ -365,17 +366,11 @@ static void *cli_thread(void *arg)
 
 int cairo_cli(cairo_cli_options *o)
 {
-	// A thread made here and not by Go, with the stack of a PHP thread: PHP
-	// runs a fiber on a stack of its own, and Go accepts calls from such a
-	// stack only on threads it did not create (cairo_thread_start).
-	pthread_attr_t attr;
+	// A thread made here and not by Go, as PHP's other threads are
+	// (cairo_php_thread()): PHP runs a fiber on a stack of its own.
 	pthread_t thread;
 	void *status = NULL;
-	pthread_attr_init(&attr);
-	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-	int rc = pthread_create(&thread, &attr, cli_thread, o);
-	pthread_attr_destroy(&attr);
-	if (rc != 0 || pthread_join(thread, &status) != 0) {
+	if (cairo_php_thread(&thread, cli_thread, o, false) != 0 || pthread_join(thread, &status) != 0) {
 		return 255;
 	}
 	return (int)(intptr_t)status;

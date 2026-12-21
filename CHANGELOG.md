@@ -17,6 +17,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- Predis connects over TLS: the `ssl` option `crypto_type`, which Predis
+  sets and PHP's ext/openssl does not know, has no effect, as under PHP.
+  Where a stream's context names no `cafile` or `capath`, php.ini's
+  `openssl.cafile` and `openssl.capath` name the authorities its TLS
+  verifies with, as ext/openssl takes them.
 - `Cairo\Pool::put()` inside a context of `run()` that has ended (its
   deadline, a cancel) drops the connection instead of giving it back, as
   `with()` does: a wait on it may have been cut off.

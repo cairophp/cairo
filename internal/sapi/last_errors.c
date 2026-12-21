@@ -1,6 +1,8 @@
 // The "last error" of a call, moved with a fiber that is made to give way:
 // see last_errors.h.
 
+#include <dlfcn.h>
+#include <pthread.h>
 #include "last_errors.h"
 #include "copied_layouts.h"
 
@@ -102,11 +104,30 @@ static __thread kept *first;
 // next take find no memory, which no test can make happen otherwise.
 extern bool cairo_last_errors_test_no_memory(void) __attribute__((weak));
 
+// libxml2's own last error, which libxml_get_last_error() reads on PHP 8.3,
+// and from 8.4 on where the app has not asked for internal errors: the
+// library's, per thread, and no part of PHP's globals. The binary has
+// xmlResetLastError() where libxml2 is linked in; where it came with a
+// library that PHP loaded, a weak reference stays NULL and the function is
+// looked up among the loaded libraries. NULL where PHP has no libxml.
+extern void xmlResetLastError(void) __attribute__((weak));
+static void (*xml_reset_last)(void);
+static pthread_once_t xml_reset_once = PTHREAD_ONCE_INIT;
+
+static void find_xml_reset(void)
+{
+	xml_reset_last = xmlResetLastError != NULL ? xmlResetLastError : (void (*)(void))dlsym(RTLD_DEFAULT, "xmlResetLastError");
+}
+
 // What a switch between requests could not take is cleared: the request
 // that runs next reads none of it, and the one it was left by loses it.
 static void forget(void)
 {
 	clear();
+	pthread_once(&xml_reset_once, find_xml_reset);
+	if (xml_reset_last != NULL) {
+		xml_reset_last();
+	}
 #if PHP_VERSION_ID >= 80600
 	php_json_error_details_clear(&JSON_G(error_details));
 #else

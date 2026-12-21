@@ -1,0 +1,54 @@
+name: dockerfile
+# The development image (Dockerfile) is built by no job of ci.yml, whose
+# builds are the static and the native ones: it stood broken for weeks
+# without anybody seeing it. Here it is built and started when what it is
+# built from changes, and each Monday, because Debian's packages change
+# while the file stands still.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - scripts/build-php.sh
+      - scripts/check-layouts.sh
+      - scripts/php-layouts/**
+      - scripts/php-sha256
+      - internal/sapi/copied_layouts.h
+      - .github/workflows/dockerfile.yml
+  schedule:
+    - cron: "41 5 * * 1"
+
+concurrency:
+  group: dockerfile-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: development image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build it
+        run: docker build -t cairo-dev .
+      - name: PHP has its modules
+        run: |
+          docker run --rm --entrypoint cairo cairo-dev version
+          modules="$(docker run --rm --entrypoint cairo cairo-dev php -m)"
+          for module in "Zend OPcache" pdo_mysql pdo_pgsql curl intl; do
+            grep -qx "$module" <<<"$modules" || { echo "no $module in php -m" >&2; exit 1; }
+          done
+      # The image's own command: the greeter example on 8080.
+      - name: It serves
+        run: |
+          docker run -d --name cairo-dev -p 8080:8080 cairo-dev
+          for _ in $(seq 1 30); do
+            if [ "$(curl -fsS http://127.0.0.1:8080/hello/ci 2>/dev/null)" = "Hello ci" ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs cairo-dev >&2
+          exit 1

@@ -664,10 +664,10 @@ zend_module_entry cairo_module_entry = {
 void cairo_shared_ini_defaults(HashTable *configuration_hash)
 {
 #if PHP_VERSION_ID >= 80600
-	// PHP 8.6.0 starts every fiber with php.ini's error_reporting, and with
-	// none set that is 0, which silences every error of the fiber (with no
-	// php.ini, `php -n`, a fiber's error_reporting() is 0). Its default is
-	// E_ALL, so say so.
+	// PHP 8.6 (8.6.0 and 8.6.1) starts every fiber with php.ini's
+	// error_reporting, and with none set that is 0, which silences every
+	// error of the fiber (with no php.ini, `php -n`, a fiber's
+	// error_reporting() is 0). Its default is E_ALL, so say so.
 	char all[16];
 	int n = snprintf(all, sizeof(all), "%d", E_ALL);
 	zval v;

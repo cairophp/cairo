@@ -3,13 +3,17 @@
 #   docker build -f Dockerfile.gnu --output dist .
 # writes dist/cairo and dist/cairo-dev.tar.gz, the headers, php-config and
 # phpize of its PHP for building extensions (see scripts/build-static.sh).
-# Built on Debian 12, so it runs where glibc is 2.36 or newer.
+# Built on Debian 13: the newest glibc symbol it takes is 2.38's (CI's
+# "Inspect it" prints it), so it runs where glibc is that or newer.
 FROM golang:1.27-trixie AS go
 
-FROM debian:bookworm AS source
+# libzstd-dev is for Debian 13's OpenSSL, whose static libraries need zstd
+# (certificate compression): without it no link test of PHP's configure
+# passes after OpenSSL's.
+FROM debian:trixie AS source
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf bison flex re2c pkg-config cmake curl ca-certificates xz-utils perl patch file \
-      libssl-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \
+      libssl-dev libzstd-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \
       libsodium-dev libgmp-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libbrotli-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
@@ -18,7 +22,7 @@ ENV PATH=/usr/local/go/bin:$PATH
 RUN useradd --create-home --uid 10001 builder
 WORKDIR /src
 # The libraries and PHP, cached apart from Cairo's code as in Dockerfile.static.
-ARG PHP_VERSION=8.6.0
+ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"

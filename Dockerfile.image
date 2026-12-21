@@ -6,7 +6,7 @@
 #   COPY --chown=cairo:cairo . /app
 # The Alpine the static binary is built on (Dockerfile.static); move both
 # before the one here reaches its end of life.
-FROM alpine:3.24
+FROM alpine:3.25
 # Not root: an app that is taken over cannot change the image or bind low ports.
 # /app is the user's own, so that a command run in the image (composer
 # install, artisan) can write next to the app.

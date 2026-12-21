@@ -17,6 +17,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The development image (`docker build .`) builds and starts again. It had
+  not built since PHP was built with pdo_pgsql and the check of the copied
+  layouts (no libpq, and the check's files were not in the build), it
+  copied a folder of shared extensions that PHP 8.5 and newer do not have,
+  and its runtime stage lacked three libraries that PHP links. A CI job
+  now builds and starts it, each week and when its inputs change.
+
 - `cairo serve` and `cairo admin` read their flags on either side of the
   server file (or the request): `cairo serve --threads 1 . --listen :8098`
   dropped `--listen` without a word, as it dropped every flag after the
@@ -208,6 +215,22 @@ change the PHP API; patch versions do not.
   `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
   other extensions builds PHP again and finds ICU, curl, libpq and libzip
   in Docker's cache.
+- **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
+  Debian 12) and need glibc 2.38 or newer, where it was 2.36: Debian 13,
+  Ubuntu 24.04, RHEL 10 and the distributions of their time. They no longer
+  run on Debian 12: use the static binary or an image there. The static
+  binaries and the images are as they were.
+- The static binaries have ICU 79.1 (from 74.2), with its newer locale
+  data: a date, a number or a sort order of ext/intl can differ where
+  Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip
+  1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
+  (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
+  1.97.0).
+- The Go modules are their newest releases, among them
+  `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
+  `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
+- CI tests against MariaDB 13.1, PostgreSQL 19 and Redis 8.12 (11.4, 16 and
+  7.4 before).
 
 ### Added
 
@@ -262,6 +285,20 @@ change the PHP API; patch versions do not.
   repository and commit of a new PIE package before its pin is committed.
 
 ### Security
+
+- The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
+  (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
+  2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,
+  which the `gb18030` character set got around (CVE-2026-151070), and
+  mysqlnd reading past a server's greeting and column packets
+  (CVE-2026-151083); shell escaping that old character sets got around
+  (CVE-2026-128988) and that could hang a request on a thread-safe PHP,
+  which Cairo's is (CVE-2026-150185); temporary files that an aborted
+  request left behind (CVE-2024-8928); a loop without end in
+  `DateTimeZone::getTransitions()` (CVE-2026-150739); what the session
+  files handler told of a path in strict mode (CVE-2026-150728); and two
+  flaws in opcache's shared cache and its JIT (CVE-2026-150690,
+  CVE-2026-150691).
 
 - Time slices: the places where a fiber may be made to give way are read
   from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay

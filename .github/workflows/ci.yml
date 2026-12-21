@@ -47,7 +47,7 @@ jobs:
       mysql:
         # MariaDB: its default auth works without OpenSSL, which the
         # small PHP build leaves out.
-        image: mariadb:11.4
+        image: mariadb:13.1
         env:
           MARIADB_ROOT_PASSWORD: cairo
         ports: ["3306:3306"]
@@ -55,7 +55,7 @@ jobs:
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 20
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: cairo
           POSTGRES_PASSWORD: cairo
@@ -65,12 +65,12 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       # The libraries PHP's extensions link against (scripts/build-php.sh), needed
       # to build PHP and to run it from the cache.
       - name: Install PHP's libraries
@@ -129,7 +129,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - env:
@@ -148,7 +148,7 @@ jobs:
       php: ${{ steps.list.outputs.php }}
       newest: ${{ steps.list.outputs.newest }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: list
@@ -168,7 +168,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: cairo
           POSTGRES_PASSWORD: cairo
@@ -178,14 +178,14 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - id: base
         run: echo "image=$(scripts/php-image.sh "${{ matrix.php }}")" >> "$GITHUB_OUTPUT"
       - name: Build the native image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.native
@@ -257,24 +257,24 @@ jobs:
   static-extensions:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build it with APCu (PECL) and shmop
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.static
           build-args: |
-            PHP_VERSION=8.5.13
+            PHP_VERSION=8.5.14
             PECL_EXTENSIONS=apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf
             EXTRA_EXTENSIONS=--enable-apcu --enable-shmop
           outputs: type=local,dest=dist
           # The static job's layers of the same PHP have the same libraries.
           cache-from: |
             type=gha,scope=static-extensions
-            type=gha,scope=static-musl-amd64-php8.5.13
+            type=gha,scope=static-musl-amd64-php8.5.14
           cache-to: ${{ env.WRITE_CACHE == 'true' && 'type=gha,scope=static-extensions,mode=max' || '' }}
       - name: Use them
         run: |
@@ -307,7 +307,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     services:
       mysql:
-        image: mariadb:11.4
+        image: mariadb:13.1
         env:
           MARIADB_ROOT_PASSWORD: cairo
         ports: ["3306:3306"]
@@ -315,7 +315,7 @@ jobs:
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 20
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: cairo
           POSTGRES_PASSWORD: cairo
@@ -325,15 +325,15 @@ jobs:
           --health-cmd "pg_isready -U cairo"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the builder image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -343,7 +343,7 @@ jobs:
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
       - name: Build the builder image with Rust
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -451,7 +451,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     services:
       mysql:
-        image: mariadb:11.4
+        image: mariadb:13.1
         env:
           MARIADB_ROOT_PASSWORD: cairo
         ports: ["3306:3306"]
@@ -459,7 +459,7 @@ jobs:
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 20
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: cairo
           POSTGRES_PASSWORD: cairo
@@ -470,22 +470,22 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 20
       # For phpredis, which test/testdata/ext compiles in.
       redis:
-        image: redis:7.4
+        image: redis:8.12
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the static binary
         id: binary
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -545,7 +545,7 @@ jobs:
       - name: Build the builder image
         id: builder
         if: ${{ !cancelled() && steps.binary.outcome == 'success' }}
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
@@ -652,7 +652,7 @@ jobs:
       # Kept for main only: a pull request's binary is of no use once its
       # tests have run, and every one counts against the artifact storage.
       # Tags upload theirs in release.yml.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: cairo-php${{ matrix.php }}-linux-${{ matrix.arch }}-${{ matrix.libc }}

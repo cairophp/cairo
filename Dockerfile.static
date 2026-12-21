@@ -1,7 +1,7 @@
 # One static cairo binary, linked against musl, for any x86-64 or arm64 Linux:
 #   docker build -f Dockerfile.static --output dist .
 # writes dist/cairo. See scripts/build-static.sh.
-FROM golang:1.27-alpine3.24 AS source
+FROM golang:1.27-alpine3.25 AS source
 RUN apk add --no-cache bash build-base autoconf bison flex re2c pkgconf cmake linux-headers curl tar xz perl patch \
       openssl-dev openssl-libs-static zlib-dev zlib-static bzip2-dev bzip2-static xz-dev xz-static \
       libxml2-dev libxml2-static sqlite-dev sqlite-static oniguruma-dev \
@@ -14,7 +14,7 @@ WORKDIR /src
 # The libraries and PHP take most of the build. They depend only on the
 # script, its patches and PHP_VERSION, so these layers stay cached while
 # Cairo's code changes. The default is the newest of .github/php-versions.json.
-ARG PHP_VERSION=8.6.0
+ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 # The C libraries first, in a layer of their own: nothing below changes

@@ -1,6 +1,6 @@
 PHP_PREFIX ?= /opt/php-zts
 # The newest PHP of .github/php-versions.json.
-PHP_VERSION ?= 8.6.0
+PHP_VERSION ?= 8.6.1
 PHP_CONFIG ?= $(PHP_PREFIX)/bin/php-config
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 

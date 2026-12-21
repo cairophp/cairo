@@ -46,10 +46,10 @@ func (f *File) resolve(dir string) {
 		}
 	}
 	if s := f.Admin.Socket; s != nil {
-		switch s.Value {
-		case "off", "no":
+		switch {
+		case Off(s.Value):
 			*s = Switch{} // as false: no admin API, not a socket of that name
-		case "", "auto":
+		case s.Value == "" || s.Value == "auto":
 		default:
 			abs(&s.Value)
 		}

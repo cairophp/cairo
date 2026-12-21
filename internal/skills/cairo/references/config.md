@@ -155,7 +155,8 @@ cairo admin stop        # as SIGTERM, with the drain
 cairo admin logs -f     # the last 1,000 log lines, then the new ones
 ```
 
-`--admin-socket PATH|auto|off` overrides `admin.socket`; a server without
+`--admin-socket PATH|auto|off` overrides `admin.socket` (`off`, `no`, `false`
+and `0`, in any case, are none there and in the file); a server without
 a `cairo.yml` has no socket unless that flag asks for one. In a container,
 run `cairo admin ...` inside it (`docker exec`). Go code reaches the API
 with the package `github.com/cairophp/cairo/admin`.

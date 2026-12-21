@@ -99,6 +99,17 @@ func (s Switch) Or(def string) string {
 	return s.Value
 }
 
+// Off says whether word turns a setting off: off, no, false or 0, in any
+// case. cairo.yml's admin.socket, --admin-socket and CAIRO_HUGE_PAGES take
+// these words, as internal/sapi/hugecode.c's switched_off() does.
+func Off(word string) bool {
+	switch strings.ToLower(word) {
+	case "off", "no", "false", "0":
+		return true
+	}
+	return false
+}
+
 func (s *Switch) decodeScalar(n *yaml.Node) error {
 	switch {
 	case n.Value == "false":

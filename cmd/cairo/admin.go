@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/admin"
+	"github.com/cairophp/cairo/config"
 	"github.com/cairophp/cairo/internal/adminserver"
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/spec"
@@ -16,7 +17,7 @@ import (
 )
 
 // adminSocket is where the admin API listens: what --admin-socket names
-// ("auto", a path, or "off", "false" or "no" for none), else what cairo.yml's admin.socket does, whose
+// ("auto", a path, or off, no, false or 0 in any case for none: config.Off), else what cairo.yml's admin.socket does, whose
 // default is "auto"; without a cairo.yml, nowhere. "" is nowhere.
 func (p project) adminSocket(flagged, entry string) string {
 	choice := flagged
@@ -26,10 +27,10 @@ func (p project) adminSocket(flagged, entry string) string {
 			choice = map[bool]string{true: s.Or("auto"), false: "off"}[s.On]
 		}
 	}
-	switch choice {
-	case "", "off", "false", "no":
+	switch {
+	case choice == "" || config.Off(choice):
 		return ""
-	case "auto", "true":
+	case choice == "auto" || choice == "true":
 		return admin.Socket(p.dir(entry))
 	}
 	path, err := filepath.Abs(choice)

@@ -35,7 +35,7 @@ What `cairo serve` does with its argument:
 | `--php-ini FILE` | `$CAIRO_PHP_INI`; with a cairo.yml, its `php_ini` or none; else `$PHPRC`, then PHP's own search | A `php.ini` file, or a directory that holds one. Never the current directory ([php.ini](configuration.md#phpini)) |
 | `--grace 30s` | cairo.yml's `limits.grace`, else 30 s | How long a stop waits for the requests in flight ([Thread supervision](supervision.md)) |
 | `--drain 5s` | cairo.yml's `limits.drain`, else 0 | After a stop signal, how long to keep serving while `/readyz` answers 503 ([Health probes](observability.md#health-and-readiness-probes)) |
-| `--admin-socket auto` | cairo.yml's `admin.socket`, `auto`; `off` without a cairo.yml | New in 0.18. Where the [admin API](admin-api.md) listens: `auto` (a place known from the app's directory), a path, or `off` |
+| `--admin-socket auto` | cairo.yml's `admin.socket`, `auto`; `off` without a cairo.yml | New in 0.18. Where the [admin API](admin-api.md) listens: `auto` (a place known from the app's directory), a path, or `off` for none (`no`, `false` and `0` too, in any case, after Cairo 0.18.0) |
 | `--watch` | off | Reload the code when a file changes: new threads, no dropped request ([Reloading the code](reload.md)) |
 | `--watch-path PATH` | the server file's directory | What `--watch` looks at instead; repeatable, and implies `--watch` |
 | `--listen :8080` | `:8080` | The address, for a folder or a plain script, or for the first HTTP server of cairo.yml. A declaration names its own addresses |

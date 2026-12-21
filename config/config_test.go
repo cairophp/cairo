@@ -227,7 +227,8 @@ func TestSwitchesAndSections(t *testing.T) {
 // admin.socket: off and no are false, as the words say: no admin API, and
 // no socket of that name in the app's folder.
 func TestAdminSocketOffWords(t *testing.T) {
-	for _, word := range []string{"false", "off", "no"} {
+	// Each as YAML has it, bare and quoted: what YAML 1.1 would make a bool or a number too.
+	for _, word := range []string{"false", "False", "FALSE", "off", "Off", "OFF", "no", "No", "NO", "0", `"off"`, `"0"`, `'No'`} {
 		f, err := Parse("/app/cairo.yml", []byte("admin:\n  socket: "+word+"\n"), env(nil))
 		if err != nil {
 			t.Fatal(err)

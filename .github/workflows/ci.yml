@@ -500,6 +500,12 @@ jobs:
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
           # The newest glibc the gnu binary needs.
           if [ "${{ matrix.libc }}" = gnu ]; then objdump -T dist/cairo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1; fi
+      # The release's install.sh unpacks the kit only when it passes the script's own rules.
+      - name: The kit passes install.sh
+        if: matrix.libc == 'gnu'
+        env:
+          CAIRO_TEST_KIT: ${{ github.workspace }}/dist/cairo-dev.tar.gz
+        run: go test ./internal/installscript -count=1 -run '^TestTheBuiltKit$' -v
       - name: Build an extension with its kit and load it
         if: matrix.libc == 'gnu'
         run: |

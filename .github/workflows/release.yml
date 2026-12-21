@@ -128,6 +128,10 @@ jobs:
           test "$(dist/cairo version)" = "cairo $TAG"
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
           go test ./test -count=1 -run 'TestStaticBinary|TestPHPBuildHasOpcacheAndExtensions'
+          # The release's install.sh unpacks the kit only when it passes the script's own rules.
+          if [ -e dist/cairo-dev.tar.gz ]; then
+            CAIRO_TEST_KIT="$PWD/dist/cairo-dev.tar.gz" go test ./internal/installscript -count=1 -run '^TestTheBuiltKit$' -v
+          fi
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
           name="cairo-php$minor-linux-${{ matrix.arch }}$SUFFIX"
           mv dist/cairo "dist/$name"

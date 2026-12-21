@@ -133,3 +133,29 @@ func TestTheKitIsEveryUsersWhateverTheUmask(t *testing.T) {
 		}
 	}
 }
+
+// The kit that a build made (CAIRO_TEST_KIT, its cairo-dev.tar.gz) passes
+// install.sh's own rules: the release's script unpacks the release's kit.
+// CI and the release run it on each glibc build.
+func TestTheBuiltKit(t *testing.T) {
+	path := os.Getenv("CAIRO_TEST_KIT")
+	if path == "" {
+		t.Skip("CAIRO_TEST_KIT names no kit")
+	}
+	built, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMachine(t, true)
+	m.gnuRelease("v0.19.0", built)
+	if out, ok := m.install("CAIRO_VERSION=v0.19.0", "CAIRO_LIBC=gnu", "FAKE_SIGNED_IN=1", "FAKE_ATTESTED="+commit); !ok {
+		t.Fatalf("install.sh refuses the kit:\n%s", out)
+	}
+	configs, _ := filepath.Glob(filepath.Join(m.root, "root", "opt", "cairo", "php*", "bin", "php-config"))
+	if len(configs) != 1 {
+		t.Fatalf("the kit unpacked %v", configs)
+	}
+	if info, err := os.Stat(configs[0]); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("php-config: %v, %v", info.Mode(), err)
+	}
+}

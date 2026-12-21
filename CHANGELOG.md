@@ -17,6 +17,29 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `admin.socket: off` and `admin.socket: no` in cairo.yml mean no admin
+  API, as `false` does, and so do `--admin-socket=off`, `false` and `no`.
+- `CAIRO_HUGE_PAGES=0`, `false` and `no` (in any case) turn huge pages off,
+  as `off` does, both where the code is moved before Go starts and for
+  `--huge-pages`.
+- On Linux the admin socket is made 0600 by setting the socket's mode before
+  it is bound: the process's umask, which the PHP threads share, is left as
+  it is.
+- A fatal error that a fiber switch catches while server.php runs, before any
+  request, is raised again there, and the server does not start.
+- A world whose arrays cannot grow as it leaves (an allocation past
+  memory_limit) puts back the values it had moved: the move is undone, not
+  half done.
+- `\cairo_request_over()` refuses an id of 0 or less: 0 matches whichever
+  request holds the thread's slot.
+- In isolated mode the request a thread was given last is stored with its
+  call, under the same lock, so a thread that ends never frees the slot of a
+  request still to be served.
+- The release images are built from binaries whose attestation says
+  release.yml built them at the release's tag, not only from binaries that
+  `SHA256SUMS` lists.
+- The examples that echo request data say their Content-Type
+  (`text/plain` or `application/json`).
 - Predis connects over TLS: the `ssl` option `crypto_type`, which Predis
   sets and PHP's ext/openssl does not know, has no effect, as under PHP.
   Where a stream's context names no `cafile` or `capath`, php.ini's

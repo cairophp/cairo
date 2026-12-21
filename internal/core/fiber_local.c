@@ -549,7 +549,8 @@ PHP_FUNCTION(cairo_local_register)
 		RETURN_THROWS();
 	}
 	// Any visibility: the slot is only ever swapped, never read through PHP.
-	const zend_class_entry *scope = EG(fake_scope);
+	// Not const before PHP 8.5: the cast lets it go back where it came from.
+	zend_class_entry *scope = (zend_class_entry *) EG(fake_scope);
 	EG(fake_scope) = ce;
 	zend_property_info *info = NULL;
 	zval *slot = zend_std_get_static_property_with_info(ce, name, BP_VAR_W, &info);

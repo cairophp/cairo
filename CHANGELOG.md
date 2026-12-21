@@ -28,8 +28,8 @@ change the PHP API; patch versions do not.
 - A world whose arrays cannot grow as it leaves (an allocation past
   memory_limit) puts back the values it had moved: the move is undone, not
   half done.
-- `\cairo_request_over()` refuses an id of 0 or less: 0 matches whichever
-  request holds the thread's slot.
+- `\cairo_request_over()` takes only the id of a request: 0 or less is a
+  `ValueError`.
 - In isolated mode the request a thread was given last is stored with its
   call, under the same lock, so a thread that ends never frees the slot of a
   request still to be served.

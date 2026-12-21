@@ -219,6 +219,9 @@ change the PHP API; patch versions do not.
   1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
   (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
   1.97.0).
+- The Go modules are their newest releases, among them
+  `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
+  `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
 
 ### Added
 

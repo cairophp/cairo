@@ -105,6 +105,17 @@ static PHP_FUNCTION(cairo_request_state_end)
 	session_due = true;
 }
 
+// cairo_random_forget(): void
+// A seed of mt_srand() is forgotten, as PHP forgets it with a request: an
+// offload thread's job begins without the one a job before it set.
+static PHP_FUNCTION(cairo_random_forget)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (rng != NULL && rng->request_startup_func != NULL) {
+		rng->request_startup_func(rng->type, rng->module_number);
+	}
+}
+
 // cairo_session_begin(): void
 // A request begins that may use PHP's session, and has its cookies: the
 // session extension begins its request, as it does once PHP has read a
@@ -137,6 +148,7 @@ static const zend_function_entry state_functions[] = {
 	PHP_FE(cairo_session_refuse, arginfo_cairo_state_none)
 	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
+	PHP_FE(cairo_random_forget, arginfo_cairo_state_none)
 	PHP_FE_END
 };
 

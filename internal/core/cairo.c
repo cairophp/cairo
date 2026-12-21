@@ -70,6 +70,10 @@ int cairo_thread_id(void)
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_none, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_output_drop, 0, 0, 1)
+	ZEND_ARG_INFO(0, level)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_spec, 0, 0, 1)
 	ZEND_ARG_INFO(0, json)
 ZEND_END_ARG_INFO()
@@ -266,6 +270,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
+	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)

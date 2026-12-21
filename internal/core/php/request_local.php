@@ -48,5 +48,35 @@ namespace Cairo {
         {
             return self::$registered;
         }
+
+        /**
+         * @internal The value of each registered static now, for restore():
+         * what an offload thread's job begins with (OffloadWorker).
+         * @return list<array{\ReflectionProperty, mixed}>
+         */
+        public static function values(): array
+        {
+            $values = [];
+            foreach (self::$registered as $name => $_) {
+                [$class, $property] = explode('::$', $name, 2);
+                $p = new \ReflectionProperty($class, $property);
+                if ($p->isInitialized()) {
+                    $values[] = [$p, $p->getValue()];
+                }
+            }
+            return $values;
+        }
+
+        /**
+         * @internal Puts back what values() took: an object is the same
+         * object, an array a copy, as for a request.
+         * @param list<array{\ReflectionProperty, mixed}> $values
+         */
+        public static function restore(array $values): void
+        {
+            foreach ($values as [$p, $value]) {
+                $p->setValue(null, $value);
+            }
+        }
     }
 }

@@ -196,6 +196,11 @@ namespace Cairo\Internal {
             foreach (self::$starters as $start) {
                 $start($this);
             }
+            // What a job begins with is what a request begins with: the
+            // buffers and the values of the registered statics that the
+            // thread had before its first job, once server.php has run.
+            $level = ob_get_level();
+            $statics = class_exists(\Cairo\RequestLocal::class, false) ? \Cairo\RequestLocal::values() : [];
             while (true) {
                 // The job a thread waited for before it ran server.php comes first.
                 $event = Runtime::$first ?? \cairo_next_event(true);   // null: woken for nothing
@@ -206,6 +211,12 @@ namespace Cairo\Internal {
                 }
                 if ($type !== 'offload') {
                     continue;
+                }
+                if (ob_get_level() !== $level) {
+                    \cairo_output_drop($level);
+                }
+                if ($statics !== []) {
+                    \Cairo\RequestLocal::restore($statics);
                 }
                 foreach ($this->beforeJob as $before) {
                     $before();

@@ -9,18 +9,11 @@ name: release
 # publishes the stubs as the cairophp/stubs package under the same tag, and
 # calls image.yml.
 #
-# Run it from the Actions page ("Run workflow" on main, with the version) to
-# release without a tag push: it tags the head of main itself. A tag made
-# with the workflow's token starts no workflow, so nothing runs twice.
+# A tag push is the only way it starts: the "release tags" ruleset lets only
+# the repository's admins create, move or delete a v* tag.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version to release from the head of main, such as v0.18.0
-        required: true
-        type: string
 
 # Each job asks for what it does: the ones that write the release, contents:
 # write; the one that publishes it also attests its assets.
@@ -28,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.version || github.ref_name }}
+  TAG: ${{ github.ref_name }}
 
 jobs:
   # The binaries go straight onto a draft release, not through workflow
@@ -40,10 +33,6 @@ jobs:
     steps:
       - name: Check the version
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "Run it on main, not $GITHUB_REF" >&2
-            exit 1
-          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "Not a version: $TAG (want v1.2.3 or v1.2.3-rc.1)" >&2
             exit 1
@@ -53,7 +42,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Check that the tagged commit is on main
-        if: github.event_name == 'push'
         run: |
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
@@ -80,12 +68,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          # A tag push names an existing tag; a run by hand makes it here,
-          # at the commit every job of this run checked out.
-          target="--verify-tag"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then target="--target $GITHUB_SHA"; fi
-          gh release create "$TAG" --draft \
-            --title "Cairo $TAG" --notes-file notes.md $target $prerelease
+          gh release create "$TAG" --draft --verify-tag \
+            --title "Cairo $TAG" --notes-file notes.md $prerelease
 
   versions:
     runs-on: ubuntu-24.04
@@ -268,4 +252,4 @@ jobs:
       attestations: write
     uses: ./.github/workflows/image.yml
     with:
-      tag: ${{ inputs.version || github.ref_name }}
+      tag: ${{ github.ref_name }}

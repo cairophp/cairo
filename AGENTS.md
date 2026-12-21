@@ -530,9 +530,12 @@ Cairo is a server: per-request code runs millions of times.
    documents it, and commit `internal/skills/cairo/docs`.
 2. Move the Unreleased entries of `CHANGELOG.md` into a new
    `## [x.y.z] - YYYY-MM-DD` section and update the links at the bottom.
-3. Merge that to `main`, then release it: run the `release` workflow on
-   `main` from the Actions page with the version (`vx.y.z`), which tags the
-   head of `main` itself, or push the tag (`git tag vx.y.z && git push origin vx.y.z`).
+3. Merge that to `main`, then push the tag on that commit of `main`
+   (`git tag vx.y.z && git push origin vx.y.z`). Only the repository's
+   admins can: the ruleset "release tags" keeps every other push from
+   creating, moving or deleting a `v*` tag. The tag push is the only way
+   the `release` workflow starts, and its first job stops unless the tag
+   is a version (`vx.y.z` or `vx.y.z-rc.1`) on a commit of `main`.
 4. `.github/workflows/release.yml` builds the static binaries for amd64 and
    arm64 and each PHP of `.github/php-versions.json`, on musl and on glibc
    (`-gnu`, with its `-gnu-dev.tar.gz` kit), with `cairo version`

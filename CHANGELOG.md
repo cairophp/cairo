@@ -317,7 +317,8 @@ change the PHP API; patch versions do not.
   user `builder` and only writes the binary where `-o` says: an extension's
   configure and make and a Rust crate's build script run as `builder`.
 - A release is made from a tag on a commit of `main` whose name is a version:
-  the release workflow checks both before it builds.
+  the release workflow starts only from a tag push and checks both before it
+  builds.
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

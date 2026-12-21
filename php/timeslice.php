@@ -17,6 +17,15 @@ namespace Cairo\Internal {
         }
     });
 
+    // The last error of a call is each request's own (last_errors.c): an
+    // offload thread runs the jobs of every request on PHP's main context,
+    // so each job begins with none, whatever ran on the thread before it.
+    OffloadWorker::onStart(static function (OffloadWorker $worker): void {
+        $worker->beforeJob(static function (): void {
+            \cairo_last_errors_forget();
+        });
+    });
+
     /**
      * Called inside the running fiber when the watcher found that it has
      * computed for a slice of $seconds, at a place where a fiber may be

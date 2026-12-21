@@ -142,6 +142,8 @@ namespace Cairo\Internal {
     {
         /** @var list<\Closure(self): void> what onStart() was given */
         private static array $starters = [];
+        /** @var list<\Closure(): void> what beforeJob() was given */
+        private array $beforeJob = [];
         /** @var list<\Closure(): void> what afterJob() was given */
         private array $afterJob = [];
         private static ?self $current = null;
@@ -162,6 +164,18 @@ namespace Cairo\Internal {
         public static function onStart(\Closure $start): void
         {
             self::$starters[] = $start;
+        }
+
+        /**
+         * @internal Calls $before before each job of this thread: a job
+         * begins with nothing of what ran on the thread before it, as a
+         * request does.
+         *
+         * @param \Closure(): void $before
+         */
+        public function beforeJob(\Closure $before): void
+        {
+            $this->beforeJob[] = $before;
         }
 
         /**
@@ -192,6 +206,9 @@ namespace Cairo\Internal {
                 }
                 if ($type !== 'offload') {
                     continue;
+                }
+                foreach ($this->beforeJob as $before) {
+                    $before();
                 }
                 try {
                     [$fn, $args] = unserialize($event['payload']);

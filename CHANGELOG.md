@@ -17,6 +17,10 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- An offload job begins with no last error of a call (`error_get_last()`,
+  `json_last_error()`, `preg_last_error()`, libxml's and openssl's): an
+  offload thread runs the jobs of every request, and a job no longer reads
+  what server.php or the job before it left on the thread.
 - A PHP that a script of `cairo php` starts (`PHP_BINARY`), or a
   `cairo serve` it starts, reads the cairo.yml that `cairo php` or
   `cairo admin` found in the current directory with the same checks as

@@ -281,6 +281,15 @@ static void keep_drop(void *state)
 	cairo_last_errors_end(state, false);
 }
 
+// cairo_last_errors_forget(): an offload thread runs the jobs of every
+// request on PHP's main context, where nothing moves the state between
+// them, so each job begins with none (php/timeslice.php, beforeJob()).
+PHP_FUNCTION(cairo_last_errors_forget)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	forget();
+}
+
 const cairo_request_keeps cairo_last_errors_state = {
 	.empty = empty, .take = keep_take, .give = keep_give, .drop = keep_drop,
 };

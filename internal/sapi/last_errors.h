@@ -52,4 +52,7 @@ void cairo_last_errors_shutdown(void);
 // two requests (cairo_request_keeps, fiber_local.c).
 extern const cairo_request_keeps cairo_last_errors_state;
 
+// cairo_last_errors_forget(): the state cleared, for an offload job.
+PHP_FUNCTION(cairo_last_errors_forget);
+
 #endif

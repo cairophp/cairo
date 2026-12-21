@@ -17,6 +17,9 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A fatal error or a native function inside a Fiber that server.php starts
+  ends the start with PHP's fatal error, or answers, as it does on a request
+  thread, in the glibc builds as in the static ones.
 - `admin.socket: off` and `admin.socket: no` in cairo.yml mean no admin
   API, as `false` does, and so do `--admin-socket=off`, `false` and `no`.
 - `CAIRO_HUGE_PAGES=0`, `false` and `no` (in any case) turn huge pages off,

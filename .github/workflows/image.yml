@@ -97,6 +97,13 @@ jobs:
           cd dist
           sha256sum --check --ignore-missing SHA256SUMS
           ls "cairo-php$PHP-linux-amd64" "cairo-php$PHP-linux-arm64"
+          # Built by release.yml at this tag, as its attestation says, and
+          # not only listed in a SHA256SUMS that came with them.
+          for f in "cairo-php$PHP-linux-amd64" "cairo-php$PHP-linux-arm64"; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG"
+          done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

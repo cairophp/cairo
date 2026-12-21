@@ -93,12 +93,7 @@ func listen(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var ln net.Listener
-	err := admin.Private(func() (err error) {
-		ln, err = net.Listen("unix", path) // 0600 as it is made
-		return err
-	})
-	return ln, err
+	return admin.ListenPrivate(path) // 0600 as it is made
 }
 
 func reply(w http.ResponseWriter, v any) {

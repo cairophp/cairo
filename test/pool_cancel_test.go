@@ -36,3 +36,19 @@ func TestPoolDropsConnectionOfCancelledRequest(t *testing.T) {
 		}
 	}
 }
+
+// A connection given back with put() inside a context of run() whose
+// deadline cut its wait short is dropped, as with() and the end of a
+// cancelled request drop theirs.
+func TestPoolDropsConnectionPutBackPastItsDeadline(t *testing.T) {
+	var stats struct {
+		Open int `json:"open"`
+		Idle int `json:"idle"`
+	}
+	if err := json.Unmarshal([]byte(get(t, "/pool/put-after-deadline")), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.Open != 0 || stats.Idle != 0 {
+		t.Errorf("pool = %+v after a put() past the deadline; want the connection dropped", stats)
+	}
+}

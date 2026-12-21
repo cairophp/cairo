@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,41 @@ func TestPHPReadsTheConfigFileItIsGiven(t *testing.T) {
 	} {
 		if c.got != c.want {
 			t.Errorf("%s in the directory of a cairo.yml: memory_limit %q, want %q", c.what, c.got, c.want)
+		}
+	}
+}
+
+// The PHP that a script of `cairo php` starts reads the cairo.yml that
+// `cairo php` found here with the same checks: what took its place
+// meanwhile and is no file of this user's (a link to standard input stands
+// for another user's file, which a test cannot make) is refused there too,
+// while the file that its owner changed meanwhile, and a file that the
+// script names in CAIRO_CONFIG, are read as they are.
+func TestAFoundFileIsCheckedAgainByThePHPItStarts(t *testing.T) {
+	bin, err := filepath.Abs(cairoBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CAIRO_CONFIG", "")
+	t.Setenv("CAIRO_CONFIG_FOUND", "")
+	child := `$p = proc_open([PHP_BINARY, "-r", '` + memoryLimit + `'], [1 => ["pipe", "w"], 2 => ["pipe", "w"]], $out, null, $env ?? null);
+		echo stream_get_contents($out[1]), stream_get_contents($out[2]); proc_close($p);`
+	for _, c := range []struct {
+		what, meanwhile, want string
+	}{
+		{"replaced by what is no file of this user's", `unlink("cairo.yml"); symlink("/proc/self/fd/0", "cairo.yml");`, "not a file of this user's"},
+		{"changed by its owner", `file_put_contents("next.yml", "ini:\n  memory_limit: 64M\n"); rename("next.yml", "cairo.yml");`, "64M"},
+		{"another file named by the script", `file_put_contents("other.yml", "ini:\n  memory_limit: 32M\n"); $env = getenv(); $env["CAIRO_CONFIG"] = getcwd() . "/other.yml";`, "32M"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "cairo.yml"), []byte("ini:\n  memory_limit: 96M\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin, "php", "-r", `echo ini_get("memory_limit"), " "; `+c.meanwhile+child)
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		if got := string(out); !strings.HasPrefix(got, "96M ") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want 96M, then %q from the PHP it starts", c.what, got, c.want)
 		}
 	}
 }

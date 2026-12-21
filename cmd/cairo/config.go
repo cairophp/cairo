@@ -26,7 +26,10 @@ type project struct {
 
 // loadProject is the file of cairo serve: the one named, or cairo.yml here.
 func loadProject(named string) (project, error) {
-	path := cmp.Or(named, os.Getenv("CAIRO_CONFIG"))
+	if named == "" && os.Getenv("CAIRO_CONFIG") != "" {
+		return fromEnv()
+	}
+	path := named
 	if path == "" {
 		if _, err := os.Stat(config.Name); err != nil {
 			return project{}, nil
@@ -36,18 +39,45 @@ func loadProject(named string) (project, error) {
 	return loadFile(path)
 }
 
+// foundEnv names, beside CAIRO_CONFIG, the file that cairo php or cairo
+// admin found in its directory (ownProject) and did not have named: a PHP
+// that its script starts, and a cairo serve, read that path with the same
+// checks, so a file that another user put in its place meanwhile is refused
+// as it would be there. It counts for that path alone: a script that names
+// another file in CAIRO_CONFIG has it read as any named file.
+const foundEnv = "CAIRO_CONFIG_FOUND"
+
+// fromEnv is the file that CAIRO_CONFIG names, or none.
+func fromEnv() (project, error) {
+	path := os.Getenv("CAIRO_CONFIG")
+	if path == "" {
+		return project{}, nil
+	}
+	if os.Getenv(foundEnv) == path {
+		return readOwn(path)
+	}
+	return loadFile(path)
+}
+
 // ownProject is the file of cairo php and cairo admin, which are typed in
 // any directory: the one CAIRO_CONFIG names, or cairo.yml here when this
 // user or root owns it. A file another user could write would choose the
 // php.ini and the code that runs before the script.
 func ownProject() (project, error) {
-	if path := os.Getenv("CAIRO_CONFIG"); path != "" {
-		return loadFile(path)
+	if os.Getenv("CAIRO_CONFIG") != "" {
+		return fromEnv()
 	}
-	f, err := openOwn(config.Name)
+	p, err := readOwn(config.Name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return project{}, nil
 	}
+	return p, err
+}
+
+// readOwn reads the file at name when this user or root owns it (openOwn),
+// and names it in CAIRO_CONFIG as one that was found (foundEnv).
+func readOwn(name string) (project, error) {
+	f, err := openOwn(name)
 	if err != nil {
 		return project{}, err
 	}
@@ -57,6 +87,7 @@ func ownProject() (project, error) {
 		return project{}, err
 	}
 	_ = os.Setenv("CAIRO_CONFIG", file.Path)
+	_ = os.Setenv(foundEnv, file.Path)
 	return project{file}, nil
 }
 
@@ -98,14 +129,11 @@ func ours(info fs.FileInfo) bool {
 // php.ini from the directory it runs in. cairo serve and cairo php name
 // theirs there for the PHP they start.
 func namedProject() (project, error) {
-	if path := os.Getenv("CAIRO_CONFIG"); path != "" {
-		return loadFile(path)
-	}
-	return project{}, nil
+	return fromEnv()
 }
 
-// loadFile reads the file at path and names it in CAIRO_CONFIG, so a PHP
-// that the app starts (PHP_BINARY) goes by it too.
+// loadFile reads the file at path, which was named, and names it in
+// CAIRO_CONFIG, so a PHP that the app starts (PHP_BINARY) goes by it too.
 func loadFile(path string) (project, error) {
 	f, err := config.Load(path)
 	if err != nil {
@@ -114,6 +142,7 @@ func loadFile(path string) (project, error) {
 	if abs, err := filepath.Abs(path); err == nil {
 		_ = os.Setenv("CAIRO_CONFIG", abs)
 	}
+	_ = os.Unsetenv(foundEnv)
 	return project{f}, nil
 }
 

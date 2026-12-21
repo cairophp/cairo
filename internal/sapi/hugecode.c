@@ -19,7 +19,7 @@
 // A constructor does it, before Go's runtime starts a thread: a thread that
 // ran code of a part that is being replaced would find nothing there. Only
 // for `cairo serve` (not `cairo php`, nor the binary under the name php), and
-// not with --huge-pages=false or CAIRO_HUGE_PAGES=off. Whatever fails, the
+// not with --huge-pages=false or CAIRO_HUGE_PAGES=off (or 0, false, no). Whatever fails, the
 // code is where it was, as it was or as an exact copy of it.
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #define CAIRO_HUGECODE 1
@@ -48,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -208,8 +209,15 @@ static bool is_true(const char *v)
 	return false;
 }
 
+// Whether an environment switch says off: 0, off, false or no, in any case,
+// as cmd/cairo reads CAIRO_HUGE_PAGES (switchedOff()).
+static bool switched_off(const char *v)
+{
+	return v != NULL && (strcmp(v, "0") == 0 || strcasecmp(v, "off") == 0 || strcasecmp(v, "false") == 0 || strcasecmp(v, "no") == 0);
+}
+
 // Whether this process is `cairo serve` with huge pages on, as cmd/cairo
-// decides: on unless CAIRO_HUGE_PAGES=off, and the last --huge-pages after
+// decides: on unless CAIRO_HUGE_PAGES says off (switched_off()), and the last --huge-pages after
 // that, among the arguments after serve up to a "--", where Go reads the
 // flags on either side of the server file (oneArgument). This reads no
 // flag's value, so a --huge-pages=false that Go takes for the value of the
@@ -237,8 +245,7 @@ static bool wanted(void)
 	if (arg >= end || strcmp(arg, "serve") != 0) {
 		return false;
 	}
-	const char *env = getenv("CAIRO_HUGE_PAGES");
-	bool on = env == NULL || strcmp(env, "off") != 0;
+	bool on = !switched_off(getenv("CAIRO_HUGE_PAGES"));
 	for (arg += strlen(arg) + 1; arg < end && strcmp(arg, "--") != 0; arg += strlen(arg) + 1) {
 		const char *flag = arg[0] == '-' && arg[1] == '-' ? arg + 2 : arg + 1;
 		if (arg[0] != '-' || strncmp(flag, "huge-pages", 10) != 0) {

@@ -281,7 +281,8 @@ void cairo_isolated_release(int slot)
 
 void cairo_isolated_over(int tid, int64_t id)
 {
-	if (tid >= 0 && tid < CAIRO_MAX_THREADS && slot_of[tid] >= 0) {
+	// Only the request that holds the slot ends it here: 0 would match any.
+	if (id > 0 && tid >= 0 && tid < CAIRO_MAX_THREADS && slot_of[tid] >= 0) {
 		release(slot_of[tid], id);
 	}
 }

@@ -59,7 +59,8 @@ $http->get('/hold', function (): void {
 });
 
 $http->post('/form', function (): void {
-    echo 'hello ' . ($_POST['name'] ?? '?') . ' (' . ($_COOKIE['session'] ?? 'no session') . ')';
+    // PHP's default type, text/html: what the client sent is escaped.
+    echo 'hello ' . htmlspecialchars($_POST['name'] ?? '?') . ' (' . htmlspecialchars($_COOKIE['session'] ?? 'no session') . ')';
 });
 
 // File uploads fill $_FILES; move_uploaded_file() and is_uploaded_file()

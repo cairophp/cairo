@@ -4,6 +4,7 @@
 // PATH_INFO, cookies; and the answer: header(), setcookie(), echo.
 
 header('X-Classic: yes');
+header('Content-Type: application/json');
 setcookie('seen', '1');
 echo json_encode([
     'method' => $_SERVER['REQUEST_METHOD'],

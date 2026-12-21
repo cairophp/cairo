@@ -408,6 +408,10 @@ func TestHugePagesSwitchIsReadTheSameTwice(t *testing.T) {
 		{"", func(addr string) []string { return []string{"-huge-pages=0", "--listen", addr, "--", dir} }, false},
 		{"CAIRO_HUGE_PAGES=off", func(addr string) []string { return []string{dir, "--listen", addr} }, false},
 		{"CAIRO_HUGE_PAGES=off", func(addr string) []string { return []string{"--listen", addr, dir, "--huge-pages"} }, true},
+		{"CAIRO_HUGE_PAGES=0", func(addr string) []string { return []string{dir, "--listen", addr} }, false},
+		{"CAIRO_HUGE_PAGES=false", func(addr string) []string { return []string{dir, "--listen", addr} }, false},
+		{"CAIRO_HUGE_PAGES=No", func(addr string) []string { return []string{dir, "--listen", addr} }, false},
+		{"CAIRO_HUGE_PAGES=on", func(addr string) []string { return []string{dir, "--listen", addr} }, true},
 	}
 	for _, c := range cases {
 		addr := freeAddr()

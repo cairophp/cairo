@@ -17,6 +17,27 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- `admin.socket: off` and `admin.socket: no` in cairo.yml mean no admin
+  API, as `false` does, and so do `--admin-socket=off`, `false` and `no`.
+- `CAIRO_HUGE_PAGES=0`, `false` and `no` (in any case) turn huge pages off,
+  as `off` does, both where the code is moved before Go starts and for
+  `--huge-pages`.
+- On Linux the admin socket is made 0600 by setting the socket's mode before
+  it is bound: the process's umask, which the PHP threads share, is left as
+  it is.
+- A world whose arrays cannot grow as it leaves (an allocation past
+  memory_limit) puts back the values it had moved: the move is undone, not
+  half done.
+- `\cairo_request_over()` refuses an id of 0 or less: 0 matches whichever
+  request holds the thread's slot.
+- In isolated mode the request a thread was given last is stored with its
+  call, under the same lock, so a thread that ends never frees the slot of a
+  request still to be served.
+- The release images are built from binaries whose attestation says
+  release.yml built them at the release's tag, not only from binaries that
+  `SHA256SUMS` lists.
+- The examples that echo request data say their Content-Type
+  (`text/plain` or `application/json`).
 - The last error of a call (`error_get_last()`, `json_last_error()`,
   `preg_last_error()`, libxml's errors, `openssl_error_string()`) is its
   request's in fiber and isolated mode: a request starts with none, and

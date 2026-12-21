@@ -224,6 +224,27 @@ func TestSwitchesAndSections(t *testing.T) {
 	}
 }
 
+// admin.socket: off and no are false, as the words say: no admin API, and
+// no socket of that name in the app's folder.
+func TestAdminSocketOffWords(t *testing.T) {
+	for _, word := range []string{"false", "off", "no"} {
+		f, err := Parse("/app/cairo.yml", []byte("admin:\n  socket: "+word+"\n"), env(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := f.Admin.Socket; s == nil || s.On || s.Value != "" {
+			t.Errorf("socket: %s gives %+v, want off", word, s)
+		}
+	}
+	f, err := Parse("/app/cairo.yml", []byte("admin:\n  socket: run/admin.sock\n"), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f.Admin.Socket; s == nil || !s.On || s.Value != "/app/run/admin.sock" {
+		t.Errorf("socket: run/admin.sock gives %+v", s)
+	}
+}
+
 func TestSizes(t *testing.T) {
 	for in, want := range map[string]int64{"0": 0, "512": 512, "8K": 8 << 10, "8M": 8 << 20, "1G": 1 << 30, "2mb": 2 << 20} {
 		got, err := parseSize(in)

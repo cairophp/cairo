@@ -102,11 +102,13 @@ $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 $http->get('/login', function () use ($begin): void {
     $begin();
     $_SESSION['user'] = $_GET['as'] ?? 'guest';
+    header('Content-Type: text/plain; charset=utf-8');
     echo 'logged in as ', $_SESSION['user'];
 });
 
 $http->get('/me', function () use ($begin): void {
     $begin();
+    header('Content-Type: text/plain; charset=utf-8');
     echo $_SESSION['user'] ?? 'nobody';
 });
 

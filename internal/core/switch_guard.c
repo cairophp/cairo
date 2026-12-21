@@ -21,7 +21,10 @@ void cairo_switch_guarded(void (*fn)(void *), void *arg)
 	} zend_end_try();
 	if (failed) {
 		caught = true;
-		cairo_vm_interrupt(cairo_thread_id());
+		// This thread's own flag, which cairo_switch_fatal() answers at the next
+		// safe point: also on the thread that runs server.php before any
+		// request, which has no slot of the threads (cairo_vm_interrupt()).
+		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
 	}
 }
 

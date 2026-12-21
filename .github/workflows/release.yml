@@ -1,5 +1,5 @@
 name: release
-# Push a tag such as v0.1.0 to publish a GitHub release with one static
+# Push a tag such as v0.1.0, on a commit of main, to publish a GitHub release with one static
 # binary per PHP version of .github/php-versions.json and architecture
 # (cairo-php8.4-linux-amd64), the newest PHP's also under the plain name
 # (cairo-linux-amd64), and their SHA-256 checksums. Each also has a glibc
@@ -9,18 +9,11 @@ name: release
 # publishes the stubs as the cairophp/stubs package under the same tag, and
 # calls image.yml.
 #
-# Run it from the Actions page ("Run workflow" on main, with the version) to
-# release without a tag push: it tags the head of main itself. A tag made
-# with the workflow's token starts no workflow, so nothing runs twice.
+# A tag push is the only way it starts: the "release tags" ruleset lets only
+# the repository's admins create, move or delete a v* tag.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version to release from the head of main, such as v0.18.0
-        required: true
-        type: string
 
 # Each job asks for what it does: the ones that write the release, contents:
 # write; the one that publishes it also attests its assets.
@@ -28,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.version || github.ref_name }}
+  TAG: ${{ github.ref_name }}
 
 jobs:
   # The binaries go straight onto a draft release, not through workflow
@@ -39,12 +32,7 @@ jobs:
       contents: write
     steps:
       - name: Check the version
-        if: github.event_name == 'workflow_dispatch'
         run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "Run it on main, not $GITHUB_REF" >&2
-            exit 1
-          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "Not a version: $TAG (want v1.2.3 or v1.2.3-rc.1)" >&2
             exit 1
@@ -52,6 +40,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # main too, for the next step
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "$TAG names $GITHUB_SHA, which is not on main: a release is made from main" >&2
+            exit 1
+          fi
       - name: Release notes from CHANGELOG.md
         run: |
           version="${TAG#v}"
@@ -72,12 +67,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          # A tag push names an existing tag; a run by hand makes it here,
-          # at the commit every job of this run checked out.
-          target="--verify-tag"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then target="--target $GITHUB_SHA"; fi
-          gh release create "$TAG" --draft \
-            --title "Cairo $TAG" --notes-file notes.md $target $prerelease
+          gh release create "$TAG" --draft --verify-tag \
+            --title "Cairo $TAG" --notes-file notes.md $prerelease
 
   versions:
     runs-on: ubuntu-24.04
@@ -137,6 +128,10 @@ jobs:
           test "$(dist/cairo version)" = "cairo $TAG"
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
           go test ./test -count=1 -run 'TestStaticBinary|TestPHPBuildHasOpcacheAndExtensions'
+          # The release's install.sh unpacks the kit only when it passes the script's own rules.
+          if [ -e dist/cairo-dev.tar.gz ]; then
+            CAIRO_TEST_KIT="$PWD/dist/cairo-dev.tar.gz" go test ./internal/installscript -count=1 -run '^TestTheBuiltKit$' -v
+          fi
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
           name="cairo-php$minor-linux-${{ matrix.arch }}$SUFFIX"
           mv dist/cairo "dist/$name"
@@ -260,4 +255,4 @@ jobs:
       attestations: write
     uses: ./.github/workflows/image.yml
     with:
-      tag: ${{ inputs.version || github.ref_name }}
+      tag: ${{ github.ref_name }}

@@ -63,6 +63,9 @@ FROM source AS builder
 # root's, with the sticky bit, so the user makes its own files there and
 # moves none of root's (CI tries). The image's user stays root, which older
 # CLIs run it as. cairo-ext builds the extensions (scripts/build-static.sh).
+# util-linux's setpriv: cairo-build started as root runs the build as
+# builder with it (busybox's has no --reuid).
+RUN apk add --no-cache setpriv
 RUN CGO_ENABLED=0 GOCACHE=/tmp/go-ext go build -trimpath -o /usr/local/bin/cairo-ext ./scripts/cairo-ext \
     && rm -rf /tmp/go-ext \
     && ln -s /src/scripts/cairo-build /usr/local/bin/cairo-build \

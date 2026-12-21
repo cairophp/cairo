@@ -241,3 +241,89 @@ func waitEachWay(t *testing.T, read func(path string) string) {
 		}
 	}
 }
+
+// The app of the offload test: a job that makes errors of each kind, and
+// one that reads them, on the one offload thread.
+const offloadErrorsApp = `<?php
+use Cairo\Http\Response;
+use function Cairo\offload;
+
+function make_errors(): string
+{
+    @trigger_error('job of the first request', E_USER_WARNING);
+    json_decode('{');
+    @preg_match('/(?:\D+|<\d+>)*[!?]/', str_repeat('foobar foobar foobar', 1000));
+    libxml_use_internal_errors(true);
+    simplexml_load_string('<first');
+    if (function_exists('openssl_pkey_get_private')) {
+        @openssl_pkey_get_private('no key');
+    }
+    return 'made';
+}
+
+// libxml2's own last error, which libxml_get_last_error() reads where the
+// app has not asked for internal errors (and always on PHP 8.3).
+function make_xml_error(): string
+{
+    libxml_use_internal_errors(false);
+    @simplexml_load_string('<first');
+    return 'made';
+}
+
+function read_errors(): array
+{
+    $xml = libxml_get_last_error();
+    return [
+        'error_get_last' => error_get_last()['message'] ?? null,
+        'json' => json_last_error(),
+        'preg' => preg_last_error(),
+        'libxml' => $xml ? trim($xml->message) : null,
+        'openssl' => function_exists('openssl_error_string') ? (openssl_error_string() ?: null) : null,
+    ];
+}
+
+@trigger_error('server.php', E_USER_WARNING);
+$app = (new Cairo\App())->offloadThreads(1);
+if (getenv('MODE') === 'isolated') {
+    $app->concurrency('isolated');
+}
+$http = $app->http(getenv('CAIRO_HTTP'));
+$http->get('/make', fn (): Response => Response::text(offload('make_errors')));
+$http->get('/read', fn (): Response => Response::text(json_encode(offload('read_errors'))));
+$http->get('/make-xml', fn (): Response => Response::text(offload('make_xml_error')));
+return $app;
+`
+
+// An offload thread runs the jobs of every request: each job begins with
+// no last error of any kind, neither one that server.php left on the thread
+// nor one that the job before it made, in fiber and in isolated mode.
+func TestAnOffloadJobReadsNoOtherJobsLastError(t *testing.T) {
+	none := `{"error_get_last":null,"json":0,"preg":0,"libxml":null,"openssl":null}`
+	for _, mode := range []string{"fiber", "isolated"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "server.php"), []byte(offloadErrorsApp), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		addr := freeAddr()
+		startIn(t, dir, addr, []string{"MODE=" + mode}, "server.php", "--threads", "1")
+		read := func(path string) string {
+			_, got := body(t, "http://"+addr+path)
+			return strings.TrimSpace(string(got))
+		}
+		if got := read("/read"); got != none {
+			t.Errorf("%s: the first job: %s, want %s", mode, got, none)
+		}
+		if got := read("/make"); got != "made" {
+			t.Fatalf("%s: /make: %s", mode, got)
+		}
+		if got := read("/read"); got != none {
+			t.Errorf("%s: a job after another that made errors: %s, want %s", mode, got, none)
+		}
+		if got := read("/make-xml"); got != "made" {
+			t.Fatalf("%s: /make-xml: %s", mode, got)
+		}
+		if got := read("/read"); got != none {
+			t.Errorf("%s: a job after one that left libxml2's own last error: %s, want %s", mode, got, none)
+		}
+	}
+}

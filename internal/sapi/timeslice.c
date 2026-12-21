@@ -569,8 +569,12 @@ static void cairo_timeslice_interrupt(int tid)
 	}
 }
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_last_errors_forget, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry timeslice_functions[] = {
 	PHP_FE(cairo_timeslice_thread, arginfo_cairo_timeslice_thread)
+	PHP_FE(cairo_last_errors_forget, arginfo_cairo_last_errors_forget)
 	PHP_FE_END
 };
 

@@ -59,6 +59,7 @@ $http->get('/hold', function (): void {
 });
 
 $http->post('/form', function (): void {
+    header('Content-Type: text/plain; charset=utf-8');
     echo 'hello ' . ($_POST['name'] ?? '?') . ' (' . ($_COOKIE['session'] ?? 'no session') . ')';
 });
 

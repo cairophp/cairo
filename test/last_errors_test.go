@@ -327,3 +327,119 @@ func TestAnOffloadJobReadsNoOtherJobsLastError(t *testing.T) {
 		}
 	}
 }
+
+// The app of the job-state test: a job that changes what a request begins
+// with (the default locale, a registered static, an open output buffer, a
+// random seed), and one that reads it, on one offload thread.
+const offloadStateApp = `<?php
+use Cairo\Http\Response;
+use function Cairo\offload;
+
+final class Tenant
+{
+    public static string $name = 'declared';
+    public static array $seen = [];
+}
+Cairo\RequestLocal::register(Tenant::class, 'name', 'seen');
+Tenant::$name = 'server.php';
+
+function change_state(): string
+{
+    if (class_exists(Locale::class)) {
+        Locale::setDefault('de_DE');
+    }
+    Tenant::$name = 'first job';
+    Tenant::$seen[] = 'first job';
+    ob_start();
+    echo 'output of the first job';
+    mt_srand(42);
+    mt_rand();
+    return 'changed';
+}
+
+function read_state(): array
+{
+    return [
+        'locale' => class_exists(Locale::class) ? Locale::getDefault() : 'none',
+        'name' => Tenant::$name,
+        'seen' => count(Tenant::$seen),
+        'buffers' => ob_get_level(),
+        'rand' => mt_rand(),
+    ];
+}
+
+function seeded_second(): int
+{
+    mt_srand(42);
+    mt_rand();
+    return mt_rand();
+}
+
+$app = new Cairo\App();
+if (getenv('LATE') !== '1') {
+    $app->offloadThreads(1);
+}
+if (getenv('MODE') === 'isolated') {
+    $app->concurrency('isolated');
+}
+$http = $app->http(getenv('CAIRO_HTTP'));
+$http->get('/change', fn (): Response => Response::text(offload('change_state')));
+$http->get('/read', fn (): Response => Response::text(json_encode(offload('read_state'))));
+$http->get('/seeded', fn (): Response => Response::text((string) offload('seeded_second')));
+return $app;
+`
+
+// An offload job begins with what a request begins with: the default
+// locale and the values of the registered statics that the thread had once
+// server.php ran (also where the thread took its first job before it ran
+// server.php), the output buffers it had then, and no seed of mt_srand():
+// nothing of the job before it, in fiber and in isolated mode.
+func TestAnOffloadJobBeginsAsARequestDoes(t *testing.T) {
+	for _, c := range []struct{ mode, late string }{{"fiber", "0"}, {"isolated", "0"}, {"fiber", "1"}} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "server.php"), []byte(offloadStateApp), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		addr := freeAddr()
+		startIn(t, dir, addr, []string{"MODE=" + c.mode, "LATE=" + c.late}, "server.php", "--threads", "1")
+		read := func(path string) string {
+			_, got := body(t, "http://"+addr+path)
+			return strings.TrimSpace(string(got))
+		}
+		state := func() map[string]any {
+			var s map[string]any
+			if err := json.Unmarshal([]byte(read("/read")), &s); err != nil {
+				t.Fatalf("%s: %v", c.mode, err)
+			}
+			return s
+		}
+		first := state()
+		if got := read("/change"); got != "changed" {
+			t.Fatalf("%s: /change: %s", c.mode, got)
+		}
+		after := state()
+		for _, key := range []string{"locale", "name", "seen", "buffers"} {
+			if after[key] != first[key] {
+				t.Errorf("%s (late %s): %s after another job: %v, want %v as the first job had", c.mode, c.late, key, after[key], first[key])
+			}
+		}
+		if first["name"] != "server.php" || first["buffers"] != float64(0) {
+			t.Errorf("%s (late %s): the first job: %v", c.mode, c.late, first)
+		}
+		if c.late == "0" {
+			read("/change")
+			if got := state()["rand"]; got == mustFloat(t, read("/seeded")) {
+				t.Errorf("%s: a job after mt_srand(42) in another drew the seed's next number", c.mode)
+			}
+		}
+	}
+}
+
+func mustFloat(t *testing.T, s string) float64 {
+	t.Helper()
+	var f float64
+	if err := json.Unmarshal([]byte(s), &f); err != nil {
+		t.Fatalf("%q: %v", s, err)
+	}
+	return f
+}

@@ -17,6 +17,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The builder (`cairo-build`, scripts/cairo-ext) looks a PIE package's
+  security advisories up by the tagged versions that Packagist has for its
+  pinned commit, and says when the version that cairo.lock names is another
+  commit's. A pinned commit that is no tagged version, or a version that
+  cannot be read, makes every advisory of that package one that may apply
+  (`--strict` builds nothing), and the other packages' advisories are listed
+  as before. `phpext.AdvisoriesOf` does this for the cairo CLI as well.
 - A fatal error or a native function inside a Fiber that server.php starts
   ends the start with PHP's fatal error, or answers, as it does on a request
   thread, in the glibc builds as in the static ones.

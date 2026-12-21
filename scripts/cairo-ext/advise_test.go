@@ -16,13 +16,17 @@ import (
 func TestAdviseCountsWhatItCannotRead(t *testing.T) {
 	answer := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/p2/a/b.json" {
+			w.Write([]byte(`{"packages": {"a/b": [{"version": "1.0.0", "source": {"reference": "c1"}}]}}`))
+			return
+		}
 		w.Write([]byte(answer))
 	}))
 	defer srv.Close()
-	old := advisoriesURL
-	advisoriesURL = srv.URL
-	defer func() { advisoriesURL = old }()
-	exts := []phpext.Extension{{Name: "ext", PIE: "a/b", Version: "1.0.0"}}
+	oldA, oldP := advisoriesURL, packagistURL
+	advisoriesURL, packagistURL = srv.URL+"/advisories", srv.URL+"/p2/"
+	defer func() { advisoriesURL, packagistURL = oldA, oldP }()
+	exts := []phpext.Extension{{Name: "ext", PIE: "a/b", Version: "1.0.0", Commit: "c1"}}
 	for _, c := range []struct {
 		advisories string
 		want       string // of a strict build: "" when it goes on

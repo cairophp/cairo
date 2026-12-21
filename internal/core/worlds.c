@@ -269,12 +269,43 @@ static bool as_declared(const zval *slot, const zval *declared_value)
 // The room counts once both lists have it: an allocation past memory_limit
 // leaves here as a fatal error, and the world is still used on the way out
 // of the thread's PHP, by its old room then.
+// The tests' binary defines it (test/probe/world_fault.go) to fail an
+// allocation of a world on purpose, as one past memory_limit does, which
+// no test can make happen at a chosen moment; no other binary has it.
+extern bool cairo_worlds_test_room_fault(void) __attribute__((weak));
+
 static void make_room(cairo_world *w)
 {
+	if (cairo_worlds_test_room_fault != NULL && cairo_worlds_test_room_fault()) {
+		zend_error_noreturn(E_ERROR, "a fatal error growing a world, made by a test");
+	}
 	uint32_t room = w->room == 0 ? 32 : w->room * 2;
 	w->values = safe_erealloc(w->values, room, sizeof(*w->values), 0);
 	w->slot = safe_erealloc(w->slot, room, sizeof(*w->slot), 0);
 	w->room = room;
+}
+
+// make_room() in the middle of a move: an allocation past memory_limit
+// bails out, and then the n values already moved out of their slots go
+// back, so the move is undone rather than half done, before the bailout
+// goes on (to cairo_switch_guarded(), which raises it again).
+static void make_room_moving(cairo_world *out, uint32_t n)
+{
+	bool failed = false;
+	zend_try {
+		make_room(out);
+	} zend_catch {
+		failed = true;
+	} zend_end_try();
+	if (!failed) {
+		return;
+	}
+	for (uint32_t k = 0; k < n; k++) {
+		zval *slot = slots[out->slot[k]];
+		zval_ptr_dtor_nogc(slot);   // the copy of the declared value
+		*slot = out->values[k];
+	}
+	zend_bailout();
 }
 
 // Moves the values of the world that runs out of the slots, and those of
@@ -302,7 +333,7 @@ static void world_move(cairo_world *next)
 			continue;
 		}
 		if (n == out->room) {
-			make_room(out);
+			make_room_moving(out, n);
 		}
 		out->slot[n] = i;
 		out->values[n++] = *slot;  // with the flags of an object's property

@@ -72,14 +72,14 @@ OUT="${2:-dist/cairo}"
 # another version needs its own.
 CURL_VERSION="${CURL_VERSION:-8.24.0}"
 CURL_SHA256="${CURL_SHA256:-fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174}"
-LIBZIP_VERSION="${LIBZIP_VERSION:-1.11.4}"
-LIBZIP_SHA256="${LIBZIP_SHA256:-8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b}"
-ICU_VERSION="${ICU_VERSION:-74.2}"
-ICU_SHA256="${ICU_SHA256:-68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c}"
+LIBZIP_VERSION="${LIBZIP_VERSION:-1.12.1}"
+LIBZIP_SHA256="${LIBZIP_SHA256:-c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913}"
+ICU_VERSION="${ICU_VERSION:-79.1}"
+ICU_SHA256="${ICU_SHA256:-06fa63ecb521048f8082f12ad988f6b678d90cbd88aafce24cbc94902b191d99}"
 ONIG_VERSION="${ONIG_VERSION:-6.9.10}"
 ONIG_SHA256="${ONIG_SHA256:-2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05}"
-PG_VERSION="${PG_VERSION:-18.7}"
-PG_SHA256="${PG_SHA256:-441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd}"
+PG_VERSION="${PG_VERSION:-19.0}"
+PG_SHA256="${PG_SHA256:-a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
 WORK="${WORK:-$(mktemp -d)}"
@@ -240,7 +240,7 @@ fi
 # libicudata.a has its data, and its libxml2.a needs that ICU.
 if [ -z "$GLIBC" ] && ! built icu; then
 if [ -z "${ICU_SRC:-}" ]; then
-  fetch "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION//./-}/icu4c-${ICU_VERSION//./_}-src.tgz" "$ICU_SHA256"
+  fetch "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION}/icu4c-${ICU_VERSION}-sources.tgz" "$ICU_SHA256"
   ICU_SRC="$WORK/icu/source"
 fi
 (

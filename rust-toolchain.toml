@@ -2,6 +2,6 @@
 # library of an app is built with whatever Rust its own build has, from
 # the version that rust/cairo/Cargo.toml names on.
 [toolchain]
-channel = "1.97.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

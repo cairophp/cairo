@@ -213,6 +213,12 @@ change the PHP API; patch versions do not.
   42 and the distributions of their time. They no longer run on Debian 12,
   Ubuntu 24.04 or RHEL 10: use the static binary or an image there. The
   static binaries and the images are as they were.
+- The static binaries have ICU 79.1 (from 74.2), with its newer locale
+  data: a date, a number or a sort order of ext/intl can differ where
+  Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip
+  1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
+  (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
+  1.97.0).
 
 ### Added
 

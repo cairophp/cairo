@@ -209,10 +209,10 @@ change the PHP API; patch versions do not.
   other extensions builds PHP again and finds ICU, curl, libpq and libzip
   in Docker's cache.
 - **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
-  Debian 12) and need glibc 2.41 or newer: Debian 13, Ubuntu 25.04, Fedora
-  42 and the distributions of their time. They no longer run on Debian 12,
-  Ubuntu 24.04 or RHEL 10: use the static binary or an image there. The
-  static binaries and the images are as they were.
+  Debian 12) and need glibc 2.38 or newer, where it was 2.36: Debian 13,
+  Ubuntu 24.04, RHEL 10 and the distributions of their time. They no longer
+  run on Debian 12: use the static binary or an image there. The static
+  binaries and the images are as they were.
 - The static binaries have ICU 79.1 (from 74.2), with its newer locale
   data: a date, a number or a sort order of ext/intl can differ where
   Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip

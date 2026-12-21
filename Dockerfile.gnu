@@ -3,7 +3,8 @@
 #   docker build -f Dockerfile.gnu --output dist .
 # writes dist/cairo and dist/cairo-dev.tar.gz, the headers, php-config and
 # phpize of its PHP for building extensions (see scripts/build-static.sh).
-# Built on Debian 13, so it runs where glibc is 2.41 or newer.
+# Built on Debian 13: the newest glibc symbol it takes is 2.38's (CI's
+# "Inspect it" prints it), so it runs where glibc is that or newer.
 FROM golang:1.27-trixie AS go
 
 # libzstd-dev is for Debian 13's OpenSSL, whose static libraries need zstd

@@ -205,6 +205,23 @@ jobs:
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/ > answer 2>/dev/null && break; sleep 0.2; done
           docker logs app
           test "$(cat answer)" = shmop
+      # The last errors of intl, mysqli and sockets, which an app's image adds
+      # as shared objects that php.ini loads: each is the request's own, as
+      # where they are built in (test/last_errors_every_test.go, against this
+      # image's cairo; a missing extension fails it).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The last errors of extensions added to it
+        run: |
+          printf '%s\n' 'FROM cairo-native' 'USER root' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends libicu-dev && docker-php-ext-install intl mysqli sockets' \
+            'USER cairo' | docker build -t cairo-native-errors -
+          test "$(docker run --rm --entrypoint cairo cairo-native-errors php -r '
+            foreach (["intl", "mysqli", "sockets", "posix"] as $e) { echo extension_loaded($e) ? $e : "no-$e", " "; }')" = "intl mysqli sockets posix "
+          CGO_ENABLED=0 go test -c -o e2e.test ./test
+          docker run --rm --network host -v "$PWD:/src:ro" -w /src/test -e CAIRO_TEST_BIN=/usr/local/bin/cairo \
+            --entrypoint /src/e2e.test cairo-native-errors -test.run '^TestEveryLastErrorIsTheRequestsOwn$' -test.v
       # This PHP loads pdo_pgsql as an extension, so the binary finds libpq's
       # PQsocket() among the loaded libraries, and no test of the suite runs
       # on such a PHP: a rollback on a connection that a task waits on is

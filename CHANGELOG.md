@@ -17,6 +17,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- The development image (`docker build .`) builds and starts again. It had
+  not built since PHP was built with pdo_pgsql and the check of the copied
+  layouts (no libpq, and the check's files were not in the build), it
+  copied a folder of shared extensions that PHP 8.5 and newer do not have,
+  and its runtime stage lacked three libraries that PHP links. A CI job
+  now builds and starts it, each week and when its inputs change.
+
 - `cairo serve` and `cairo admin` read their flags on either side of the
   server file (or the request): `cairo serve --threads 1 . --listen :8098`
   dropped `--listen` without a word, as it dropped every flag after the

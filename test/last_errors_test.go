@@ -261,6 +261,15 @@ function make_errors(): string
     return 'made';
 }
 
+// libxml2's own last error, which libxml_get_last_error() reads where the
+// app has not asked for internal errors (and always on PHP 8.3).
+function make_xml_error(): string
+{
+    libxml_use_internal_errors(false);
+    @simplexml_load_string('<first');
+    return 'made';
+}
+
 function read_errors(): array
 {
     $xml = libxml_get_last_error();
@@ -281,6 +290,7 @@ if (getenv('MODE') === 'isolated') {
 $http = $app->http(getenv('CAIRO_HTTP'));
 $http->get('/make', fn (): Response => Response::text(offload('make_errors')));
 $http->get('/read', fn (): Response => Response::text(json_encode(offload('read_errors'))));
+$http->get('/make-xml', fn (): Response => Response::text(offload('make_xml_error')));
 return $app;
 `
 
@@ -308,6 +318,12 @@ func TestAnOffloadJobReadsNoOtherJobsLastError(t *testing.T) {
 		}
 		if got := read("/read"); got != none {
 			t.Errorf("%s: a job after another that made errors: %s, want %s", mode, got, none)
+		}
+		if got := read("/make-xml"); got != "made" {
+			t.Fatalf("%s: /make-xml: %s", mode, got)
+		}
+		if got := read("/read"); got != none {
+			t.Errorf("%s: a job after one that left libxml2's own last error: %s, want %s", mode, got, none)
 		}
 	}
 }

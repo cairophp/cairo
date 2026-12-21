@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -104,6 +105,31 @@ func (m *machine) gnuRelease(tag string, kit []byte) {
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
 			m.t.Fatal(err)
+		}
+	}
+}
+
+// The kit's files have the archive's modes under a umask of 022 whatever
+// the caller's is: every user reads the headers and runs the tools.
+func TestTheKitIsEveryUsersWhateverTheUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	m := newMachine(t, true)
+	m.gnuRelease("v0.19.0", kit(t, []*tar.Header{
+		{Name: "opt/cairo/php8.6/", Mode: 0o755, Typeflag: tar.TypeDir},
+		{Name: "opt/cairo/php8.6/bin/php-config", Mode: 0o777, Typeflag: tar.TypeReg},
+		{Name: "opt/cairo/php8.6/include/php/main/php.h", Mode: 0o644, Typeflag: tar.TypeReg},
+	}))
+	if out, ok := m.install("CAIRO_VERSION=v0.19.0", "CAIRO_LIBC=gnu", "FAKE_SIGNED_IN=1", "FAKE_ATTESTED="+commit); !ok {
+		t.Fatalf("not installed:\n%s", out)
+	}
+	for name, want := range map[string]os.FileMode{
+		"opt/cairo/php8.6":                        0o755,
+		"opt/cairo/php8.6/bin/php-config":         0o755,
+		"opt/cairo/php8.6/include/php/main/php.h": 0o644,
+	} {
+		if info, err := os.Stat(filepath.Join(m.root, "root", name)); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v; want %v", name, info.Mode().Perm(), err, want)
 		}
 	}
 }

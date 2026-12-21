@@ -190,13 +190,15 @@ fi
 if [ -n "$libc" ]; then
     # The kit's paths are the ones its PHP was built with: one folder,
     # /opt/cairo/phpA.B. It is unpacked only when each of its members is a
-    # plain file or folder in there, and with no owner or mode of the archive's.
+    # plain file or folder in there, with no owner of the archive's, and
+    # its modes under a umask of 022 whatever the caller's is: every user
+    # reads the headers and runs the tools, and only root writes them.
     kit="$tmp/$bin-dev.tar.gz"
     prefix="$(kit_prefix "$kit")" || {
         echo "$bin-dev.tar.gz holds more than PHP's folder under /opt/cairo; nothing of it was unpacked" >&2
         exit 1
     }
-    unpack=(tar -C / --no-same-owner --no-same-permissions -xzf "$kit" "$prefix")
+    unpack=(sh -c 'umask 022 && exec tar -C / --no-same-owner --no-same-permissions -xzf "$1" "$2"' sh "$kit" "$prefix")
     if [ -w / ]; then "${unpack[@]}"; else sudo "${unpack[@]}"; fi
 fi
 "$dir/cairo" version

@@ -309,8 +309,8 @@ change the PHP API; patch versions do not.
   only with the `SHA256SUMS` that its release published, whose SHA-256 the
   script carries, and refuses any other release that has no attestation. The
   kit of a glibc release is unpacked only when each of its members is a plain
-  file or folder in `/opt/cairo/phpA.B`, and with no owner or mode of the
-  archive's.
+  file or folder in `/opt/cairo/phpA.B`, with no owner of the archive's and
+  its modes under a umask of 022, whatever the caller's umask is.
 - The static build names the PHP version in its cgo flags, as `make build`
   does: Go's build cache keeps the cgo code of each PHP apart.
 - `cairo-build` started as root (the image's own user) runs the build as the

@@ -6,6 +6,7 @@
 #include <ext/pcre/php_pcre.h>
 #include <zend_llist.h>
 #include <zend_smart_str.h>
+#include "extension.h"
 
 // What PHP keeps for the thread of the last error of a call, which code reads
 // right after the call: error_get_last(), json_last_error(),
@@ -46,5 +47,9 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back);
 // fibers never went on. What they hold outside the request's memory
 // (openssl's errors, libxml's strings) would stay with the process.
 void cairo_last_errors_shutdown(void);
+
+// Each request's own, which the core moves at a switch between fibers of
+// two requests (cairo_request_keeps, fiber_local.c).
+extern const cairo_request_keeps cairo_last_errors_state;
 
 #endif

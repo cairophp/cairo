@@ -578,6 +578,7 @@ const cairo_extension cairo_timeslice = {
 	.startup = cairo_timeslice_startup,
 	.request_end = cairo_timeslice_thread_end,
 	.request_shutdown = cairo_last_errors_shutdown,
+	.request_keeps = &cairo_last_errors_state,
 	.interrupt = cairo_timeslice_interrupt,
 	.functions = timeslice_functions,
 };

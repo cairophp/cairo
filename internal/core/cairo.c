@@ -199,6 +199,11 @@ PHP_FUNCTION(cairo_request_over)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_LONG(id)
 	ZEND_PARSE_PARAMETERS_END();
+	if (id <= 0) {
+		// 0 would free the thread's slot whoever holds it.
+		zend_argument_value_error(1, "must be the id of a request");
+		RETURN_THROWS();
+	}
 	cairo_request_over((int64_t)id);
 }
 

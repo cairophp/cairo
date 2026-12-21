@@ -16,7 +16,7 @@ import (
 )
 
 // adminSocket is where the admin API listens: what --admin-socket names
-// ("auto", a path, or "off"), else what cairo.yml's admin.socket does, whose
+// ("auto", a path, or "off", "false" or "no" for none), else what cairo.yml's admin.socket does, whose
 // default is "auto"; without a cairo.yml, nowhere. "" is nowhere.
 func (p project) adminSocket(flagged, entry string) string {
 	choice := flagged
@@ -27,7 +27,7 @@ func (p project) adminSocket(flagged, entry string) string {
 		}
 	}
 	switch choice {
-	case "", "off", "false":
+	case "", "off", "false", "no":
 		return ""
 	case "auto", "true":
 		return admin.Socket(p.dir(entry))

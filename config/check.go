@@ -45,8 +45,14 @@ func (f *File) resolve(dir string) {
 			abs(&t.Key)
 		}
 	}
-	if s := f.Admin.Socket; s != nil && s.Value != "" && s.Value != "auto" {
-		abs(&s.Value)
+	if s := f.Admin.Socket; s != nil {
+		switch s.Value {
+		case "off", "no":
+			*s = Switch{} // as false: no admin API, not a socket of that name
+		case "", "auto":
+		default:
+			abs(&s.Value)
+		}
 	}
 	if !filepath.IsAbs(f.Build.Rust) && f.Build.Rust != "" {
 		abs(&f.Build.Rust)

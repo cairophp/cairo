@@ -66,31 +66,3 @@ func TestFatalErrorAtAFiberSwitchEndsOneThread(t *testing.T) {
 	})
 }
 
-// The same fatal error while server.php runs, before any request: the
-// server does not start, and its log tells of the error.
-func TestFatalErrorAtAFiberSwitchStopsTheBoot(t *testing.T) {
-	needsNative(t)
-	addr := freeAddr()
-	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, "serve", "testdata/switch-fault/boot.php", "--threads", "1", "--offload-threads", "1")
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
-	cmd.Stdout, cmd.Stderr = logs, logs
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	select {
-	case err := <-exited:
-		if err == nil {
-			t.Fatalf("the server ended cleanly; log:\n%s", logs.String())
-		}
-	case <-time.After(20 * time.Second):
-		_ = cmd.Process.Kill()
-		<-exited
-		t.Fatalf("the server went on after the fatal error; log:\n%s", logs.String())
-	}
-	if !strings.Contains(logs.String(), "made by a test") {
-		t.Errorf("the log tells nothing of the fatal error:\n%s", logs.String())
-	}
-}

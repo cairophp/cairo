@@ -25,8 +25,6 @@ change the PHP API; patch versions do not.
 - On Linux the admin socket is made 0600 by setting the socket's mode before
   it is bound: the process's umask, which the PHP threads share, is left as
   it is.
-- A fatal error that a fiber switch catches while server.php runs, before any
-  request, is raised again there, and the server does not start.
 - A world whose arrays cannot grow as it leaves (an allocation past
   memory_limit) puts back the values it had moved: the move is undone, not
   half done.

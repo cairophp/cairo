@@ -190,6 +190,28 @@ namespace Cairo\Internal {
             $this->afterJob[] = $after;
         }
 
+        /**
+         * The value of each registered static now (Cairo\RequestLocal), for
+         * the jobs to begin with, as each request begins with it.
+         *
+         * @return list<array{\ReflectionProperty, mixed}>
+         */
+        private static function registeredValues(): array
+        {
+            if (!class_exists(\Cairo\RequestLocal::class, false)) {
+                return [];
+            }
+            $values = [];
+            foreach (\Cairo\RequestLocal::registered() as $name => $_) {
+                [$class, $property] = explode('::$', $name, 2);
+                $p = new \ReflectionProperty($class, $property);
+                if ($p->isInitialized()) {
+                    $values[] = [$p, $p->getValue()];
+                }
+            }
+            return $values;
+        }
+
         public function run(): void
         {
             self::$current = $this;
@@ -200,7 +222,7 @@ namespace Cairo\Internal {
             // buffers and the values of the registered statics that the
             // thread had before its first job, once server.php has run.
             $level = ob_get_level();
-            $statics = class_exists(\Cairo\RequestLocal::class, false) ? \Cairo\RequestLocal::values() : [];
+            $statics = self::registeredValues();
             while (true) {
                 // The job a thread waited for before it ran server.php comes first.
                 $event = Runtime::$first ?? \cairo_next_event(true);   // null: woken for nothing
@@ -216,7 +238,9 @@ namespace Cairo\Internal {
                     \cairo_output_drop($level);
                 }
                 if ($statics !== []) {
-                    \Cairo\RequestLocal::restore($statics);
+                    foreach ($statics as [$p, $value]) {
+                        $p->setValue(null, $value);   // an object is the same object, an array a copy
+                    }
                 }
                 foreach ($this->beforeJob as $before) {
                     $before();

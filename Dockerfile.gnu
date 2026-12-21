@@ -3,10 +3,10 @@
 #   docker build -f Dockerfile.gnu --output dist .
 # writes dist/cairo and dist/cairo-dev.tar.gz, the headers, php-config and
 # phpize of its PHP for building extensions (see scripts/build-static.sh).
-# Built on Debian 12, so it runs where glibc is 2.36 or newer.
+# Built on Debian 13, so it runs where glibc is 2.41 or newer.
 FROM golang:1.27-trixie AS go
 
-FROM debian:bookworm AS source
+FROM debian:trixie AS source
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf bison flex re2c pkg-config cmake curl ca-certificates xz-utils perl patch file \
       libssl-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \

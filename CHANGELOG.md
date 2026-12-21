@@ -208,6 +208,11 @@ change the PHP API; patch versions do not.
   `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
   other extensions builds PHP again and finds ICU, curl, libpq and libzip
   in Docker's cache.
+- **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
+  Debian 12) and need glibc 2.41 or newer: Debian 13, Ubuntu 25.04, Fedora
+  42 and the distributions of their time. They no longer run on Debian 12,
+  Ubuntu 24.04 or RHEL 10: use the static binary or an image there. The
+  static binaries and the images are as they were.
 
 ### Added
 

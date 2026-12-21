@@ -1,5 +1,5 @@
 # Builds Cairo against a ZTS PHP with the embed SAPI, then ships a slim image.
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-trixie AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf bison re2c pkg-config xz-utils curl ca-certificates \
       libxml2-dev libsqlite3-dev libcurl4-openssl-dev libssl-dev libonig-dev libicu-dev libsodium-dev libzip-dev zlib1g-dev libbz2-dev libgmp-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev \
@@ -12,10 +12,10 @@ RUN go mod download
 COPY . .
 RUN make build
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-      libxml2 libsqlite3-0 libcurl4 libssl3 libonig5 libicu72 libsodium23 libzip4 zlib1g libbz2-1.0 libgmp10 \
-      libpng16-16 libjpeg62-turbo libwebp7 libfreetype6 \
+      libxml2 libsqlite3-0 libcurl4t64 libssl3t64 libonig5 libicu76 libsodium23 libzip5 zlib1g libbz2-1.0 libgmp10 \
+      libpng16-16t64 libjpeg62-turbo libwebp7 libfreetype6 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/php-zts/lib/libphp.so /opt/php-zts/lib/libphp.so
 # Shared extensions (opcache.so) at the path PHP was built with.

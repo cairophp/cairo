@@ -261,23 +261,23 @@ func fileSum(file string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// advisoriesURL is Packagist's, and a test's own server in the tests.
-var advisoriesURL = phpext.AdvisoriesURL
+// advisoriesURL and packagistURL are Packagist's, and a test's own server
+// in the tests.
+var (
+	advisoriesURL = phpext.AdvisoriesURL
+	packagistURL  = phpext.PackagistURL
+)
 
-// advise reports the advisories of the PIE packages' versions; strict makes
-// one that applies, one whose versions cannot be read (it may apply), or
-// advisories that could not be asked for, fail the build.
+// advise reports the advisories of the PIE packages, by the versions that
+// Packagist has for their pinned commits; strict makes one that applies,
+// one that may apply (its versions cannot be read, or the pinned commit is
+// no tagged version), or advisories that could not be asked for, fail the
+// build.
 func advise(ctx context.Context, exts []phpext.Extension, strict bool) error {
-	versions := map[string]string{}
-	for _, e := range exts {
-		if e.Kind() == phpext.PIE {
-			versions[e.PIE] = e.Version
-		}
+	found, notes, err := phpext.AdvisoriesOf(ctx, phpext.PackagistClient(), advisoriesURL, packagistURL, exts)
+	for _, note := range notes {
+		fmt.Fprintf(os.Stderr, "cairo-ext: %s\n", note)
 	}
-	if len(versions) == 0 {
-		return nil
-	}
-	found, err := phpext.Advisories(ctx, &http.Client{Timeout: time.Minute}, advisoriesURL, versions)
 	if err != nil {
 		if strict {
 			return fmt.Errorf("%w: nothing is built (--strict)", err)
@@ -289,11 +289,8 @@ func advise(ctx context.Context, exts []phpext.Extension, strict bool) error {
 	for _, a := range found {
 		if a.Unread {
 			unread++
-			fmt.Fprintf(os.Stderr, "cairo-ext: %s %s: advisory %s names its versions as %q, which cannot be read here: it may apply (%s) %s\n",
-				a.Package, versions[a.Package], a.ID, a.Affected, a.Title, a.Link)
-			continue
 		}
-		fmt.Fprintf(os.Stderr, "cairo-ext: %s %s: %s (%s, %s) %s\n", a.Package, versions[a.Package], a.Title, a.Severity, a.ID, a.Link)
+		fmt.Fprintf(os.Stderr, "cairo-ext: %s\n", a.Line())
 	}
 	what := fmt.Sprintf("%d known vulnerabilities in the versions pinned", len(found)-unread)
 	if unread > 0 {

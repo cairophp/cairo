@@ -1,5 +1,5 @@
 name: release
-# Push a tag such as v0.1.0 to publish a GitHub release with one static
+# Push a tag such as v0.1.0, on a commit of main, to publish a GitHub release with one static
 # binary per PHP version of .github/php-versions.json and architecture
 # (cairo-php8.4-linux-amd64), the newest PHP's also under the plain name
 # (cairo-linux-amd64), and their SHA-256 checksums. Each also has a glibc
@@ -39,9 +39,8 @@ jobs:
       contents: write
     steps:
       - name: Check the version
-        if: github.event_name == 'workflow_dispatch'
         run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "Run it on main, not $GITHUB_REF" >&2
             exit 1
           fi
@@ -52,6 +51,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check that the tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "$TAG names $GITHUB_SHA, which is not on main: a release is made from main" >&2
+            exit 1
+          fi
       - name: Release notes from CHANGELOG.md
         run: |
           version="${TAG#v}"

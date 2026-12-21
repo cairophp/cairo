@@ -286,6 +286,10 @@ change the PHP API; patch versions do not.
 
 ### Security
 
+- `cairo admin`, `cairo funcs`, `cairo skills` and every other command of
+  Cairo's are its commands whatever files the current directory holds: the
+  binary takes a first argument for a PHP script only when it names no
+  command (the list is the one the commands are run from).
 - The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
   (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
   2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,

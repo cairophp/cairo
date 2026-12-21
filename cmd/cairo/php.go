@@ -72,10 +72,11 @@ func phpCommand(argv []string, stdin *os.File) ([]string, bool) {
 	if len(argv) < 2 {
 		return []string{}, scriptOnStdin(stdin)
 	}
+	_, own := commands[argv[1]]
 	switch first := argv[1]; {
 	case first == "php":
 		return argv[2:], true
-	case first == "serve", first == "gen", first == "version", first == "help", first == "-h", first == "--help":
+	case own:
 		return nil, false
 	case strings.HasPrefix(first, "-"):
 		return argv[1:], true

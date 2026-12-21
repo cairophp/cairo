@@ -141,3 +141,18 @@ func TestParsePHPIniFromTheEnvironment(t *testing.T) {
 		t.Errorf("php.ini = %q, want none with -n", got.INIPath)
 	}
 }
+
+// Each of Cairo's commands stays Cairo's when the directory holds a file of
+// its name: `cairo admin stats` beside a file named admin talks to the admin
+// socket and runs no PHP.
+func TestCommandsWinFilesOfTheirName(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name := range commands {
+		if err := os.WriteFile(name, []byte("<?php echo 1;"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if args, ok := phpCommand([]string{"cairo", name, "stats"}, nil); ok {
+			t.Errorf("cairo %s with a file %s here runs PHP: %q", name, name, args)
+		}
+	}
+}

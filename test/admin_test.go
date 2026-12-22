@@ -52,14 +52,7 @@ func TestAdminSocketOfTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := serveWithAdmin(t, dir, addr, os.Environ())
-	// The server makes its admin socket after its HTTP server listens.
-	sock := filepath.Join(dir, "run", "admin.sock")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err = os.Stat(sock); err == nil || time.Now().After(deadline) {
-			break
-		}
-	}
-	if err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "run", "admin.sock")); err != nil {
 		t.Fatalf("no socket where cairo.yml names it: %v", err)
 	}
 	var stats struct{ Threads int }
@@ -94,6 +87,18 @@ func serveWithAdmin(t *testing.T, dir, addr string, env []string) *adminServer {
 	})
 	if err := waitFor(addr, 10*time.Second); err != nil {
 		t.Fatal(err)
+	}
+	// The admin socket is made after the HTTP server listens.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		cmd := exec.Command(cairoBin, "admin", "info")
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the admin socket did not answer: %v\n%s", err, out)
+		}
 	}
 	return s
 }

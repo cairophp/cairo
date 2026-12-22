@@ -8,8 +8,9 @@
 # unpacked in /opt/cairo. The downloads are checked against the release's
 # SHA256SUMS before anything is installed, and against the release's
 # attestation: built by cairophp/cairo's release workflow, at the commit of
-# the release's tag. That check needs GitHub's CLI (gh), installed and signed
-# in; without it the script says so and goes by SHA256SUMS. The releases up
+# the release's tag. That check needs GitHub's CLI (gh), installed, signed in
+# and new enough to have "gh attestation verify --source-digest"; without it
+# the script says so and goes by SHA256SUMS. The releases up
 # to 0.18.0 have no attestation: each installs only with the SHA256SUMS it was
 # published with, whose SHA-256 is below. Any other release has an
 # attestation, so one that shows none is refused.
@@ -131,6 +132,14 @@ unchecked() {
     fi
     echo "warning: $files $1: checked by SHA256SUMS alone" >&2
 }
+# A gh from before "gh attestation", or before its --source-digest, cannot
+# make the check: that is a check not made, not an attestation that fails.
+can_verify() {
+    case "$(gh attestation verify --help 2>/dev/null)" in
+        *--source-digest*) return 0 ;;
+    esac
+    return 1
+}
 code="$(curl -sSL --proto '=https' --tlsv1.2 -o "$tmp/attestation.sigstore.json" -w '%{http_code}' "$url/attestation.sigstore.json" 2>/dev/null)" || code=000
 if [ "$code" = 404 ] && [ -n "$attested" ] && [ "$require" != 0 ]; then
     echo "$files of $version has no attestation, and only the releases up to 0.18.0 are without one; nothing was installed (CAIRO_REQUIRE_ATTESTATION=0 installs it by SHA256SUMS alone)" >&2
@@ -145,6 +154,8 @@ elif ! command -v gh >/dev/null 2>&1; then
     unchecked "could not be checked (install GitHub's CLI, gh, to check it)"
 elif ! gh auth status >/dev/null 2>&1; then
     unchecked "could not be checked (gh is not signed in: gh auth login)"
+elif ! can_verify; then
+    unchecked "could not be checked (this gh is too old to check an attestation: update it)"
 elif ! commit="$(gh api "repos/cairophp/cairo/commits/tags/$version" --jq .sha 2>/dev/null)" || [ "${#commit}" != 40 ]; then
     unchecked "could not be checked (the commit of $version could not be read)"
 else

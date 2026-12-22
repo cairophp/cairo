@@ -75,6 +75,17 @@ change the PHP API; patch versions do not.
   reads once: 371 µs to 310 for a line of 20 bytes, 379 to 303 for 4 KiB
   each way, 2.6 ms to 1.3 for 256 KiB each way.
 
+- **A `Cairo\Channel` hands a value over in about half the time.** What a
+  channel holds and who waits on it is kept in C now, and `send()` and
+  `recv()` are C: a value that is there, or a fiber that waits for one,
+  costs no PHP call. The API and what `select()`, `close()`, `foreach` and
+  a context's `done()` do are unchanged. Measured on one thread: a send and
+  a receive on a channel with room 49 ns to 21, a round trip between two
+  fibers 1,530 ns to 790, a sender that waits for its receiver 920 to 440,
+  and a round trip through `select()` 3,080 to 2,740. A channel can no
+  longer be cloned or serialized: a copy shared nothing with the fibers
+  that waited on the original.
+
 ### Fixed
 
 - A request of which something failed no longer ends its PHP thread when

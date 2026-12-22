@@ -23,8 +23,9 @@ namespace Cairo\Internal {
 
         /**
          * @internal The id of the thread's last wait: each one takes the
-         * next, here and in Waiter::park(). The thread's, as its waits in C
-         * are: static, so that taking one is no call.
+         * next. The thread's, as its waits in C are: static, so that
+         * taking one is no call. A fiber that a channel parks from C takes
+         * its id from numbers far above these (channel.c).
          */
         public static int $lastId = 0;
 

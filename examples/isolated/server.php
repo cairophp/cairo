@@ -32,7 +32,7 @@ final class CurrentUser implements Resettable
 // request at a time; a thread that waits gives its place away.
 $app = (new App())
     ->concurrency('isolated')
-    ->maxRunning((int) getenv('CAIRO_MAX_RUNNING'))
+    ->maxRunning(threads: (int) getenv('CAIRO_MAX_RUNNING'))
     ->maxRequests((int) getenv('CAIRO_MAX_REQUESTS'))
     ->resetAfterRequest(CurrentUser::get());
 

@@ -28,31 +28,32 @@ namespace Cairo {
     trait AppLimits
     {
         /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
+         * Backpressure: at most $requests requests in flight per request
+         * thread (0, the default, means no cap). Further requests wait in
+         * Go, which costs a goroutine, not PHP memory, until one finishes or
+         * their context ends. Use it when each request holds a lot of
+         * memory.
          */
-        public function maxInFlight(int $n): static
+        public function maxInFlight(int $requests): static
         {
         }
 
         /**
-         * Isolated mode with more threads than CPUs: at most $n request
-         * threads run a request at a time (0, the default: all of them).
-         * A thread that waits with its request (a database, an HTTP call,
-         * a sleep) gives its place to a request that waits for one, so an
-         * app can have the many threads that its waits want without having
-         * them all compute at once, which is what makes the slowest
+         * Isolated mode with more threads than CPUs: at most $threads
+         * request threads run a request at a time (0, the default: all of
+         * them). A thread that waits with its request (a database, an HTTP
+         * call, a sleep) gives its place to a request that waits for one,
+         * so an app can have the many threads that its waits want without
+         * having them all compute at once, which is what makes the slowest
          * requests slower. Give it about the number of CPUs. A thread that
-         * wakes goes on at once, whatever runs then: $n bounds the requests
-         * that begin, not the ones that come back from a wait. A call that
-         * waits where Cairo does not see it (an extension that is not on
-         * the non-blocking list) keeps its place meanwhile. No effect in
-         * fiber mode, and none in classic mode, where PHP's own waits hold
-         * their thread.
+         * wakes goes on at once, whatever runs then: $threads bounds the
+         * requests that begin, not the ones that come back from a wait. A
+         * call that waits where Cairo does not see it (an extension that is
+         * not on the non-blocking list) keeps its place meanwhile. No
+         * effect in fiber mode, and none in classic mode, where PHP's own
+         * waits hold their thread.
          */
-        public function maxRunning(int $n): static
+        public function maxRunning(int $threads): static
         {
         }
 

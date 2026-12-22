@@ -27,7 +27,7 @@ $app = new App();
 if (getenv('MODE') === 'isolated') {
     $app->concurrency('isolated');
 } elseif (($inFlight = (int) getenv('MAX_IN_FLIGHT')) > 0) {
-    $app->maxInFlight($inFlight);
+    $app->maxInFlight(requests: $inFlight);
 }
 if (($after = getenv('NEWEST_FIRST_AFTER')) !== false) {
     $app->newestFirstAfter((float) $after);

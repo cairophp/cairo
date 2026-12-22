@@ -87,8 +87,8 @@ if (in_array(getenv('CAIRO_CONCURRENCY'), ['isolated', 'classic'], true)) {
 }
 $app->maxRequests((int) (getenv('CAIRO_MAX_REQUESTS') ?: 0))
     ->maxMemory(getenv('CAIRO_MAX_MEMORY') ?: 0)
-    ->maxInFlight((int) (getenv('CAIRO_MAX_IN_FLIGHT') ?: 0))
-    ->maxRunning((int) (getenv('CAIRO_MAX_RUNNING') ?: 0));
+    ->maxInFlight(requests: (int) (getenv('CAIRO_MAX_IN_FLIGHT') ?: 0))
+    ->maxRunning(threads: (int) (getenv('CAIRO_MAX_RUNNING') ?: 0));
 
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 

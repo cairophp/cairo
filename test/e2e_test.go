@@ -683,7 +683,7 @@ func waitFor(addr string, timeout time.Duration) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("cairo did not start listening on %s", addr)
+	return fmt.Errorf("cairo did not start listening on %s%s", addr, stuckServer(addr))
 }
 
 // TLS through Go: 50 requests each fetch a 1s https:// endpoint with

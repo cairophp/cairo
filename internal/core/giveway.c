@@ -165,7 +165,6 @@ static bool called_by_php(zend_execute_data *top, const zend_execute_data *botto
 	return true;
 }
 
-#if PHP_VERSION_ID < 80400
 // Whether the code at op goes on to make a call before it branches or
 // returns: one is being prepared within the next few opcodes.
 static bool call_follows(const zend_op *op, const zend_op *end)
@@ -196,30 +195,55 @@ static bool call_follows(const zend_op *op, const zend_op *end)
 	}
 	return false;
 }
-#endif
+
+static bool makes_a_call(const zend_op *op)
+{
+	return op->opcode == ZEND_DO_ICALL || op->opcode == ZEND_DO_FCALL || op->opcode == ZEND_DO_FCALL_BY_NAME;
+}
 
 // Whether the opcode that is next follows a call of an internal function,
 // with another call after it. Code that makes two calls in a row counts on
-// nothing running between them (json_decode() and json_last_error()), and a
-// slice that ended during a long call would always end right there. Before
-// PHP 8.4 only: there the interrupt that PHP takes as an internal function
-// returns finds the function's frame gone and the next opcode up, also when
-// a jump led to it. From 8.4 the frame is still the last, which
-// cairo_fiber_may_give_way() tells by itself.
+// nothing running between them (a call and the one that reads its error),
+// and a slice that ended during a long call would always end right there.
+// Before PHP 8.4 only: there the interrupt that PHP takes as an internal
+// function returns finds the function's frame gone and the next opcode up,
+// also when a jump led to it. From 8.4 the frame is still the last
+// (returned_to()).
 static bool after_call(const zend_execute_data *top)
 {
 #if PHP_VERSION_ID < 80400
 	const zend_op *first = top->func->op_array.opcodes, *end = first + top->func->op_array.last;
-	if (top->opline > first && top->opline < end) {
-		uint8_t before = (top->opline - 1)->opcode;
-		return (before == ZEND_DO_ICALL || before == ZEND_DO_FCALL || before == ZEND_DO_FCALL_BY_NAME)
-			&& call_follows(top->opline, end);
-	}
+	return top->opline > first && top->opline < end && makes_a_call(top->opline - 1) && call_follows(top->opline, end);
 #else
 	(void)top;
-#endif
 	return false;
+#endif
 }
+
+#if PHP_VERSION_ID >= 80400
+// The PHP code that an internal function at the top has returned to, when
+// that code makes no other call before it branches or returns (the two
+// calls in a row of after_call()), and NULL otherwise. From PHP 8.4 the
+// interrupt is taken inside the opcode of the call, in the interpreter and
+// in the code that the JIT compiled, with the function's frame still the
+// last: a fiber that gives way there is where one is whose function waited,
+// and PHP goes on with the rest of that opcode when it is back. Compiled
+// code has few other places: a loop whose traces hand over to one another
+// takes the interrupt nowhere else, and kept its thread until it was done.
+// Before 8.4 an internal function is at the top only when it still runs.
+static const zend_execute_data *returned_to(const zend_execute_data *top)
+{
+	const zend_execute_data *by = top->prev_execute_data;
+	if (by == NULL || by->func == NULL || !ZEND_USER_CODE(by->func->type) || by->opline == NULL) {
+		return NULL;
+	}
+	const zend_op *first = by->func->op_array.opcodes, *end = first + by->func->op_array.last;
+	if (by->opline < first || by->opline >= end || !makes_a_call(by->opline) || call_follows(by->opline + 1, end)) {
+		return NULL;
+	}
+	return by;
+}
+#endif
 
 // Whether the opcode that is next stores an argument of the call that top
 // prepares. PHP takes the opcode of a fiber that is suspended for one that
@@ -285,6 +309,13 @@ int cairo_fiber_may_give_way(zend_string **file)
 	// from the opcode that made the call, which it goes on with whatever the
 	// interrupt did.
 	if (!ZEND_USER_CODE(top->func->type)) {
+#if PHP_VERSION_ID >= 80400
+		const zend_execute_data *by = returned_to(top);
+		if (by != NULL) {
+			*file = by->func->op_array.filename;
+			return CAIRO_GIVES_WAY;
+		}
+#endif
 		return CAIRO_GIVES_WAY_AFTER_CALL;
 	}
 	if (after_call(top) || before_argument(top)) {

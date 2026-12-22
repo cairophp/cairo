@@ -118,6 +118,7 @@ $http->get('/peek', function (): void {
     if (isset($_GET['as'], $_SESSION)) {
         $_SESSION['user'] = $_GET['as'];
     }
+    header('Content-Type: text/plain; charset=utf-8');
     echo $_SESSION['user'] ?? 'nobody';
 });
 
@@ -156,6 +157,7 @@ $http->get('/deferred', function (): void {
         Cairo\sleep(0.2);
         Trace::$lines[] = $who . ' sees ' . ($_GET['who'] ?? 'nobody');
     });
+    header('Content-Type: text/plain; charset=utf-8');
     echo 'answered ', $who;
 });
 

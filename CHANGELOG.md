@@ -28,6 +28,23 @@ change the PHP API; patch versions do not.
   6,700 to 9,400 with the option, a page of one join 4,200 to 4,400 and
   7,200 to 8,200.
 
+- **`$app->maxRunning()`: many threads in isolated mode, a few of them
+  running at a time.** A thread of isolated mode has one request, so an app
+  whose requests wait wants many threads, and then every thread computes at
+  once when the requests do not wait: the system shares the CPUs among them
+  in turns and the slowest requests get slower. With `maxRunning(n)`
+  (`limits.max_running` in `cairo.yml`; off by default) a request begins
+  only while fewer than `n` threads run one, and a thread that waits with
+  its request (a database, an HTTP call, a sleep) gives its place to a
+  request that waits for one. Measured on 2 CPUs with 100 threads and 200
+  connections: a page that only computes was answered 27,400 times a second
+  and 36,000 to 39,000 with `maxRunning(2)`, its 99th percentile 74 ms and
+  17; a fast page beside 50 requests that sleep had a 99th percentile of 36
+  ms and has 10; requests that only wait were answered as often. It is for
+  apps whose requests mostly compute: a page that waits 10 ms and computes
+  for half a millisecond was answered 12 to 16% less often at full load,
+  because each request then begins on a thread that has to be woken.
+
 ### Changed
 
 - **A time slice ends in a loop that the JIT compiled in pieces.** PHP

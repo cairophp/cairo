@@ -38,6 +38,25 @@ namespace Cairo {
         }
 
         /**
+         * Isolated mode with more threads than CPUs: at most $n request
+         * threads run a request at a time (0, the default: all of them).
+         * A thread that waits with its request (a database, an HTTP call,
+         * a sleep) gives its place to a request that waits for one, so an
+         * app can have the many threads that its waits want without having
+         * them all compute at once, which is what makes the slowest
+         * requests slower. Give it about the number of CPUs. A thread that
+         * wakes goes on at once, whatever runs then: $n bounds the requests
+         * that begin, not the ones that come back from a wait. A call that
+         * waits where Cairo does not see it (an extension that is not on
+         * the non-blocking list) keeps its place meanwhile. No effect in
+         * fiber mode, and none in classic mode, where PHP's own waits hold
+         * their thread.
+         */
+        public function maxRunning(int $n): static
+        {
+        }
+
+        /**
          * Overload: which request goes next while more of them wait than the
          * server can run. Requests wait for a PHP thread in isolated and
          * classic mode, and for a place of maxInFlight() in fiber mode, and

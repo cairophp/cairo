@@ -61,6 +61,7 @@ type App struct {
 // Limits are App's limits, and how a stop waits.
 type Limits struct {
 	MaxInFlight      *int      `yaml:"max_in_flight"`
+	MaxRunning       *int      `yaml:"max_running"`
 	MaxQueueWait     *Duration `yaml:"max_queue_wait"`
 	NewestFirstAfter *Duration `yaml:"newest_first_after"`
 	MaxRequests      *int      `yaml:"max_requests"`

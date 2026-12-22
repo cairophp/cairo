@@ -45,6 +45,16 @@ change the PHP API; patch versions do not.
   ms, and was answered 11,000 to 12,000 times in 6 s where it was 73 to
   5,000 times; beside requests that gave way before, it measured the same.
 
+- **`Cairo\Net` costs less for each connection and each byte.** A
+  connection was given 64 KiB to read ahead into, which is 14 µs to
+  allocate and wipe, and most connections are made for one exchange: it
+  has 4 KiB now, and a read of more goes straight into its own memory, as
+  before. What a connection or a datagram socket writes and reads crossed
+  between PHP and Go as base64 text and crosses as the bytes it is. The
+  API is unchanged. Measured as CPU for a request that dials, writes and
+  reads once: 371 µs to 310 for a line of 20 bytes, 379 to 303 for 4 KiB
+  each way, 2.6 ms to 1.3 for 256 KiB each way.
+
 ### Fixed
 
 - A request of which something failed no longer ends its PHP thread when

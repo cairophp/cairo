@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- `install.sh` with a `gh` that cannot check an attestation (one from
+  before `gh attestation verify --source-digest`, such as the 2.46 of
+  Ubuntu's package) says that the check could not be made and installs by
+  `SHA256SUMS`, as it does with no `gh`; `CAIRO_REQUIRE_ATTESTATION=1`
+  still refuses.
+
 ## [0.19.0] - 2026-12-22
 
 The builder image compiles PHP extensions into an app's static binary:

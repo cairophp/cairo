@@ -42,12 +42,21 @@ if [ -n "$format" ]; then printf 200; fi
 
 // gh is signed in when $FAKE_SIGNED_IN is set, names $FAKE_COMMIT as a
 // tag's commit, and vouches for a file at the commit $FAKE_ATTESTED alone.
+// $FAKE_OLD_GH makes it a gh from before "gh attestation" (command), or
+// from before that command's --source-digest (flag).
 const gh = `#!/bin/sh
 echo "$*" >> "$FAKE_ROOT/gh.log"
 case "$1 $2" in
   "auth status") [ -n "$FAKE_SIGNED_IN" ] ;;
   "api repos/cairophp/cairo/commits/tags/"*) printf '%s\n' "$FAKE_COMMIT" ;;
   "attestation verify")
+    if [ "$FAKE_OLD_GH" = command ]; then echo 'unknown command "attestation" for "gh"' >&2; exit 1; fi
+    if [ "$3" = --help ]; then
+      echo "Flags: --bundle --repo --signer-workflow"
+      if [ -z "$FAKE_OLD_GH" ]; then echo "       --source-digest"; fi
+      exit 0
+    fi
+    if [ "$FAKE_OLD_GH" = flag ]; then echo "unknown flag: --source-digest" >&2; exit 1; fi
     while [ $# -gt 1 ]; do
       if [ "$1" = --source-digest ]; then [ "$2" = "$FAKE_ATTESTED" ]; exit; fi
       shift
@@ -211,6 +220,9 @@ func TestAReleaseAndItsAttestation(t *testing.T) {
 		"no gh":                                             {tag: "v0.19.0", attested: true, installed: true, says: "could not be checked (install GitHub's CLI"},
 		"no gh, required":                                   {tag: "v0.19.0", attested: true, env: []string{"CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
 		"gh is not signed in":                               {tag: "v0.19.0", attested: true, gh: true, installed: true, says: "gh is not signed in"},
+		"a gh from before gh attestation":                   {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit, "FAKE_OLD_GH=command"}, installed: true, says: "warning: ASSET could not be checked (this gh is too old", saysNot: "not vouched"},
+		"a gh from before --source-digest":                  {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit, "FAKE_OLD_GH=flag"}, installed: true, says: "warning: ASSET could not be checked (this gh is too old", saysNot: "not vouched"},
+		"a gh that is too old, required":                    {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit, "FAKE_OLD_GH=command", "CAIRO_REQUIRE_ATTESTATION=1"}, says: "CAIRO_REQUIRE_ATTESTATION=1 refuses it"},
 		"the tag's commit cannot be read":                   {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_COMMIT=none"}, installed: true, says: "the commit of v0.19.0 could not be read"},
 		"vouched for at the tag's commit":                   {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + commit}, installed: true, saysNot: "warning"},
 		"an attestation of another release":                 {tag: "v0.19.0", attested: true, gh: true, env: []string{"FAKE_SIGNED_IN=1", "FAKE_ATTESTED=" + strings.Repeat("a", 40)}, says: "is not vouched for by the attestation of v0.19.0; nothing was installed"},

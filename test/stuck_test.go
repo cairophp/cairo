@@ -12,24 +12,30 @@ import (
 )
 
 // stuckServer says what became of a server that did not listen on addr in
-// time: the child of this test process that has addr in its command line or
-// its environment. One that is alive has its threads listed (name, state and
-// the system call each is in, from /proc) and is sent SIGQUIT, so that Go's
-// runtime prints every goroutine's stack on the server's own output (the
-// goroutine inside a cgo call names its C function); one that is not alive
-// ended before it listened. Linux only, and bounded.
+// time: the child of this test process that has addr in its command line,
+// its environment or the cairo.yml of its working directory. One that is
+// alive has its threads listed (name, state and the system call each is in,
+// from /proc) and is sent SIGQUIT, so that Go's runtime prints every
+// goroutine's stack on the server's own output (the goroutine inside a cgo
+// call names its C function). Where there is none, a child of the binary's
+// name that has ended and is not reaped yet is said to have ended. Linux
+// only, and bounded.
 func stuckServer(addr string) string {
 	if runtime.GOOS != "linux" {
 		return ""
 	}
 	pid := childWith(addr)
 	if pid == 0 {
-		return "\nno child of the test with that address is alive: the server ended before it listened"
+		if ended := endedChild(); ended != 0 {
+			return fmt.Sprintf("\nno live child of the test has the address in its command line, its environment or its cairo.yml; a child named %s (pid %d) has ended and is not reaped yet", filepath.Base(cairoBin), ended)
+		}
+		return "\nno live child of the test has the address in its command line, its environment or its cairo.yml"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nthe server (pid %d) is alive and has not listened:\n", pid)
 	if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid)); err == nil {
-		for _, line := range strings.SplitN(string(status), "\n", 10)[:9] {
+		lines := strings.SplitN(string(status), "\n", 10)
+		for _, line := range lines[:min(len(lines), 9)] {
 			fmt.Fprintf(&b, "  %s\n", line)
 		}
 	}
@@ -52,24 +58,45 @@ func stuckServer(addr string) string {
 	return b.String()
 }
 
-// childWith is the pid of the child of this process whose command line or
-// environment holds addr, or 0.
+// childWith is the pid of the live child of this process whose command
+// line, environment or working directory's cairo.yml holds addr, or 0.
 func childWith(addr string) int {
-	me := strconv.Itoa(os.Getpid())
-	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-	for _, stat := range stats {
-		dir := filepath.Dir(stat)
-		if parent := strings.Fields(afterName(field(stat))); len(parent) < 2 || parent[1] != me {
-			continue
-		}
+	for _, dir := range children() {
 		cmdline, _ := os.ReadFile(dir + "/cmdline")
 		environ, _ := os.ReadFile(dir + "/environ")
-		if strings.Contains(string(cmdline), addr) || strings.Contains(string(environ), addr) {
+		yml, _ := os.ReadFile(dir + "/cwd/cairo.yml")
+		if state(dir+"/stat") != "Z" && (strings.Contains(string(cmdline), addr) || strings.Contains(string(environ), addr) || strings.Contains(string(yml), addr)) {
 			pid, _ := strconv.Atoi(filepath.Base(dir))
 			return pid
 		}
 	}
 	return 0
+}
+
+// endedChild is the pid of a child of this process of the tests' binary's
+// name that has ended and is not reaped yet (state Z), or 0.
+func endedChild() int {
+	name := filepath.Base(cairoBin)
+	for _, dir := range children() {
+		if comm := field(dir + "/comm"); state(dir+"/stat") == "Z" && comm != "" && strings.HasPrefix(name, comm) {
+			pid, _ := strconv.Atoi(filepath.Base(dir))
+			return pid
+		}
+	}
+	return 0
+}
+
+// children are the /proc directories of this process's children.
+func children() []string {
+	me := strconv.Itoa(os.Getpid())
+	var dirs []string
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, stat := range stats {
+		if parent := strings.Fields(afterName(field(stat))); len(parent) >= 2 && parent[1] == me {
+			dirs = append(dirs, filepath.Dir(stat))
+		}
+	}
+	return dirs
 }
 
 // field is the file's text on one line.

@@ -206,7 +206,8 @@ Counter::$value = $n + cost();
   is one request's own (locals, `Context` values, `RequestLocal`, a world's
   statics) needs none of this.
 - PHP's last error of a call (`error_get_last()`, `json_last_error()`,
-  `preg_last_error()`, `libxml_get_errors()`, `openssl_error_string()`)
+  `preg_last_error()`, `libxml_get_errors()`, `openssl_error_string()`,
+  `DateTime::getLastErrors()`)
   goes with the fiber when its slice ends; settings (`bcscale()`, the time
   zone, `libxml_use_internal_errors()`) stay the thread's. A persistent connection (`pfsockopen()`) is
   the fiber's from a read or a write until it waits elsewhere.

@@ -19,6 +19,13 @@ change the PHP API; patch versions do not.
   does, with five seconds of its own (`withoutCancel()`), what it throws is
   logged, and in isolated mode it is over before the thread takes its next
   request.
+- `DateTime::getLastErrors()` (and `date_get_last_errors()`) is each
+  request's own in fiber and isolated mode, as the last error of PHP's
+  other calls is since 0.19: a request whose time slice ended, or that
+  waited, between parsing a date and asking for its errors could read those
+  of another request's date.
+- A binary whose PHP has no ext/libxml no longer crashes when a request's
+  kept last errors are dropped.
 - `install.sh` with a `gh` that cannot check an attestation (one from
   before `gh attestation verify --source-digest`, such as the 2.46 of
   Ubuntu's package) says that the check could not be made and installs by

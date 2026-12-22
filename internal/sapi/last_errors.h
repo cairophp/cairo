@@ -2,6 +2,7 @@
 #define CAIRO_LAST_ERRORS_H
 
 #include <php.h>
+#include <ext/date/php_date.h>
 #include <ext/json/php_json.h>
 #include <ext/pcre/php_pcre.h>
 #include <zend_llist.h>
@@ -14,7 +15,8 @@
 // preg_last_error(), libxml_get_errors() and libxml_get_last_error() (PHP's
 // list, and libxml2's own last error of the thread),
 // openssl_error_string(), intl_get_error_code(), mysqli_connect_errno(),
-// socket_last_error() and posix_get_last_error(). A fiber
+// socket_last_error(), posix_get_last_error() and DateTime::getLastErrors().
+// A fiber
 // that is made to give way takes its own along (timeslice.c), so the other
 // fibers neither read it nor change it. Settings stay the thread's
 // (libxml_use_internal_errors(), bcscale(), the time zone).
@@ -39,6 +41,7 @@ typedef struct {
 	char *mysqli_message;    // (request memory)
 	int sockets_errno;       // socket_last_error()
 	int posix_errno;         // posix_get_last_error()
+	timelib_error_container *date;   // DateTime::getLastErrors() (request memory)
 } cairo_last_errors;
 
 // Takes the thread's state and leaves the thread with none. The state is

@@ -76,7 +76,8 @@ func TestTimeSliceKeepsAnAnswerInPiecesWhole(t *testing.T) {
 	}
 }
 
-// PHP's last error and last JSON error are the thread's. Four requests each
+// PHP's last error, last JSON error and the errors of the last date it
+// parsed are the thread's. Four requests each
 // raise their own, compute, and read them, while they are switched every
 // millisecond: each reads its own every time.
 func TestTimeSliceLeavesTheLastErrorWithItsCode(t *testing.T) {

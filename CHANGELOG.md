@@ -7,6 +7,20 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- **The static musl binary allocates with mimalloc.** Every `malloc()` and
+  `free()` of the binary (PHP's own memory comes from its allocator as
+  before; the rest is the libraries', Go's calls into C and Cairo's
+  messages between threads) is mimalloc's (v3.7.2, hardened: guard pages,
+  encoded free lists, a check of each free), linked in the place of musl's,
+  which takes one lock for all threads and maps and unmaps each block of a
+  few KiB. Measured side by side against the same build with musl's: 4.1%
+  less CPU for a Symfony page with a query, 4.6% for a plain PHP page with a
+  MySQL query, 3.3% for a plain hello, 1.3% for a Symfony hello, a Laravel
+  page the same, for 4 to 6 MB more memory a server. The glibc binary keeps
+  glibc's allocator.
+
 ### Fixed
 
 - `install.sh` with a `gh` that cannot check an attestation (one from

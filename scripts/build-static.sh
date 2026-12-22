@@ -11,9 +11,9 @@
 # binary (<output>-dev.tar.gz, PHP installed under /opt/cairo/phpA.B).
 #
 # Usage: scripts/build-static.sh [php-version] [output]
-#   PHP_SRC, CURL_SRC, LIBZIP_SRC, ICU_SRC, ONIG_SRC, PG_SRC   unpacked sources to use instead of downloading
+#   PHP_SRC, CURL_SRC, LIBZIP_SRC, ICU_SRC, ONIG_SRC, PG_SRC, MIMALLOC_SRC   unpacked sources to use instead of downloading
 #   CURL_VERSION, CURL_SHA256   a library's release to build in, and the SHA-256 of its archive
-#                       (the same for LIBZIP, ICU, ONIG and PG)
+#                       (the same for LIBZIP, ICU, ONIG, PG and MIMALLOC)
 #   PHP_EXTENSIONS      configure flags for the extensions (default below)
 #   EXTRA_EXTENSIONS    configure flags added to those, for PHP's own extensions
 #                       left out by default and for the PECL ones below
@@ -80,6 +80,10 @@ ONIG_VERSION="${ONIG_VERSION:-6.9.10}"
 ONIG_SHA256="${ONIG_SHA256:-2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05}"
 PG_VERSION="${PG_VERSION:-19.0}"
 PG_SHA256="${PG_SHA256:-a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d}"
+# mimalloc's source archive of a release, from its release assets (the
+# release of a v3 version is tagged with it).
+MIMALLOC_VERSION="${MIMALLOC_VERSION:-3.7.2}"
+MIMALLOC_SHA256="${MIMALLOC_SHA256:-8be39ceb19198426d24cb9acaa42a79059c6e2d61098836e83e331bf99b3d696}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
 WORK="${WORK:-$(mktemp -d)}"
@@ -254,6 +258,41 @@ fi
 mark icu
 fi
 
+# mimalloc in the place of musl's allocator, for every malloc() and free()
+# of the binary (PHP's own memory comes from its zend_alloc, which maps its
+# chunks itself; the rest is libraries', Go's calls into C and Cairo's
+# messages between threads). musl's allocator takes one lock for all
+# threads, takes many times longer for a small block, and maps and unmaps
+# each block over a few KiB: a request made the server do that again and
+# again. It is built as one object of mimalloc's own (src/static.c), which
+# the link takes before libc, hardened (MI_SECURE=4: guard pages, encoded
+# free lists, a check of each free), and it reads none of its options from
+# the environment but those that only report (MI_SECURE_ENV). It asks for
+# no huge pages for its own memory and gives memory back a page at a time
+# (MI_NO_THP, MI_DEFAULT_ALLOW_THP=1): with them, a server kept 16 to 28 MB
+# more than with musl's allocator, as huge pages that the kernel split and
+# kept, and the code and opcache's memory are on huge pages all the same
+# (hugecode.c, hugepages.c). The link checks that no part of musl's
+# allocator was taken. C++'s new and delete
+# stay libstdc++'s (MI_NO_OVERRIDE_CXX: they are in libstdc++.a too, which
+# the link has for ICU), and those call malloc() and free(). Not beside a
+# shared glibc, whose allocator has none of that cost.
+STATIC_MALLOC=""
+if [ -z "$GLIBC" ]; then STATIC_MALLOC="$DEPS/lib/mimalloc.o"; fi
+if [ -n "$STATIC_MALLOC" ] && ! built "mimalloc-$MIMALLOC_VERSION"; then
+  if [ -z "${MIMALLOC_SRC:-}" ]; then
+    archive="mimalloc-v${MIMALLOC_VERSION}-source.tar.gz"
+    fetch "https://github.com/microsoft/mimalloc/releases/download/v${MIMALLOC_VERSION}/$archive" "$MIMALLOC_SHA256" keep
+    # The archive unpacks into a directory named after the commit.
+    MIMALLOC_SRC="$WORK/$(tar -tzf "$WORK/$archive" | awk -F/ 'NR == 1 { print $1 }')"
+    rm -f "$WORK/$archive"
+  fi
+  mkdir -p "$DEPS/lib"
+  "${CC:-cc}" -O2 -DNDEBUG -DMI_SECURE=4 -DMI_SECURE_ENV=1 -DMI_NO_THP -DMI_DEFAULT_ALLOW_THP=1 -DMI_MALLOC_OVERRIDE=1 -DMI_NO_OVERRIDE_CXX -DMI_LIBC_MUSL=1 -fPIC -ftls-model=initial-exec \
+    -fno-builtin-malloc -I"$MIMALLOC_SRC/include" -c "$MIMALLOC_SRC/src/static.c" -o "$STATIC_MALLOC"
+  mark "mimalloc-$MIMALLOC_VERSION"
+fi
+
 if [ "${STAGE:-}" = libs ]; then
   # Keep only the installed libraries: what PHP is built with comes after
   # them, so a change of its extensions leaves this stage as it is.
@@ -412,7 +451,7 @@ if [ -z "$GLIBC" ]; then
   # is linked in (see internal/sapi/nonblock_libc.c).
   WRAP="$WRAP -Wl,--wrap=res_search -Wl,--wrap=getnameinfo"
   export CGO_LDFLAGS="$WRAP -Wl,--start-group $LIBS -Wl,--end-group -lstdc++ -lm"
-  EXTLDFLAGS="-static -Wl,-Map=$WORK/cairo.map"
+  EXTLDFLAGS="-static $STATIC_MALLOC -Wl,-Map=$WORK/cairo.map"
   # What cairo-ext compares the symbols of an extension with: all of it.
   EXT_CHECK_LIBS="-L$PREFIX/lib -L$DEPS/lib $LIBS -lstdc++ -lm -lc"
   EXT_CHECK_SHARED=""
@@ -597,6 +636,13 @@ fi
 # among them means the binary's was not linked, and nothing else would tell.
 if [ -n "$STATIC_MEMMOVE" ] && [ "$(grep -c 'libc\.a(mem\(cpy\|move\)\.' "$WORK/cairo.map" || true)" != 0 ]; then
   echo "the binary copies with libc's memcpy(): internal/sapi/memmove.c is not in it" >&2
+  exit 1
+fi
+# The same for the allocator: a part of musl's beside mimalloc would give
+# memory that the other one frees.
+musl_malloc='libc\.a(\(malloc\|free\|calloc\|libc_calloc\|lite_malloc\|realloc\|reallocarray\|aligned_alloc\|memalign\|posix_memalign\|valloc\|malloc_usable_size\|donate\|replaced\)\.'
+if [ -n "$STATIC_MALLOC" ] && [ "$(grep -c "$musl_malloc" "$WORK/cairo.map" || true)" != 0 ]; then
+  echo "the binary has musl's allocator beside mimalloc: $(grep -o "$musl_malloc[a-z]*)" "$WORK/cairo.map" | sort -u | tr '\n' ' ')" >&2
   exit 1
 fi
 

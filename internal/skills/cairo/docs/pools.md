@@ -72,6 +72,17 @@ A connection is reset before another fiber uses it:
 - A connection whose reset throws, or leaves a transaction open, is
   dropped, and the pool opens a new one.
 
+Everything else a request did to its connection reaches the next request
+that has it, as with any pool: session variables and settings (`SET @var`,
+`SET time_zone`, `SET search_path`, `USE`), the transaction isolation set
+for the session, temporary tables, the locks a session holds
+(`GET_LOCK()`, `pg_advisory_lock()`) and prepared statements. Set what a
+request needs in every request that needs it, release what it takes, or
+have `reset:` clear the session (PostgreSQL's `DISCARD ALL`). MySQL and
+MariaDB have no SQL statement that clears a session, and PDO no way to ask
+for it: where requests must not see each other's session there, give each
+request a connection of its own instead of a pool.
+
 ## Retiring connections
 
 ```php

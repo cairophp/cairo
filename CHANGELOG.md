@@ -7,6 +7,39 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-22
+
+The builder image compiles PHP extensions into an app's static binary:
+those that `cairo.yml`'s `build:` names and `cairo.lock` pins (one of
+PHP's own, a PECL package, a PIE package or a folder of the app's), which
+the cairo CLI's `cairo ext add` and `cairo build` drive. `cairo serve`
+runs its code on huge pages, and a new world costs what its requests
+change. The files and the images of a release carry GitHub's build
+provenance, which `install.sh` and the CLI check, and a release is made
+from a tag on `main` that only the repository's admins can push. The
+binaries have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1, php.net's security
+releases. Much of the rest is what a security review of the runtime, the
+builder and the release found, each closed with its test: the last error
+of a call and what an offload job starts with are each request's own,
+`cairo.yml` and the admin socket are taken only where they are the
+user's, and the builder compiles an app's code as a user who cannot
+change the image.
+
+**Upgrading from 0.18.** Most apps change nothing. The glibc binaries
+(`-gnu`) need glibc 2.38 or newer (Debian 13, Ubuntu 24.04, RHEL 10) and
+no longer run on Debian 12: use the static binary or an image there.
+`cairo serve` copies its code onto huge pages as it starts (9 to 12 MB
+more RSS; `--huge-pages=false` leaves it, which a profiler needs).
+`cairo serve` and `cairo admin` read their flags on either side of the
+server file, where a flag after the file was dropped before. The binary
+run as PHP reads only the `cairo.yml` that `CAIRO_CONFIG` names. A build
+with `PECL_EXTENSIONS` names each package's SHA-256. `install.sh` and the
+CLI refuse a release after 0.18.0 that shows no attestation. Update the
+stubs package to `^0.19`, and the tags of the image and of the builder
+image to `0.19`. The cairo CLI is 0.2.0; a Laravel app updates
+`cairophp/laravel` to 0.5.1, an app on Octane `cairophp/laravel-octane`
+to 0.6.1, and a Symfony app `cairophp/symfony-runtime` to 0.3.1.
+
 ### Added
 
 - `compress(skipPrivate: true)` (cairo.yml `compress: {skip_private: true}`):
@@ -14,6 +47,114 @@ change the PHP API; patch versions do not.
   has a cookie or an `Authorization` header leaves uncompressed, so a
   signed-in user's pages do not leak a secret through their compressed size
   (BREACH). Off by default.
+- The assets of a release have GitHub's build provenance attestations:
+  `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
+  workflow run and commit built a file. The release carries them as
+  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
+  `cairo-builder`) have theirs beside them in the registry.
+- `install.sh` checks the downloads against the release's attestation where
+  GitHub's CLI (`gh`) is installed and signed in: made by the release
+  workflow at the commit of the release's tag, and it refuses what that does
+  not vouch for. Every release after 0.18.0 has an attestation, so one that
+  shows none is refused with or without `gh`. Without `gh` the script says
+  that it goes by `SHA256SUMS` alone. `CAIRO_REQUIRE_ATTESTATION=1` installs
+  nothing that was not checked (a release from before attestations, or no
+  `gh`), and `=0` also installs a release whose attestation is missing.
+- The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
+  extensions into the static binary: `cairo-build --extensions LOCK` builds
+  the `extensions` of an app's `cairo.lock` on the PHP and libraries of the
+  image, so a build compiles the extensions and links, where a build of
+  `Dockerfile.static` with other extensions builds PHP and the Go packages
+  again. An extension is one of PHP's own that the
+  release leaves out, a PECL package pinned by the SHA-256 of its archive,
+  a PIE package (Packagist's type `php-ext`) pinned by its commit and the
+  hash of its files, or a folder of the app's; each source is checked
+  against its pin before it is unpacked, and nothing of PIE's own program
+  runs. A Zend extension, a PIE package that is not thread-safe or not for
+  Linux, an extension the binary has, and one that defines a name the
+  binary defines are refused, and the binary is run with its extensions
+  before it is kept. `cairo version` names each extension with what pinned
+  it. `cairo-build fetch` does what needs the network first, so that the
+  build after it needs none, and `--strict` also stops on Packagist's
+  advisories of a PIE package. An app's build runs as the image's user
+  `builder`, who cannot change its libraries and PHP, or put others in
+  their place: the directory that holds both stays root's, and the user
+  only makes its own files there.
+- `cairo.yml`'s `build:` names what the builder compiles in:
+  `build.pie` (a PIE package, with a version constraint and configure
+  options), `build.folders` (an extension in a folder of the app's) and
+  `build.apk` (the Alpine packages of the static libraries they need).
+  They are checked with the rules of `cairo.lock`'s entries, and so are
+  `build.extensions` (a name is a letter, then letters, digits and `_`)
+  and `build.pecl` (a name, or name-version).
+- The native image (`-trixie`) has `cairo-ext sources`, which fetches the
+  pinned sources of an app's `cairo.lock` and checks each as the builder
+  does, and leaves it where the image's `docker-php-ext-install` builds an
+  extension: the cairo CLI's Debian build (`cairo build --debian`) builds
+  the same sources as the static one.
+- The skills tell agents of the CLI's `cairo ext add --pie` and
+  `--folder`, `cairo ext update` and `check`, `cairo build --debian` and
+  `--strict` and `cairo docker --scratch`, and to show a person the
+  repository and commit of a new PIE package before its pin is committed.
+
+### Changed
+
+- **`cairo serve` runs its code on huge pages.** Before Go starts, the
+  server copies the code that requests run (Go's, Cairo's and PHP's, in the
+  binary or in `libphp.so`) into memory that the kernel puts on pages of
+  2 MiB, and the copy takes the code's place: the CPU caches the addresses
+  of a few hundred pages of code, a request runs through more than that of
+  4 KiB each, and on huge pages a Laravel, a Symfony and a plain PHP page
+  measured 1.3 to 3.6% less CPU (2.4 to 3.6% on Laravel and Symfony). Each
+  server has the code in its own memory then (28 MiB of the static binary;
+  its RSS grew by 9 to 12 MB) and starts in the same time.
+  `--huge-pages=false` and `CAIRO_HUGE_PAGES=off` leave it in its files, and
+  `cairo php` always does, as does a server whose kernel maps a file's code
+  on huge pages by itself (a file just written, on a file system and a
+  kernel that cache it in pages that large). A profiler such as `perf` finds
+  no symbols for the code that moved: profile a server with
+  `--huge-pages=false`. Where the move fails, the server says so and runs
+  the code as it was.
+
+- **A new world costs what its requests change.** A world that does not run
+  keeps only the values of the static properties that are not the declared
+  ones, each with its slot, where it kept every one: a booted Laravel app
+  has 1,851 of them and changes a few dozen in a request, and each new
+  world copied all of them in and freed all of them again. A switch
+  between two worlds still looks at every slot.
+
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
+- `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
+  takes each package as `name-version=sha256`, the SHA-256 of its archive
+  on pecl.php.net, and the build stops on a package with no sum or another
+  one. PHP's own source is checked the same way, against
+  `scripts/php-sha256`; a PHP version that is not listed there needs
+  `PHP_SHA256`.
+- PHP's source comes from php.net's archive of the release, the file
+  whose SHA-256 php.net lists, instead of the archive GitHub makes of a tag
+  when it is asked for, whose bytes GitHub does not promise to keep.
+- `Dockerfile.static` and `Dockerfile.gnu` build the C libraries in a step
+  of their own (`STAGE=libs` of `scripts/build-static.sh`), ahead of
+  `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
+  other extensions builds PHP again and finds ICU, curl, libpq and libzip
+  in Docker's cache.
+- **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
+  Debian 12) and need glibc 2.38 or newer, where it was 2.36: Debian 13,
+  Ubuntu 24.04, RHEL 10 and the distributions of their time. They no longer
+  run on Debian 12: use the static binary or an image there. The static
+  binaries and the images are as they were.
+- The static binaries have ICU 79.1 (from 74.2), with its newer locale
+  data: a date, a number or a sort order of ext/intl can differ where
+  Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip
+  1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
+  (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
+  1.97.0).
+- The Go modules are their newest releases, among them
+  `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
+  `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
+- CI tests against MariaDB 13.1, PostgreSQL 19 and Redis 8.12 (11.4, 16 and
+  7.4 before).
 
 ### Fixed
 
@@ -246,117 +387,6 @@ change the PHP API; patch versions do not.
 - A security advisory whose affected versions cannot be read no longer
   hides the others: it is reported by its id as one that may apply, beside
   those that do, and `--strict` stops on either.
-
-### Changed
-
-- **`cairo serve` runs its code on huge pages.** Before Go starts, the
-  server copies the code that requests run (Go's, Cairo's and PHP's, in the
-  binary or in `libphp.so`) into memory that the kernel puts on pages of
-  2 MiB, and the copy takes the code's place: the CPU caches the addresses
-  of a few hundred pages of code, a request runs through more than that of
-  4 KiB each, and on huge pages a Laravel, a Symfony and a plain PHP page
-  measured 1.3 to 3.6% less CPU (2.4 to 3.6% on Laravel and Symfony). Each
-  server has the code in its own memory then (28 MiB of the static binary;
-  its RSS grew by 9 to 12 MB) and starts in the same time.
-  `--huge-pages=false` and `CAIRO_HUGE_PAGES=off` leave it in its files, and
-  `cairo php` always does, as does a server whose kernel maps a file's code
-  on huge pages by itself (a file just written, on a file system and a
-  kernel that cache it in pages that large). A profiler such as `perf` finds
-  no symbols for the code that moved: profile a server with
-  `--huge-pages=false`. Where the move fails, the server says so and runs
-  the code as it was.
-
-- **A new world costs what its requests change.** A world that does not run
-  keeps only the values of the static properties that are not the declared
-  ones, each with its slot, where it kept every one: a booted Laravel app
-  has 1,851 of them and changes a few dozen in a request, and each new
-  world copied all of them in and freed all of them again. A switch
-  between two worlds still looks at every slot.
-
-- `Cairo\Native::call()` takes one or two arguments, as its signature says:
-  a third throws `ArgumentCountError`, as for every internal function.
-- `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
-  takes each package as `name-version=sha256`, the SHA-256 of its archive
-  on pecl.php.net, and the build stops on a package with no sum or another
-  one. PHP's own source is checked the same way, against
-  `scripts/php-sha256`; a PHP version that is not listed there needs
-  `PHP_SHA256`.
-- PHP's source comes from php.net's archive of the release, the file
-  whose SHA-256 php.net lists, instead of the archive GitHub makes of a tag
-  when it is asked for, whose bytes GitHub does not promise to keep.
-- `Dockerfile.static` and `Dockerfile.gnu` build the C libraries in a step
-  of their own (`STAGE=libs` of `scripts/build-static.sh`), ahead of
-  `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
-  other extensions builds PHP again and finds ICU, curl, libpq and libzip
-  in Docker's cache.
-- **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
-  Debian 12) and need glibc 2.38 or newer, where it was 2.36: Debian 13,
-  Ubuntu 24.04, RHEL 10 and the distributions of their time. They no longer
-  run on Debian 12: use the static binary or an image there. The static
-  binaries and the images are as they were.
-- The static binaries have ICU 79.1 (from 74.2), with its newer locale
-  data: a date, a number or a sort order of ext/intl can differ where
-  Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip
-  1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
-  (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
-  1.97.0).
-- The Go modules are their newest releases, among them
-  `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
-  `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
-- CI tests against MariaDB 13.1, PostgreSQL 19 and Redis 8.12 (11.4, 16 and
-  7.4 before).
-
-### Added
-
-- The assets of a release have GitHub's build provenance attestations:
-  `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
-  workflow run and commit built a file. The release carries them as
-  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
-  `cairo-builder`) have theirs beside them in the registry.
-- `install.sh` checks the downloads against the release's attestation where
-  GitHub's CLI (`gh`) is installed and signed in: made by the release
-  workflow at the commit of the release's tag, and it refuses what that does
-  not vouch for. Every release after 0.18.0 has an attestation, so one that
-  shows none is refused with or without `gh`. Without `gh` the script says
-  that it goes by `SHA256SUMS` alone. `CAIRO_REQUIRE_ATTESTATION=1` installs
-  nothing that was not checked (a release from before attestations, or no
-  `gh`), and `=0` also installs a release whose attestation is missing.
-- The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
-  extensions into the static binary: `cairo-build --extensions LOCK` builds
-  the `extensions` of an app's `cairo.lock` on the PHP and libraries of the
-  image, so a build compiles the extensions and links, where a build of
-  `Dockerfile.static` with other extensions builds PHP and the Go packages
-  again. An extension is one of PHP's own that the
-  release leaves out, a PECL package pinned by the SHA-256 of its archive,
-  a PIE package (Packagist's type `php-ext`) pinned by its commit and the
-  hash of its files, or a folder of the app's; each source is checked
-  against its pin before it is unpacked, and nothing of PIE's own program
-  runs. A Zend extension, a PIE package that is not thread-safe or not for
-  Linux, an extension the binary has, and one that defines a name the
-  binary defines are refused, and the binary is run with its extensions
-  before it is kept. `cairo version` names each extension with what pinned
-  it. `cairo-build fetch` does what needs the network first, so that the
-  build after it needs none, and `--strict` also stops on Packagist's
-  advisories of a PIE package. An app's build runs as the image's user
-  `builder`, who cannot change its libraries and PHP, or put others in
-  their place: the directory that holds both stays root's, and the user
-  only makes its own files there.
-- `cairo.yml`'s `build:` names what the builder compiles in:
-  `build.pie` (a PIE package, with a version constraint and configure
-  options), `build.folders` (an extension in a folder of the app's) and
-  `build.apk` (the Alpine packages of the static libraries they need).
-  They are checked with the rules of `cairo.lock`'s entries, and so are
-  `build.extensions` (a name is a letter, then letters, digits and `_`)
-  and `build.pecl` (a name, or name-version).
-- The native image (`-trixie`) has `cairo-ext sources`, which fetches the
-  pinned sources of an app's `cairo.lock` and checks each as the builder
-  does, and leaves it where the image's `docker-php-ext-install` builds an
-  extension: the cairo CLI's Debian build (`cairo build --debian`) builds
-  the same sources as the static one.
-- The skills tell agents of the CLI's `cairo ext add --pie` and
-  `--folder`, `cairo ext update` and `check`, `cairo build --debian` and
-  `--strict` and `cairo docker --scratch`, and to show a person the
-  repository and commit of a new PIE package before its pin is committed.
 
 ### Security
 
@@ -2953,7 +2983,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/cairophp/cairo/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/cairophp/cairo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/cairophp/cairo/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/cairophp/cairo/compare/v0.16.0...v0.16.1

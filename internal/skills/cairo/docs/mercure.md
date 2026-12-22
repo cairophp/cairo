@@ -132,6 +132,11 @@ does it. A token must expire, so make them as they are needed. The hub
 answers 401 for a token it does not trust and 403 for one that does not
 allow what was asked.
 
+The hub checks a token's signature, its expiry and its audience, and not
+when it says it was issued (`iat`): a token whose `iat` is in the future is
+taken. Only someone with the key can sign one, and they choose its expiry
+anyway, so it gives them nothing more.
+
 ## History
 
 Without `history()` nothing is kept: a client hears what is published while

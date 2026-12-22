@@ -76,7 +76,9 @@ try {
 ```
 
 It ends `$seconds` from now and keeps the values of the context it came
-from. Those seconds are all that bounds the code under it: the deadline of
+from. While its request runs, what it asks of Go runs under the request's
+context in Go too, without its end: the values that Go's middleware set
+reach it there, as they reach the request, until the request has answered. Those seconds are all that bounds the code under it: the deadline of
 the request stops nothing there, a loop included, so the time must be
 finite (`INF` throws a `ValueError`) and should be as short as the cleanup
 needs. It is for a short step on the way out, not a way around the

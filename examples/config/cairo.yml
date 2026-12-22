@@ -5,7 +5,7 @@
 #     cd examples/config && cairo serve
 #     curl localhost:8080/settings
 
-cairo: "0.18"
+cairo: "0.19"
 php: "8.4"
 
 app:

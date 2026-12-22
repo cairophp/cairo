@@ -33,7 +33,7 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [How it works](how-it-works.md)
 - [How Cairo works, animated: a request through the whole process](https://cairophp.github.io/docs/how-cairo-works.html)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.18](upgrading.md)
+- [Upgrading to 0.19](upgrading.md)
 
 ## API
 

@@ -30,8 +30,16 @@ the AGPL-3.0 and not, like Cairo, under Apache-2.0;
 source.
 
 The script picks the binary for your machine and checks it against the
-release's `SHA256SUMS` before it installs anything. `CAIRO_PHP=8.4` picks
-the binary with PHP 8.4, `CAIRO_VERSION=v0.18.0` a release and
+release's `SHA256SUMS` before it installs anything, and against the
+release's attestation (below) where GitHub's CLI, `gh`, is installed and
+signed in. Where it cannot check that, it says so and installs;
+`CAIRO_REQUIRE_ATTESTATION=1` makes it refuse instead. A release after
+0.18.0 that shows no attestation is refused with or without `gh`, because
+each of them has one (`CAIRO_REQUIRE_ATTESTATION=0` installs it all the
+same). A release up to 0.18.0 has none: the script installs it only with
+the `SHA256SUMS` it was published with, whose SHA-256 it carries, whatever
+`CAIRO_REQUIRE_ATTESTATION` says. `CAIRO_PHP=8.4` picks
+the binary with PHP 8.4, `CAIRO_VERSION=v0.19.0` a release and
 `CAIRO_INSTALL_DIR` another directory:
 
 ```sh
@@ -42,21 +50,44 @@ The binaries are named for their PHP, `cairo-php8.4-linux-amd64`, and the
 newest PHP's is also `cairo-linux-amd64`. Releases up to 0.6.0 have one
 binary, with PHP 8.5, under the plain name only. `CAIRO_LIBC=gnu` installs
 the glibc binary instead, which loads extensions, with the kit to build them
-([the glibc binary](extensions.md#the-glibc-binary)). To do the same by
+([the glibc binary](extensions.md#the-glibc-binary)). The kit is unpacked
+only into `/opt/cairo/phpA.B`, as files and folders of root's that everyone
+reads. To do the same by
 hand, download from the
 [releases page](https://github.com/cairophp/cairo/releases):
 
 ```sh
-curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.18.0/cairo-linux-amd64
-curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.18.0/SHA256SUMS
+curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.19.0/cairo-linux-amd64
+curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.19.0/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 install -m 755 cairo-linux-amd64 /usr/local/bin/cairo
 ```
 
+From 0.19, each file of a release has GitHub's build
+provenance: which workflow run and commit built it, signed by GitHub
+through Sigstore, so a file and `SHA256SUMS` that were swapped together do
+not pass. The release carries it as `attestation.sigstore.json`, and each
+image has its own beside it in the registry:
+
+```sh
+gh attestation verify cairo-linux-amd64 --repo cairophp/cairo \
+    --signer-workflow cairophp/cairo/.github/workflows/release.yml \
+    --source-digest "$(gh api repos/cairophp/cairo/commits/tags/v0.19.0 --jq .sha)"
+```
+
+The workflow vouches for every release it makes, so `--source-digest`, the
+commit of the release's tag, is what says that the file is this release's
+and not an older one's. `install.sh` and the cairo CLI check it. The images
+are checked the same way: [Checking an image](docker.md#checking-an-image).
+
+A release's files and its tag cannot change once it is published, from the
+releases published after 21 December 2026 on: what is wrong in a release is
+fixed in a new version.
+
 In a container, use the official image ([Docker](docker.md)):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.18
+FROM ghcr.io/cairophp/cairo:0.19
 COPY --chown=cairo:cairo . /app
 ```
 

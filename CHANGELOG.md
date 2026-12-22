@@ -9,6 +9,16 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A request of which something failed no longer ends its PHP thread when
+  what it left behind is freed. Cairo has PHP collect the cycles such a
+  request leaves once it is over, and what is freed then can wait (a
+  statement that PostgreSQL prepared tells the server that it is gone) or
+  throw (a destructor): the wait was refused, because the request's context
+  had ended, and either way the thread ended with a fatal error, and the
+  other requests it held failed with it. The collection now runs as cleanup
+  does, with five seconds of its own (`withoutCancel()`), what it throws is
+  logged, and in isolated mode it is over before the thread takes its next
+  request.
 - `install.sh` with a `gh` that cannot check an attestation (one from
   before `gh attestation verify --source-digest`, such as the 2.46 of
   Ubuntu's package) says that the check could not be made and installs by

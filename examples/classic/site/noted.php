@@ -14,4 +14,5 @@ final class Noted extends SessionHandler
 
 session_set_save_handler(new Noted(), false);   // false: no shutdown function writes it earlier
 session_start();
+header('Content-Type: text/plain; charset=utf-8');
 echo 'before=', $_SESSION['query'] ?? '', "\n";

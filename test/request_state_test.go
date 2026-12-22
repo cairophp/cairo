@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -230,5 +231,22 @@ func TestOutputBuffersAreTheFibers(t *testing.T) {
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("%d requests that wait 200 ms took %s on one thread: they did not run side by side", n, took)
+	}
+}
+
+// The routes that echo what the request sent answer it as text, so a
+// query with HTML in it is never a page of the server's.
+func TestRequestStateEchoesAsText(t *testing.T) {
+	s := serveRequestState(t, "session.auto_start = 1\n")
+	html := url.QueryEscape("<script>alert(1)</script>")
+	for _, path := range []string{"/login?as=" + html, "/me", "/peek?as=" + html, "/peek", "/deferred?who=" + html} {
+		resp, err := http.Get("http://" + s.addr + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if ct := resp.Header.Get("Content-Type"); resp.StatusCode != 200 || !strings.HasPrefix(ct, "text/plain") {
+			t.Fatalf("%s: %d with Content-Type %q, want 200 as text/plain", path, resp.StatusCode, ct)
+		}
 	}
 }

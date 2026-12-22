@@ -452,18 +452,29 @@ and Cairo's source of a release, which adds your Go modules and writes the
 same static binary the release has, with them inside.
 
 ```sh
-docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6 \
+docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.19-php8.6 \
   --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /app/bin/cairo
 ```
+
+Run as root, the image's own user, `cairo-build` runs the build as the
+user `builder` (uid 10001): an extension's configure and make and a Rust
+crate's build script never run as root. The folders and files it is given
+must be readable by that user, and only the binary is written where `-o`
+says. `builder` cannot change root's PHP, its libraries or its tools, but
+it can change the builder's own scripts (`cairo-build`, `build-static.sh`),
+Cairo's Go source in the image and Go's build cache: in a Dockerfile of
+your own, run no step as root after one that builds code you do not
+trust as `builder`. A build that needs no network to fetch can also run with
+`--network none`.
 
 Or as a stage of your app's image:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo-builder:0.18-php8.6 AS build
+FROM ghcr.io/cairophp/cairo-builder:0.19-php8.6 AS build
 COPY go/ /app/go/
 RUN cairo-build --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /out/cairo
 
-FROM ghcr.io/cairophp/cairo:0.18-php8.6
+FROM ghcr.io/cairophp/cairo:0.19-php8.6
 COPY --from=build /out/cairo /usr/local/bin/cairo
 COPY --chown=cairo:cairo . /app
 ```
@@ -480,7 +491,7 @@ COPY --chown=cairo:cairo . /app
 The package at the root of each module is what the binary imports: its
 `init()` registers the functions, and it imports the module's other
 packages itself. There is an image for each PHP that a release ships, on
-musl (`0.18-php8.6`: a fully static binary) and on glibc (`0.18-php8.6-gnu`:
+musl (`0.19-php8.6`: a fully static binary) and on glibc (`0.19-php8.6-gnu`:
 the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
 - **The builder's Cairo is the one you get.** Cairo is the main module of
@@ -503,7 +514,7 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
   ```console
   $ cairo version
-  cairo v0.18.0
+  cairo v0.19.0
     github.com/acme/geo v1.4.0 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=
     example.com/billing => /app/go/billing
   ```

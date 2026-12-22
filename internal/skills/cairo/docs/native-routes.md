@@ -123,9 +123,21 @@ $http->get('/api/orders/{id}', new RustRoute('orders.show'));
   runs.
 - **The request** has its method, its target (`req.uri()`: the path and
   the query), its HTTP version, its headers (with `host`) and its body.
+  The target is the request line's as the client sent it: a client can
+  send one in absolute form (`GET http://other.example/x HTTP/1.1`), and
+  then `req.uri()` has an authority that is not the `host` header. Take the
+  host from the `host` header, which the server checked, never from
+  `req.uri().authority()`.
   The body comes whole, so Cairo reads it first, as it reads one for PHP:
   within `post_max_size` (413 past it) and within the bodies the server
-  holds in memory at a time (`maxBodies()`, 503 past it).
+  holds in memory at a time (`maxBodies()`, 503 past it). It counts there
+  twice while the function runs, once for the server's copy and once for
+  the function's own, and once while the call waits for a place. So a
+  server with a Rust route needs a `maxBodies()` of twice `post_max_size`
+  at least, and does not start with less: its largest body would be
+  refused whenever it came. The answer is not counted there, as a PHP
+  route's is not: a route that answers with the body it was given holds
+  it twice more until it is sent.
 - **The response**'s status, headers and body are sent as they are. Cairo
   writes the length: a `content-length` header of yours is left out.
 - **It runs as a function that waits does**: on a thread of its own,

@@ -1,12 +1,12 @@
 # PHP API
 
-Every class and function of Cairo's PHP API in v0.18.0, with the first
+Every class and function of Cairo's PHP API in v0.19.0, with the first
 line of its documentation. The same text is in your IDE once
 [the stubs](ide.md) are installed (`composer require --dev cairophp/stubs`),
 with the examples and the exceptions each one throws. The pages of this
 reference show them at work.
 
-This page is generated from the stubs: `python3 site/api.py cairo.php v0.18.0 > api.md`.
+This page is generated from the stubs: `python3 site/api.py cairo.php v0.19.0 > api.md`.
 
 ## Cairo
 
@@ -406,7 +406,7 @@ Functions:
   Serve the PHP scripts under $dir as a web server in front of PHP-FPM does, for apps that are a set of scripts (WordPress): /a/b.php runs b.php, /x.php/more runs x.php with PATH_INFO /more, a directory runs its index.php, and a path that names nothing runs $front, the front controller ($dir/index.php by default). The other files under $dir are served by Go, as publicDir() serves them; the source of a script never is, nor hidden files. Needs App::concurrency('classic'): each request has a PHP request of its own. The script sees the superglobals, php://input, echo and header() as under PHP-FPM.
 - `sendfile(string $dir, string $prefix = ''): static`  
   Let an answer name a file under $dir, which Go then sends in its place: Response::file(), or the header X-Sendfile with the file's path, as code written for Apache sets it. Symfony's and Laravel's file responses do after BinaryFileResponse::trustXSendfileTypeHeader(). With $prefix, the header X-Accel-Redirect and a URL path under it name the file too, as code written for nginx has it. Go sends the file with ranges and If-Modified-Since while the PHP thread goes on; a path cannot leave $dir, symlinks included.
-- `compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static`  
+- `compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = [], bool $skipPrivate = false): static`  
   Compress the answers for the clients that accept it (Accept-Encoding). Go does it, for everything this server answers: the routes, the files of static(), publicDir() and sendfile(), and a stream piece by piece, each flush() ending one.
 - `maxBodies(int $bytes): static`  
   How many bytes of request bodies the server holds at once for PHP, in memory and as uploaded files: 256 MiB unless this says otherwise. A request that would pass it is answered 503 with Retry-After, so what clients send in parallel cannot grow the process or fill the disk without bound. One request's body is limited by php.ini's post_max_size, and a form by upload_max_filesize, max_file_uploads, max_input_vars, max_multipart_body_parts and file_uploads, as under PHP-FPM; its files are kept under upload_tmp_dir, in a directory that only the server can read.

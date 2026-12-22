@@ -4,9 +4,9 @@
 # modules (cairo.Func) and its library in Rust (the crate cairo), and with
 # the PHP extensions of its cairo.lock.
 #
-#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6 \
+#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.19-php8.6 \
 #     --with github.com/acme/geo@v1.2.0 --with /app/go/billing -o /app/bin/cairo
-#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.18-php8.6-rust \
+#   docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.19-php8.6-rust \
 #     --with-rust /app/rust -o /app/bin/cairo
 #
 # In two steps, the build itself needs no network: `cairo-build fetch` with

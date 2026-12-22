@@ -90,6 +90,14 @@ the jobs of every request one after the other. A `putenv()` in a job is that
 job's: the next job starts again from the environment `server.php` left on
 that thread.
 
+The same holds for the rest of what a request begins with: a job begins
+with the output buffers, the values of the registered statics and the
+default locale (`Locale::setDefault()`) that the offload thread had once
+`server.php` ran, and with no seed of `mt_srand()`. A buffer that a job left
+open is dropped with what it holds. As on a request thread, an object in a
+registered static is the same object for every job and an array is a copy,
+and the time zone and the statics nobody registered are the thread's.
+
 ## The default locale
 
 In fiber mode PHP's default locale (ext/intl: `Locale::setDefault()`, the
@@ -109,6 +117,28 @@ In isolated mode a thread has one request at a time, and the locale stays
 as a request left it, like every other ini setting there. `setlocale()` is
 the C library's and the whole process's, in every mode: do not call it in a
 request.
+
+## The last error of a call
+
+What PHP keeps of the last error of a call is each request's own too, in
+fiber and isolated mode, from Cairo 0.19: `error_get_last()`,
+`json_last_error()`, `preg_last_error()`, libxml's errors
+(`libxml_get_errors()`, and `libxml_get_last_error()` also where it reads
+libxml2's own), `openssl_error_string()`, `intl_get_error_code()` and
+`intl_get_error_message()`, `mysqli_connect_errno()` and
+`mysqli_connect_error()`, `socket_last_error()` with no socket and
+`posix_get_last_error()`. A request starts with
+none, and after a wait of any kind (a sleep, a query, an `await()`, a call
+into Go, a [time slice](time-slices.md) that made it give way) it reads what
+its own calls left, whatever the thread's other requests did meanwhile. The
+fibers of one request share it, as the code of one request does under PHP.
+An `offload()` job ([concurrency](concurrency.md)) begins with none either: the offload thread
+runs the jobs of every request, and a job does not read what the job before
+it left.
+
+It needs no registration and costs nothing while the requests that take
+turns on a thread hold no error. Between two requests that each hold one,
+it is moved at the switch: about half a microsecond for each wait.
 
 ## Finding statics that hold request state
 
@@ -227,9 +257,14 @@ When the fibers of two worlds take turns, the values move as the registered
 statics do above, for every static of the app at once. With 300 static
 properties, about what a booted Laravel app has (280), entering a world and
 leaving it again took 1.4 µs (two moves, about 2 ns a static each), and with
-1,000 it took 6 to 8 µs. A thread whose next fiber runs in the
-world it ran before moves nothing, and a server that makes no `World` pays
-nothing: `sleep(0)` and `async()` cost the same as before on it.
+1,000 it took 6 to 8 µs. A world that does not run keeps only the values
+that are not the declared ones, so a new world, which starts with the
+declared values, costs what its code changes: with 3,000 statics of which
+a request changes 30, making a world, running it and freeing it took 11 µs,
+where it took 15 when a world kept every value. A thread whose next fiber
+runs in the world it ran before moves nothing, and a server that makes no
+`World` pays nothing: `sleep(0)` and `async()` cost the same as before on
+it.
 `examples/worlds` has a framework in miniature with its pool of booted apps.
 
 ### One booted app for all the requests of a thread
@@ -293,9 +328,10 @@ final class Worlds
   inside a world it throws an `Error`. It returns how many values a world
   has now, statics and properties together.
 
-A switch between two worlds moves every one of those values, the kept
-properties at the same cost as the statics: entering a world and leaving it
-again took 1.1 µs with 300 values, 3.5 µs with 1,000 and 10 µs with 3,000
+A switch between two worlds looks at every one of those values and moves
+those that are not what the thread booted, the kept properties at the same
+cost as the statics: entering a world and leaving it again took 1.1 µs
+with 300 values, 3.5 µs with 1,000 and 10 µs with 3,000
 (PHP 8.6, two moves each). A Laravel app with 46 packages has about 3,100.
 `examples/worlds/shared.php` has an app in miniature that is booted once and
 served in a world for each request in flight.

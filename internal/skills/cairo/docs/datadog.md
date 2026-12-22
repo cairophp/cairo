@@ -60,7 +60,7 @@ What arrives for a request:
 - the spans of the tasks the request starts with
   [`async()`](concurrency.md), in the same trace;
 - a trace that the caller began, continued: Cairo hands the request's
-  headers to the tracer.
+  headers to the tracer (below).
 
 A gRPC call has the same, with `grpc.server` as its root span, the service
 and the method as its resource (`helloworld.Greeter/SayHello`) and the
@@ -125,6 +125,43 @@ try {
     \DDTrace\close_span();
 }
 ```
+
+### Trace headers that a client sends
+
+The tracer reads a request's `x-datadog-*`, `traceparent`, `tracestate` and
+`baggage` headers as they arrive, as it does under PHP-FPM: a client can
+choose the trace id, ask for its request to be sampled and add baggage to
+the trace. That reaches the traces and the Datadog bill, nothing else of the
+request. Where those headers should come only from your own services, take
+them off at the proxy in front of Cairo. With nginx:
+
+```nginx
+location / {
+    proxy_set_header x-datadog-trace-id "";
+    proxy_set_header x-datadog-parent-id "";
+    proxy_set_header x-datadog-origin "";
+    proxy_set_header x-datadog-sampling-priority "";
+    proxy_set_header x-datadog-tags "";
+    proxy_set_header traceparent "";
+    proxy_set_header tracestate "";
+    proxy_set_header baggage "";
+    proxy_pass http://127.0.0.1:8080;
+}
+```
+
+With Caddy:
+
+```caddyfile
+reverse_proxy 127.0.0.1:8080 {
+    header_up -x-datadog-*
+    header_up -traceparent
+    header_up -tracestate
+    header_up -baggage
+}
+```
+
+Cairo's own tracing ([`$app->tracing()`](observability.md)) does not let a
+caller decide whether a trace is recorded, and takes no baggage in.
 
 ## Other extensions
 

@@ -181,6 +181,11 @@ sets one.
   directory whose files may be sent, and may be called more than once. A
   path outside them, through `..` or through a symlink that leaves the
   directory, is answered with 404 and a line in the log.
+- **Folders that begin with a dot.** A file under one (`$dir/.private/a.pdf`)
+  is sent when the app's header names it: `sendfile()` is a place the app's
+  code chooses from, as an nginx `internal` location is, where `static()`
+  and `publicDir()`, which a client chooses from, refuse such names. Keep
+  what no answer may send out of the declared directory.
 - **`X-Sendfile`.** `Response::file()` is the header `X-Sendfile` with the
   file's path, which code written for Apache already sets. Classic PHP does
   it with `header('X-Sendfile: ' . $path)`.

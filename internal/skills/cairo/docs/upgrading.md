@@ -1,30 +1,97 @@
-# Upgrading to 0.18
+# Upgrading to 0.19
 
-0.18 brings the [cairo CLI](cairo-cli.md), the command you type in an app
-on Linux, macOS and Windows: it installs the Cairo an app names and runs it.
-An app's settings can live in one file, [cairo.yml](configuration.md), and
-a running server answers an [admin API](admin-api.md) on a Unix socket.
-[Native routes](native-routes.md) are HTTP routes that Go or Rust answers
-with no PHP thread. In fiber mode, a request that computes for 5 ms gives
-way to the other requests of its thread ([time slices](time-slices.md)),
-and Datadog's tracer gives each request its own trace with nothing to set
-([Datadog](datadog.md)). Nothing changes in most apps' code; what can be
-different once you run it is below. This page lists, release by release,
-what to change when you upgrade; the
+0.19 builds PHP extensions into an app's static binary: `cairo ext add`
+pins an extension of PHP's own, a PECL package, a PIE package or a folder
+of the app's in `cairo.lock`, and `cairo build` compiles what the lock
+pins with the builder image ([Extensions](extensions.md),
+[cairo CLI](cairo-cli.md)). `cairo serve` runs its code on huge pages, a
+new world costs what its requests change, and the files and images of a
+release carry GitHub's build provenance, which `install.sh` and the CLI
+check ([Installation](install.md), [Docker](docker.md)). The binaries have
+PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1, php.net's security releases, and the
+release closes what a security review of Cairo found. Nothing changes in
+most apps' code; what can be different once you run it is below. This
+page lists, release by release, what to change when you upgrade; the
 [CHANGELOG](https://github.com/cairophp/cairo/blob/main/CHANGELOG.md) has
 every change.
 
-First, the versions: the image tag `ghcr.io/cairophp/cairo:0.18`, the stubs
-`cairophp/stubs:^0.18` ([Stability](stability.md) says why to pin the
-minor version), and for an app with native functions the builder image
-`ghcr.io/cairophp/cairo-builder:0.18`, with which it builds its binary
-again. A Laravel app takes `cairophp/laravel` `^0.5`, an app on Octane
-`cairophp/laravel-octane` `^0.6`, and a Symfony app
+First, the versions: the image tag `ghcr.io/cairophp/cairo:0.19`, the stubs
+`cairophp/stubs:^0.19` ([Stability](stability.md) says why to pin the
+minor version), and for an app with native functions or extensions of its
+own the builder image `ghcr.io/cairophp/cairo-builder:0.19`, with which it
+builds its binary again. The cairo CLI is 0.2. A Laravel app updates
+`cairophp/laravel` to 0.5.1, an app on Octane `cairophp/laravel-octane` to
+0.6.1, and a Symfony app `cairophp/symfony-runtime` to 0.3.1
+(`composer update` takes them: the constraints stay `^0.5`, `^0.6` and
+`^0.3`).
+
+## From 0.18
+
+Nothing to change for most apps. What is different once you run it:
+
+- **The glibc binaries (`-gnu`) need glibc 2.38 or newer.** They are built
+  on Debian 13 and run on Debian 13, Ubuntu 24.04, RHEL 10 and the
+  distributions of their time, no longer on Debian 12: use the static
+  binary or an image there. The static binaries and the images are as
+  they were.
+- **`cairo serve` copies its code onto huge pages as it starts.** Each
+  server has the code in its own memory then (9 to 12 MB more RSS), for
+  1.3 to 3.6% less CPU a request. `--huge-pages=false` or
+  `CAIRO_HUGE_PAGES=off` leaves the code in its files, which a profiler
+  such as `perf` needs to find its symbols. `opcache.huge_code_pages` is
+  off whatever a php.ini says.
+- **Flags are read on either side of the server file.**
+  `cairo serve --threads 1 . --listen :8098` now listens on `:8098`; up to
+  0.18 a flag after the file was dropped without a word when one stood
+  before it. A second file is an error, and after `--` nothing is a flag.
+- **The binary run as PHP reads only the `cairo.yml` that `CAIRO_CONFIG`
+  names**, never the one in the current directory (the name `php` of the
+  images, or PHP's own arguments). `cairo php` and `cairo admin` read the
+  one in the current directory when the user or root owns it.
+- **An `ini:` value of `cairo.yml` is one setting whatever its
+  characters.** It is written as a quoted php.ini string; a number or a
+  size, a boolean word and an expression of the `E_` constants stay bare.
+- **The last error of a call is its request's own** in fiber and isolated
+  mode and from one offload job to the next: `error_get_last()`,
+  `json_last_error()`, `preg_last_error()`, libxml's, openssl's, intl's
+  and the others ([Request-local statics](request-local.md)). A request, and
+  an offload job, starts with none.
+- **An offload job begins as a request does**: with the output buffers,
+  the `RequestLocal` statics and the default locale that its thread had
+  before its first job, and no seed of `mt_srand()`.
+- **In isolated and classic mode a thread takes its next request once the
+  request's PHP is over**, with what runs after the answer (deferred work,
+  the code after `fastcgi_finish_request()`), not at the answer.
+- **`Adapter::toSymfony()` sets `SERVER_PORT` to the port the server
+  listens on**, never to the port of the client's Host.
+- **A Rust route's body counts twice against `maxBodies()`** while its
+  function runs, and a server with a Rust route does not start with a
+  `maxBodies()` under twice `post_max_size`.
+- **`Cairo\Native::call()` takes one or two arguments**: a third throws
+  `ArgumentCountError`.
+- **The static binaries have ICU 79.1** (from 74.2): a date, a number or a
+  sort order of ext/intl can differ where Unicode's data changed.
+- **A build with `PECL_EXTENSIONS` names each package's SHA-256**
+  (`name-version=sha256`), and stops on a package with none.
+- **`install.sh` and the CLI refuse a release after 0.18.0 that shows no
+  attestation.** Every release from 0.19.0 has one.
+  `CAIRO_REQUIRE_ATTESTATION=0` installs by `SHA256SUMS` alone.
+
+An app with extensions that `Dockerfile.static` built in can move them to
+`cairo.yml`'s `build:` and `cairo build`, which compiles the extensions
+and links, where the Dockerfile builds PHP again
+([Extensions](extensions.md)).
+
+## From 0.17
+
+0.18 brought the [cairo CLI](cairo-cli.md), [cairo.yml](configuration.md),
+the [admin API](admin-api.md), [native routes](native-routes.md),
+[time slices](time-slices.md) and Datadog's traces with nothing to set
+([Datadog](datadog.md)). A Laravel app takes `cairophp/laravel` `^0.5`, an
+app on Octane `cairophp/laravel-octane` `^0.6`, and a Symfony app
 `cairophp/symfony-runtime` `^0.3`: each serves on the server of the app's
 `cairo.yml` when it has one, and reads its native routes from
 `routes/cairo.php` (Laravel) or `config/cairo.php` (Symfony).
-
-## From 0.17
 
 Nothing to change for most apps. What is different once you run it:
 

@@ -35,7 +35,7 @@ $stream = stream_socket_client('tls://db.internal:6380', $errno, $error, 5, STRE
 
 | Options | What Go does |
 |---------|--------------|
-| `verify_peer`, `cafile`, `capath`, `allow_self_signed`, `verify_depth` | Verifies the server's certificates up to an authority: the system's, or those of `cafile` and `capath`. On unless turned off. With `allow_self_signed` a certificate that signed itself passes, and still has to be valid. `verify_depth` is how many certificates may stand above the server's own |
+| `verify_peer`, `cafile`, `capath`, `allow_self_signed`, `verify_depth` | Verifies the server's certificates up to an authority: the system's, or those of `cafile` and `capath`, and where the context names neither, those of php.ini's `openssl.cafile` and `openssl.capath`, as ext/openssl takes them. On unless turned off. With `allow_self_signed` a certificate that signed itself passes, and still has to be valid. `verify_depth` is how many certificates may stand above the server's own |
 | `verify_peer_name`, `peer_name` | Verifies that the certificate is for the host, or for `peer_name`. A check of its own, on unless turned off: with only `verify_peer` off, the name is still verified, as under PHP |
 | `peer_fingerprint` | Compares the certificate's digest, whatever the two above say: a string of an md5 or sha1 digest in hex, or an array of digests by their algorithm (`md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`), all of which must match |
 | `local_cert`, `local_pk`, `passphrase` | The client's certificate |
@@ -49,8 +49,10 @@ chooses the ciphers itself, from the list its maintainers keep; a server
 that needs one outside it is not reached), `disable_compression` (Go never
 compresses), `security_level` up to 1, the options about sessions and early
 data (`no_ticket`, `session_data`, `early_data` and their kin: Go resumes no
-session and sends no early data), the options of a server, and the names
-from before PHP 5.6 that PHP reads no more (`CN_match`).
+session and sends no early data), the options of a server, the names
+from before PHP 5.6 that PHP reads no more (`CN_match`), and `crypto_type`,
+which is no option of ext/openssl's: Predis sets it beside the method it
+passes to `stream_socket_enable_crypto()`, which is the one that counts.
 
 Refused: `psk_client_cb`, a `security_level` above 1 (Go does not promise
 OpenSSL's higher levels), an option that is not on PHP's list, and the two

@@ -82,6 +82,7 @@ $http->compress(
 | `minBytes` | 1024 | a shorter body is not compressed |
 | `types` | the text-like types: `text/*`, JSON, JavaScript, XML, SVG, fonts, WebAssembly | the media types to compress, with one `*` for any run of characters. A list replaces the default |
 | `levels` | `zstd` 1, `br` 5, `gzip` 1 | by encoding: zstd 1 to 22, Brotli 0 to 11, gzip 1 to 9 |
+| `skipPrivate` | `false` | `true`: a signed-in client's private answers leave uncompressed ([BREACH](#secrets-in-compressed-pages-breach)) |
 
 The default levels are the fastest of zstd and of gzip. A higher level buys
 a few percent of size for much more CPU at every request (see the numbers
@@ -115,6 +116,29 @@ return new Response(200, [
     'Cache-Control' => 'private, no-transform',
 ], $page);
 ```
+
+Where you cannot mark every such page, `skipPrivate` does it for the
+signed-in ones at once: an answer with `Cache-Control: private` or
+`no-store`, to a request that has a cookie or an `Authorization` header,
+leaves uncompressed. That is what a framework sends with a page that belongs
+to a session (Laravel and Symfony mark such an answer `private`, or
+`no-cache, private`), and the public pages, which hold no secret of a
+client's, are compressed as before:
+
+```php
+$http->compress(skipPrivate: true);
+```
+
+```yaml
+http:
+  - listen: ":8080"
+    compress:
+      skip_private: true
+```
+
+It is off by default, because it costs bytes: a signed-in user's pages leave
+at their full size. Turn it on for an app whose session pages echo what a
+client sent next to a secret, unless you mark those pages yourself.
 
 Symfony masks its CSRF token differently on every answer, so that token is
 safe as it is. Laravel's is the same for a whole session.

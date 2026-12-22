@@ -126,6 +126,14 @@ with a gate for each connection: a call on a client waits while another
 fiber is inside a call on the same client, and clients of their own are
 used at the same time. There is nothing to write in `server.php`.
 
+The gate is for one call. What spans several calls on one client is not
+one call: between `multi()` and `exec()`, inside a `pipeline()`, after
+`select()` or `auth()`, another fiber's command can come on the same
+client between two of yours, also when nothing of yours waits (a [time
+slice](time-slices.md) can end there). Give such work a client of its own
+(a [pool](pools.md)'s, or one made for the request), or keep the turn
+around it with `Cairo\keepTurn()`.
+
 Measured with phpredis 6.2.0, Redis 7 and PHP 8.4. Forty requests at once,
 each with six tasks on one client that read a key of their own, 240 values
 in all:

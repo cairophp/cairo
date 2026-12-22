@@ -194,8 +194,9 @@ echo '<?php echo PHP_SAPI;' | /usr/local/bin/cairo   # cli
 At a terminal, or with nothing on its standard input, `cairo` alone prints
 its usage.
 
-`serve`, `php`, `gen`, `version` and `help` are always Cairo's own commands,
-also next to a file of that name.
+Cairo's own commands (`serve`, `php`, `gen`, `funcs`, `skills`, `admin`,
+`version` and `help`) are always the commands, also next to a file of that
+name: `cairo php admin` runs a script named `admin`.
 
 ## Queue workers and other long commands
 

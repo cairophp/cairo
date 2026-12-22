@@ -95,6 +95,16 @@ connection**. Its next use fails; reconnect.
   placeholders are still parameters). Pass
   `[PDO::PGSQL_ATTR_DISABLE_PREPARES => false]` to keep server-side
   prepares. `pgsqlGetNotify(PDO::FETCH_ASSOC, 5000)` waits on the fiber.
+  For connections that live across requests (a `Cairo\Pool`, a framework's
+  connection, a persistent one), the option `'cairo.keep_statements' =>
+  true` has the server prepare a statement at its fifth use and Cairo run
+  it by name from then on, still one round trip, with no change to the
+  code: the server stops parsing and planning the same SQL for every
+  request. Off by default: behind a pooler it needs one that knows
+  prepared statements (PgBouncer session mode, or transaction mode from
+  1.21 with `max_prepared_statements`). Kept names are used only outside a
+  transaction; 256 statements a connection; SQL with values written into
+  its text is never kept, so use placeholders.
 - **Transactions end with their request.** A transaction begun with
   `beginTransaction()` and still open when the request ends (exception,
   deadline, client left) is rolled back and logged

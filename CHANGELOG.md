@@ -7,6 +7,27 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- **PostgreSQL keeps a connection's statements prepared when the
+  connection asks for it.** Cairo runs a PDO pgsql statement in one round
+  trip, and the server parsed and planned the same SQL again for every
+  request. A connection made with the option `'cairo.keep_statements' =>
+  true` has the server prepare a statement at its fifth use and runs it by
+  name from then on, still in one round trip, as the drivers of other
+  languages do: the app's code and its PDO statements are as they were. Off
+  unless the option is there, because it asks something of what stands
+  between the app and the server: a pooler that hands one server session to
+  several clients must know prepared statements (PgBouncer from 1.21 with
+  `max_prepared_statements`). A statement is run by its kept name only
+  outside a transaction, where a statement that the server no longer has,
+  or whose result has other columns after a migration, is run again as it
+  came and its caller sees nothing of it; a connection keeps 256
+  statements. Measured on one CPU beside its database, 16 connections: a
+  page of two lookups by key answered 4,600 to 5,400 requests a second and
+  6,700 to 9,400 with the option, a page of one join 4,200 to 4,400 and
+  7,200 to 8,200.
+
 ### Changed
 
 - **A time slice ends in a loop that the JIT compiled in pieces.** PHP

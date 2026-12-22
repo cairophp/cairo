@@ -403,10 +403,12 @@ export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_PHP_VERNUM=
 # libphp.a first, then what it needs. The group lets the linker go back and
 # forth between libraries that need each other. ext/intl is C++.
 # Cairo's curl hook takes over two libcurl functions by renaming calls to
-# them (see internal/sapi/curl_hook.c).
+# them (see internal/sapi/curl_hook.c), and the statements that PostgreSQL
+# keeps for a connection three of libpq's (internal/sapi/pgsql_kept.c).
 # shellcheck disable=SC2046
 LIBS="-lphp $($PHP_CONFIG --libs) $(pkg-config --libs libcurl libzip)"
 WRAP="-Wl,--wrap=curl_easy_perform -Wl,--wrap=curl_multi_wait -Wl,--wrap=curl_easy_cleanup -L$PREFIX/lib -L$DEPS/lib"
+WRAP="$WRAP -Wl,--wrap=PQexecParams -Wl,--wrap=PQfinish -Wl,--wrap=PQreset"
 if [ -z "$GLIBC" ]; then
   # The calls that wait inside libc are taken over the same way where libc
   # is linked in (see internal/sapi/nonblock_libc.c).

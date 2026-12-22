@@ -241,6 +241,16 @@ jobs:
           docker logs tx
           docker logs tx 2>&1 | grep -qF "$want"
           if docker logs tx 2>&1 | grep -qF 'socket is already in use by another fiber'; then exit 1; fi
+      # A pdo_pgsql that PHP loads comes after the binary's link, so its calls
+      # reach the binary's PQexecParams() only because the Makefile has the
+      # linker list it (internal/sapi/pgsql_kept.c), which no other job
+      # shows: the statements a connection asked to keep are kept here too.
+      - name: PostgreSQL keeps statements for a pdo_pgsql that PHP loaded
+        run: |
+          docker run --rm --network host -v "$PWD:/src:ro" -w /src/test -e CAIRO_TEST_BIN=/usr/local/bin/cairo \
+            -e CAIRO_TEST_PGSQL='pgsql:host=127.0.0.1;port=5432;dbname=cairo' \
+            -e CAIRO_TEST_PGSQL_USER=cairo -e CAIRO_TEST_PGSQL_PASSWORD=cairo \
+            --entrypoint /src/e2e.test cairo-native -test.run '^TestPgsqlKe' -test.v
       # The extensions of test/testdata/ext's cairo.lock built on it, as the
       # cairo CLI's Debian build does (cairo build --debian): cairo-ext
       # sources fetches and checks each pinned source, and the image's own

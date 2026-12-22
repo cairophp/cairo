@@ -592,6 +592,43 @@ jobs:
               fi
             done
             touch /work/probe && rm /work/probe'
+      # Started as root (the image's own user, in the docker run form that
+      # cairo-build's header shows), the builder reads what the build made
+      # with the rights of the user builder: a build that left a process
+      # which puts a link to a file of root's alone at the binary's name
+      # (ext/leftover) writes nothing where -o says, and a build that left
+      # none writes its binary there, root's and 0755 (and the kit of a
+      # glibc build, 0644), in place of the file that was there.
+      - name: The builder run as root copies out only what its user can read
+        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
+        run: |
+          app="$(mktemp -d)"
+          out="$(mktemp -d)"
+          cp -R test/testdata/ext/. "$app"
+          chmod 755 "$app"   # builder reads the app
+          for try in 1 2 3; do
+            if docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/leftover.lock -o /out/leftover 2> leftover.log; then
+              echo "the builder wrote what a build left at its binary's name" >&2
+              exit 1
+            fi
+            tail -3 leftover.log
+            if grep -q "leftover found no build" leftover.log; then
+              echo "ext/leftover found no build to stop: the step tried nothing" >&2
+              exit 1
+            fi
+            grep -q "cannot be read as the user builder: nothing was written to /out/leftover" leftover.log
+            test ! -e "$out/leftover"
+          done
+          # -o a directory: the binary is written there as cairo, in place
+          # of the file that is there, and a glibc build's kit beside it.
+          echo old > "$out/cairo"
+          docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/hello.lock -o /out
+          test "$(stat -c '%a %u' "$out/cairo")" = "755 0"
+          test "$("$out/cairo" php -r 'echo hello_world();')" = "hello 1"
+          if [ "${{ matrix.libc }}" = gnu ]; then
+            test "$(stat -c '%a %u' "$out/cairo-dev.tar.gz")" = "644 0"
+          fi
+          ls -l "$out"
       - name: Build a binary with extensions
         id: extensions
         if: ${{ !cancelled() && steps.builder.outcome == 'success' }}

@@ -9,6 +9,16 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A `catch` reads what the local variables of its function held when the
+  exception was thrown, also in code that PHP's JIT compiled. With the
+  server's default JIT on PHP 8.4 and newer, a `catch` could read an old
+  value of an integer or float local, or find it unset, after a function of
+  PHP's own threw in the same function (a flaw of PHP's tracing JIT,
+  php/php-src#24445, in the binaries of PHP 8.5 and 8.6 and in a native
+  build of 8.4). The default is now `opcache.jit = 1054` there: the tracing
+  JIT without the locals it kept in CPU registers, which measured within 1%
+  of the CPU of a plain, a Laravel and a Symfony page. A `php.ini` that
+  sets `opcache.jit = tracing` itself keeps PHP's behaviour.
 - `install.sh` with a `gh` that cannot check an attestation (one from
   before `gh attestation verify --source-digest`, such as the 2.46 of
   Ubuntu's package) says that the check could not be made and installs by

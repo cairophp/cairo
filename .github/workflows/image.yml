@@ -148,7 +148,8 @@ jobs:
           VERSION: ${{ inputs.tag }}-php${{ matrix.php }}
         run: |
           VERSION="${VERSION#v}"
-          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version)" = "cairo $TAG"
+          # Its first line: the release's binary then names the profile of its PHP.
+          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version | sed -n 1p)" = "cairo $TAG"
           test "$(docker run --rm --entrypoint php "ghcr.io/cairophp/cairo:$VERSION" -r 'echo PHP_SAPI;')" = cli
           test "$(docker run --rm --entrypoint php "ghcr.io/cairophp/cairo:$VERSION" -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')" = "$PHP"
 
@@ -255,8 +256,14 @@ jobs:
         run: |
           php="$(jq -r --arg minor "$PHP" '.[] | select(startswith($minor + "."))' .github/php-versions.json)"
           test -n "$php" || { echo "no PHP $PHP in .github/php-versions.json" >&2; exit 1; }
-          echo "php=$php" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/cairophp/cairo-builder:${TAG#v}-php$PHP${{ matrix.libc == 'gnu' && '-gnu' || '' }}" >> "$GITHUB_OUTPUT"
+          # The profile its PHP is compiled with, the one of the release's
+          # binary (scripts/pgo-profiles at the tag), which release.yml verified.
+          profile="$(scripts/pgo-profile.sh "$php" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          {
+            echo "php=$php"
+            echo "image=ghcr.io/cairophp/cairo-builder:${TAG#v}-php$PHP${{ matrix.libc == 'gnu' && '-gnu' || '' }}"
+            echo "profile=$profile"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -273,6 +280,7 @@ jobs:
           build-args: |
             PHP_VERSION=${{ steps.name.outputs.php }}
             CAIRO_VERSION=${{ inputs.tag }}
+            PGO_PROFILE=${{ steps.name.outputs.profile }}
           push: true
           tags: ${{ steps.name.outputs.image }}-${{ matrix.arch }}
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
@@ -288,6 +296,7 @@ jobs:
           build-args: |
             PHP_VERSION=${{ steps.name.outputs.php }}
             CAIRO_VERSION=${{ inputs.tag }}
+            PGO_PROFILE=${{ steps.name.outputs.profile }}
           push: true
           tags: ${{ steps.name.outputs.image }}-rust-${{ matrix.arch }}
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}

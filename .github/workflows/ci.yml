@@ -359,13 +359,23 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The profile that this PHP is compiled with (scripts/pgo-profiles),
+      # as the static job's is: the layers with PHP are the ones it kept.
+      - id: profile
+        env:
+          PHP: ${{ needs.versions.outputs.newest }}
+        run: |
+          image="$(scripts/pgo-profile.sh "$PHP" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build the builder image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
           target: builder
-          build-args: PHP_VERSION=${{ needs.versions.outputs.newest }}
+          build-args: |
+            PHP_VERSION=${{ needs.versions.outputs.newest }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           load: true
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
@@ -375,7 +385,9 @@ jobs:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
           target: builder-rust
-          build-args: PHP_VERSION=${{ needs.versions.outputs.newest }}
+          build-args: |
+            PHP_VERSION=${{ needs.versions.outputs.newest }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           load: true
           tags: cairo-builder-rust
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
@@ -428,8 +440,9 @@ jobs:
           ls -lh dist/cairo
           dist/cairo version
           dist/cairo funcs
-          test "$(dist/cairo version | sed -n 2p)" = "  rsc.io/quote v1.5.2 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y="
-          test "$(dist/cairo version | sed -n 3p)" = "  cairo.test/gomodule => /app/test/testdata/gomodule"
+          # Each module has its line, after the profile of PHP where it had one.
+          dist/cairo version | grep -xF "  rsc.io/quote v1.5.2 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y="
+          dist/cairo version | grep -xF "  cairo.test/gomodule => /app/test/testdata/gomodule"
           test "$(dist/cairo php -r 'echo Cairo\Native::call("module.hello", ["name" => "ci"]);')" = "hello ci"
           test "$(dist/cairo php -r 'echo Native\Rprobe\add(2, 3);')" = "5"
           # cargo built in the image, not in the app's directory.
@@ -510,21 +523,40 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The profile that a release compiles this PHP with
+      # (scripts/pgo-profiles), so the suite runs against what ships; none
+      # while its line says scratch.
+      - id: profile
+        run: |
+          image="$(scripts/pgo-profile.sh "${{ matrix.php }}" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build the static binary
         id: binary
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
-          build-args: PHP_VERSION=${{ matrix.php }}
+          build-args: |
+            PHP_VERSION=${{ matrix.php }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
           cache-to: ${{ env.WRITE_CACHE == 'true' && format('type=gha,scope=static-{0}-{1}-php{2},mode=max', matrix.libc, matrix.arch, matrix.php) || '' }}
       - name: Inspect it
+        env:
+          PROFILE: ${{ steps.profile.outputs.image }}
         run: |
           file dist/cairo
           ls -lh dist/cairo
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
+          # The binary names the profile its PHP was compiled with, and none
+          # where it had none.
+          dist/cairo version
+          if [ "$PROFILE" = scratch ]; then
+            test "$(dist/cairo version | grep -c 'PHP profile')" = 0
+          else
+            dist/cairo version | grep -xF "  PHP profile: $PROFILE"
+          fi
           # The newest glibc the gnu binary needs.
           if [ "${{ matrix.libc }}" = gnu ]; then objdump -T dist/cairo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1; fi
       # The release's install.sh unpacks the kit only when it passes the script's own rules.
@@ -583,7 +615,9 @@ jobs:
           context: .
           file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
           target: builder
-          build-args: PHP_VERSION=${{ matrix.php }}
+          build-args: |
+            PHP_VERSION=${{ matrix.php }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           load: true
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}

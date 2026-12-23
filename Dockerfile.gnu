@@ -5,6 +5,13 @@
 # phpize of its PHP for building extensions (see scripts/build-static.sh).
 # Built on Debian 13: the newest glibc symbol it takes is 2.38's (CI's
 # "Inspect it" prints it), so it runs where glibc is that or newer.
+
+# The profile that PHP is compiled with, as in Dockerfile.static: an image of
+# the counts of a training run (the stage pgo-counts below), which a release
+# takes by the digest that scripts/pgo-profiles pins. scratch is none.
+ARG PGO_PROFILE=scratch
+FROM ${PGO_PROFILE} AS pgo-profile
+
 FROM golang:1.27-trixie AS go
 
 # libzstd-dev is for Debian 13's OpenSSL, whose static libraries need zstd
@@ -26,9 +33,17 @@ ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
-COPY scripts/php-sha256 scripts/
+COPY scripts/php-sha256 scripts/pgo-check.sh scripts/
 COPY scripts/php-patches scripts/php-patches
-RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
+# PHP, compiled with the profile where the build names one. It is mounted
+# for this step alone and cannot be written, so no image keeps it.
+# PHP_PGO=generate is the other build of a profile: a PHP that counts what
+# it runs, for the stage pgo-train below and for no binary to serve with.
+ARG PGO_PROFILE
+ARG PHP_PGO=""
+RUN --mount=type=bind,from=pgo-profile,target=/pgo-profile \
+    if [ "$PGO_PROFILE" != scratch ]; then export PHP_PGO_PROFILE=/pgo-profile PHP_PGO_NAME="$PGO_PROFILE"; fi; \
+    STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./
 # Go's modules are the builder's user's, who may add an app's.
 ENV GOPATH=/go
@@ -90,6 +105,25 @@ RUN scripts/cairo-build --with-rust /src/examples/native-rust -o /tmp/cairo \
     && /tmp/cairo funcs | grep -q monitor.uptime \
     && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
 USER root
+
+# The first build of a profile: a binary whose PHP counts what it runs, the
+# training run with it (scripts/pgo-train: the pages of this repository's
+# own training app and classic example) and, as an image of their own, the
+# counts it left, which is what PGO_PROFILE above takes:
+#   docker build -f Dockerfile.gnu --build-arg PHP_PGO=generate --target pgo-counts -t cairo-pgo .
+# .github/workflows/pgo-profile.yml makes a release's. The training has no
+# network: what shapes the profile is in this build before it starts.
+FROM source AS pgo-train
+ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
+ARG PHP_PGO=""
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    if [ "$PHP_PGO" != generate ]; then echo "the stage pgo-train needs --build-arg PHP_PGO=generate" >&2; exit 1; fi; \
+    scripts/build-static.sh "$CAIRO_PHP_VERSION" /tmp/cairo \
+    && CGO_ENABLED=0 go build -o /tmp/pgo-train ./scripts/pgo-train
+RUN --network=none /tmp/pgo-train /tmp/cairo && ls "$WORK"/pgo/*.gcda > /dev/null
+
+FROM scratch AS pgo-counts
+COPY --from=pgo-train /work/pgo/ /
 
 FROM scratch
 COPY --from=build /out/cairo /out/cairo-dev.tar.gz /

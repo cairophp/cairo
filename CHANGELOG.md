@@ -86,6 +86,27 @@ change the PHP API; patch versions do not.
   longer be cloned or serialized: a copy shared nothing with the fibers
   that waited on the original.
 
+- **A release's PHP is compiled for what a request runs.** The static
+  binaries, the images made of them and the builder images have a PHP that
+  gcc compiled with the counts of a training run (profile-guided
+  optimization), so PHP's own code is laid out for the paths a request
+  takes. The training is pages of Cairo's own (a small app with a router,
+  templates, a model on SQLite, JSON and a validator, and the classic
+  example), served inside the build with no network, and its counts are
+  pinned by their digest for each PHP, libc and architecture
+  (`scripts/pgo-profiles`): a release is built from an input that was
+  reviewed, and with the same profile it is the same binary again. A build
+  stops on a profile of another compiler or another PHP and at a function
+  whose code changed since it was counted, and a release stops unless
+  every binary has a profile that the repository's own workflow made on
+  main. `cairo version` has a line for it, `PHP profile:`, after the
+  version, which stays its first line. Measured as CPU for a request, PHP 8.6 against the same build
+  without a profile: on musl 1.5 to 3.0% less for a Laravel page, 1.8 to
+  3.2% for a Symfony page and 1.1 to 2.0% for a plain PHP page; on glibc
+  4.2 to 5.3%, 3.0 to 4.9% and 2.1 to 2.8%. A binary of `make static` has
+  no profile unless the build names one (`PGO_PROFILE`), and an app's
+  binary from the builder has the builder's PHP.
+
 ### Fixed
 
 - A request of which something failed no longer ends its PHP thread when

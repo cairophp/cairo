@@ -17,3 +17,8 @@ http = "1"
 
 [dev-dependencies]
 serde = { version = "1.0", features = ["derive"] }
+
+# A program of its own: see the file.
+[[test]]
+name = "thread_key"
+harness = false

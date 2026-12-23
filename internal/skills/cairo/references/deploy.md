@@ -152,6 +152,17 @@ opcache; `opcache.jit = disable` turns the JIT off.
   an eBPF profiler such as Parca or Pyroscope, a uprobe or `bpftrace` on a
   function of the binary) finds none for code that moved, and a security
   agent that reports executable memory with no file reports the copy.
+- Scheduling: `cairo serve` runs its threads under Linux's batch policy
+  (`SCHED_BATCH`, no privilege needed), so that Go's threads, which wake
+  for every request and every answer, wait for a free CPU instead of
+  interrupting PHP: 3 to 10% more requests a second on 2 CPUs at full load,
+  2 to 10% less CPU a request. It costs what Go answers alone
+  while every CPU runs PHP (a static file, a cached answer, a native route,
+  a health check), which waits up to a few milliseconds there. A policy
+  set from outside (`chrt`, systemd's `CPUSchedulingPolicy=`) is kept, a
+  sandbox that refuses is logged and nothing changes, and a program the
+  app starts inherits the policy (`chrt -o 0 program` for the normal one).
+  Off: `--sched-batch=false` or `CAIRO_SCHED_BATCH=off`.
 - `GOMAXPROCS` and `GOGC` (400) are tuned automatically when unset.
 
 ## Reload and stop

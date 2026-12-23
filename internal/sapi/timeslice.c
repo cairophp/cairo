@@ -16,6 +16,7 @@
 #include <zend_observer.h>
 
 #include "last_errors.h"
+#include "sched_batch.h"
 #include "timeslice.h"
 
 // By thread id: ASKED by the watcher, taken by the thread, or left for the
@@ -392,6 +393,9 @@ static void *watch(void *arg)
 	pthread_sigmask(SIG_BLOCK, &all, NULL);
 	sigemptyset(&timers);
 	sigaddset(&timers, SLICE_SIGNAL);
+	// Where the server's threads are batch (sched_batch.go), this one is
+	// not: its wake is the one that has to come while every CPU runs PHP.
+	cairo_sched_normal_self();
 	atomic_store(&watcher_tid, (pid_t)syscall(SYS_gettid));
 	sem_post(&watcher_named);
 

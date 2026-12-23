@@ -16,7 +16,8 @@ on:
     tags: ["v*"]
 
 # Each job asks for what it does: the ones that write the release, contents:
-# write; the one that publishes it also attests its assets.
+# write; the one that publishes it also attests its assets, and the one
+# that checks the profiles reads their attestations.
 permissions:
   contents: read
 
@@ -24,9 +25,43 @@ env:
   TAG: ${{ github.ref_name }}
 
 jobs:
+  # The profile that each binary's PHP is compiled with
+  # (scripts/pgo-profiles), before anything of the release exists: every
+  # binary has one, and each was made by the pgo-profile workflow on main,
+  # as its attestation says. The list names an image by its digest, so what
+  # is verified here is what the builds below compile with.
+  profiles:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Each binary has its profile, made on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for php in $(jq -r '.[]' .github/php-versions.json); do
+            for libc in musl gnu; do
+              for arch in amd64 arm64; do
+                profile="$(scripts/pgo-profile.sh "$php" "$libc" "$arch")"
+                if [ "$profile" = scratch ]; then
+                  echo "scripts/pgo-profiles has no profile for PHP $php, $libc, $arch: a release is compiled with one" >&2
+                  exit 1
+                fi
+                gh attestation verify "oci://$profile" --repo "$GITHUB_REPOSITORY" \
+                  --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pgo-profile.yml" \
+                  --source-ref refs/heads/main
+              done
+            done
+          done
+
   # The binaries go straight onto a draft release, not through workflow
   # artifacts, so the release does not depend on the Actions storage quota.
   draft:
+    needs: profiles
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -107,6 +142,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The profile that the job profiles verified for this binary.
+      - id: profile
+        run: |
+          image="$(scripts/pgo-profile.sh "${{ matrix.php }}" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build the static binary
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -117,15 +157,18 @@ jobs:
           build-args: |
             CAIRO_VERSION=${{ env.TAG }}
             PHP_VERSION=${{ matrix.php }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
       - name: Check it
         env:
           CAIRO_TEST_BIN: ${{ github.workspace }}/dist/cairo
           CAIRO_TEST_STATIC: ${{ matrix.libc == 'musl' && '1' || '' }}
+          PROFILE: ${{ steps.profile.outputs.image }}
         run: |
           file dist/cairo
-          test "$(dist/cairo version)" = "cairo $TAG"
+          # The version, then the profile its PHP was compiled with, and no more.
+          test "$(dist/cairo version)" = "$(printf 'cairo %s\n  PHP profile: %s' "$TAG" "$PROFILE")"
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
           go test ./test -count=1 -run 'TestStaticBinary|TestPHPBuildHasOpcacheAndExtensions'
           # The release's install.sh unpacks the kit only when it passes the script's own rules.

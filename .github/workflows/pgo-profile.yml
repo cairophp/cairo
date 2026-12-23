@@ -1,0 +1,122 @@
+name: pgo-profile
+# Makes the profiles that PHP is compiled with (scripts/pgo-profiles), for
+# each PHP version of .github/php-versions.json, or the one that is named,
+# on musl and on glibc, amd64 and arm64. Each job builds a PHP that counts
+# what it runs, serves the pages of scripts/pgo-train with it, in a step of
+# the build that has no network, and pushes the counts as an image of
+# nothing else (the stage pgo-counts of Dockerfile.static and
+# Dockerfile.gnu) to ghcr.io/cairophp/cairo-pgo, attested as the builder
+# images are. Its summary has the line of scripts/pgo-profiles for it.
+#
+# It is started by hand, on main alone: a release verifies that each of its
+# profiles was made by this workflow there. A profile that gcc cannot use
+# is found by the pull request that pins it, whose CI compiles PHP with it.
+on:
+  workflow_dispatch:
+    inputs:
+      php:
+        description: A PHP version of .github/php-versions.json, such as 8.6.1 (all of them when empty)
+        required: false
+        type: string
+
+# The job that pushes asks for packages: write, and for id-token (the
+# attestation's signing certificate) and attestations: write.
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-24.04
+    outputs:
+      php: ${{ steps.list.outputs.php }}
+    steps:
+      - name: Check that it runs on main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "It runs at $GITHUB_REF: a profile is made on main, and a release takes no other" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        env:
+          PHP: ${{ inputs.php }}
+        run: |
+          if [ -n "$PHP" ]; then
+            php="$(jq -c --arg php "$PHP" 'map(select(. == $php))' .github/php-versions.json)"
+            if [ "$php" = "[]" ]; then
+              echo "no PHP $PHP in .github/php-versions.json" >&2
+              exit 1
+            fi
+          else
+            php="$(jq -c . .github/php-versions.json)"
+          fi
+          echo "php=$php" >> "$GITHUB_OUTPUT"
+
+  profile:
+    name: profile (${{ matrix.php }}, ${{ matrix.arch }}${{ matrix.libc == 'gnu' && ', gnu' || '' }})
+    needs: versions
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.versions.outputs.php) }}
+        libc: [musl, gnu]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: ghcr.io/cairophp/cairo-pgo
+      PHP: ${{ matrix.php }}
+      LIBC: ${{ matrix.libc }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A line of scripts/pgo-profiles waits for it, or the pin has no place.
+      - name: Check that the list has its line
+        run: scripts/pgo-profile.sh "$PHP" "$LIBC" "$ARCH"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # The libraries come from the layers that main's CI kept; PHP is
+      # compiled here, to count. The tag only says which run made it: the
+      # list names an image by its digest.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false   # no .dockerbuild artifact, which counts against storage
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: pgo-counts
+          build-args: |
+            PHP_VERSION=${{ matrix.php }}
+            PHP_PGO=generate
+          push: true
+          tags: ${{ env.IMAGE }}:php${{ matrix.php }}-${{ matrix.libc }}-${{ matrix.arch }}-${{ github.run_number }}.${{ github.run_attempt }}
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Its line of scripts/pgo-profiles
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest of the pushed image: $DIGEST" >&2; exit 1; }
+          echo "$PHP $LIBC $ARCH $IMAGE@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"

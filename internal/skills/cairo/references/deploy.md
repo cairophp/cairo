@@ -9,6 +9,11 @@ curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | CA
 cairo version
 ```
 
+`cairo version` prints the release on its first line; read only that line
+in a script: a release's binary names the profile its PHP was compiled with
+on the next (`PHP profile:`), and a builder's binary lists its modules and
+extensions after it.
+
 Linux on amd64/arm64 only. PHP 8.3, 8.4, 8.5, 8.6 builds; prefer 8.4+ (on
 8.3 opcache's restart cannot be seen coming and reloaded threads skip
 opcache). macOS/Windows: develop in Docker with the code mounted (restart

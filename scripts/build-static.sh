@@ -31,6 +31,20 @@
 #                       /opt/cairo/phpA.B on glibc, where the kit unpacks)
 #   WORK                build directory (default: a temporary one). Reusing
 #                       one skips the libraries and PHP already built there.
+#   PHP_PGO=generate    compile a PHP that counts what its code runs, and link
+#                       a binary that writes the counts into $WORK/pgo as it
+#                       ends: the first of the two builds of a profile (gcc's
+#                       profile-guided optimization). scripts/pgo-train is what
+#                       such a binary is run with. It is no binary to serve with
+#   PHP_PGO_PROFILE     a directory of such counts: PHP is compiled for what
+#                       they say its code does. They must be of this compiler,
+#                       this PHP version, this build directory and this code,
+#                       or nothing is built (scripts/pgo-check.sh, and gcc's
+#                       own check). A release's are pinned in
+#                       scripts/pgo-profiles
+#   PHP_PGO_NAME        what `cairo version` says the profile is (default: the
+#                       directory): the image of scripts/pgo-profiles in a
+#                       release
 #   STAGE=libs          stop after the C libraries are built and their sources
 #                       are removed
 #   STAGE=php           stop after PHP is built and its sources are removed
@@ -136,6 +150,34 @@ export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 # what is installed, so a later run only builds Cairo.
 built() { [ -e "$WORK/.built-$1" ]; }
 mark() { touch "$WORK/.built-$1"; }
+
+# PHP compiled for what its code does at run time, which takes two builds of
+# it. The first counts (PHP_PGO=generate), the second is compiled with the
+# counts of a run of the first (PHP_PGO_PROFILE). The flags are PHP's alone:
+# the C libraries and Cairo's own code are compiled as ever. Counts are added
+# atomically, because PHP's threads run the same code at once, and code that
+# the training never ran is compiled for speed all the same
+# (-fprofile-partial-training), not for size as code that is known to be cold.
+# An object with no counts is no warning (the training runs a part of PHP),
+# and counts that do not fit the code they are for are an error.
+PGO_FLAGS=""
+PGO_NAME=""
+case "${PHP_PGO:-}" in
+  "") ;;
+  generate) PGO_FLAGS="-fprofile-generate=$WORK/pgo -fprofile-update=prefer-atomic" ;;
+  *) echo "PHP_PGO=$PHP_PGO: generate is its one value (a profile is used with PHP_PGO_PROFILE)" >&2; exit 1 ;;
+esac
+if [ -n "${PHP_PGO_PROFILE:-}" ]; then
+  [ -z "$PGO_FLAGS" ] || { echo "PHP_PGO=generate and PHP_PGO_PROFILE are two builds" >&2; exit 1; }
+  PGO_FLAGS="-fprofile-use=$PHP_PGO_PROFILE -fprofile-partial-training -Wno-missing-profile -Werror=coverage-mismatch"
+  PGO_NAME="${PHP_PGO_NAME:-$PHP_PGO_PROFILE}"
+fi
+# A profile's name goes to the linker as one word.
+profile_name() { [[ "$1" =~ ^[A-Za-z0-9._/:@-]{1,255}$ ]]; }
+if [ -n "$PGO_NAME" ] && ! profile_name "$PGO_NAME"; then
+  echo "PHP_PGO_NAME: the profile needs a name of letters, digits and . _ / : @ -" >&2
+  exit 1
+fi
 
 # Downloads the archive at $1 and unpacks it into $WORK, after checking it
 # against the SHA-256 in $2 when there is one, and keeps it when $3 is keep.
@@ -315,6 +357,9 @@ if [ -z "${PHP_SRC:-}" ]; then
   fetch "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz" "$PHP_SHA256" keep
   PHP_SRC="$WORK/php-${PHP_VERSION}"
 fi
+if [ -n "${PHP_PGO_PROFILE:-}" ]; then
+  "$ROOT/scripts/pgo-check.sh" "$PHP_PGO_PROFILE" "$PHP_SRC"
+fi
 
 # Opcache. PHP 8.5 and later build it in on their own. Before 8.5 it can only
 # be built as a shared extension (opcache.so), which a static binary cannot
@@ -384,14 +429,46 @@ done
     --disable-shared \
     $NO_CLI --disable-cgi --disable-phpdbg \
     $OPCACHE ${PHP_EXTENSIONS:-$DEFAULT_EXTENSIONS} ${EXTRA_EXTENSIONS:-}
-  make -j"$JOBS"
+  if [ -n "$PGO_FLAGS" ]; then
+    # Behind PHP's own flags, where its Makefile has room for more, and not
+    # through configure, whose test programs would count too. What configure
+    # left in that room stays.
+    if ! make -j"$JOBS" \
+      EXTRA_CFLAGS="$(sed -n 's/^EXTRA_CFLAGS = //p' Makefile) $PGO_FLAGS" \
+      EXTRA_CXXFLAGS="$(sed -n 's/^EXTRA_CXXFLAGS = //p' Makefile) $PGO_FLAGS"; then
+      if [ -n "$PGO_NAME" ]; then
+        # gcc's own words for it are "coverage mismatch" and "does not
+        # match its profile data", somewhere in the output above.
+        echo "PHP did not compile with the profile $PGO_NAME. If gcc says above that a function does not match its profile, the profile is of another build of this PHP (other options, patches or libraries): it needs a new one, or none" >&2
+      fi
+      exit 1
+    fi
+  else
+    make -j"$JOBS"
+  fi
   make install
   # The directory of shared extensions, which make install leaves out where
   # PHP has none: the kit below packs it, and an app's build in the builder
   # runs as a user that cannot make it.
   mkdir -p "$("$PREFIX/bin/php-config" --extension-dir)"
 )
+# What WORK says of its PHP from here on: that it counts, and for which
+# compiler's second build, or which profile it was compiled with.
+if [ "${PHP_PGO:-}" = generate ]; then
+  mkdir -p "$WORK/pgo"
+  "$ROOT/scripts/pgo-check.sh" --compiler > "$WORK/pgo/compiler"
+elif [ -n "$PGO_NAME" ]; then
+  echo "$PGO_NAME" > "$WORK/php-profile"
+fi
 mark "php-$PHP_VERSION"
+elif [ "${PHP_PGO:-}" = generate ] && [ ! -f "$WORK/pgo/compiler" ]; then
+  # PHP is compiled once in a WORK, and a build that asks for another PHP
+  # than the one that is there would get that one without a word.
+  echo "the PHP in $WORK does not count what it runs: PHP_PGO=generate needs a WORK of its own" >&2
+  exit 1
+elif [ -n "$PGO_NAME" ] && [ "$(cat "$WORK/php-profile" 2>/dev/null || true)" != "$PGO_NAME" ]; then
+  echo "the PHP in $WORK was not compiled with the profile $PGO_NAME: PHP_PGO_PROFILE needs a WORK of its own" >&2
+  exit 1
 fi
 
 # The flag is one that PHP's headers read, not an option of its configure:
@@ -416,9 +493,10 @@ fi
 
 if [ "${STAGE:-}" = php ]; then
   # Keep only what the Go build links: the installed libraries and PHP, and
-  # PHP's source for the extensions an app adds.
+  # PHP's source for the extensions an app adds. And what a profile's build
+  # left: where the counts go, or which profile PHP was compiled with.
   find "$WORK" -mindepth 1 -maxdepth 1 ! -name deps ! -name php ! -name '.built-*' \
-    ! -name "php-$PHP_VERSION.tar.xz" -exec rm -rf {} +
+    ! -name "php-$PHP_VERSION.tar.xz" ! -name pgo ! -name php-profile -exec rm -rf {} +
   echo "libraries and PHP $PHP_VERSION built in $WORK"
   exit 0
 fi
@@ -492,6 +570,22 @@ layouts="$PHP_ARCHIVE"
 if [ -d "${PHP_SRC:-}" ]; then layouts="$PHP_SRC"; fi
 scripts/check-layouts.sh "$PHP_CONFIG" "$layouts" -I"$DEPS/include" -I"$DEPS/include/libxml2"
 TAGS="netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}"
+# A PHP that counts needs gcc's counting library, and a binary that writes the
+# counts as it ends (cmd/cairo/pgo_generate.go): a process that Go ends runs
+# none of libc's exit handlers, which is where gcc has them written.
+if [ "${PHP_PGO:-}" = generate ]; then
+  TAGS="$TAGS,pgo_generate"
+  EXTLDFLAGS="$EXTLDFLAGS -Wl,-u,__gcov_dump -lgcov"
+elif [ -f "$WORK/pgo/compiler" ]; then
+  echo "the PHP in $WORK counts what it runs (PHP_PGO=generate): its binary is for the training run alone" >&2
+  exit 1
+fi
+# The profile that the PHP in WORK was compiled with, for `cairo version`.
+PHP_PROFILE="$(cat "$WORK/php-profile" 2>/dev/null || true)"
+if [ -n "$PHP_PROFILE" ] && ! profile_name "$PHP_PROFILE"; then
+  echo "$WORK/php-profile does not name a profile" >&2
+  exit 1
+fi
 
 # What a fetch (STAGE=fetch) was made for. A build of the same inputs in the
 # same WORK after it does nothing that needs the network: the modules are in
@@ -619,9 +713,17 @@ if [ -n "${PHP_EXT_LOCK:-}" ]; then
   fi
 fi
 go build -trimpath -tags "$TAGS" \
-  -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -X main.extensions=$EXT_PROVENANCE -linkmode external -extldflags '$EXTLDFLAGS'" \
+  -ldflags "-s -w -X main.version=${CAIRO_VERSION:-dev} -X main.extensions=$EXT_PROVENANCE -X main.phpProfile=$PHP_PROFILE -linkmode external -extldflags '$EXTLDFLAGS'" \
   -o "$OUT" ./cmd/cairo
 echo "cairo ${CAIRO_VERSION:-dev} with PHP $PHP_VERSION: $OUT"
+# A PHP that counts is for the training run alone. Its binary says so in the
+# messages of gcc's counting library, which no other binary has: one that was
+# linked with such a PHP by a build that did not ask for it is not kept.
+if [ "${PHP_PGO:-}" != generate ] && [ "$(grep -c -a 'profiling:' "$OUT" || true)" != 0 ]; then
+  echo "$OUT counts what PHP runs: the PHP in $WORK was compiled with PHP_PGO=generate" >&2
+  rm -f "$OUT"
+  exit 1
+fi
 if [ -n "${RUST_MODULE:-}" ]; then
   # A library built on the crate of another release of Cairo stops the
   # binary when it starts: better here than on a server.
@@ -666,4 +768,12 @@ if [ -n "$GLIBC" ]; then
   tar -czf "$OUT-dev.tar.gz" -C / "${PREFIX#/}/bin/php-config" "${PREFIX#/}/bin/phpize" \
     "${PREFIX#/}/include/php" "${PREFIX#/}/lib/php/build" "${EXT_DIR#/}"
   echo "the headers and phpize of PHP $PHP_VERSION for extensions: $OUT-dev.tar.gz"
+fi
+
+if [ "${PHP_PGO:-}" = generate ]; then
+  # The build ran code that counts: PHP's own build runs its command line
+  # where it has one, and the binary was run above. A profile is of the
+  # training run and of nothing else.
+  find "$WORK/pgo" -name '*.gcda' -delete
+  echo "$OUT counts what PHP runs, into $WORK/pgo: scripts/pgo-train trains it"
 fi

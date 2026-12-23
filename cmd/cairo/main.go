@@ -43,12 +43,23 @@ const plainEntry = `Cairo\Internal\Plain::entry`
 
 func main() {
 	if args, ok := phpCommand(os.Args, os.Stdin); ok {
-		os.Exit(php(args, typedCairoPHP(os.Args)))
+		exit(php(args, typedCairoPHP(os.Args)))
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "cairo:", err)
-		os.Exit(1)
+		exit(1)
 	}
+	exit(0)
+}
+
+// beforeExit runs when the process ends on its own, the way main ends it.
+// Only the binary that counts what PHP runs has something to do then
+// (pgo_generate.go).
+var beforeExit = func() {}
+
+func exit(code int) {
+	beforeExit()
+	os.Exit(code)
 }
 
 func usage() {

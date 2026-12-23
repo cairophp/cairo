@@ -15,13 +15,21 @@ var modules []string
 // entry for each, separated by commas, its fields by |, the name first.
 var extensions string
 
-// printVersion is `cairo version`: the version and, for a custom build, a
-// line for each module that was added, with the version and the checksum Go
-// recorded when it built the binary, and one for each PHP extension, with
-// where its source came from and what pinned it, so that what runs can be
-// audited.
+// phpProfile names the profile that the binary's PHP was compiled with
+// (scripts/build-static.sh, -X main.phpProfile): for a release, the image
+// that scripts/pgo-profiles pins for it. Empty where PHP had none.
+var phpProfile string
+
+// printVersion is `cairo version`: the version, the profile its PHP was
+// compiled with where it had one and, for a custom build, a line for each
+// module that was added, with the version and the checksum Go recorded when
+// it built the binary, and one for each PHP extension, with where its source
+// came from and what pinned it, so that what runs can be audited.
 func printVersion() {
 	fmt.Println("cairo", version)
+	if phpProfile != "" {
+		fmt.Println("  PHP profile:", phpProfile)
+	}
 	info, _ := debug.ReadBuildInfo()
 	for _, path := range modules {
 		fmt.Println(" ", moduleLine(path, info))

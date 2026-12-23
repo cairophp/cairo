@@ -36,6 +36,20 @@ const startedAsEnv = "CAIRO_TEST_STARTED_AS"
 // The helper's exit status when the kernel does not let it set the scene.
 const noSceneStatus = 3
 
+// ownPidNamespace starts a command in a pid namespace of its own, with the
+// /proc of the one it was started from, as `unshare --pid --fork` does
+// without --mount-proc. It is no scene of the helper's: a process gets a
+// pid namespace as it is made.
+const ownPidNamespace = "pidns"
+
+func inOwnPidNamespace() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+	}
+}
+
 func init() {
 	how := os.Getenv(startedAsEnv)
 	if how == "" {
@@ -111,6 +125,11 @@ func canStartAs(t *testing.T, how string) bool {
 	if err != nil {
 		return false
 	}
+	if how == ownPidNamespace {
+		cmd := exec.Command(nothing)
+		cmd.SysProcAttr = inOwnPidNamespace()
+		return cmd.Run() == nil
+	}
 	cmd := exec.Command(os.Args[0], nothing)
 	cmd.Args = []string{os.Args[0], nothing}
 	cmd.Env = append(os.Environ(), startedAsEnv+"="+how)
@@ -144,7 +163,11 @@ func servePolicies(t *testing.T, how string, env []string, args ...string) (map[
 	addr := freeAddr()
 	serve := append([]string{"serve", "../examples/timeslice/server.php", "--threads", "1"}, args...)
 	cmd := exec.Command(cairoBin, serve...)
-	if how != "" {
+	switch how {
+	case "":
+	case ownPidNamespace:
+		cmd.SysProcAttr = inOwnPidNamespace()
+	default:
 		cmd = exec.Command(os.Args[0], append([]string{cairoBin}, serve...)...)
 		env = append(env, startedAsEnv+"="+how)
 	}
@@ -292,5 +315,23 @@ func TestBatchPolicyRefusedByTheSandbox(t *testing.T) {
 				t.Fatalf("the server does not say that its threads kept their policy because %q:\n%s", c.why, log)
 			}
 		})
+	}
+}
+
+// A /proc that was mounted in another pid namespace than the server's lists
+// the server's threads by numbers that are not theirs where the server
+// asks, and such a number can be a thread of another process there: the
+// server gives no thread the policy by one, and says that its own kept the
+// normal policy.
+func TestBatchPolicyUnderAnotherNamespacesProc(t *testing.T) {
+	if !canStartAs(t, ownPidNamespace) {
+		t.Skip("no pid namespace can be made here")
+	}
+	policies, log := servePolicies(t, ownPidNamespace, nil)
+	if len(policies) != 1 || policies[policyNormal] == 0 {
+		t.Fatalf("policies of the threads (policy: threads) = %v, want only %d\n%s", policies, policyNormal, log)
+	}
+	if !strings.Contains(log, policyKept) || !strings.Contains(log, "another pid namespace") {
+		t.Fatalf("the server does not say that /proc did not list its threads:\n%s", log)
 	}
 }

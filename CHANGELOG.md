@@ -145,7 +145,8 @@ change the PHP API; patch versions do not.
   under a container's CPU limit. A policy that the server was
   started with (`chrt`, a systemd unit's `CPUSchedulingPolicy`) is left as
   it is, a kernel or a sandbox that refuses has the server say so and run
-  as before, and the programs an app starts inherit the policy
+  as before, as does a `/proc` that belongs to another pid namespace than
+  the server's, and the programs an app starts inherit the policy
   (`chrt -o 0 program` starts one under the normal policy).
   `--sched-batch=false` or `CAIRO_SCHED_BATCH=off` turns it off.
 

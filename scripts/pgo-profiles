@@ -1,0 +1,38 @@
+# The profiles that PHP is compiled with (gcc's -fprofile-use), one line for
+# each PHP of .github/php-versions.json, libc and architecture:
+#
+#   <PHP version> <musl|gnu> <amd64|arm64> <profile>
+#
+# A profile is the counts that one training run of that PHP wrote (the stage
+# pgo-counts of Dockerfile.static and Dockerfile.gnu), as an image that the
+# pgo-profile workflow made on main and pushed, named here by its digest:
+# ghcr.io/cairophp/cairo-pgo@sha256:<64 hex digits>. The word scratch is no
+# profile: CI builds that PHP without one, and a release stops before it
+# builds anything. scripts/pgo-profile.sh reads a line; CI, a release and
+# the builder images compile PHP with what it prints.
+#
+# A profile fits one build of PHP: gcc refuses counts of a function whose
+# code is not what it was (the build stops with gcc's "coverage mismatch"),
+# and scripts/pgo-check.sh refuses counts of another compiler or another
+# PHP. So a change to how PHP is compiled (its version, a patch of
+# scripts/php-patches, configure's options, a library whose headers it
+# includes, the image it is built in) sets the lines it touches back to
+# scratch in the same pull request, and new profiles are pinned from main
+# after it: run the pgo-profile workflow there, then put the lines it
+# prints here.
+8.3.38 musl amd64 scratch
+8.3.38 musl arm64 scratch
+8.3.38 gnu amd64 scratch
+8.3.38 gnu arm64 scratch
+8.4.29 musl amd64 scratch
+8.4.29 musl arm64 scratch
+8.4.29 gnu amd64 scratch
+8.4.29 gnu arm64 scratch
+8.5.14 musl amd64 scratch
+8.5.14 musl arm64 scratch
+8.5.14 gnu amd64 scratch
+8.5.14 gnu arm64 scratch
+8.6.1 musl amd64 scratch
+8.6.1 musl arm64 scratch
+8.6.1 gnu amd64 scratch
+8.6.1 gnu arm64 scratch

@@ -51,12 +51,12 @@ func TestRequestFree(t *testing.T) {
 	resp := r.call.resp
 	r.call.id, r.call.thread, r.call.ctx = 7, &thread{}, context.Background()
 	r.call.reply = reply{meta: []byte("{}"), body: []byte("body")}
-	r.call.queued.Store(7)
+	r.call.waited, r.call.ref = true, 7
 	r.call.placed.Store(true)
 	r.buf = make([]byte, 0, maxEventBuf+1)
 
 	r.free()
-	if c := &r.call; c.id != 0 || c.thread != nil || c.ctx != nil || c.probe != nil || c.reply.meta != nil || c.reply.body != nil || c.queued.Load() != 0 || c.placed.Load() {
+	if c := &r.call; c.id != 0 || c.thread != nil || c.ctx != nil || c.probe != nil || c.reply.meta != nil || c.reply.body != nil || c.waited || c.ref != 0 || c.placed.Load() {
 		t.Errorf("the call kept %+v", &r.call)
 	}
 	if r.call.resp != resp {
@@ -103,6 +103,30 @@ func TestLeastBusyPrefersAwakeThread(t *testing.T) {
 				t.Errorf("chose thread %d, want the awake thread: %v", got.id, tc.wantAwake)
 			}
 		})
+	}
+}
+
+// A fiber that gives way at the end of each time slice and computes on
+// visits its loop, so since is fresh: kept says since when it has the
+// thread, and a new call goes where it would go for a fiber that does not
+// give way.
+func TestLeastBusyKnowsAThreadThatAFiberKeeps(t *testing.T) {
+	now := time.Now().UnixNano()
+	sliced := &thread{id: 0, box: &mailbox{}}
+	other := &thread{id: 1, box: &mailbox{}}
+	sliced.box.since.Store(now - int64(time.Millisecond))
+	sliced.inflight.Store(1)
+	other.box.since.Store(now - int64(time.Millisecond))
+	other.inflight.Store(4)
+	ts := make([]atomic.Pointer[thread], 2)
+	ts[0].Store(sliced)
+	ts[1].Store(other)
+	if got := leastBusy(ts, now); got != sliced {
+		t.Fatalf("chose thread %d, want the one with fewer calls", got.id)
+	}
+	sliced.box.kept.Store(now - int64(4*stuckAfter))
+	if got := leastBusy(ts, now); got != other {
+		t.Fatalf("chose thread %d, which a fiber keeps", got.id)
 	}
 }
 

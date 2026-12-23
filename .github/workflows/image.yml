@@ -7,8 +7,20 @@ name: image
 # the official php image (Dockerfile.native), where an app adds extensions:
 # the same tags with -trixie behind them (0.6-php8.4-trixie, and 0.6-trixie
 # and trixie for the newest PHP). release.yml calls it once a release is
-# public. Run it by hand only for the newest release: it moves the `latest`,
-# `trixie` and `phpX.Y` tags to the release it is given.
+# public. Run it by hand only for the newest release, and at that release's
+# tag (gh workflow run image.yml --ref vX.Y.Z -f tag=vX.Y.Z): it moves the `latest`, `trixie`
+# and `phpX.Y` tags to the release it is given. It stops before it builds
+# anything unless it runs at that tag (github.ref, which is the caller's
+# when release.yml calls it): an image's attestation names the tag it was
+# built at, and the cairo CLI takes no other.
+#
+# It also pushes the builder images, ghcr.io/cairophp/cairo-builder (the
+# builder stage of Dockerfile.static and Dockerfile.gnu at the tag: what
+# builds a binary with an app's Go modules in it), for each PHP on musl and
+# on glibc: 0.6.0-php8.4 and 0.6-php8.4, with -gnu behind for glibc, and
+# 0.6.0 and 0.6 for the newest PHP. Each also with Rust in it (the
+# builder-rust stage, for an app's library in Rust), with -rust behind:
+# 0.6-php8.4-rust, 0.6-php8.4-gnu-rust, 0.6-rust.
 on:
   workflow_call:
     inputs:
@@ -22,9 +34,13 @@ on:
         required: true
         type: string
 
+# Each image is attested (GitHub's build provenance, signed through
+# Sigstore, kept by GitHub and pushed beside the image): the cairo CLI
+# checks the image of an app's lock by its digest. The jobs that push ask
+# for packages: write, and the ones that attest for id-token (the
+# attestation's signing certificate) and attestations: write.
 permissions:
   contents: read
-  packages: write
 
 jobs:
   # The PHP versions are the release's own, as its binaries name them.
@@ -34,6 +50,14 @@ jobs:
       php: ${{ steps.list.outputs.php }}
       newest: ${{ steps.list.outputs.newest }}
     steps:
+      - name: Check that it runs at the release's tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "It runs at $GITHUB_REF: run it at the tag (gh workflow run image.yml --ref $TAG -f tag=$TAG)" >&2
+            exit 1
+          fi
       - id: list
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,26 +71,42 @@ jobs:
 
   image:
     needs: versions
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ inputs.tag }}
+      PHP: ${{ matrix.php }}
       NEWEST: ${{ matrix.php == needs.versions.outputs.newest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag }}
       - name: Download the release's binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$TAG" --pattern 'cairo-php${{ matrix.php }}-linux-amd64' --pattern 'cairo-php${{ matrix.php }}-linux-arm64' --pattern SHA256SUMS --dir dist
+          gh release download "$TAG" --pattern "cairo-php$PHP-linux-amd64" --pattern "cairo-php$PHP-linux-arm64" --pattern SHA256SUMS --dir dist
           cd dist
           sha256sum --check --ignore-missing SHA256SUMS
-          ls cairo-php${{ matrix.php }}-linux-amd64 cairo-php${{ matrix.php }}-linux-arm64
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+          ls "cairo-php$PHP-linux-amd64" "cairo-php$PHP-linux-arm64"
+          # Built by release.yml at this tag, as its attestation says, and
+          # not only listed in a SHA256SUMS that came with them.
+          for f in "cairo-php$PHP-linux-amd64" "cairo-php$PHP-linux-arm64"; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG"
+          done
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -75,7 +115,7 @@ jobs:
       # 0.6.0, 0.6 and latest when 8.4 is the newest. A prerelease gets only
       # 0.7.0-rc.1-php8.4 (and 0.7.0-rc.1).
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/cairophp/cairo
           flavor: latest=false
@@ -86,7 +126,8 @@ jobs:
             type=semver,pattern={{version}},value=${{ inputs.tag }},enable=${{ env.NEWEST == 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag }},enable=${{ env.NEWEST == 'true' }}
             type=raw,value=latest,enable=${{ env.NEWEST == 'true' && !contains(inputs.tag, '-') }}
-      - uses: docker/build-push-action@v6
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false   # no .dockerbuild artifact, which counts against storage
         with:
@@ -97,40 +138,53 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cairophp/cairo
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Check the pushed image
         env:
           VERSION: ${{ inputs.tag }}-php${{ matrix.php }}
         run: |
           VERSION="${VERSION#v}"
-          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version)" = "cairo $TAG"
+          # Its first line: the release's binary then names the profile of its PHP.
+          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version | sed -n 1p)" = "cairo $TAG"
           test "$(docker run --rm --entrypoint php "ghcr.io/cairophp/cairo:$VERSION" -r 'echo PHP_SAPI;')" = cli
-          test "$(docker run --rm --entrypoint php "ghcr.io/cairophp/cairo:$VERSION" -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')" = "${{ matrix.php }}"
+          test "$(docker run --rm --entrypoint php "ghcr.io/cairophp/cairo:$VERSION" -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')" = "$PHP"
 
 
   native:
     needs: versions
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       matrix:
         php: ${{ fromJSON(needs.versions.outputs.php) }}
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ inputs.tag }}
+      PHP: ${{ matrix.php }}
       NEWEST: ${{ matrix.php == needs.versions.outputs.newest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ inputs.tag }}
       - id: base
-        run: echo "image=$(scripts/php-image.sh "${{ matrix.php }}")" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+        run: echo "image=$(scripts/php-image.sh "$PHP")" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/cairophp/cairo
           flavor: latest=false
@@ -141,7 +195,8 @@ jobs:
             type=semver,pattern={{version}},value=${{ inputs.tag }},suffix=-trixie,enable=${{ env.NEWEST == 'true' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag }},suffix=-trixie,enable=${{ env.NEWEST == 'true' }}
             type=raw,value=trixie,enable=${{ env.NEWEST == 'true' && !contains(inputs.tag, '-') }}
-      - uses: docker/build-push-action@v6
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
@@ -154,10 +209,151 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cairophp/cairo
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Check the pushed image
         env:
           VERSION: ${{ inputs.tag }}-php${{ matrix.php }}-trixie
         run: |
           VERSION="${VERSION#v}"
           test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" version)" = "cairo $TAG"
-          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, PHP_ZTS;')" = "${{ matrix.php }}1"
+          test "$(docker run --rm "ghcr.io/cairophp/cairo:$VERSION" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, PHP_ZTS;')" = "${PHP}1"
+
+  # A builder image holds the libraries and PHP of its build, which take
+  # hours to compile under emulation: each architecture is built on a runner
+  # of its own and pushed under a tag of its own, and builder-tags names the
+  # two as one image.
+  builder:
+    needs: versions
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        php: ${{ fromJSON(needs.versions.outputs.php) }}
+        libc: [musl, gnu]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ inputs.tag }}
+      PHP: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag }}
+      # The release names a PHP by its minor version; the build wants the
+      # full one, which the tag's own list has.
+      - id: name
+        run: |
+          php="$(jq -r --arg minor "$PHP" '.[] | select(startswith($minor + "."))' .github/php-versions.json)"
+          test -n "$php" || { echo "no PHP $PHP in .github/php-versions.json" >&2; exit 1; }
+          # The profile its PHP is compiled with, the one of the release's
+          # binary (scripts/pgo-profiles at the tag), which release.yml verified.
+          profile="$(scripts/pgo-profile.sh "$php" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          {
+            echo "php=$php"
+            echo "image=ghcr.io/cairophp/cairo-builder:${TAG#v}-php$PHP${{ matrix.libc == 'gnu' && '-gnu' || '' }}"
+            echo "profile=$profile"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder
+          build-args: |
+            PHP_VERSION=${{ steps.name.outputs.php }}
+            CAIRO_VERSION=${{ inputs.tag }}
+            PGO_PROFILE=${{ steps.name.outputs.profile }}
+          push: true
+          tags: ${{ steps.name.outputs.image }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
+      # The same with Rust on top: the stages above come from this build's
+      # own cache.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: builder-rust
+          build-args: |
+            PHP_VERSION=${{ steps.name.outputs.php }}
+            CAIRO_VERSION=${{ inputs.tag }}
+            PGO_PROFILE=${{ steps.name.outputs.profile }}
+          push: true
+          tags: ${{ steps.name.outputs.image }}-rust-${{ matrix.arch }}
+          cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ steps.name.outputs.php }}
+
+  builder-tags:
+    needs: [versions, builder]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        php: ${{ fromJSON(needs.versions.outputs.php) }}
+        libc: [musl, gnu]
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+      PHP: ${{ matrix.php }}
+      SUFFIX: ${{ matrix.libc == 'gnu' && '-gnu' || '' }}
+      NEWEST: ${{ matrix.php == needs.versions.outputs.newest }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # For v0.6.0 and PHP 8.4: 0.6.0-php8.4 and 0.6-php8.4, and 0.6.0 and
+      # 0.6 when 8.4 is the newest. A prerelease gets only its full version.
+      # Then the same for the image with Rust, with -rust behind each.
+      - name: Name the two architectures as one image
+        id: tags
+        run: |
+          image=ghcr.io/cairophp/cairo-builder
+          version="${TAG#v}"
+          names=("$version")
+          case "$version" in *-*) ;; *) names+=("${version%.*}") ;; esac
+          for rust in "" -rust; do
+            tags=()
+            for name in "${names[@]}"; do
+              tags+=(--tag "$image:$name-php$PHP$SUFFIX$rust")
+              if [ "$NEWEST" = true ]; then tags+=(--tag "$image:$name$SUFFIX$rust"); fi
+            done
+            docker buildx imagetools create "${tags[@]}" \
+              "$image:$version-php$PHP$SUFFIX$rust-amd64" "$image:$version-php$PHP$SUFFIX$rust-arm64"
+            docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust"
+            digest="$(docker buildx imagetools inspect "$image:$version-php$PHP$SUFFIX$rust" --format '{{json .Manifest}}' | jq -r .digest)"
+            echo "digest${rust//-/_}=$digest" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cairophp/cairo-builder
+          subject-digest: ${{ steps.tags.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cairophp/cairo-builder
+          subject-digest: ${{ steps.tags.outputs.digest_rust }}
+          push-to-registry: true

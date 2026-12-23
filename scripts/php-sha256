@@ -1,0 +1,10 @@
+# The SHA-256 of php.net's archive of each PHP version that is built
+# (https://www.php.net/distributions/php-VERSION.tar.xz, the release's own
+# file, whose sum php.net lists with it):
+# scripts/build-static.sh and scripts/build-php.sh refuse an archive that
+# differs, and a version that is not here. A new PHP in
+# .github/php-versions.json needs its line.
+8.3.38 c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415
+8.4.29 f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47
+8.5.14 1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
+8.6.1 0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd

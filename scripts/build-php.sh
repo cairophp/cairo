@@ -3,15 +3,20 @@
 # links against. Usage: scripts/build-php.sh [version] [prefix]
 set -euo pipefail
 
-VERSION="${1:-8.6.0}"
+VERSION="${1:-8.6.1}"
 PREFIX="${2:-/opt/php-zts}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
+# PHP_SHA256 for a version that scripts/php-sha256 does not list.
+SUM="${PHP_SHA256:-$(awk -v v="$VERSION" '$1 == v { print $2 }' "$SCRIPTS/php-sha256")}"
+[ -n "$SUM" ] || { echo "PHP $VERSION: no SHA-256 in scripts/php-sha256 (or PHP_SHA256)" >&2; exit 1; }
 
 curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-  "https://github.com/php/php-src/archive/refs/tags/php-${VERSION}.tar.gz" -o "$WORK/php.tar.gz"
-tar -xzf "$WORK/php.tar.gz" -C "$WORK"
-cd "$WORK/php-src-php-${VERSION}"
+  "https://www.php.net/distributions/php-${VERSION}.tar.xz" -o "$WORK/php.tar.xz"
+echo "$SUM  $WORK/php.tar.xz" | sha256sum -c --quiet -
+tar -xJf "$WORK/php.tar.xz" -C "$WORK"
+cd "$WORK/php-${VERSION}"
 ./buildconf --force
 
 # The extensions most PHP apps and frameworks expect (Laravel, Symfony,
@@ -63,4 +68,7 @@ cd "$WORK/php-src-php-${VERSION}"
   --with-pdo-pgsql
 make -j"$(nproc)"
 make install
+# The struct layouts that Cairo copied from PHP's extensions are this PHP's
+# (internal/sapi/copied_layouts.h), while its source is still here.
+"$SCRIPTS/check-layouts.sh" "$PREFIX/bin/php-config" "$WORK/php-${VERSION}"
 echo "PHP $VERSION (ZTS, embed) installed in $PREFIX"

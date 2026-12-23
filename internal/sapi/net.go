@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -55,7 +54,7 @@ type netRequest struct {
 	Max     int         `json:"max"`
 	Mode    string      `json:"mode"` // read: "some", "exact", "line"
 	EOL     string      `json:"eol"`
-	Data    string      `json:"data"` // base64
+	Data    []byte      `json:"data"`
 	Kind    string      `json:"kind"` // lookup: host, ip4, ip6, addr, mx, txt, srv, cname, ns
 	Name    string      `json:"name"`
 	Service string      `json:"service"`
@@ -131,9 +130,15 @@ func withDeadline(ctx context.Context, timeout float64, set func(time.Time) erro
 	return err
 }
 
+// netBuffered is what a connection reads ahead for readLine(), bufio's own
+// default: a connection is often made for one exchange, and the 64 KiB it
+// had were 14 µs of each one to allocate and wipe. A read of that many
+// bytes or more goes around the buffer, straight into its own memory.
+const netBuffered = 4096
+
 func addConn(c net.Conn) map[string]any {
 	id := netNextID.Add(1)
-	netConns.Store(id, &netConn{conn: c, r: bufio.NewReaderSize(c, 64*1024)})
+	netConns.Store(id, &netConn{conn: c, r: bufio.NewReaderSize(c, netBuffered)})
 	return map[string]any{"ok": true, "id": id, "local": c.LocalAddr().String(), "remote": c.RemoteAddr().String()}
 }
 
@@ -320,7 +325,7 @@ func netRead(ctx context.Context, req netRequest) map[string]any {
 			return err
 		}
 	})
-	res := map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(out)}
+	res := map[string]any{"ok": true, "data": out}
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
@@ -342,16 +347,12 @@ func netWrite(ctx context.Context, req netRequest) map[string]any {
 	if !ok {
 		return netFail("closed", net.ErrClosed)
 	}
-	data, err := base64.StdEncoding.DecodeString(req.Data)
-	if err != nil {
-		return netFail("io", err)
-	}
 	nc.wmu.Lock()
 	defer nc.wmu.Unlock()
 	var n int
-	err = withDeadline(ctx, req.Timeout, nc.conn.SetWriteDeadline, func() error {
+	err := withDeadline(ctx, req.Timeout, nc.conn.SetWriteDeadline, func() error {
 		var err error
-		n, err = nc.conn.Write(data)
+		n, err = nc.conn.Write(req.Data)
 		return err
 	})
 	if err != nil {
@@ -394,7 +395,7 @@ func netReadFrom(ctx context.Context, req netRequest) map[string]any {
 	if from != nil {
 		sender = from.String()
 	}
-	return map[string]any{"ok": true, "data": base64.StdEncoding.EncodeToString(buf[:n]), "from": sender}
+	return map[string]any{"ok": true, "data": buf[:n], "from": sender}
 }
 
 func netWriteTo(ctx context.Context, req netRequest) map[string]any {
@@ -403,10 +404,6 @@ func netWriteTo(ctx context.Context, req netRequest) map[string]any {
 		return netFail("closed", net.ErrClosed)
 	}
 	pc := v.(net.PacketConn)
-	data, err := base64.StdEncoding.DecodeString(req.Data)
-	if err != nil {
-		return netFail("io", err)
-	}
 	addr, err := net.ResolveUDPAddr(pc.LocalAddr().Network(), req.Address)
 	if err != nil {
 		return netFail("io", err)
@@ -414,7 +411,7 @@ func netWriteTo(ctx context.Context, req netRequest) map[string]any {
 	var n int
 	err = withDeadline(ctx, req.Timeout, pc.SetWriteDeadline, func() error {
 		var err error
-		n, err = pc.WriteTo(data, addr)
+		n, err = pc.WriteTo(req.Data, addr)
 		return err
 	})
 	if err != nil {

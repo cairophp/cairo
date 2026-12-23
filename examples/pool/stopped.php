@@ -12,6 +12,8 @@ use Cairo\Http\{Request, Response};
 use Cairo\Middleware;
 use Cairo\Pool;
 
+use function Cairo\async;
+use function Cairo\await;
 use function Cairo\sleep;
 
 /** Stands in for a database connection: the n-th that its thread opened. */
@@ -44,9 +46,10 @@ $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')->use(Middleware::timeout(0.5
 
 $pool = new Pool(static fn (): Conn => new Conn(), max: 2, acquireTimeout: 0.3);
 $never = new Pool(static fn (): Conn => spin(), max: 2, acquireTimeout: 0.3);
+$patient = new Pool(static fn (): Conn => new Conn(), max: 1);
 
 $http->get('/stats', static fn (Request $req): Response => Response::json(
-    ($req->query('of') === 'never' ? $never : $pool)->stats() + ['opened' => Conn::$opened, 'deferred' => Conn::$deferred],
+    (['never' => $never, 'patient' => $patient][$req->query('of')] ?? $pool)->stats() + ['opened' => Conn::$opened, 'deferred' => Conn::$deferred],
 ));
 
 // get() and defer() under a context of run(): both are the fiber's, and end
@@ -83,6 +86,14 @@ $http->get('/stuck', static function (Request $req) use ($pool, $never): Respons
         } catch (\Throwable) {
         }
     }
+});
+
+// A request that has the pool's one connection and waits for a task that asks
+// for one: nothing gives a connection back, and the pool has no time of its
+// own for a wait, so the request's deadline is what ends it.
+$http->get('/circle', static function () use ($patient): Response {
+    $patient->get();
+    return Response::json(['n' => await(async(static fn (): int => $patient->get()->n))]);
 });
 
 // Requests that wait for a connection while others pass their deadline with

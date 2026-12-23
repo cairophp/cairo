@@ -46,6 +46,12 @@ echo "[PHP Modules]\n", implode("\n", $m), "\n\n[Zend Modules]\n", implode("\n",
 (new ReflectionExtension($argv[1]))->info();`
 )
 
+// typedCairoPHP says whether argv is `cairo php ...`, typed by a user or the
+// CLI, and not the binary under the name php or with PHP's arguments.
+func typedCairoPHP(argv []string) bool {
+	return len(argv) > 1 && argv[1] == "php" && filepath.Base(argv[0]) != "php"
+}
+
 // phpStdinName is what PHP calls a script that is not a file.
 const phpStdinName = "Standard input code"
 
@@ -53,8 +59,10 @@ const phpStdinName = "Standard input code"
 // with which arguments: `cairo php ...`, cairo under the name php (a link),
 // or cairo with PHP's own arguments. The last is how PHP code starts PHP
 // again: PHP_BINARY is this binary, and `PHP_BINARY artisan queue:work` or
-// `PHP_BINARY -d memory_limit=-1 script.php` must run the script.
-func phpCommand(argv []string) ([]string, bool) {
+// `PHP_BINARY -d memory_limit=-1 script.php` must run the script. So must
+// `PHP_BINARY` alone with the script on stdin, which is how PHPUnit runs a
+// test in its own process: with no argument, stdin tells the two apart.
+func phpCommand(argv []string, stdin *os.File) ([]string, bool) {
 	if len(argv) == 0 {
 		return nil, false
 	}
@@ -62,12 +70,13 @@ func phpCommand(argv []string) ([]string, bool) {
 		return argv[1:], true
 	}
 	if len(argv) < 2 {
-		return nil, false
+		return []string{}, scriptOnStdin(stdin)
 	}
+	_, own := commands[argv[1]]
 	switch first := argv[1]; {
 	case first == "php":
 		return argv[2:], true
-	case first == "serve", first == "gen", first == "version", first == "help", first == "-h", first == "--help":
+	case own:
 		return nil, false
 	case strings.HasPrefix(first, "-"):
 		return argv[1:], true
@@ -75,6 +84,22 @@ func phpCommand(argv []string) ([]string, bool) {
 		info, err := os.Stat(first)
 		return argv[1:], err == nil && info.Mode().IsRegular()
 	}
+}
+
+// scriptOnStdin says whether a program that started the binary with no
+// argument put a script on its standard input: a pipe, a file or a socket,
+// as PHPUnit, Symfony's Process and a shell's redirection give it. At a
+// terminal, and with nothing (/dev/null), the binary prints Cairo's usage
+// instead of waiting for a script, which is what `cairo` alone is typed for.
+func scriptOnStdin(stdin *os.File) bool {
+	if stdin == nil {
+		return false
+	}
+	info, err := stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular() || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0
 }
 
 // phpOption is an option of PHP's command line that Cairo takes: its long
@@ -115,14 +140,28 @@ type phpArguments struct {
 // parsePHP reads the arguments as PHP's command line does: options up to the
 // first argument that is none or to "--", then the script, then what the
 // script gets.
-func parsePHP(args []string) (core.CLI, bool, error) {
+// typed says whether it is `cairo php`, which reads the cairo.yml here
+// (ownProject), and not the binary run as PHP (namedProject).
+func parsePHP(args []string, typed bool) (core.CLI, bool, error) {
 	p := phpArguments{run: core.CLI{Mode: core.CLIFile}}
 	rest, dashes, err := p.options(args)
 	if err != nil {
 		return core.CLI{}, false, err
 	}
 	if p.run.INIPath == "" && !p.run.NoINI {
-		p.run.INIPath = os.Getenv("CAIRO_PHP_INI") // the php.ini of `cairo serve`
+		// The php.ini of `cairo serve`: CAIRO_PHP_INI's, or the project's
+		// cairo.yml's, whose ini settings come before those of -d.
+		load := namedProject
+		if typed {
+			load = ownProject
+		}
+		proj, err := load()
+		if err != nil {
+			return core.CLI{}, false, err
+		}
+		var ini string
+		p.run.INIPath, p.run.NoINI, ini = proj.ini(os.Getenv("CAIRO_PHP_INI"))
+		p.run.INI = ini + p.run.INI
 	}
 	p.run.NoScheduler = os.Getenv("CAIRO_SCHEDULER") == "off"
 	switch {
@@ -261,11 +300,11 @@ func isAlnum(c byte) bool {
 }
 
 // php runs PHP's command line and returns the status the process ends with.
-func php(args []string) int {
+func php(args []string, typed bool) int {
 	if status, handed := handToOtherPHP(args); handed {
 		return status
 	}
-	run, help, err := parsePHP(args)
+	run, help, err := parsePHP(args, typed)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cairo php:", err)
 		fmt.Fprintln(os.Stderr, phpUsage)

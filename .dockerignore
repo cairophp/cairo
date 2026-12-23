@@ -1,0 +1,8 @@
+# cargo's output: a build of the image compiles what it needs itself.
+**/target
+# What is the checkout's and not the source's: .git holds the credentials
+# of whatever cloned it, and the builder images keep the source tree.
+.git
+.github
+/bin
+**/*.test

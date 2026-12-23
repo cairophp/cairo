@@ -28,8 +28,12 @@ final class CurrentUser implements Resettable
     }
 }
 
+// CAIRO_MAX_RUNNING: with more threads than CPUs, how many of them run a
+// request at a time; a thread that waits gives its place away.
 $app = (new App())
     ->concurrency('isolated')
+    ->maxRunning(threads: (int) getenv('CAIRO_MAX_RUNNING'))
+    ->maxRequests((int) getenv('CAIRO_MAX_REQUESTS'))
     ->resetAfterRequest(CurrentUser::get());
 
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
@@ -58,8 +62,21 @@ $http->get('/hold', function (): void {
     echo 'held';
 });
 
+// Computes for ?ms= milliseconds and says from when until when, on the
+// clock that all threads share.
+$http->get('/spin', function (): void {
+    $from = hrtime(true);
+    $until = $from + 1_000_000 * max(0, min(1000, (int) ($_GET['ms'] ?? 0)));
+    for ($n = 0; hrtime(true) < $until; $n++) {
+        $n ^= $n << 1;
+    }
+    header('Content-Type: application/json');
+    echo json_encode(['from' => $from, 'until' => hrtime(true)]);
+});
+
 $http->post('/form', function (): void {
-    echo 'hello ' . ($_POST['name'] ?? '?') . ' (' . ($_COOKIE['session'] ?? 'no session') . ')';
+    // PHP's default type, text/html: what the client sent is escaped.
+    echo 'hello ' . htmlspecialchars($_POST['name'] ?? '?') . ' (' . htmlspecialchars($_COOKIE['session'] ?? 'no session') . ')';
 });
 
 // File uploads fill $_FILES; move_uploaded_file() and is_uploaded_file()

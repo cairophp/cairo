@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 struct _zend_function_entry;
+struct _zend_string;
 struct _zval_struct;
 
 // An extension that serves a thread's requests in C, without Cairo's
@@ -35,6 +36,18 @@ typedef struct cairo_cserver {
 	int (*send_headers)(void *headers);   // a sapi_headers_struct (an untagged struct); a SAPI_HEADER_* result
 } cairo_cserver;
 
+// What PHP keeps once for the thread and is the running request's own (the
+// last error of a call): fiber_local.c moves it at a switch between fibers
+// of two requests, as it moves a registered static, and a request starts
+// with none. The extension owns each state it hands out until it gets it
+// back (give, drop) or frees it as the PHP request shuts down.
+typedef struct cairo_request_keeps {
+	bool (*empty)(void);          // the thread holds nothing of it
+	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
+	void (*give)(void *state);    // back to the thread, in place of what it holds
+	void (*drop)(void *state);    // one that no request takes back
+} cairo_request_keeps;
+
 // The C side of an extension: what the SAPI module (cairo.c) does on its
 // behalf, so that the module names no extension. An extension defines one
 // and its Go file adds it from init() with RegisterC. Every member may be
@@ -48,12 +61,17 @@ typedef struct cairo_extension {
 	void (*flush)(void);        // a server's PHP called flush()
 	const struct _zend_function_entry *functions;   // PHP functions it adds
 	const cairo_cserver *cserver;   // at most one extension has one
+	const cairo_request_keeps *request_keeps;   // what each request keeps of the thread's, see above
 } cairo_extension;
 
 // Adds an extension; returns -1 when the table is full. Extensions start in
 // the order they were added and must not rely on one another. Only before
 // the engine boots: nothing guards the table.
 int cairo_extension_add(const cairo_extension *ext);
+
+// The allocator's freed memory, given back to the system:
+// cairo_alloc_trim() and cairo_alloc_trims(), for internal/sapi/alloctrim.go.
+#include "alloc_trim.h"
 
 // How an extension gets the attention of a request thread that is running
 // PHP: its Go code calls Engine.InterruptThread() with the thread's id, and
@@ -82,11 +100,67 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
+// Call id's PHP is over on the calling thread, with what ran after its
+// answer. In isolated and classic mode the thread is given its next request
+// only now (nothing in fiber mode). A cairo_cserver calls it once the PHP of
+// a request it served has ended; a second call for the same id does nothing.
+void cairo_request_over(int64_t id);
+
 // Whether the running code is in a fiber that the scheduler runs, which a
 // wait can park. Not on the thread's own stack (a classic request), and not
 // in a fiber that the app made itself (new Fiber): the scheduler would
 // resume it in the place of the code that did.
 bool cairo_fiber_parks(void);
+
+// Whether the fiber that runs could give way to the others of its thread
+// right here, without having asked to wait: a fiber that a wait can park
+// (cairo_fiber_parks()), with nothing on its stack but PHP code that PHP
+// code called (giveway.c has what is in the way otherwise, and why). For
+// the interrupt of an extension. On CAIRO_GIVES_WAY, *file is the file of
+// the PHP code that runs, or NULL: Cairo's own files are for the caller to
+// leave alone (Runtime::$files), and Waits::giveWay() in PHP is what parks
+// the fiber. Two answers are for a fiber that can a few opcodes on, at the
+// next place PHP is interrupted, and they differ in who may ask for that
+// interrupt. CAIRO_GIVES_WAY_AFTER_CALL: an internal function has just
+// returned and its frame is still the last (PHP 8.4 and newer). PHP called
+// the interrupt from the opcode that made the call and goes on with it, so
+// an interrupt that is asked for right here (EG(vm_interrupt)) is taken
+// after the code has moved on. CAIRO_GIVES_WAY_SOON: an argument is about to
+// be stored (before PHP 8.4 also: a call has returned and another follows).
+// PHP goes on from this interrupt through the handler of the opcode that is
+// next, and where that is code the JIT compiled, a trace that leaves at its
+// first guard, PHP looks at the flag again before the opcode has run: an
+// interrupt asked for from inside this one is then taken at the same opcode
+// for ever. Ask from another thread, later. CAIRO_GIVES_WAY_AFTER_RETURN:
+// nothing is in the way but C code that called the PHP code which runs (a
+// __get(), a comparison of usort()), and the fiber can once that call has
+// returned, which no interrupt tells of. An interrupt that is asked for
+// right here is taken at PHP's next place for one, which may be this one
+// again (as for CAIRO_GIVES_WAY_SOON): ask a bounded number of times.
+enum { CAIRO_KEEPS_ON, CAIRO_GIVES_WAY, CAIRO_GIVES_WAY_SOON, CAIRO_GIVES_WAY_AFTER_CALL, CAIRO_GIVES_WAY_AFTER_RETURN };
+int cairo_fiber_may_give_way(struct _zend_string **file);
+
+// The fiber that runs keeps its turn until it waits: it is not made to give
+// way before (cairo_fiber_may_give_way()). For what begins something on a
+// thing that the thread's requests share and ends it in a later call, with
+// nothing to tell the two apart but that no other fiber ran between them: a
+// question on a persistent stream and the read of its answer.
+void cairo_fiber_keeps_turn(void);
+
+// For how long the calling PHP thread has run the fiber it is in, in
+// nanoseconds: since it left its loop, or went on to that fiber from
+// another that was ready with it.
+int64_t cairo_fiber_ran(void);
+
+// What Engine.EachBusyThread() tells of a thread, for C code: since when
+// PHP thread tid runs the fiber it is in, in nanoseconds of CLOCK_REALTIME,
+// and 0 while it is in its loop or is no thread. From any thread.
+int64_t cairo_thread_runs_since(int tid);
+
+// Whether the fiber that PHP thread tid runs was made to give way
+// (Waits::giveWay()) and went on: it has computed for a slice before this
+// turn and has not waited since. From any thread.
+bool cairo_thread_went_on(int tid);
 
 // Code that no wait can park (cairo_fiber_parks()) waits with the whole
 // thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
@@ -101,6 +175,14 @@ int64_t cairo_stack_deadline(void);
 // hooks end its waits there, and the hard stop stops it there. Reset as
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
+
+// The one index that Cairo has among PHP's reserved pointers, which PHP has
+// six of for the whole process and every tracer and profiler wants one of
+// (fiber_data.h). The core uses it on fiber contexts; an extension may use
+// it on what the core keeps nothing for: a function's reserved pointers
+// (internal_function.reserved[]), which only one extension can, so name
+// the user here. Set before any extension starts, never below 0.
+int cairo_reserved_pointer(void);
 
 // Whether the PHP request of the calling thread is the request's own, and
 // ends with it (classic mode): what PHP keeps for a PHP request is then
@@ -128,6 +210,8 @@ void cairo_extensions_request_shutdown(void);
 void cairo_extensions_interrupt(int tid);
 bool cairo_extensions_output(const char *str, size_t len);   // false: no extension took it
 void cairo_extensions_flush(void);
+// The extensions' request states, up to max of them, in out; their number.
+int cairo_extensions_request_keeps(const cairo_request_keeps **out, int max);
 const cairo_cserver *cairo_extensions_cserver(void);
 
 #endif

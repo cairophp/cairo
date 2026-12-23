@@ -72,7 +72,7 @@ typedef struct nb_fn {
 // What an entry is of the functions it marks.
 typedef enum { NB_OWN, NB_MODULE, NB_DRIVER } nb_kind;
 
-static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn
+static int nb_slot = -1;   // which reserved pointer of a function is its nb_fn: Cairo's one (cairo_reserved_pointer())
 static pthread_mutex_t nb_mu = PTHREAD_MUTEX_INITIALIZER;   // the entries, and the marking of functions
 static nb_entry nb_entries[NB_MAX];
 static int nb_entry_count;
@@ -698,9 +698,6 @@ PHP_FUNCTION(cairo_nonblocking)
 	nb_pdo_count = 0;
 	nb_any = false;
 	nb_watch_ns = watch > 0 && watch < 1e6 ? (int64_t)(watch * 1e9) : 0;
-	if (nb_slot < 0) {
-		RETURN_LONG(0);   // PHP had no reserved pointer left for the marks
-	}
 	zend_long kept = 0;
 	zend_string *key;
 	zval *v;
@@ -800,7 +797,7 @@ static const zend_function_entry nb_functions[] = {
 
 static void nb_startup(void)
 {
-	nb_slot = zend_get_resource_handle("cairo nonblocking");
+	nb_slot = cairo_reserved_pointer();
 	nb_free_startup();
 }
 

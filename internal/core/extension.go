@@ -17,3 +17,10 @@ func RegisterC(ext unsafe.Pointer) {
 		panic("core: too many C extensions, raise CAIRO_MAX_EXTENSIONS")
 	}
 }
+
+// OnPHPThread is whether the caller runs on a PHP thread: inside a call
+// that PHP made on its own thread (Go::callNow), which that thread waits
+// for. What needs a PHP thread to answer must not wait there: the thread
+// that would answer may be this one. A goroutine of Go's own runs on no
+// PHP thread.
+func OnPHPThread() bool { return C.cairo_thread_id() >= 0 }

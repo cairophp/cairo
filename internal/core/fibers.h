@@ -4,6 +4,8 @@
 #include <php.h>
 #include <zend_fibers.h>
 
+#include "fiber_data.h"
+
 // The fibers of a PHP thread, as its scheduler keeps them (fibers.c): the
 // context each one runs under, the idle ones that wait for their next job,
 // and the queue of those to resume. scheduler.php decides what runs; this
@@ -24,6 +26,12 @@ bool cairo_fiber_may_switch(void);
 // exception: there is no fiber to suspend, or it is being destroyed.
 zend_result cairo_fiber_suspend(zval *ret);
 
+// The Cairo\Context of the code that runs, as Context::current() has it:
+// the one its fiber is bound to, or the one that Context::run() has named
+// there for a while. NULL for code that is bound to none. No reference is
+// taken: the fiber, or run()'s frame, holds it while that code runs.
+zend_object *cairo_fiber_current(void);
+
 // Whether ctx is a fiber that the scheduler runs under a context, not one
 // that the app made itself (new Fiber), nor PHP's main context in fiber mode.
 bool cairo_fiber_bound(const zend_fiber_context *ctx);
@@ -40,8 +48,18 @@ zend_fiber_context *cairo_fiber_owner(void);
 void cairo_fibers_queue(zend_fiber *fiber);
 uint32_t cairo_fibers_queued(void);
 
+// Ends the idle fibers that the thread did not need lately (see
+// CAIRO_IDLE_PERIOD in fibers.c), from the thread's loop and outside every
+// fiber. Returns in how many nanoseconds it has more to do, which is the
+// longest the thread may sleep, or -1.
+int64_t cairo_fibers_trim(int64_t now);
+
+// PHP destroys the fiber that d is of: the context it was bound to
+// (d->context) is released at the next call of a PHP function of this file.
+void cairo_fiber_context_destroyed(cairo_fiber_data *d);
+
 // At module startup.
-zend_result cairo_fibers_startup(void);
+void cairo_fibers_startup(void);
 
 // At request shutdown, after the destructors: frees the stacks of the
 // fibers that a fatal error left suspended, and otherwise what the lists

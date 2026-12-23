@@ -19,6 +19,7 @@ func init() {
 	registerPHP("superglobals.php")
 	registerPHP("http_adapter.php")
 	registerPHP("http_answer.php")
+	registerPHP("native_route.php", `Cairo\Http\GoRoute`, `Cairo\Http\RustRoute`)
 	registerC(&C.cairo_http_answer)
 	registerC(&C.cairo_http_cookies)
 }

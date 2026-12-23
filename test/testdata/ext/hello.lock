@@ -1,0 +1,5 @@
+{
+  "extensions": [
+    {"name": "hello", "path": "ext/hello", "options": ["--enable-hello"]}
+  ]
+}

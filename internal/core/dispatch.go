@@ -36,28 +36,32 @@ type call struct {
 	// so that the next request does not wait for this one's goroutine.
 	// Calling it again does nothing.
 	release func()
-	// In isolated mode, the call's id while it waits in C's queue (0 once a
-	// thread takes it, or it left), its event meanwhile, and whether it has
-	// its thread.
-	queued     atomic.Int64
+	// In isolated mode: whether the call's id is, or was, in C's queue
+	// (isolated.go), its number there, its event while it waits, and
+	// whether it has its thread.
+	waited     bool
+	ref        int32
 	data, tail []byte
 	placed     atomic.Bool
 }
 
 // reply is PHP's answer to a call: its metadata (JSON) and, for an HTTP
-// response, the body as raw bytes. A large body is not copied for it: it is
-// the memory of the message it came in (lent), which whoever takes the reply
-// frees.
+// response, the body as raw bytes. A body of lendMin bytes or more is not
+// copied for it: it is the memory of the message it came in (lent), which
+// whoever takes the reply frees.
 type reply struct {
 	meta []byte
 	body []byte
 	lent unsafe.Pointer
 }
 
-// lendMin is the size from which a body stays in C's memory. Go gives every
-// allocation past 32 KiB spans of its own, under the heap's lock, and a copy
-// of that size is no longer small beside what else a request costs.
-const lendMin = 32 << 10
+// lendMin is the size from which a body stays in C's memory. A copy is
+// garbage for Go's collector besides its own time: with answers of 16 KiB
+// copied the collector ran 36 times a second, with them lent 10 times, and
+// a request took 11 µs of CPU less. From 2 KiB the lent body measured
+// faster, and below it the same as the copy, which needs no call to free
+// it (cairophp/benchmarks, IMPROVEMENTS.md, step 43).
+const lendMin = 2 << 10
 
 // free frees the body that the reply was lent, if any. Nothing may read the
 // body afterwards.
@@ -159,13 +163,11 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 	release := func() {}
 	if e.slots != nil {
 		// Backpressure: wait here, in Go, for a free slot.
-		select {
-		case e.slots <- struct{}{}:
-			var once sync.Once
-			release = func() { once.Do(func() { <-e.slots }) }
-		case <-ctx.Done():
-			return reply{}, ctx.Err()
+		if err := e.slots.acquire(ctx); err != nil {
+			return reply{}, err
 		}
+		var once sync.Once
+		release = func() { once.Do(e.slots.release) }
 	}
 	// The event is encoded before the wait for a thread (isolated mode), so
 	// that a thread that frees up gets it at once.
@@ -187,33 +189,58 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 		r.free()
 		return reply{}, err
 	}
-	select {
-	case answer := <-c.resp:
-		release()
-		if answer == nil {
+	return e.await(ctx, r, ev)
+}
+
+// await waits for PHP's answer to the call of r, which a thread has or
+// which waits in the queue of isolated mode, and gives back what the call
+// holds. A call that still waits in that queue when ctx ends, or after the
+// longest wait of the app's (App::maxQueueWait()), leaves it and was never
+// run. One that a thread has when ctx ends is seen through by abandon.
+func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, error) {
+	c := &r.call
+	var limit <-chan time.Time
+	if c.waited && e.policy.maxWait > 0 {
+		t := time.NewTimer(e.policy.maxWait)
+		defer t.Stop()
+		limit = t.C
+	}
+	for {
+		select {
+		case <-limit:
+			limit = nil
+			if unqueue(c) {
+				c.release()
+				r.free()
+				return reply{}, ErrOverloaded
+			}
+			// A thread has it: its answer comes.
+		case answer := <-c.resp:
+			c.release()
+			if answer == nil {
+				r.free()
+				return reply{}, ErrThreadStopped
+			}
+			a, p := *answer, c.probe
 			r.free()
-			return reply{}, ErrThreadStopped
-		}
-		a := *answer
-		r.free()
-		if p != nil {
-			p.Done(ev, "")
-		}
-		return a, nil
-	case <-ctx.Done():
-		if e.isolated && unqueue(c) {
-			release()
-			r.free()
+			if p != nil {
+				p.Done(ev, "")
+			}
+			return a, nil
+		case <-ctx.Done():
+			p, release := c.probe, c.release
+			if unqueue(c) {
+				release()
+				r.free()
+			} else {
+				c.thread.box.gone.Add(1)
+				go e.abandon(ctx, r, release)
+			}
 			if p != nil {
 				p.Done(ev, CtxError(ctx))
 			}
 			return reply{}, ctx.Err()
 		}
-		go e.abandon(ctx, r, release)
-		if p != nil {
-			p.Done(ev, CtxError(ctx))
-		}
-		return reply{}, ctx.Err()
 	}
 }
 
@@ -235,50 +262,6 @@ func (e *Engine) place(ctx context.Context, c *call, data, tail []byte) error {
 	}
 	return nil
 }
-
-// abandon sees a request through whose context ended before PHP answered:
-// Dispatch has returned, and PHP still runs. The operations of its fibers
-// end with ctx by themselves; the fibers that wait on the thread itself (a
-// sleep, a channel) have no goroutine that sees it end, so PHP ends them.
-// Past the deadline it also interrupts the thread until PHP answers: PHP
-// code that never waits is stopped where it runs. A context that was
-// cancelled first (its client left) still has its deadline, and the code
-// is stopped there all the same.
-func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
-	c := &r.call
-	t := c.thread
-	e.post(t, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
-	var late <-chan time.Time
-	if at, ok := ctx.Deadline(); ok {
-		timer := time.NewTimer(time.Until(at))
-		defer timer.Stop()
-		late = timer.C
-	}
-	var tick <-chan time.Time
-	for {
-		select {
-		case a := <-c.resp:
-			if a != nil {
-				a.free() // nobody waits for the answer any more
-			}
-			release() // the slot is free once PHP is done with the request
-			r.free()
-			return
-		case <-late:
-			late = nil
-			C.cairo_interrupt(C.int(t.id))
-			ticker := time.NewTicker(interruptEvery)
-			defer ticker.Stop()
-			tick = ticker.C
-		case <-tick:
-			C.cairo_interrupt(C.int(t.id))
-		}
-	}
-}
-
-// interruptEvery is how often a request past its deadline interrupts its
-// PHP thread until PHP answers.
-const interruptEvery = 50 * time.Millisecond
 
 // stuckAfter is how long a thread's PHP may run without coming back for an
 // event before dispatch passes it over: it is running one fiber that does
@@ -311,6 +294,11 @@ func leastBusy(ts []atomic.Pointer[thread], now int64) *thread {
 		t := ts[i].Load()
 		n := t.inflight.Load()
 		since := t.box.since.Load()
+		// A fiber that gives way at the end of each time slice and
+		// computes on visits the loop and keeps the thread all the same.
+		if kept := t.box.kept.Load(); kept != 0 {
+			since = kept
+		}
 		if best == nil || n < min {
 			best, min = t, n
 		}
@@ -380,13 +368,19 @@ func (e *Engine) InterruptThread(tid int) {
 // acquire picks the least busy thread that still takes work and returns it
 // with sendMu held for reading: the caller queues its event, then unlocks
 // (begin). While that thread's inbox is full, it waits, holding nothing,
-// for as long as ctx lasts.
+// for as long as ctx lasts. The calls that wait stand in a line
+// (inboxLine), and only the first of them looks again, every inboxRetry.
 func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) {
+	first := false // this call is the one that looks
+	defer func() {
+		if first {
+			<-inboxLine
+		}
+	}()
 	for {
 		t := leastBusy(ts, time.Now().UnixNano())
 		t.sendMu.RLock()
-		full := t.queued() >= inboxSize
-		if !t.retired && !full {
+		if !t.retired && t.queued() < inboxSize {
 			return t, nil
 		}
 		retired := t.retired
@@ -395,13 +389,31 @@ func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) 
 			runtime.Gosched() // its replacement is being put in place
 			continue
 		}
+		// A nil channel is never ready: the first in line waits for its
+		// next look, and the others for the place of the first.
+		var look <-chan time.Time
+		var line chan<- struct{}
+		if first {
+			look = time.After(inboxRetry)
+		} else {
+			line = inboxLine
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(inboxRetry):
+		case line <- struct{}{}:
+			first = true
+		case <-look:
 		}
 	}
 }
+
+// inboxLine is held by the one call that looks for room while every inbox
+// it could use is full. When each call that waited looked for itself, a
+// server with more requests than its inboxes take spent more than a CPU on
+// their timers (cairophp/benchmarks, IMPROVEMENTS.md, step 45). The process
+// has one engine, so it has one line.
+var inboxLine = make(chan struct{}, 1)
 
 // begin queues the event that begins call c on thread t, which the caller
 // holds as acquire returned it, and lets go of the thread. The call is in
@@ -411,6 +423,9 @@ func (t *thread) begin(c *call, data, tail []byte) error {
 	defer t.sendMu.RUnlock()
 	t.mu.Lock()
 	t.calls[c.id] = c
+	// With the call in the table, under the same lock: held() never sees
+	// the request it names without its call.
+	t.last.Store(c.id)
 	t.mu.Unlock()
 	err := t.pushCall(c.id, data, tail)
 	if err != nil {

@@ -118,7 +118,12 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Method == "*" {
 			pattern = r.Path // $http->fallback(): any method
 		}
-		var h http.Handler = routeHandler(r, php, cache, log, srv)
+		var h http.Handler
+		if r.native != nil {
+			h = nativeHandler(r, srv.intake, log)
+		} else {
+			h = routeHandler(r, php, cache, log, srv)
+		}
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
@@ -177,7 +182,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		hub.Stop()
 		return nil, nil, err
 	}
-	return refuseControls(cleanHeaders(handler)), hub, nil
+	return refuseControls(handler), hub, nil
 }
 
 // Addr is the address the server listens on.
@@ -242,6 +247,7 @@ type event struct {
 	host    string
 	proto   string
 	tls     bool
+	port    int // of the listener the request came in on; 0 for a Unix socket
 	values  map[string]any
 	form    *multipartForm
 	script  *script // the script of a request to $http->scripts() (scripts.go)
@@ -287,6 +293,9 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	if ev.rawPath != "" {
 		n++
 	}
+	if ev.port > 0 {
+		n++
+	}
 	b = wire.AppendMap(b, n)
 	b = wire.AppendString(wire.AppendKey(b, "type"), "http")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
@@ -300,12 +309,15 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 		b = wire.AppendString(wire.AppendKey(b, "raw_path"), ev.rawPath)
 	}
 	b = wire.AppendString(wire.AppendKey(b, "query"), ev.query)
-	b = wire.AppendHeader(wire.AppendKey(b, "headers"), ev.headers)
+	b = appendHeaders(wire.AppendKey(b, "headers"), ev.headers)
 	b = wire.AppendValue(wire.AppendKey(b, "params"), ev.params)
 	b = wire.AppendString(wire.AppendKey(b, "remote"), ev.remote)
 	b = wire.AppendString(wire.AppendKey(b, "host"), ev.host)
 	b = wire.AppendString(wire.AppendKey(b, "proto"), ev.proto)
 	b = wire.AppendBool(wire.AppendKey(b, "tls"), ev.tls)
+	if ev.port > 0 {
+		b = wire.AppendInt(wire.AppendKey(b, "port"), int64(ev.port))
+	}
 	if len(ev.values) > 0 {
 		b = wire.AppendValue(wire.AppendKey(b, "values"), ev.values)
 	}
@@ -359,17 +371,23 @@ func (s served) pace() time.Duration {
 	return 0
 }
 
-func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
-	if srv.intake == nil {
-		srv.intake = newIntake(defaultInputs, 0, 0)
-	}
-	var names, single []string
-	for _, m := range paramRe.FindAllStringSubmatch(r.Path, -1) {
+// paramNames are the names of a route's path parameters, and those of them
+// that are one segment ({name}, where {name...} is the rest of the path).
+func paramNames(path string) (names, single []string) {
+	for _, m := range paramRe.FindAllStringSubmatch(path, -1) {
 		names = append(names, m[1])
 		if m[2] == "" {
 			single = append(single, m[1])
 		}
 	}
+	return names, single
+}
+
+func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logger, srv served) http.Handler {
+	if srv.intake == nil {
+		srv.intake = newIntake(defaultInputs, 0, 0)
+	}
+	names, single := paramNames(r.Path)
 	name := r.Method + " " + r.Path
 	pace := srv.pace()
 	var policy *cachePolicy
@@ -499,6 +517,9 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 	ev.rawPath = rawPath(req)
 	ev.headers, ev.host, ev.proto = req.Header, req.Host, req.Proto
 	ev.remote, ev.tls = req.RemoteAddr, req.TLS != nil
+	if a, ok := req.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
+		ev.port = a.Port
+	}
 	ev.values = middleware.Values(req.Context())
 	ev.script, _ = req.Context().Value(scriptKey{}).(*script)
 }
@@ -551,20 +572,6 @@ func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
 		status = http.StatusOK
 	}
 	return response{status: status, header: header, body: body, release: release}, nil
-}
-
-func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.Logger) {
-	switch {
-	case errors.Is(err, errBadResponse):
-		log.Error("decode php response", "err", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-	case errors.Is(err, context.DeadlineExceeded):
-		http.Error(w, "gateway timeout", http.StatusGatewayTimeout)
-	case req.Context().Err() == nil:
-		// The PHP thread died with the request (a fatal error).
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-	}
-	// Otherwise the client went away; there is nobody to answer.
 }
 
 // write sends the response. Its header may be the cache's, so the map is

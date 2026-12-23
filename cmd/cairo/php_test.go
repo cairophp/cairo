@@ -33,9 +33,50 @@ func TestPHPCommand(t *testing.T) {
 		"no program name, at all": {nil, nil, false},
 	}
 	for name, c := range cases {
-		args, ok := phpCommand(c.argv)
+		args, ok := phpCommand(c.argv, nil)
 		if ok != c.ok || (ok && !reflect.DeepEqual(args, c.args)) {
 			t.Errorf("%s: %q, %v; want %q, %v", name, args, ok, c.args, c.ok)
+		}
+	}
+}
+
+// The binary with no argument at all is PHP's command line when a script
+// waits on its standard input (PHPUnit runs a test in its own process so:
+// `PHP_BINARY` alone, the code on stdin), and Cairo's usage otherwise.
+func TestPHPCommandWithTheScriptOnStdin(t *testing.T) {
+	pipeOut, pipeIn, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeOut.Close()
+	defer pipeIn.Close()
+	file, err := os.CreateTemp(t.TempDir(), "script.php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	cases := map[string]struct {
+		stdin *os.File
+		ok    bool
+	}{
+		"a pipe":    {pipeOut, true},
+		"a file":    {file, true},
+		"/dev/null": {null, false},
+		"closed":    {nil, false},
+	}
+	for name, c := range cases {
+		args, ok := phpCommand([]string{"cairo"}, c.stdin)
+		if ok != c.ok || (ok && len(args) != 0) {
+			t.Errorf("%s: %q, %v; want no arguments, %v", name, args, ok, c.ok)
+		}
+		// With the name php the script on stdin is PHP's whatever stdin is.
+		if _, ok := phpCommand([]string{"php"}, c.stdin); !ok {
+			t.Errorf("%s: php alone is not PHP's command line", name)
 		}
 	}
 }
@@ -64,17 +105,17 @@ func TestParsePHP(t *testing.T) {
 		"options without effect":     {[]string{"-q", "-C", "a.php"}, core.CLI{Mode: core.CLIFile, Args: []string{"a.php"}}},
 	}
 	for name, c := range cases {
-		got, help, err := parsePHP(c.args)
+		got, help, err := parsePHP(c.args, true)
 		if err != nil || help || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, help %v, err %v; want %+v", name, got, help, err, c.want)
 		}
 	}
 	for _, bad := range [][]string{{"-a"}, {"-S", "localhost:8000"}, {"--server"}, {"-d"}, {"--define"}, {"-I"}, {"-x", "curl"}} {
-		if _, _, err := parsePHP(bad); err == nil {
+		if _, _, err := parsePHP(bad, true); err == nil {
 			t.Errorf("%q: no error", bad)
 		}
 	}
-	if _, help, err := parsePHP([]string{"-h"}); !help || err != nil {
+	if _, help, err := parsePHP([]string{"-h"}, true); !help || err != nil {
 		t.Errorf("-h: help %v, err %v", help, err)
 	}
 }
@@ -82,7 +123,7 @@ func TestParsePHP(t *testing.T) {
 func TestParsePHPSchedulerFromTheEnvironment(t *testing.T) {
 	for value, off := range map[string]bool{"": false, "on": false, "off": true} {
 		t.Setenv("CAIRO_SCHEDULER", value)
-		if got, _, _ := parsePHP([]string{"a.php"}); got.NoScheduler != off {
+		if got, _, _ := parsePHP([]string{"a.php"}, true); got.NoScheduler != off {
 			t.Errorf("CAIRO_SCHEDULER=%q: NoScheduler = %v, want %v", value, got.NoScheduler, off)
 		}
 	}
@@ -90,13 +131,28 @@ func TestParsePHPSchedulerFromTheEnvironment(t *testing.T) {
 
 func TestParsePHPIniFromTheEnvironment(t *testing.T) {
 	t.Setenv("CAIRO_PHP_INI", "/etc/cairo/php.ini")
-	if got, _, _ := parsePHP([]string{"a.php"}); got.INIPath != "/etc/cairo/php.ini" {
+	if got, _, _ := parsePHP([]string{"a.php"}, true); got.INIPath != "/etc/cairo/php.ini" {
 		t.Errorf("php.ini = %q, want the one of CAIRO_PHP_INI", got.INIPath)
 	}
-	if got, _, _ := parsePHP([]string{"-c", "/tmp/php.ini", "a.php"}); got.INIPath != "/tmp/php.ini" {
+	if got, _, _ := parsePHP([]string{"-c", "/tmp/php.ini", "a.php"}, true); got.INIPath != "/tmp/php.ini" {
 		t.Errorf("php.ini = %q, want the one of -c", got.INIPath)
 	}
-	if got, _, _ := parsePHP([]string{"-n", "a.php"}); got.INIPath != "" {
+	if got, _, _ := parsePHP([]string{"-n", "a.php"}, true); got.INIPath != "" {
 		t.Errorf("php.ini = %q, want none with -n", got.INIPath)
+	}
+}
+
+// Each of Cairo's commands stays Cairo's when the directory holds a file of
+// its name: `cairo admin stats` beside a file named admin talks to the admin
+// socket and runs no PHP.
+func TestCommandsWinFilesOfTheirName(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name := range commands {
+		if err := os.WriteFile(name, []byte("<?php echo 1;"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if args, ok := phpCommand([]string{"cairo", name, "stats"}, nil); ok {
+			t.Errorf("cairo %s with a file %s here runs PHP: %q", name, name, args)
+		}
 	}
 }

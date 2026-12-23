@@ -99,6 +99,9 @@ func TestPHPCommandLineNames(t *testing.T) {
 		"a script":            {cliRun{args: []string{cliScript, "upper"}, stdin: "text"}, "TEXT"},
 		"php starts php":      {cliRun{args: []string{"php", cliScript, "again"}}, `"about","again"],`},
 		"the script on stdin": {cliRun{args: []string{"php", "--", "a"}, stdin: "<?php " + code}, "cli a"},
+		// PHPUnit runs a test in its own process so: PHP_BINARY with no
+		// argument at all, and the code on its standard input.
+		"PHP_BINARY alone": {cliRun{stdin: `<?php echo PHP_SAPI, " ", count($argv);`}, "cli 1"},
 	}
 	for name, c := range cases {
 		got := runCLI(t, c.run)
@@ -109,6 +112,14 @@ func TestPHPCommandLineNames(t *testing.T) {
 	// A word that is neither a command of Cairo's nor a file stays an error.
 	if got := runCLI(t, cliRun{args: []string{"serv"}}); got.status != 1 || !strings.Contains(got.stderr, `unknown command "serv"`) {
 		t.Errorf("cairo serv: status %d, stderr %q", got.status, got.stderr)
+	}
+	// With nothing on its standard input (a terminal, /dev/null) the binary
+	// alone is Cairo's usage, not a script that never comes.
+	// (runCLI always gives a pipe, so this one starts the binary itself.)
+	cmd := exec.Command(cairoBin)
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "cairo serve") || !strings.Contains(string(out), "missing command") {
+		t.Errorf("cairo alone with no stdin: %v, status %d, output %q; want the usage", err, cmd.ProcessState.ExitCode(), out)
 	}
 }
 

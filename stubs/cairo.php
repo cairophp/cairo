@@ -8,14 +8,187 @@
 declare(strict_types=1);
 
 namespace Cairo {
+    /** @internal what cairo.yml sets, on Cairo\App and its servers, which use this */
+    trait Configured
+    {
+        /**
+         * Whether cairo.yml sets what $setter sets, or on an App, for
+         * 'http' and 'grpc', whether it declares such a server (which
+         * http() and grpc() with no address return): for a framework's
+         * runner, which then leaves it to the file.
+         */
+        public function configured(string $setter): bool
+        {
+        }
+    }
+}
+
+namespace Cairo {
+    /** @internal declare the limits on Cairo\App, which uses this */
+    trait AppLimits
+    {
+        /**
+         * Backpressure: at most $requests requests in flight per request
+         * thread (0, the default, means no cap). Further requests wait in
+         * Go, which costs a goroutine, not PHP memory, until one finishes or
+         * their context ends. Use it when each request holds a lot of
+         * memory.
+         */
+        public function maxInFlight(int $requests): static
+        {
+        }
+
+        /**
+         * Isolated mode with more threads than CPUs: at most $threads
+         * request threads run a request at a time (0, the default: all of
+         * them). A thread that waits with its request (a database, an HTTP
+         * call, a sleep) gives its place to a request that waits for one,
+         * so an app can have the many threads that its waits want without
+         * having them all compute at once, which is what makes the slowest
+         * requests slower. Give it about the number of CPUs. A thread that
+         * wakes goes on at once, whatever runs then: $threads bounds the
+         * requests that begin, not the ones that come back from a wait. A
+         * call that waits where Cairo does not see it (an extension that is
+         * not on the non-blocking list) keeps its place meanwhile. No
+         * effect in fiber mode, and none in classic mode, where PHP's own
+         * waits hold their thread.
+         */
+        public function maxRunning(int $threads): static
+        {
+        }
+
+        /**
+         * Overload: which request goes next while more of them wait than the
+         * server can run. Requests wait for a PHP thread in isolated and
+         * classic mode, and for a place of maxInFlight() in fiber mode, and
+         * the one that has waited longest goes first. Once that one has
+         * waited $seconds (0.1 by default), the newest goes first instead,
+         * until the oldest is younger again: under overload the oldest is the
+         * one closest to its client's own timeout, and a server that serves
+         * them in order answers nobody in time. 0 keeps the order of arrival.
+         */
+        public function newestFirstAfter(float $seconds): static
+        {
+        }
+
+        /**
+         * Overload: a request that has waited $seconds for a PHP thread
+         * (isolated and classic mode) or for a place of maxInFlight() is not
+         * run. Its client gets a 503 with Retry-After, a gRPC call
+         * UNAVAILABLE, right then. 0, the default, lets it wait until its
+         * deadline, or until its client leaves.
+         */
+        public function maxQueueWait(float $seconds): static
+        {
+        }
+
+        /**
+         * Replace a request thread with a fresh one after it has served $n
+         * requests (0, the default, never). The old thread finishes the
+         * requests it holds first, so none fail. Use it to bound slow leaks.
+         */
+        public function maxRequests(int $n): static
+        {
+        }
+
+        /**
+         * Replace a request thread with a fresh one once, after a request, its
+         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
+         * string such as '256M' (0, the default, never).
+         */
+        public function maxMemory(int|string $limit): static
+        {
+        }
+
+        /**
+         * Time slices, in fiber mode: a request whose code has computed for
+         * $seconds without waiting (0.005 by default, 0.001 at least; a
+         * thread that waits for its CPU or sits in one call does not count
+         * as computing) gives way to the other requests of that thread, and
+         * goes on once they have had their turn, after $seconds at the
+         * latest. From then on, until it waits, its slices are a quarter
+         * of $seconds (0.001 at least): it has shown that it computes.
+         * Without them a request that computes for a second keeps every
+         * request that shares its thread waiting for that second. The code
+         * is not told: it goes on where it was, as after a wait. It gives
+         * way only where nothing but its own PHP code is under way, so not
+         * inside the comparison of a usort(), an autoloader, __get() or a
+         * file that include_once is running, not inside one long call of a
+         * C function, and not while an error handler that it set since its
+         * last wait is on; a slice that is over inside __get() or another
+         * call that PHP made by itself ends once that has returned (from
+         * PHP 8.4). Code that reads and then writes what the
+         * thread's requests share, and counts on no other request running
+         * in between, keeps its turn with Cairo\keepTurn(). 0 turns them
+         * off: a request then has its thread until it waits or ends.
+         * `cairo serve --time-slice` overrides it.
+         */
+        public function timeSlice(float $seconds): static
+        {
+        }
+
+        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
+        public function recycleLimits(): array
+        {
+        }
+    }
+}
+
+namespace Cairo {
+    /** @internal declare the servers on Cairo\App, which uses this */
+    trait AppServers
+    {
+        /**
+         * An HTTP server on $listen (":8080", "127.0.0.1:8080"). The one
+         * cairo.yml declares on $listen, or with no $listen its first, is
+         * returned as the file set it up, for server.php to add its routes.
+         */
+        public function http(?string $listen = null): Http\Server
+        {
+        }
+
+        /**
+         * A gRPC server on $listen (":50051"). The one cairo.yml declares on
+         * $listen, or with no $listen its first, is returned as the file set
+         * it up, for server.php to add its services.
+         */
+        public function grpc(?string $listen = null): Grpc\Server
+        {
+        }
+    }
+}
+
+namespace Cairo {
     final class App
     {
-        /** Number of PHP threads: 'auto' (one per CPU core) or a number. */
+        use AppLimits;
+        use AppServers;
+        use Configured;
+
+        /** An App starts from what cairo.yml sets, when the server has one. */
+        public function __construct()
+        {
+        }
+
+        /**
+         * Number of PHP threads: 'auto' or a number. 'auto', the default,
+         * is one for each CPU the process may use: the machine's CPUs, or
+         * in a container with a CPU limit the limit, rounded up (2 at
+         * least). Each thread boots the app, so name a number where memory
+         * is the limit.
+         */
         public function threads(int|string $threads): static
         {
         }
 
-        /** Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number. */
+        /**
+         * Number of PHP threads for Cairo\offload() jobs: 'auto' (one for
+         * each CPU the process may use, as threads() counts them) or a
+         * number. With 'auto', the default, an offload thread runs
+         * server.php when its first job comes, so an app that never calls
+         * offload() does not boot on them. Name a number and they run it as
+         * the server starts, as the request threads do.
+         */
         public function offloadThreads(int|string $threads): static
         {
         }
@@ -173,39 +346,6 @@ namespace Cairo {
         }
 
         /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
-         */
-        public function maxInFlight(int $n): static
-        {
-        }
-
-        /**
-         * Replace a request thread with a fresh one after it has served $n
-         * requests (0, the default, never). The old thread finishes the
-         * requests it holds first, so none fail. Use it to bound slow leaks.
-         */
-        public function maxRequests(int $n): static
-        {
-        }
-
-        /**
-         * Replace a request thread with a fresh one once, after a request, its
-         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
-         * string such as '256M' (0, the default, never).
-         */
-        public function maxMemory(int|string $limit): static
-        {
-        }
-
-        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
-        public function recycleLimits(): array
-        {
-        }
-
-        /**
          * Things to reset after every request in isolated mode: objects with a
          * reset() method (Cairo\Resettable, Symfony's ResetInterface) or
          * callables. Use it for services that keep per-request state.
@@ -322,11 +462,29 @@ namespace Cairo {
         {
         }
 
-        public function http(string $listen): Http\Server
-        {
-        }
-
-        public function grpc(string $listen): Grpc\Server
+        /**
+         * Declares a handler that the app's Go code calls by name, with
+         * cairo.Call(ctx, 'orders.paid', $in, &$out): a consumer of a queue
+         * or a timer that Go runs (cairo.OnStart) and whose work is PHP's.
+         *
+         *     $app->handle('orders.paid', function (array $order, Context $ctx): array {
+         *         return ['ok' => $orders->markPaid((int) $order['id'])];
+         *     });
+         *
+         * $handler is fn (array $args, Context $ctx): mixed. A call runs as
+         * a request does: in a fiber of its own, under a context that ends
+         * with the caller's, and it counts against maxInFlight(). What it
+         * returns goes back to Go as a copy. An exception fails the call:
+         * a Cairo\NativeException with its kind, anything else as "php"
+         * with its message, and its trace in the log.
+         *
+         * A name is lowercase words of letters, digits and underscores
+         * joined by dots, 64 bytes at most. Go reaches the handlers
+         * declared here and nothing else of the app's PHP.
+         *
+         * @param callable(array<mixed>, Context): mixed $handler
+         */
+        public function handle(string $name, callable $handler): static
         {
         }
 
@@ -705,6 +863,13 @@ namespace Cairo {
      * Context\Canceled is thrown). After close(), receivers drain what is
      * buffered, then get Channel\Closed; send() throws Channel\Closed.
      *
+     * Its values and the fibers that wait on it are kept in C, by the class
+     * it extends (channel.c), which has send() and recv() themselves: a
+     * channel can be neither cloned nor serialized.
+     *
+     * @method void send(mixed $value) Send $value: waits until a receiver takes it, or with a capacity until there is room. Throws Channel\Closed on a closed channel.
+     * @method mixed recv() The next value: waits for one. Throws Channel\Closed once the channel is closed and drained.
+     *
      * @implements \IteratorAggregate<int, mixed>
      */
     final class Channel implements \IteratorAggregate, \Countable
@@ -715,15 +880,6 @@ namespace Cairo {
 
         /** @internal the channel behind Context::done() */
         public static function forContext(Context $context): self
-        {
-        }
-
-        public function send(mixed $value): void
-        {
-        }
-
-        /** The next value; throws Channel\Closed once the channel is closed and drained. */
-        public function recv(): mixed
         {
         }
 
@@ -759,26 +915,6 @@ namespace Cairo {
         {
         }
 
-        /** @internal a done() channel's context ended: wake whoever waits on it */
-        public function contextEnded(): void
-        {
-        }
-
-        /** @internal the context behind a done() channel */
-        public function context(): ?Context
-        {
-        }
-
-        /** @internal try to receive now: [true, value, ok] or [false] */
-        public function pollRecv(): array
-        {
-        }
-
-        /** @internal try to send now: whether the value was taken */
-        public function pollSend(mixed $value): bool
-        {
-        }
-
         /**
          * @internal Do the first of select()'s $cases that can go now, tried in
          * a random order: [key, value, ok], or null when none can.
@@ -787,21 +923,6 @@ namespace Cairo {
          * @return array{int|string, mixed, bool}|null
          */
         public static function firstReady(array $cases): ?array
-        {
-        }
-
-        /** @internal */
-        public function addReceiver(Internal\Waiter $waiter, int|string $key): void
-        {
-        }
-
-        /** @internal */
-        public function addSender(Internal\Waiter $waiter, int|string $key, mixed $value): void
-        {
-        }
-
-        /** @internal */
-        public function remove(Internal\Waiter $waiter): void
         {
         }
     }
@@ -889,6 +1010,26 @@ namespace Cairo {
      * ends first.
      */
     function sleep(float $seconds): void
+    {
+    }
+
+    /**
+     * Keeps the calling fiber's turn until it next waits: its time slice
+     * does not end before (App::timeSlice()), so no other request of the
+     * thread runs between here and that wait. For the few statements that
+     * read and then write something the thread's requests share (a static,
+     * an object that outlives the request) and count on running together:
+     *
+     *     Cairo\keepTurn();
+     *     if (!isset(self::$clients[$key])) {
+     *         self::$clients[$key] = new Client($key);
+     *     }
+     *
+     * Any wait ends it (a query, a sleep(), an await()). Code that goes on
+     * to compute for long holds its thread until then, as all code did
+     * before time slices.
+     */
+    function keepTurn(): void
     {
     }
 }
@@ -1013,34 +1154,40 @@ namespace Cairo\Http {
 
     final class Server
     {
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        use \Cairo\Configured;
+
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
         }
 
-        public function get(string $path, callable|array $handler): static
+        public function get(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function post(string $path, callable|array $handler): static
+        public function post(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function put(string $path, callable|array $handler): static
+        public function put(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function patch(string $path, callable|array $handler): static
+        public function patch(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
-        public function delete(string $path, callable|array $handler): static
+        public function delete(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
         }
 
         /**
-         * @param callable|array{0:class-string,1:string} $handler a callable, or
-         *        [Controller::class, 'method'] (the controller is created once per thread)
+         * @param callable|array{0:class-string,1:string}|GoRoute|RustRoute $handler a callable,
+         *        [Controller::class, 'method'] (the controller is created once per thread),
+         *        or a handler compiled into the binary, named with its language
          */
         public function route(string $method, string $path, callable|array|object $handler): static
         {
@@ -1186,13 +1333,17 @@ namespace Cairo\Http {
          * request), an answer with a Content-Encoding of its own, and one
          * with `Cache-Control: no-transform`. Send that header with a page
          * that holds a secret next to text its client chose: the size of a
-         * compressed answer tells about both (BREACH).
+         * compressed answer tells about both (BREACH). $skipPrivate does it
+         * for every such page at once: an answer with `Cache-Control:
+         * private` or `no-store` to a request that has a cookie or an
+         * Authorization header leaves uncompressed (a signed-in user's pages:
+         * more bytes for them, nothing for the public ones).
          *
          * @param list<string> $encodings
          * @param list<string> $types
          * @param array<string, int> $levels
          */
-        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
+        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = [], bool $skipPrivate = false): static
         {
         }
 
@@ -1850,7 +2001,16 @@ namespace Cairo\Http {
         {
         }
 
-        /** A Symfony (or Laravel) Request for $req; route parameters become attributes. */
+        /**
+         * A Symfony (or Laravel) Request for $req; route parameters become
+         * attributes. It is made as a front controller under PHP-FPM makes
+         * it (Request::createFromGlobals()): from what the superglobals
+         * would hold, by the factory the app set (Request::setFactory()) or
+         * the class's constructor. Not with Request::create(), which is for
+         * tests: it parses a URL made for it, builds the query string anew
+         * and gives the request headers its client did not send
+         * (User-Agent, Accept, Accept-Language, Accept-Charset).
+         */
         public static function toSymfony(Request $req, string $class = 'Symfony\Component\HttpFoundation\Request'): object
         {
         }
@@ -1862,6 +2022,41 @@ namespace Cairo\Http {
          * Response that comes back then only stands for it.
          */
         public static function fromSymfony(object $response, ?object $request = null): Response
+        {
+        }
+    }
+}
+
+namespace Cairo\Http {
+    /**
+     * The route is answered by the Go handler registered under $name with
+     * cairo.Route(), on Go's HTTP server: no PHP thread, no framework.
+     *
+     *     $http->get('/api/v1/chirps', new GoRoute('chirps.feed'));
+     *
+     * What Cairo does in Go runs around it (use(), metrics(), the timeout,
+     * compress(), post_max_size); what PHP does does not (a framework's
+     * middleware, sessions, authentication). A name that the binary has
+     * no Go route under stops the server before it listens; `cairo funcs`
+     * lists the routes. cache() and streamBody() do not apply.
+     */
+    final class GoRoute
+    {
+        public function __construct(public readonly string $name)
+        {
+        }
+    }
+
+    /**
+     * The route is answered by the Rust handler registered under $name with
+     * `route` in the cairo::module! of the binary's Rust library, as
+     * GoRoute is by a Go one.
+     *
+     *     $http->get('/api/v1/chirps/{chirp}', new RustRoute('chirps.show'));
+     */
+    final class RustRoute
+    {
+        public function __construct(public readonly string $name)
         {
         }
     }
@@ -2062,13 +2257,18 @@ namespace Cairo\Grpc {
 
     final class Server
     {
+        use \Cairo\Configured;
+
         /** Add Go-side middleware: requestId(), accessLog(), timeout(); see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
         }
 
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
         }
 
@@ -2639,11 +2839,10 @@ namespace Cairo {
      *
      * Build pools in server.php: every PHP thread runs it, so every thread
      * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned. A request past its deadline is skipped
-     * when a connection comes back (a Cairo\Context\ContextException). With
-     * $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout) and the moment the request is cancelled; that wait goes
-     * through Go, which costs a little on a pool that is always full.
+     * fiber until one is returned, or until its request ends: at its
+     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
+     * With $acquireTimeout the wait also ends after that many seconds (a
+     * PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
@@ -2710,6 +2909,77 @@ namespace Cairo {
          * waiting fiber open a new one.
          */
         public function lost(): void
+        {
+        }
+    }
+}
+
+namespace Cairo {
+    /**
+     * Calls a native function: code in a compiled language that the app
+     * built into its cairo binary (Go's `cairo.Func` and `cairo.QuickFunc`).
+     *
+     *     $km = Native::call('geo.distance', ['from' => $a, 'to' => $b]);
+     *
+     * Only the functions the binary registered can be called, by the names
+     * they were registered under: `cairo funcs` lists them.
+     *
+     * Each of them is a PHP function of its own as well, under the
+     * namespace `Native`, with the fields of its argument as parameters:
+     *
+     *     $km = \Native\Geo\distance(from: $a, to: $b);
+     *
+     * The words of the name before the last are the namespace, each
+     * written as PSR-4 has it (`user_profile.get` is
+     * `Native\UserProfile\get()`), and the last word is the function.
+     * PHP checks such a call as it checks any function's: the number of
+     * arguments, their names and, where types are strict, their types.
+     * The parameters at the end that the function may do without (a
+     * pointer, or `omitempty`, in Go) can be left out. Numbers and bools
+     * cross as they are, with nothing packed. `cairo funcs --stubs DIR`
+     * writes the functions as stubs for IDEs and static analysers. call()
+     * is for a name that the code has as a string, and for an argument
+     * that is no struct.
+     *
+     * call() gives the function $args and returns its result. $args is read
+     * into the function's argument type by key, as JSON would be, and the
+     * result comes back as PHP values: a struct or a map is an array with
+     * string keys, a slice a list, bytes a string. No JSON text is made on
+     * the way, so a string may hold any bytes.
+     *
+     * A function that may wait runs in Go while this fiber is suspended,
+     * and the thread serves other requests meanwhile; it ends with the
+     * current context (a deadline, a client that left, cancel()), which
+     * then throws its own exception here. A quick function runs on this
+     * thread, which runs nothing else meanwhile: a call with a few values
+     * in and one out takes about a third of a microsecond.
+     *
+     * It throws a NativeException when the function failed (its `kind`
+     * says how), when the arguments do not fit it (`arguments`) and when
+     * no function has the name (`unknown`), and the context's
+     * Context\ContextException when the context ended while the function
+     * ran.
+     *
+     * @method static mixed call(string $name, array<int|string, mixed> $args = []) Call the native function $name with $args and return its result.
+     */
+    final class Native
+    {
+    }
+
+    /**
+     * A call of a native function that failed. `kind` says how: one of
+     * Cairo's own kinds, or the one the function gave its error
+     * (`cairo.Error{Kind: "not_found"}` in Go).
+     *
+     * - `unknown`: the binary has no function of that name.
+     * - `arguments`: the arguments do not fit the function's.
+     * - `error`: the function returned an error that names no kind.
+     * - `internal`: the function panicked or its result could not cross;
+     *   the server's log has the detail.
+     */
+    final class NativeException extends \RuntimeException
+    {
+        public function __construct(public readonly string $kind, string $message, ?\Throwable $previous = null)
         {
         }
     }

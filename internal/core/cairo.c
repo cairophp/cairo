@@ -33,25 +33,32 @@
 #include <time.h>
 #include <ext/standard/php_fopen_wrappers.h>
 
+#include "alloc_trim.h"
 #include "cairo.h"
+#include "channel.h"
 #include "classic.h"
 #include "cserve.h"
 #include "module.h"
 #include "extension.h"
+#include "extra_modules.h"
+#include "fixedmap.h"
 #include "outbox.h"
 #include "wire.h"
 #include "sockets.h"
 #include "offload.h"
 #include "waitops.h"
+#include "fiber_data.h"
 #include "fiber_local.h"
 #include "worlds.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "giveway.h"
 #include "hardlimit.h"
 #include "interrupt_throw.h"
 #include "parked.h"
 #include "opcache_times.h"
 #include "startgate.h"
+#include "switch_guard.h"
 #include "_cgo_export.h"
 
 // -1 is the boot thread (declare phase); 0..n-1 are worker threads.
@@ -63,6 +70,10 @@ int cairo_thread_id(void)
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_none, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_output_drop, 0, 0, 1)
+	ZEND_ARG_INFO(0, level)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_spec, 0, 0, 1)
@@ -185,6 +196,23 @@ PHP_FUNCTION(cairo_go_call)
 	}
 }
 
+// cairo_request_over(int $id): void. Request $id's PHP on this thread is
+// over, with what ran after its answer (cairo_request_over() in
+// extension.h).
+PHP_FUNCTION(cairo_request_over)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	if (id <= 0) {
+		// 0 would free the thread's slot whoever holds it.
+		zend_argument_value_error(1, "must be the id of a request");
+		RETURN_THROWS();
+	}
+	cairo_request_over((int64_t)id);
+}
+
 PHP_FUNCTION(cairo_guard);
 PHP_FUNCTION(cairo_next_event);
 PHP_FUNCTION(cairo_stuck);
@@ -192,6 +220,10 @@ PHP_FUNCTION(cairo_hold_calls);
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_retire, 0, 0, 1)
 	ZEND_ARG_INFO(0, reason)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_request_over, 0, 0, 1)
+	ZEND_ARG_INFO(0, id)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_next_event, 0, 0, 1)
@@ -221,6 +253,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_run_script, arginfo_cairo_run_script)
 	PHP_FE(cairo_respond, arginfo_cairo_respond)
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
+	PHP_FE(cairo_request_over, arginfo_cairo_request_over)
 	PHP_FE(cairo_wait_socket, arginfo_cairo_wait_socket)
 	PHP_FE(cairo_wait_sockets, arginfo_cairo_wait_sockets)
 	PHP_FE(cairo_wake_socket, arginfo_cairo_wake_socket)
@@ -239,9 +272,12 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
+	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
+	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
+	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)
 	PHP_FE(cairo_parked, arginfo_cairo_parked)
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
@@ -259,39 +295,25 @@ static const zend_function_entry cairo_functions[] = {
 // PDO's constructor turns warnings into PDOException while it connects. With
 // hooks, that call can suspend its fiber, and the mode, a per-thread global,
 // would leak into whichever fiber runs next (and be "restored" wrongly
-// later). Cairo keeps the mode per fiber and swaps it on every fiber switch.
-
-typedef struct {
-	zend_error_handling_t error_handling;
-	zend_class_entry *exception_class;
-	int guards;       // cairo_guard() calls running in this fiber
-	int64_t told;     // when Context\DeadlineExceeded was last thrown here, on hrtime()'s clock
-	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
-	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
-} cairo_fiber_state;
-
-static int cairo_fiber_slot = -1;
+// later). Cairo keeps the mode per fiber (cairo_fiber_state in fiber_data.h)
+// and swaps it on every fiber switch.
 
 static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
-	cairo_fiber_state *st = from->reserved[cairo_fiber_slot];
-	if (from->status == ZEND_FIBER_STATUS_DEAD) {
-		free(st);
-		from->reserved[cairo_fiber_slot] = NULL;
-	} else {
-		if (st == NULL) {
-			st = calloc(1, sizeof(*st));
-			from->reserved[cairo_fiber_slot] = st;
-		}
-		if (st != NULL) {
-			st->error_handling = EG(error_handling);
-			st->exception_class = EG(exception_class);
+	if (from == EG(main_fiber_context)) {
+		cairo_giveway_turn();
+	}
+	if (from->status != ZEND_FIBER_STATUS_DEAD) {
+		cairo_fiber_data *d = cairo_fiber_data_for(from);
+		if (d != NULL) {
+			d->state.error_handling = EG(error_handling);
+			d->state.exception_class = EG(exception_class);
 		}
 	}
-	cairo_fiber_state *next = to->reserved[cairo_fiber_slot];
+	cairo_fiber_data *next = cairo_fiber_data_of(to);
 	if (next != NULL) {
-		EG(error_handling) = next->error_handling;
-		EG(exception_class) = next->exception_class;
+		EG(error_handling) = next->state.error_handling;
+		EG(exception_class) = next->state.exception_class;
 	} else if (to->status == ZEND_FIBER_STATUS_INIT) {
 		// A new fiber starts with PHP's normal error handling.
 		EG(error_handling) = EH_NORMAL;
@@ -422,20 +444,11 @@ void cairo_interrupt(int tid)
 // a classic request runs; created when missing.
 static cairo_fiber_state *cairo_current_fiber_state(void)
 {
-	if (cairo_fiber_slot < 0 || EG(current_fiber_context) == NULL) {
+	if (EG(current_fiber_context) == NULL) {
 		return NULL;
 	}
-	zend_fiber_context *ctx = EG(current_fiber_context);
-	cairo_fiber_state *st = ctx->reserved[cairo_fiber_slot];
-	if (st == NULL) {
-		st = calloc(1, sizeof(*st));
-		if (st != NULL) {
-			st->error_handling = EG(error_handling);
-			st->exception_class = EG(exception_class);
-		}
-		ctx->reserved[cairo_fiber_slot] = st;
-	}
-	return st;
+	cairo_fiber_data *d = cairo_fiber_data_for(EG(current_fiber_context));
+	return d != NULL ? &d->state : NULL;
 }
 
 // The state of the fiber whose request the running code belongs to
@@ -448,7 +461,8 @@ static cairo_fiber_state *cairo_owner_state(void)
 	if (owner == NULL || owner == EG(current_fiber_context)) {
 		return cairo_current_fiber_state();
 	}
-	return cairo_fiber_slot < 0 ? NULL : owner->reserved[cairo_fiber_slot];
+	cairo_fiber_data *d = cairo_fiber_data_of(owner);
+	return d != NULL ? &d->state : NULL;
 }
 
 void cairo_throw_deadline(void)
@@ -529,6 +543,7 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 
 static void cairo_on_interrupt(zend_execute_data *execute_data)
 {
+	cairo_switch_fatal();
 	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(active_fiber) != NULL && EG(exception) == NULL) {
 		cairo_extensions_interrupt(cairo_tid);
 	}
@@ -607,19 +622,21 @@ static void cairo_opcache_disguise(void);
 static PHP_MINIT_FUNCTION(cairo)
 {
 	cairo_opcache_disguise();
+	// First: the extensions and the core's files below all use the one
+	// reserved pointer it takes.
+	if (cairo_fiber_data_startup() == FAILURE) {
+		zend_error(E_CORE_WARNING, "cairo: the %d reserved pointers of PHP are all taken by extensions that started before", ZEND_MAX_RESERVED_RESOURCES);
+		return FAILURE;
+	}
 	if (cairo_extensions_startup() == FAILURE) {
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
-	if (cairo_fibers_startup() == FAILURE) {
-		return FAILURE;
-	}
-	cairo_fiber_slot = zend_get_resource_handle("cairo");
-	if (cairo_fiber_slot >= 0) {
-		zend_observer_fiber_switch_register(cairo_fiber_switch);
-	}
+	cairo_fibers_startup();
+	cairo_channel_startup();
+	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
 	cairo_prev_throw = zend_throw_exception_hook;
@@ -629,11 +646,6 @@ static PHP_MINIT_FUNCTION(cairo)
 
 static PHP_RSHUTDOWN_FUNCTION(cairo)
 {
-	// PHP's main context never ends as a fiber does: its state goes here.
-	if (cairo_fiber_slot >= 0 && EG(main_fiber_context) != NULL) {
-		free(EG(main_fiber_context)->reserved[cairo_fiber_slot]);
-		EG(main_fiber_context)->reserved[cairo_fiber_slot] = NULL;
-	}
 	cairo_fibers_shutdown();
 	cairo_sockets_forget_waits();
 	cairo_extensions_request_shutdown();
@@ -665,10 +677,10 @@ zend_module_entry cairo_module_entry = {
 void cairo_shared_ini_defaults(HashTable *configuration_hash)
 {
 #if PHP_VERSION_ID >= 80600
-	// PHP 8.6.0 starts every fiber with php.ini's error_reporting, and with
-	// none set that is 0, which silences every error of the fiber (with no
-	// php.ini, `php -n`, a fiber's error_reporting() is 0). Its default is
-	// E_ALL, so say so.
+	// PHP 8.6 (8.6.0 and 8.6.1) starts every fiber with php.ini's
+	// error_reporting, and with none set that is 0, which silences every
+	// error of the fiber (with no php.ini, `php -n`, a fiber's
+	// error_reporting() is 0). Its default is E_ALL, so say so.
 	char all[16];
 	int n = snprintf(all, sizeof(all), "%d", E_ALL);
 	zval v;
@@ -690,10 +702,24 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 		{"register_argc_argv", "0"},   // PHP 8.5 deprecates argv from the query string
 		{"display_errors", "0"},   // errors go to the log (below), once
 		{"log_errors", "1"},
+		// mysqlnd counts every packet under one lock of the process, which the
+		// PHP threads of a server then queue for (a page of three queries on
+		// four threads: 594 to 445 us of CPU).
+		{"mysqlnd.collect_statistics", "0"},
 #ifdef HAVE_JIT
 		// PHP 8.4 turned opcache's JIT off by default; a long-lived server
 		// gains from it (Laravel isolated +12%, a real GET +5 to 12%).
+#if PHP_VERSION_ID >= 80400
+		// "tracing" (1254) without its second digit, the locals that a trace
+		// keeps in registers: PHP 8.4's JIT does not store them when a
+		// function of PHP's own throws inside the trace, and the catch reads
+		// what a local held before, or finds it unset (php/php-src#24445).
+		// The server's pages cost the same without (within 1% of CPU on a
+		// plain, a Laravel and a Symfony page).
+		{"opcache.jit", "1054"},
+#else
 		{"opcache.jit", "tracing"},
+#endif
 		{"opcache.jit_buffer_size", "64M"},
 #endif
 	};
@@ -706,10 +732,13 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 
 // Settings no php.ini may change: each worker thread is one PHP request that
 // lasts as long as the server, so PHP's own time limits would end it. Request
-// deadlines are Cairo's (Middleware::timeout()).
+// deadlines are Cairo's (Middleware::timeout()). opcache's huge code pages
+// would remap the binary's code, Go's runtime with it, while Go's threads
+// run: Cairo moves its code itself (hugecode.c, --huge-pages).
 static const char cairo_forced_ini[] =
 	"max_execution_time=0\n"
-	"max_input_time=-1\n";
+	"max_input_time=-1\n"
+	"opcache.huge_code_pages=0\n";
 
 static size_t cairo_ub_write(const char *str, size_t len)
 {
@@ -868,7 +897,11 @@ static int cairo_sapi_startup(sapi_module_struct *sapi)
 			sapi->ini_entries = cairo_ini_entries;
 		}
 	}
+	cairo_extra_modules_hook();
+	// opcache maps its shared memory in there, at an address it picked.
+	cairo_fixedmap_guard(1);
 	int rc = php_module_startup(sapi, &cairo_module_entry);
+	cairo_fixedmap_guard(0);
 	cairo_opcache_restore();
 	cairo_startgate_init();
 	return rc;
@@ -922,11 +955,26 @@ static int run_file(const char *file)
 	return EG(exit_status);
 }
 
+// cairo_entries is the INI entries of the server: ini (a cairo.yml's ini
+// settings), then the forced ones, which come last so that no setting
+// changes them. NULL when the memory is not there.
+static char *cairo_entries(const char *ini)
+{
+	size_t n = strlen(ini), m = sizeof(cairo_forced_ini);
+	char *entries = malloc(n + m);
+	if (entries != NULL) {
+		memcpy(entries, ini, n);
+		memcpy(entries + n, cairo_forced_ini, m);
+	}
+	return entries;
+}
+
 // cairo_boot starts PHP (module startup, then a request on this thread for
 // the declare phase) and runs the runtime script. php_ini is a php.ini path
-// (file or directory), or NULL to search the usual places.
+// (file or directory), or NULL to search the usual places, unless no_ini
+// reads none. ini is php.ini lines that come after the file's.
 
-int cairo_boot(const char *runtime_file, const char *php_ini)
+int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const char *ini)
 {
 	static char *argv[] = {"cairo", NULL};
 	// Sockets whose peer went away must not kill the process.
@@ -938,8 +986,13 @@ int cairo_boot(const char *runtime_file, const char *php_ini)
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
 
 	cairo_sapi_module.ini_defaults = cairo_ini_defaults;
-	cairo_sapi_module.ini_entries = cairo_forced_ini;
+	// PHP reads the entries for as long as it runs: they are never freed.
+	cairo_sapi_module.ini_entries = cairo_entries(ini);
+	if (cairo_sapi_module.ini_entries == NULL) {
+		return -1;
+	}
 	cairo_sapi_module.php_ini_ignore_cwd = 1;
+	cairo_sapi_module.php_ini_ignore = no_ini;
 	if (php_ini != NULL && php_ini[0] != '\0') {
 		cairo_sapi_module.php_ini_path_override = strdup(php_ini);
 	}
@@ -1063,13 +1116,50 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	}
 	cairo_hardlimit_request(false);
 	cairo_persistent_close();
+#if PHP_VERSION_ID >= 80400
+	// PHP 8.4 to 8.6 free the lists that zend_dtoa() keeps for the thread
+	// (EG(strtod_state)) only when the process ends: each thread that was
+	// replaced left about 300 bytes. PHP's own fix (GH-26008, in its next
+	// releases) then finds them empty. Not before 8.4, where the lists are
+	// the process's and the call frees the mutexes every thread takes.
+	zend_shutdown_strtod();
+#endif
 	ts_free_thread();
 	return status;
 }
 
-// PHP worker threads are created here in C, not by Go. PHP runs each fiber
-// on its own C stack, and Go only accepts callbacks from a foreign stack on
-// threads it did not create, so cairo_* functions called inside a fiber work.
+// PHP's threads are created here in C, not by Go: the request threads, the
+// thread that boots PHP and runs server.php (cairo_boot_start()), and
+// `cairo php`'s (cli.c). PHP runs each fiber on its own C stack, and Go
+// accepts a call from a stack it does not know only on a thread it did not
+// create: on one of its own it keeps the stack bounds it made, and a call
+// from a fiber's stack fails Go's stack check and ends the process. So
+// cairo_* functions and the log called inside a fiber work on each of them.
+int cairo_php_thread(pthread_t *th, void *(*fn)(void *), void *arg, bool detached)
+{
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
+	if (detached) {
+		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	}
+	int rc = pthread_create(th, &attr, fn, arg);
+	pthread_attr_destroy(&attr);
+	return rc;
+}
+
+// SIGPROF (Go's CPU profiler, a process-wide timer) goes to Go's own
+// threads: Go's handler aborts when it lands on a C thread while that runs
+// Go code from a callback. Cairo sets max_execution_time=0 and stops PHP at
+// deadlines itself, so PHP has no use for it here.
+static void cairo_php_thread_signals(void)
+{
+	sigset_t prof;
+	sigemptyset(&prof);
+	sigaddset(&prof, SIGPROF);
+	pthread_sigmask(SIG_BLOCK, &prof, NULL);
+}
+
 struct cairo_thread_arg {
 	int tid;
 	char *file;
@@ -1078,18 +1168,14 @@ struct cairo_thread_arg {
 static void *cairo_thread_main(void *p)
 {
 	struct cairo_thread_arg *arg = p;
-	// SIGPROF (Go's CPU profiler, a process-wide timer) goes to Go's own
-	// threads: Go's handler aborts when it lands on this C thread while it
-	// runs Go code from a callback. Cairo sets max_execution_time=0 and stops
-	// PHP at deadlines itself, so PHP has no use for it here.
-	sigset_t prof;
-	sigemptyset(&prof);
-	sigaddset(&prof, SIGPROF);
-	pthread_sigmask(SIG_BLOCK, &prof, NULL);
+	cairo_php_thread_signals();
 	int status = cairo_thread_run(arg->tid, arg->file);
 	int tid = arg->tid;
 	free(arg->file);
 	free(arg);
+	// The thread's PHP freed its memory as it ended; the allocator gives it
+	// back to the system only when asked (alloc_trim.c).
+	cairo_alloc_trim(true);
 	cairo_outbox_exit(tid, status);
 	return NULL;
 }
@@ -1102,18 +1188,72 @@ int cairo_thread_start(int tid, const char *runtime_file)
 	}
 	arg->tid = tid;
 	arg->file = strdup(runtime_file);
-
-	pthread_attr_t attr;
-	pthread_attr_init(&attr);
-	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	pthread_t th;
-	int rc = pthread_create(&th, &attr, cairo_thread_main, arg);
-	pthread_attr_destroy(&attr);
-	if (rc != 0) {
+	if (cairo_php_thread(&th, cairo_thread_main, arg, true) != 0) {
 		free(arg->file);
 		free(arg);
 		return -1;
 	}
 	return 0;
+}
+
+// The thread that boots PHP, runs server.php and, at the end, shuts PHP
+// down: PHP wants both on the same thread. Made in C as the request
+// threads are (cairo_php_thread()), it boots while cairo_boot_start()
+// waits, then waits for cairo_boot_stop().
+static struct {
+	pthread_t th;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	const char *file, *php_ini, *ini;
+	bool no_ini, booted, stop;
+	int status;
+} cairo_booting = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+
+static void *cairo_boot_main(void *p)
+{
+	(void)p;
+	cairo_php_thread_signals();
+	int status = cairo_boot(cairo_booting.file, cairo_booting.php_ini, cairo_booting.no_ini, cairo_booting.ini);
+	pthread_mutex_lock(&cairo_booting.mu);
+	cairo_booting.status = status;
+	cairo_booting.booted = true;
+	pthread_cond_broadcast(&cairo_booting.cv);
+	while (!cairo_booting.stop) {
+		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
+	}
+	pthread_mutex_unlock(&cairo_booting.mu);
+	cairo_shutdown();
+	return NULL;
+}
+
+// Runs cairo_boot() on the boot thread and returns its status; -1 when the
+// thread could not be made. The strings stay the caller's until
+// cairo_boot_stop() has returned.
+int cairo_boot_start(const char *runtime_file, const char *php_ini, bool no_ini, const char *ini)
+{
+	cairo_booting.file = runtime_file;
+	cairo_booting.php_ini = php_ini;
+	cairo_booting.no_ini = no_ini;
+	cairo_booting.ini = ini;
+	if (cairo_php_thread(&cairo_booting.th, cairo_boot_main, NULL, false) != 0) {
+		return -1;
+	}
+	pthread_mutex_lock(&cairo_booting.mu);
+	while (!cairo_booting.booted) {
+		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
+	}
+	int status = cairo_booting.status;
+	pthread_mutex_unlock(&cairo_booting.mu);
+	return status;
+}
+
+// Has the boot thread shut PHP down, and waits until it has.
+void cairo_boot_stop(void)
+{
+	pthread_mutex_lock(&cairo_booting.mu);
+	cairo_booting.stop = true;
+	pthread_cond_broadcast(&cairo_booting.cv);
+	pthread_mutex_unlock(&cairo_booting.mu);
+	pthread_join(cairo_booting.th, NULL);
 }

@@ -10,6 +10,7 @@ $env = str_contains((string) ini_get('variables_order'), 'E')
     ? ($_ENV['HTTP_X_CLASSIC'] ?? false)
     : getenv('HTTP_X_CLASSIC');
 
+header('Content-Type: application/json');
 echo json_encode([
     'method' => getenv('REQUEST_METHOD'),
     'local' => getenv('REQUEST_METHOD', true),

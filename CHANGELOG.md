@@ -9,7 +9,1336 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- **PostgreSQL keeps a connection's statements prepared when the
+  connection asks for it.** Cairo runs a PDO pgsql statement in one round
+  trip, and the server parsed and planned the same SQL again for every
+  request. A connection made with the option `'cairo.keep_statements' =>
+  true` has the server prepare a statement at its fifth use and runs it by
+  name from then on, still in one round trip, as the drivers of other
+  languages do: the app's code and its PDO statements are as they were. Off
+  unless the option is there, because it asks something of what stands
+  between the app and the server: a pooler that hands one server session to
+  several clients must know prepared statements (PgBouncer from 1.21 with
+  `max_prepared_statements`). A statement is run by its kept name only
+  outside a transaction, where a statement that the server no longer has,
+  or whose result has other columns after a migration, is run again as it
+  came and its caller sees nothing of it; a connection keeps 256
+  statements. Measured on one CPU beside its database, 16 connections: a
+  page of two lookups by key answered 4,600 to 5,400 requests a second and
+  6,700 to 9,400 with the option, a page of one join 4,200 to 4,400 and
+  7,200 to 8,200.
+
+- **`$app->maxRunning()`: many threads in isolated mode, a few of them
+  running at a time.** A thread of isolated mode has one request, so an app
+  whose requests wait wants many threads, and then every thread computes at
+  once when the requests do not wait: the system shares the CPUs among them
+  in turns and the slowest requests get slower. With `maxRunning(threads: 4)`
+  (`limits.max_running` in `cairo.yml`; off by default) a request begins
+  only while fewer than that many threads run one, and a thread that waits with
+  its request (a database, an HTTP call, a sleep) gives its place to a
+  request that waits for one. Measured on 2 CPUs with 100 threads and 200
+  connections: a page that only computes was answered 27,400 times a second
+  and 36,000 to 39,000 with two running, its 99th percentile 74 ms and
+  17; a fast page beside 50 requests that sleep had a 99th percentile of 36
+  ms and has 10; requests that only wait were answered as often. It is for
+  apps whose requests mostly compute: a page that waits 10 ms and computes
+  for half a millisecond was answered 12 to 16% less often at full load,
+  because each request then begins on a thread that has to be woken.
+- The parameter of `$app->maxInFlight()` is named for what it counts,
+  `maxInFlight(requests: 500)`, as `maxRunning(threads: 4)` is. A call that
+  named it `n:` names it `requests:` now; a call by position is as it was.
 - Documentation: an Arabic README (`README.ar.md`), linked from the top of `README.md`.
+
+### Changed
+
+- **The static musl binary allocates with mimalloc.** Every `malloc()` and
+  `free()` of the binary (PHP's own memory comes from its allocator as
+  before; the rest is the libraries', Go's calls into C and Cairo's
+  messages between threads) is mimalloc's (v3.7.2, hardened: guard pages,
+  encoded free lists, a check of each free), linked in the place of musl's,
+  which takes one lock for all threads and maps and unmaps each block of a
+  few KiB. Cairo gives the memory that threads freed back to the system
+  (`mi_collect()` where a PHP thread has ended and every 10 s), which
+  mimalloc does not do by itself. Measured side by side against the same
+  build with musl's: 16% less CPU for an answer of 16 KiB, 18% for one of
+  100 KiB, 38% for one of 1 MiB, 20% for a POST of 100 KiB, 4.6% for a
+  Symfony page with a query, 3.1 to 3.7% for a plain PHP page with a MySQL
+  or PostgreSQL query, 3.5% for a plain hello, 1.8% for a page that makes a
+  curl request, a Laravel and a Symfony hello the same, for 3 to 4 MB more
+  memory a server with 2 PHP threads, 8 MB with 8 and 14 to 20 MB with 16.
+  The glibc binary keeps glibc's allocator.
+
+- **A time slice ends in a loop that the JIT compiled in pieces.** PHP
+  takes the end of a slice at a jump, as a function begins and after a
+  call, and code that the JIT compiled as traces which hand over to one
+  another (a loop that calls methods which were compiled before it) has
+  one such place left: where a function of PHP's own returns. No fiber gave
+  way there, so a request in such a loop kept its thread until the loop was
+  done, and every request that had begun on that thread waited for it. A
+  fiber now gives way there too (from PHP 8.4, where PHP takes the
+  interrupt before the function's frame is gone, and not where another call
+  follows at once, as `json_last_error()` follows `json_decode()`). Beside
+  one request after another of half a second in such a loop, a light page
+  on the same two threads had a 99th percentile of 1.0 to 1.4 s and has 9
+  ms, and was answered 11,000 to 12,000 times in 6 s where it was 73 to
+  5,000 times; beside requests that gave way before, it measured the same.
+
+- **`Cairo\Net` costs less for each connection and each byte.** A
+  connection was given 64 KiB to read ahead into, which is 14 µs to
+  allocate and wipe, and most connections are made for one exchange: it
+  has 4 KiB now, and a read of more goes straight into its own memory, as
+  before. What a connection or a datagram socket writes and reads crossed
+  between PHP and Go as base64 text and crosses as the bytes it is. The
+  API is unchanged. Measured as CPU for a request that dials, writes and
+  reads once: 371 µs to 310 for a line of 20 bytes, 379 to 303 for 4 KiB
+  each way, 2.6 ms to 1.3 for 256 KiB each way.
+
+- **A `Cairo\Channel` hands a value over in about half the time.** What a
+  channel holds and who waits on it is kept in C now, and `send()` and
+  `recv()` are C: a value that is there, or a fiber that waits for one,
+  costs no PHP call. The API and what `select()`, `close()`, `foreach` and
+  a context's `done()` do are unchanged. Measured on one thread: a send and
+  a receive on a channel with room 49 ns to 21, a round trip between two
+  fibers 1,530 ns to 790, a sender that waits for its receiver 920 to 440,
+  and a round trip through `select()` 3,080 to 2,740. A channel can no
+  longer be cloned or serialized: a copy shared nothing with the fibers
+  that waited on the original.
+
+- **A release's PHP is compiled for what a request runs.** The static
+  binaries, the images made of them and the builder images have a PHP that
+  gcc compiled with the counts of a training run (profile-guided
+  optimization), so PHP's own code is laid out for the paths a request
+  takes. The training is pages of Cairo's own (a small app with a router,
+  templates, a model on SQLite, JSON and a validator, and the classic
+  example), served inside the build with no network, and its counts are
+  pinned by their digest for each PHP, libc and architecture
+  (`scripts/pgo-profiles`): a release is built from an input that was
+  reviewed, and with the same profile it is the same binary again. A build
+  stops on a profile of another compiler or another PHP and at a function
+  whose code changed since it was counted, and a release stops unless
+  every binary has a profile that the repository's own workflow made on
+  main. `cairo version` has a line for it, `PHP profile:`, after the
+  version, which stays its first line. Measured as CPU for a request, PHP 8.6 against the same build
+  without a profile: on musl 1.5 to 3.0% less for a Laravel page, 1.8 to
+  3.2% for a Symfony page and 1.1 to 2.0% for a plain PHP page; on glibc
+  4.2 to 5.3%, 3.0 to 4.9% and 2.1 to 2.8%. A binary of `make static` has
+  no profile unless the build names one (`PGO_PROFILE`), and an app's
+  binary from the builder has the builder's PHP.
+
+- **`cairo serve` runs its threads under Linux's batch policy.** A thread
+  that wakes takes the CPU from the thread that runs there, and Go's
+  threads wake about three times a request: on a server whose CPUs all run
+  PHP, each wake pushed PHP off its CPU for a few microseconds of Go's
+  work. Under the batch policy (`SCHED_BATCH`, which needs no privilege) a
+  thread that wakes waits for a free CPU, or for the turn of the thread
+  that runs to end, and Go takes what arrived meanwhile in one turn.
+  Measured on a laptop, 2 PHP threads on 2 CPUs, 16 connections, the
+  switch on against off in one binary: a plain page 10% more requests a
+  second with its 99th percentile at 1.6 ms where it was 3.3, a Laravel
+  page with a query 9% more, a Symfony page with a query 6% more, a plain
+  page with a MySQL query 3% more, for 2 to 10% less CPU a request, and
+  the same with the database on the server's own CPUs. What Go answers
+  alone while every CPU runs PHP (a file, a cached answer, a native route)
+  waits for that turn's end, a few milliseconds at most: a file beside a
+  Laravel server at full load had a median of 0.43 ms where it had 0.13,
+  and a light page beside requests that compute was answered 13% less
+  often. In a container limited to one CPU, with 2 PHP threads, a plain
+  page cost 9% less CPU a request and a Laravel page was unchanged.
+  Measured on Linux 6.18 and 7.0, not on kernels before 6.6. A policy that
+  the server was started with (`chrt`, a systemd unit's
+  `CPUSchedulingPolicy`) is left as it is, a kernel or a sandbox that
+  refuses has the server say so and run as before, as does a `/proc` that
+  belongs to another pid namespace than the server's, and the programs an
+  app starts inherit the policy (`chrt -o 0 program` starts one under the
+  normal policy).
+  `--sched-batch=false` or `CAIRO_SCHED_BATCH=off` turns it off.
+
+### Fixed
+
+- A `catch` reads what the local variables of its function held when the
+  exception was thrown, also in code that PHP's JIT compiled. With the
+  server's default JIT on PHP 8.4 and newer, a `catch` could read an old
+  value of an integer or float local, or find it unset, after a function of
+  PHP's own threw in the same function (a flaw of PHP's tracing JIT,
+  php/php-src#24445, in the binaries of PHP 8.5 and 8.6 and in a native
+  build of 8.4). The default is now `opcache.jit = 1054` there: the tracing
+  JIT without the locals it kept in CPU registers, which measured within 1%
+  of the CPU of a plain, a Laravel and a Symfony page. A `php.ini` that
+  sets `opcache.jit = tracing` itself keeps PHP's behaviour.
+- A request of which something failed no longer ends its PHP thread when
+  what it left behind is freed. Cairo has PHP collect the cycles such a
+  request leaves once it is over, and what is freed then can wait (a
+  statement that PostgreSQL prepared tells the server that it is gone) or
+  throw (a destructor): the wait was refused, because the request's context
+  had ended, and either way the thread ended with a fatal error, and the
+  other requests it held failed with it. The collection now runs as cleanup
+  does, with five seconds of its own (`withoutCancel()`), what it throws is
+  logged, and in isolated mode it is over before the thread takes its next
+  request.
+- `DateTime::getLastErrors()` (and `date_get_last_errors()`) is each
+  request's own in fiber and isolated mode, as the last error of PHP's
+  other calls is since 0.19: a request whose time slice ended, or that
+  waited, between parsing a date and asking for its errors could read those
+  of another request's date.
+- A binary whose PHP has no ext/libxml no longer crashes when a request's
+  kept last errors are dropped.
+- `install.sh` with a `gh` that cannot check an attestation (one from
+  before `gh attestation verify --source-digest`, such as the 2.46 of
+  Ubuntu's package) says that the check could not be made and installs by
+  `SHA256SUMS`, as it does with no `gh`; `CAIRO_REQUIRE_ATTESTATION=1`
+  still refuses.
+- The builder removes the folder it made for a build when the build
+  failed too. Started as root, as `docker run` starts it, `cairo-build`
+  left that folder behind, with what the build had written there, and
+  ended with `work: unbound variable` after the build's own error.
+- A server whose binary has a Rust library no longer ends as it starts
+  with `fatal runtime error: out of TLS keys`. A static binary has 128
+  thread keys for the process, PHP 8.5 and newer take three of them for
+  each PHP thread (an OpenSSL context of its own) until none is left, and
+  Rust's standard library made the one it needs when a thread first needed
+  it: with about 38 PHP threads or more, that was sometimes too late. The
+  crate takes the key as the library starts, so the fix is in a library
+  that is built on this release's crate. The PHP threads that found no key
+  share OpenSSL's default context, as every thread does on PHP 8.4.
+- A PHP thread that ended left PHP's lists for turning numbers into text
+  behind, about 300 bytes (PHP 8.4 to 8.6 free them only when the process
+  ends, and at a thread's end from their next releases), so a server that
+  replaces its threads, as `maxRequests()` has it do, grew for as long as
+  it ran: a Laravel app by about 0.6 MB for every million requests. The
+  thread frees them as it ends.
+
+## [0.19.0] - 2026-12-22
+
+The builder image compiles PHP extensions into an app's static binary:
+those that `cairo.yml`'s `build:` names and `cairo.lock` pins (one of
+PHP's own, a PECL package, a PIE package or a folder of the app's), which
+the cairo CLI's `cairo ext add` and `cairo build` drive. `cairo serve`
+runs its code on huge pages, and a new world costs what its requests
+change. The files and the images of a release carry GitHub's build
+provenance, which `install.sh` and the CLI check, and a release is made
+from a tag on `main` that only the repository's admins can push. The
+binaries have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1, php.net's security
+releases. Much of the rest is what a security review of the runtime, the
+builder and the release found, each closed with its test: the last error
+of a call and what an offload job starts with are each request's own,
+`cairo.yml` and the admin socket are taken only where they are the
+user's, and the builder compiles an app's code as a user who cannot
+change the image.
+
+**Upgrading from 0.18.** Most apps change nothing. The glibc binaries
+(`-gnu`) need glibc 2.38 or newer (Debian 13, Ubuntu 24.04, RHEL 10) and
+no longer run on Debian 12: use the static binary or an image there.
+`cairo serve` copies its code onto huge pages as it starts (9 to 12 MB
+more RSS; `--huge-pages=false` leaves it, which a profiler needs).
+`cairo serve` and `cairo admin` read their flags on either side of the
+server file, where a flag after the file was dropped before. The binary
+run as PHP reads only the `cairo.yml` that `CAIRO_CONFIG` names. A build
+with `PECL_EXTENSIONS` names each package's SHA-256. `install.sh` and the
+CLI refuse a release after 0.18.0 that shows no attestation. Update the
+stubs package to `^0.19`, and the tags of the image and of the builder
+image to `0.19`. The cairo CLI is 0.2.0; a Laravel app updates
+`cairophp/laravel` to 0.5.1, an app on Octane `cairophp/laravel-octane`
+to 0.6.1, and a Symfony app `cairophp/symfony-runtime` to 0.3.1.
+
+### Added
+
+- `compress(skipPrivate: true)` (cairo.yml `compress: {skip_private: true}`):
+  an answer with `Cache-Control: private` or `no-store` to a request that
+  has a cookie or an `Authorization` header leaves uncompressed, so a
+  signed-in user's pages do not leak a secret through their compressed size
+  (BREACH). Off by default.
+- The assets of a release have GitHub's build provenance attestations:
+  `gh attestation verify cairo-linux-amd64 --repo cairophp/cairo` says which
+  workflow run and commit built a file. The release carries them as
+  `attestation.sigstore.json`, and the images (`ghcr.io/cairophp/cairo`,
+  `cairo-builder`) have theirs beside them in the registry.
+- `install.sh` checks the downloads against the release's attestation where
+  GitHub's CLI (`gh`) is installed and signed in: made by the release
+  workflow at the commit of the release's tag, and it refuses what that does
+  not vouch for. Every release after 0.18.0 has an attestation, so one that
+  shows none is refused with or without `gh`. Without `gh` the script says
+  that it goes by `SHA256SUMS` alone. `CAIRO_REQUIRE_ATTESTATION=1` installs
+  nothing that was not checked (a release from before attestations, or no
+  `gh`), and `=0` also installs a release whose attestation is missing.
+- The builder image (`ghcr.io/cairophp/cairo-builder`) compiles PHP
+  extensions into the static binary: `cairo-build --extensions LOCK` builds
+  the `extensions` of an app's `cairo.lock` on the PHP and libraries of the
+  image, so a build compiles the extensions and links, where a build of
+  `Dockerfile.static` with other extensions builds PHP and the Go packages
+  again. An extension is one of PHP's own that the
+  release leaves out, a PECL package pinned by the SHA-256 of its archive,
+  a PIE package (Packagist's type `php-ext`) pinned by its commit and the
+  hash of its files, or a folder of the app's; each source is checked
+  against its pin before it is unpacked, and nothing of PIE's own program
+  runs. A Zend extension, a PIE package that is not thread-safe or not for
+  Linux, an extension the binary has, and one that defines a name the
+  binary defines are refused, and the binary is run with its extensions
+  before it is kept. `cairo version` names each extension with what pinned
+  it. `cairo-build fetch` does what needs the network first, so that the
+  build after it needs none, and `--strict` also stops on Packagist's
+  advisories of a PIE package. An app's build runs as the image's user
+  `builder`, who cannot change its libraries and PHP, or put others in
+  their place: the directory that holds both stays root's, and the user
+  only makes its own files there.
+- `cairo.yml`'s `build:` names what the builder compiles in:
+  `build.pie` (a PIE package, with a version constraint and configure
+  options), `build.folders` (an extension in a folder of the app's) and
+  `build.apk` (the Alpine packages of the static libraries they need).
+  They are checked with the rules of `cairo.lock`'s entries, and so are
+  `build.extensions` (a name is a letter, then letters, digits and `_`)
+  and `build.pecl` (a name, or name-version).
+- The native image (`-trixie`) has `cairo-ext sources`, which fetches the
+  pinned sources of an app's `cairo.lock` and checks each as the builder
+  does, and leaves it where the image's `docker-php-ext-install` builds an
+  extension: the cairo CLI's Debian build (`cairo build --debian`) builds
+  the same sources as the static one.
+- The skills tell agents of the CLI's `cairo ext add --pie` and
+  `--folder`, `cairo ext update` and `check`, `cairo build --debian` and
+  `--strict` and `cairo docker --scratch`, and to show a person the
+  repository and commit of a new PIE package before its pin is committed.
+
+### Changed
+
+- **`cairo serve` runs its code on huge pages.** Before Go starts, the
+  server copies the code that requests run (Go's, Cairo's and PHP's, in the
+  binary or in `libphp.so`) into memory that the kernel puts on pages of
+  2 MiB, and the copy takes the code's place: the CPU caches the addresses
+  of a few hundred pages of code, a request runs through more than that of
+  4 KiB each, and on huge pages a Laravel, a Symfony and a plain PHP page
+  measured 1.3 to 3.6% less CPU (2.4 to 3.6% on Laravel and Symfony). Each
+  server has the code in its own memory then (28 MiB of the static binary;
+  its RSS grew by 9 to 12 MB) and starts in the same time.
+  `--huge-pages=false` and `CAIRO_HUGE_PAGES=off` leave it in its files, and
+  `cairo php` always does, as does a server whose kernel maps a file's code
+  on huge pages by itself (a file just written, on a file system and a
+  kernel that cache it in pages that large). A profiler such as `perf` finds
+  no symbols for the code that moved: profile a server with
+  `--huge-pages=false`. Where the move fails, the server says so and runs
+  the code as it was.
+
+- **A new world costs what its requests change.** A world that does not run
+  keeps only the values of the static properties that are not the declared
+  ones, each with its slot, where it kept every one: a booted Laravel app
+  has 1,851 of them and changes a few dozen in a request, and each new
+  world copied all of them in and freed all of them again. A switch
+  between two worlds still looks at every slot.
+
+- `Cairo\Native::call()` takes one or two arguments, as its signature says:
+  a third throws `ArgumentCountError`, as for every internal function.
+- `PECL_EXTENSIONS` of `Dockerfile.static` and `scripts/build-static.sh`
+  takes each package as `name-version=sha256`, the SHA-256 of its archive
+  on pecl.php.net, and the build stops on a package with no sum or another
+  one. PHP's own source is checked the same way, against
+  `scripts/php-sha256`; a PHP version that is not listed there needs
+  `PHP_SHA256`.
+- PHP's source comes from php.net's archive of the release, the file
+  whose SHA-256 php.net lists, instead of the archive GitHub makes of a tag
+  when it is asked for, whose bytes GitHub does not promise to keep.
+- `Dockerfile.static` and `Dockerfile.gnu` build the C libraries in a step
+  of their own (`STAGE=libs` of `scripts/build-static.sh`), ahead of
+  `APK_PACKAGES`, `PECL_EXTENSIONS` and `EXTRA_EXTENSIONS`: a build with
+  other extensions builds PHP again and finds ICU, curl, libpq and libzip
+  in Docker's cache.
+- **The glibc binaries (`-gnu`) are built on Debian 13** (they were built on
+  Debian 12) and need glibc 2.38 or newer, where it was 2.36: Debian 13,
+  Ubuntu 24.04, RHEL 10 and the distributions of their time. They no longer
+  run on Debian 12: use the static binary or an image there. The static
+  binaries and the images are as they were.
+- The static binaries have ICU 79.1 (from 74.2), with its newer locale
+  data: a date, a number or a sort order of ext/intl can differ where
+  Unicode's data changed. They have libpq 19.0 (from 18.7) and libzip
+  1.12.1 (from 1.11.4). The image and the static build are on Alpine 3.25
+  (from 3.24), and the builder images with Rust have Rust 1.100.1 (from
+  1.97.0).
+- The Go modules are their newest releases, among them
+  `github.com/coder/websocket` 1.8.17, `github.com/dunglas/mercure` 1.1.9,
+  `github.com/klauspost/compress` 1.21.0 and `golang.org/x/crypto` 0.62.0.
+- CI tests against MariaDB 13.1, PostgreSQL 19 and Redis 8.12 (11.4, 16 and
+  7.4 before).
+
+### Fixed
+
+- The builder started as root (`docker run` of the image, as its header
+  shows) reads the binary, and a glibc build's kit, with the rights of the
+  user `builder` that built them, into a folder of root's alone, and
+  `install` writes them where -o says: a link that the build left at the
+  binary's name reaches nothing that `builder` cannot read, and such a
+  build writes nothing to -o and fails. The build's folder is removed as
+  `builder` too. -o a directory gets the binary as `cairo` and a glibc
+  build's kit beside it.
+- `admin.socket` in cairo.yml and `--admin-socket` take `off`, `no`,
+  `false` and `0` in any case for no admin API (`config.Off`), as
+  `CAIRO_HUGE_PAGES` does: `Off`, `OFF` or `0` make no socket of that
+  name.
+- A native function's argument that PHP refuses (a `TypeError`) is no
+  longer read before the error is thrown: a bool, integer or float
+  argument starts with a value of its own.
+- The last error of a call is each request's own for more of PHP's readers
+  too, in fiber and isolated mode and from one offload job to the next:
+  `libxml_get_last_error()` where it reads libxml2's own error (PHP 8.3,
+  and later PHP with internal errors off), `intl_get_error_code()` and
+  `intl_get_error_message()`, `mysqli_connect_errno()` and
+  `mysqli_connect_error()`, `socket_last_error()` with no socket, and
+  `posix_get_last_error()`.
+- An offload job begins with what a request begins with: the output
+  buffers, the values of the `RequestLocal` statics and the default locale
+  of ext/intl that the offload thread had before its first job, and no
+  seed of `mt_srand()`. A job no longer finds an output buffer, a
+  registered static's value, a locale or a seed that a job before it left.
+- An offload job begins with no last error of a call (`error_get_last()`,
+  `json_last_error()`, `preg_last_error()`, libxml's and openssl's): an
+  offload thread runs the jobs of every request, and a job no longer reads
+  what server.php or the job before it left on the thread.
+- A PHP that a script of `cairo php` starts (`PHP_BINARY`), or a
+  `cairo serve` it starts, reads the cairo.yml that `cairo php` or
+  `cairo admin` found in the current directory with the same checks as
+  they do: the file must still be the user's or root's, and a file, when
+  it is read again. A file that is named in `CAIRO_CONFIG` is read as
+  before. The runtime marks a found file in `CAIRO_CONFIG_FOUND`, for that
+  path alone.
+- The builder (`cairo-build`, scripts/cairo-ext) looks a PIE package's
+  security advisories up by the tagged versions that Packagist has for its
+  pinned commit, and says when the version that cairo.lock names is another
+  commit's. A pinned commit that is no tagged version, or a version that
+  cannot be read, makes every advisory of that package one that may apply
+  (`--strict` builds nothing), and the other packages' advisories are listed
+  as before. `phpext.AdvisoriesOf` does this for the cairo CLI as well.
+- A fatal error or a native function inside a Fiber that server.php starts
+  ends the start with PHP's fatal error, or answers, as it does on a request
+  thread, in the glibc builds as in the static ones.
+- `admin.socket: off` and `admin.socket: no` in cairo.yml mean no admin
+  API, as `false` does, and so do `--admin-socket=off`, `false` and `no`.
+- `CAIRO_HUGE_PAGES=0`, `false` and `no` (in any case) turn huge pages off,
+  as `off` does, both where the code is moved before Go starts and for
+  `--huge-pages`.
+- On Linux the admin socket is made 0600 by setting the socket's mode before
+  it is bound: the process's umask, which the PHP threads share, is left as
+  it is.
+- A world whose arrays cannot grow as it leaves (an allocation past
+  memory_limit) puts back the values it had moved: the move is undone, not
+  half done.
+- `\cairo_request_over()` takes only the id of a request: 0 or less is a
+  `ValueError`.
+- In isolated mode the request a thread was given last is stored with its
+  call, under the same lock, so a thread that ends never frees the slot of a
+  request still to be served.
+- The release images are built from binaries whose attestation says
+  release.yml built them at the release's tag, not only from binaries that
+  `SHA256SUMS` lists.
+- The examples that echo request data say their Content-Type
+  (`text/plain` or `application/json`).
+- The last error of a call (`error_get_last()`, `json_last_error()`,
+  `preg_last_error()`, libxml's errors, `openssl_error_string()`) is its
+  request's in fiber and isolated mode: a request starts with none, and
+  after a wait of any kind it reads its own, whatever the thread's other
+  requests did meanwhile. Fibers of one request share it, as in PHP.
+- Predis connects over TLS: the `ssl` option `crypto_type`, which Predis
+  sets and PHP's ext/openssl does not know, has no effect, as under PHP.
+  Where a stream's context names no `cafile` or `capath`, php.ini's
+  `openssl.cafile` and `openssl.capath` name the authorities its TLS
+  verifies with, as ext/openssl takes them.
+- `Cairo\Pool::put()` inside a context of `run()` that has ended (its
+  deadline, a cancel) drops the connection instead of giving it back, as
+  `with()` does: a wait on it may have been cut off.
+- The development image (`docker build .`) builds and starts again. It had
+  not built since PHP was built with pdo_pgsql and the check of the copied
+  layouts (no libpq, and the check's files were not in the build), it
+  copied a folder of shared extensions that PHP 8.5 and newer do not have,
+  and its runtime stage lacked three libraries that PHP links. A CI job
+  now builds and starts it, each week and when its inputs change.
+
+- `cairo serve` and `cairo admin` read their flags on either side of the
+  server file (or the request): `cairo serve --threads 1 . --listen :8098`
+  dropped `--listen` without a word, as it dropped every flag after the
+  file when one stood before it, and served on the default address. A
+  second file is an error that names both, and after `--` nothing is a
+  flag.
+
+- Where the kernel lets nobody replace the binary's code (sealed memory),
+  `cairo serve` leaves the code where it is and says so, as for any other
+  refusal: it took the refusal for code that was lost and ended with
+  status 70. `--huge-pages` is read the same way by the code's move, which
+  happens before the flags are read, and by the flags; where it cannot be
+  (the switch as the value of another flag), the server's log says that
+  it was read in two ways.
+
+- A request thread of isolated or classic mode that ends after it answered
+  (a fatal error or `exit()` in `Context::defer()` work, in what follows
+  `fastcgi_finish_request()` or in an `afterRequest()` callback) gives its
+  place among the request threads back: the thread that starts in its place
+  takes the next request. The place was given back by the request's PHP
+  alone, so each such end took one thread's worth of requests off the
+  server until none was answered.
+
+- A Rust route's request body counts twice against `maxBodies()` while its
+  function runs, once for the server's copy and once for the function's
+  own (`http::Request<Vec<u8>>`): the budget bounds both, and past it the
+  client gets the usual 503 with `Retry-After`. It counts once while the
+  call waits for a place, and the server lets go of its own bytes once the
+  function's copy is made. A server with a Rust route does not start with a
+  `maxBodies()` under twice `post_max_size`, where the largest body would
+  be refused whenever it came; with no `post_max_size`, a body past half of
+  `maxBodies()` is answered 413.
+
+- Code under `withoutCancel()` has its request's context values in Go
+  while the request runs, not its end: a Rust function that waits, called
+  from such code inside a handler that a Rust function that waits called,
+  is refused as `reentrant` at once, as it is from the handler itself.
+  Its operations also see the request's other Go values (those of Go
+  middleware) until the request has answered.
+
+- A fatal error (`memory_limit`) while a request's state moves at a fiber
+  switch, also on the way out of a task that has ended, ends that thread's
+  PHP as a fatal error does anywhere else: the thread is replaced and the
+  server goes on.
+
+- `PDO::rollBack()` on a PostgreSQL connection where another fiber waits
+  inside a query fails with PDO's error (by the connection's error mode)
+  and leaves libpq alone: the transaction ends with the connection. This
+  is what a request's end does with a transaction that its task's query
+  shares. Also where pdo_pgsql is an extension that PHP loaded (the Debian
+  image, the glibc binary with an extension built for it), where libpq
+  comes with the extension.
+- The binary's own `mmap()` checks its arguments as libc's does before the
+  system call: a negative or unaligned offset, and a length past
+  `PTRDIFF_MAX`, are refused.
+- In isolated and classic mode a thread is given its next request once its
+  request's PHP is over, with what runs after the answer (deferred work,
+  `afterRequest()`, the code after `fastcgi_finish_request()`): a request
+  that waits meanwhile stays in the queue, where `maxQueueWait()` and the
+  other threads reach it.
+- `Adapter::toSymfony()` sets `SERVER_PORT` to the port the server listens
+  on, as a web server in front of PHP-FPM does, never to the port of the
+  client's Host; the request event carries the listener's port (`port`).
+- A transaction that a task of a request began, and is still in when its
+  request ends, is the task's: the request's end leaves it to the task's
+  end instead of rolling it back under the task.
+- Classic mode with no declaration (C-served requests): a request whose
+  client left while it waited in its thread's inbox is not run, as it is
+  not in fiber mode.
+- A thread's time-slice timer is deleted once the watcher has stopped,
+  and the moved output buffers of a fiber are libc's memory, so a fiber
+  switch never allocates against `memory_limit` for them. An isolated
+  request taken from the queue is marked placed before its thread can
+  answer it.
+- Native functions: an argument whose struct embeds a pointer to a struct
+  is filled through it, which is made where it is nil, as encoding/json
+  does; `cairo.Call` returns a decoder's panic as its error. A `[N]byte`
+  crosses as a string both ways, as its PHP type says. A value that did not
+  fit is named by its kind, never shown, and JSON text that did not fit
+  says only that. A value that holds itself (a pointer to an `any` that
+  holds the pointer) ends at the depth limit, and a length of 4 GiB or
+  more is refused.
+- A plain object is packed for Go from its properties as `json_encode()`
+  takes them, so PHP code that runs meanwhile changes a copy.
+- `compress()` keeps at most 128 stream encoders open on a server; past
+  that a stream or a body with no length leaves uncompressed. A handler
+  that set `Content-Type` to nil (net/http's way to ask for no type) gets
+  no sniffed type from the compressor.
+- A native Go route that reads its body has the time a body has for PHP
+  (60 s where the server has no read timeout), taken off once the body has
+  ended. A Rust route gets the body the server read without another copy,
+  and its request is built for the crate once it has a place.
+- `cairo-build` is on the builder image's `PATH`, as a Dockerfile's
+  `RUN cairo-build ...` has it.
+- The admin client (`cairo admin`, and `admin.Dial` for the CLI) connects
+  only to a socket of the user's in a directory that the user alone may
+  use, the rule the server already followed (`admin.CheckDir`), and
+  `cairo admin logs` writes control characters as text when its output is
+  a terminal (`admin.Printable`). The server replaces only a socket at its
+  path, and refuses a path that names another file.
+- The binary run as PHP (the name `php` of the images, or PHP's own
+  arguments) reads only the `cairo.yml` that `CAIRO_CONFIG` names, never
+  the one in the current directory; `cairo php` and `cairo admin` read the
+  one there when the user or root owns it, and a file that is read is
+  named in `CAIRO_CONFIG` for the PHP the app starts (`PHP_BINARY`).
+- `cairo.yml`: the values read are bounded, aliases included; an `ini:`
+  value is written as a quoted php.ini string, so it is one setting
+  whatever its characters (a number or a size, a boolean word and an
+  expression of the `E_` constants stay bare, as php.ini reads them; a
+  value from the environment is always quoted); and an error about a value
+  from the environment names its `${NAME}`, not the value.
+- A fiber keeps its turn on a persistent connection (`pfsockopen()`) from
+  a read or a write until it waits elsewhere, also after a read that waited
+  for its data: an answer read in pieces with work between them is the
+  fiber's whole, and another request that uses the connection meanwhile
+  gets the `RuntimeException` it gets while the fiber waits.
+- A fiber that a time slice makes give way takes PHP's last error of a call
+  along (`error_get_last()`, `json_last_error()`, `preg_last_error()`,
+  `libxml_get_errors()`, `openssl_error_string()`), so the code reads its
+  own after work of its own or a branch. Settings (`bcscale()`, the time
+  zone) stay the thread's, as across a wait.
+
+- A build checks the struct layouts that Cairo copied from PHP's
+  extensions (libxml's and openssl's last errors, pdo_pgsql's connection)
+  against the headers of the PHP it builds with, and stops where a field
+  is elsewhere (`scripts/check-layouts.sh`, run by `scripts/build-php.sh`,
+  `scripts/build-static.sh` and the native image's build). They were
+  guarded by their size alone.
+
+- Per-thread state is let go of where its use ends: the mark of a fatal
+  error at a fiber switch at the end of a classic request, and the last
+  errors that a fiber took along when it gave way, which were kept past a
+  fatal error of another fiber and handed to other code by a fiber that
+  was destroyed while it waited.
+
+- `phpext.Unpack` bounds what an archive holds before it writes a file,
+  and what it decompresses of one, so a crafted archive costs neither the
+  disk nor minutes of CPU before it is refused.
+
+- Version constraints are read as Composer reads them where a lower bound
+  names a stability: `^1.2.3-beta2`, `~0.5.4-beta` and `1.2-beta - 2.3`
+  took the versions before that stability too (`1.2.3-beta1`). The parser
+  is now compared with composer/semver's answers for the versions and
+  constraints of its own tests.
+
+- A security advisory whose affected versions cannot be read no longer
+  hides the others: it is reported by its id as one that may apply, beside
+  those that do, and `--strict` stops on either.
+
+### Security
+
+- `cairo admin`, `cairo funcs`, `cairo skills` and every other command of
+  Cairo's are its commands whatever files the current directory holds: the
+  binary takes a first argument for a PHP script only when it names no
+  command (the list is the one the commands are run from).
+- `cairo php` and `cairo admin` read `cairo.yml` of the current directory
+  when it is a file that the user or root owns, and a link to it that the
+  user or root owns: the owner is read from the file that was opened, and
+  those are the bytes that are parsed (`config.Read`). A FIFO or a device is
+  refused without being read.
+- An array that crosses to Go (a native function's arguments, an operation's)
+  is held while it is packed: PHP code that runs meanwhile (a
+  `JsonSerializable` inside it) and writes the array through a reference
+  changes a copy of its own, and what crosses is the array as it was.
+- `opcache.huge_code_pages` is off in `cairo serve` and `cairo php` whatever
+  a php.ini, `cairo.yml` or `-d` says: Cairo moves its own code onto huge
+  pages (`--huge-pages`).
+- `install.sh` installs a release from before attestations (up to 0.18.0)
+  only with the `SHA256SUMS` that its release published, whose SHA-256 the
+  script carries, and refuses any other release that has no attestation. The
+  kit of a glibc release is unpacked only when each of its members is a plain
+  file or folder in `/opt/cairo/phpA.B`, with no owner of the archive's and
+  its modes under a umask of 022, whatever the caller's umask is.
+- The static build names the PHP version in its cgo flags, as `make build`
+  does: Go's build cache keeps the cgo code of each PHP apart.
+- `cairo-build` started as root (the image's own user) runs the build as the
+  user `builder` and only writes the binary where `-o` says: an extension's
+  configure and make and a Rust crate's build script run as `builder`.
+- A release is made from a tag on a commit of `main` whose name is a version:
+  the release workflow starts only from a tag push and checks both before it
+  builds.
+- The image workflow builds and pushes only at the release's tag: called by
+  the release's run, or run by hand at the tag. Its static image is packed
+  with the files of the tag, and only the jobs that push or attest have the
+  permissions to.
+- The binaries and the images have PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1
+  (from 8.3.37, 8.4.28, 8.5.13 and 8.6.0), php.net's security releases of
+  2026-12-17. Of what they fix, a Cairo server has: MySQL's string escaping,
+  which the `gb18030` character set got around (CVE-2026-151070), and
+  mysqlnd reading past a server's greeting and column packets
+  (CVE-2026-151083); shell escaping that old character sets got around
+  (CVE-2026-128988) and that could hang a request on a thread-safe PHP,
+  which Cairo's is (CVE-2026-150185); temporary files that an aborted
+  request left behind (CVE-2024-8928); a loop without end in
+  `DateTimeZone::getTransitions()` (CVE-2026-150739); what the session
+  files handler told of a path in strict mode (CVE-2026-150728); and two
+  flaws in opcache's shared cache and its JIT (CVE-2026-150690,
+  CVE-2026-150691).
+
+- Time slices: the places where a fiber may be made to give way are read
+  from PHP's internals and were checked against PHP 8.1 to 8.6. Slices stay
+  on for every PHP; on a newer one, turn them off (`CAIRO_TIME_SLICE=0`,
+  `--time-slice 0` or `App::timeSlice(0)`) until a release says that PHP was
+  checked.
+
+- Docker builds leave the checkout's `.git` and `.github` out of their
+  context. Every workflow checks out with `persist-credentials: false`,
+  `ci.yml` and `release.yml` grant `contents: read` and each job only what
+  it needs, and the actions are pinned by commit, which Dependabot updates.
+
+## [0.18.0] - 2026-12-17
+
+The cairo CLI (cairophp/cli) is the command an app types, on Linux, macOS
+and Windows: it installs the Cairo that the app's `cairo.yml` names and
+runs it. That file holds an app's settings, and the App of `server.php`
+starts from it; a running server answers an admin API on a Unix socket,
+and a release carries the skills for coding agents as
+`cairo-skills.tar.gz`. Native routes are HTTP routes that a Go or Rust
+handler compiled into the binary answers with no PHP thread. In fiber mode
+a request that has computed for 5 ms gives way to the other requests of its
+thread, so one heavy request no longer holds the ones beside it. Datadog's
+tracer gives each request, gRPC call and handler its own trace with nothing
+to write, and an extension that writes its table of object handlers for
+every object (phpredis) no longer ends the server.
+
+**Upgrading from 0.17.** Most apps change nothing. In fiber mode another
+request of the thread can now run between two waits: code that reads a
+value the thread's requests share, computes and writes it back, and
+counted on running alone until it waits, calls `Cairo\keepTurn()` first,
+or the slices are turned off (`$app->timeSlice(0)`, `--time-slice 0`). The
+images run `cairo serve`, which serves the `app.entry` of `cairo.yml` or
+`server.php` as before. An app's library in Rust is built again with the
+crate of this release (boundary 3). A span that an app opened itself for
+each request for Datadog has to go. Update the stubs package to `^0.18`,
+and the tags of the image and of the builder image to `0.18`. A Laravel
+app takes `cairophp/laravel` `^0.5`, an app on Octane
+`cairophp/laravel-octane` `^0.6`, and a Symfony app
+`cairophp/symfony-runtime` `^0.3`.
+
+### Added
+
+- `cairo.yml`: the settings of an app in one file, next to its code. It
+  names the Cairo and PHP versions the app runs on, its entry file, the
+  php.ini to use and php.ini settings of its own, the PHP threads, the
+  limits, the HTTP and gRPC servers (address, public directory, static
+  files, compression, timeouts, metrics, health, TLS) and the detectors;
+  `server.php` keeps the routes. `cairo serve` with no file reads
+  `cairo.yml` in the current directory (or `--config`, `CAIRO_CONFIG`),
+  and the App of `server.php` starts from it: `$app->http()` with no
+  address returns the file's server. The file is strict: an unknown key,
+  a key twice or a value of the wrong type stops the server with the
+  file's line and the key, and so does a setting that both the file and
+  the code set. Values may name the environment (`${PORT:-8080}`). With a
+  `cairo.yml` and no `php_ini` in it, PHP has Cairo's defaults alone: no
+  php.ini that `$PHPRC` or PHP's search would find. `cairo php` in the
+  app's directory has the same php.ini and settings. The file is read by
+  the public package `github.com/cairophp/cairo/config`, which the
+  cairo CLI (cairophp/cli) shares.
+
+- An admin API on a Unix socket, for the CLI and for scripts on the same
+  machine: `GET /v1/info`, `/v1/stats`, `/v1/config` and `/v1/logs`
+  (`?follow=1`), and `POST /v1/reload`, `/v1/drain` and `/v1/stop`. A
+  server with a `cairo.yml` has it (`admin.socket`, `--admin-socket`):
+  the socket is in a directory that the user alone may use, so only the
+  user who runs the server reaches it, and never through a server's port.
+  `cairo admin info|stats|config|reload|drain|stop|logs [-f]` speaks to
+  it from the app's directory, and the package
+  `github.com/cairophp/cairo/admin` is its client.
+
+- A release has `cairo-skills.tar.gz`, the skills that `cairo skills
+  publish` writes, listed in `SHA256SUMS`: the CLI fetches them for the
+  version an app runs on. The images have the binary under the name
+  `cairo-runtime` too, the name the CLI gives the runtime.
+
+- Datadog's tracer (the `ddtrace` extension) in fiber and isolated mode
+  with nothing to write: each HTTP request has its own trace, with
+  `web.request` as its root, the route's pattern as its resource and the
+  status, and the spans of the tasks it starts with `async()` are in it.
+  A gRPC call has its own trace the same way (`grpc.server`, the service
+  and method as resource, the status code, an error where it failed), and
+  so does a handler of `$app->handle()` that Go calls (`cairo.handler`).
+  Before, an app had to open a span around each handler itself, which a
+  framework has no place for (Laravel behind the runtime or the Octane
+  driver: 6 requests arrived as hundreds of one-span traces), and hand it
+  to each task. Cairo sets `datadog.trace.generate_root_span` and
+  `datadog.trace.auto_flush_enabled` as a thread starts. It is made with
+  the tracer's own hooks, so nothing runs for it where the extension is
+  not loaded.
+
+- Native routes: an HTTP route that a Go handler compiled into the binary
+  answers by itself, with no PHP thread. Go registers a plain `net/http`
+  handler with `cairo.Route("chirps.feed", h)`, and `server.php` declares
+  the route with its language, `$http->get('/api/chirps', new
+  Cairo\Http\GoRoute('chirps.feed'))`. In Rust a route is `route
+  "chirps.feed" => feed` in `cairo::module!`, a `fn(&cairo::Context,
+  cairo::Request) -> cairo::Response` on the `http` crate's types, which
+  runs as a function that waits does, and `server.php` names it with `new
+  Cairo\Http\RustRoute('chirps.feed')`. The server does not start when
+  the binary has no route of that name in that language. The middleware
+  of `use()`, the metrics, the traces, the timeout, `compress()` and
+  `post_max_size` apply; PHP, a framework's middleware and its
+  authentication do not. `cairo funcs` lists the routes with their
+  language. The boundary to a Rust library is number 3: a library is
+  built again with the crate of this release.
+
+- Time slices, in fiber mode and on with nothing to set: a request whose
+  PHP code has computed for 5 ms gives way to the thread's other
+  requests and goes on when they have had their turn. Fibers do not
+  interrupt one another, so one request that computed for 200 ms kept every
+  request that had begun on its thread waiting that long. Measured on 2
+  CPUs and 2 PHP threads, 32 connections on a page that waits 2 ms beside
+  one request after another of 200 ms of PHP: the page's 90th percentile
+  was 184 to 197 ms and is 3.9 to 4.2, where Go's own server has 3.7 to
+  3.8, and the page is answered 81,000 to 85,000 times in 8 s where it was
+  47,000 to 48,000 (Go: 85,000 to 86,000). The heavy requests take as long
+  as before. A slice is CPU time: a thread that the system keeps off its
+  CPU (more threads than CPUs, a container at its limit) or that one call
+  holds has not computed, so with no heavy request beside them the requests
+  of an ordinary app are not switched. Nothing looks at the threads
+  meanwhile: each PHP thread has a timer on its own CPU time, which it
+  sets again as it goes from one request to the next, and the thread that
+  ends the slices sleeps until a timer tells it that a request has
+  computed for a slice. A server whose requests each compute for less than
+  half a slice never wakes it (a first version looked at the threads once
+  a slice, which cost a Laravel and a Symfony page 1.3 to 1.6% more CPU
+  where 4 PHP threads shared 2 cores). On a kernel with a tick of 4 ms the
+  first slice of a request can be up to 4 ms longer; the slices after it
+  are exact. `$app->timeSlice(0.01)` sets the
+  length in seconds (0.001 to 60) and `0` turns them off, as do
+  `cairo serve --time-slice 10ms` and `CAIRO_TIME_SLICE`. A fiber gives way
+  only where nothing but its own PHP code is under way: not inside one
+  call of a C function or its callback
+  (`usort()`'s comparison; the callbacks of `array_map()` and its kin
+  are fine), an autoloader or an `include_once`, a method PHP calls by
+  itself, a destructor, an error or output handler, a `Fiber` of the app's
+  own, nor while an error handler is on that the code set since its last
+  wait. A slice that is over inside a call that PHP's C code made (a
+  model's attribute read through `__get()`) ends once that call has
+  returned, from PHP 8.4 (PHP 8.3 takes an interrupt that is asked for
+  from inside the interrupt at the same place again): beside a request of 43 ms that reads its rows that way, the
+  page that waits has a 99th percentile of 11 ms, where the slice was left
+  to end when it happened to be asked for between two such calls and the
+  page had 81 ms. And only where PHP looks for an interrupt, at a jump, as a function
+  begins and after a call: a tight loop that the JIT compiled whole can
+  have almost no such place, and keeps its thread until it is done. A slice
+  is no second CPU: long work still belongs in `offload()`,
+  and `heavyRoutes()` and the slow request log still report what a request
+  computed between two waits of its own. A request that has had a whole
+  slice goes on with slices a quarter as long (1 ms at least) until it
+  waits: it has shown that it computes, and the requests beside it then
+  wait a quarter as long for each of their turns. With every slice the
+  same, three requests at a time of 200 ms of PHP on 2 threads left the
+  page that waits a 90th percentile of 91 to 104 ms and 12,000 to 14,000
+  answers in 8 s; with the shorter slices it has 7.9 to 8.1 ms and 47,000
+  to 49,000 (Go: 40 to 41 ms and 9,500 to 9,900), and the heavy requests
+  take 333 to 436 ms each where they took 305 to 343 (Go: 346 to 366).
+- `Cairo\keepTurn()`: the calling fiber keeps its turn until it next waits,
+  so no time slice ends before. For the few statements that read a value
+  the thread's requests share, compute and write it back.
+
+### Changed
+
+- **Between two waits, another request of the thread can now run.** Before
+  time slices, code that did not wait ran alone on its thread until it did,
+  and code could count on that for what the thread's requests share (a
+  static, an object that outlives a request): read, compute, write back.
+  A slice can end between any two statements of such code. Most of it does
+  no harm twice (a cache is filled two times); where it does, call
+  `Cairo\keepTurn()` first, keep the state on the request instead, or turn
+  the slices off (`--time-slice 0`). A task that `async()` starts still
+  runs at once, on the slice of the code that started it: where that slice
+  ends inside the new task, the task gives way and the code that started
+  it goes on, so a task can begin after one that was started behind it. What is one request's own (locals,
+  `Context` values, a request-local static, a world's statics) is not
+  touched by this. `cairophp/laravel` counted on it in one place, its
+  pooled Predis connection: the release after 0.4.0 keeps its turn there.
+- `detectBlocking()` reports what holds a thread: one long call of a C
+  function, a blocking wait, and PHP code where no fiber is switched (the
+  comparison of a `usort()`). A plain loop in PHP is no longer reported in
+  fiber mode, because it no longer holds its thread; `heavyRoutes()` names
+  the route that computes. `examples/blocking` has `/sort` for the report.
+
+- The images run `cairo serve` instead of `cairo serve server.php`: the
+  `app.entry` of the app's `cairo.yml`, or `server.php` as before where
+  there is none.
+
+### Fixed
+
+- An extension that writes its table of object handlers again for every
+  object it makes (phpredis does, in every release so far) could end the
+  server on more than one PHP thread: a thread that freed such an object
+  while another made one read a half-written table, skipped the
+  extension's free handler and freed the wrong memory. The objects of such
+  a class now have a table of handlers that Cairo owns, which nothing
+  writes again. It applies to the extensions on the non-blocking list,
+  where phpredis is by default.
+
+## [0.17.0] - 2026-12-15
+
+A request costs less CPU with nothing to set: `cairo serve` asks the
+kernel for huge pages for opcache's memory, a Symfony or Laravel request is
+made as a front controller under PHP-FPM makes it, a request's headers are
+written for PHP in one pass, and mysqlnd's statistics are off. Measured on
+one machine against 0.16.1, each with the Laravel and Symfony runtimes of
+its day: a Laravel page 10% less CPU, a Symfony page 5 to 7% less, a plain
+PHP page 3 to 6% less. The static binaries and the image have curl 8.24.0.
+
+**Upgrading from 0.16.** Nothing changes in an app's code. Three things are
+different once it runs: a Symfony or Laravel request has the headers its
+client sent and no others (no `User-Agent`, `Accept`, `Accept-Language` or
+`Accept-Charset` that Symfony made up), `mysqli_get_client_stats()` and its
+kin show zeroes unless `php.ini` says `mysqlnd.collect_statistics = 1`, and
+curl refuses a certificate that names its host in the common name alone.
+Update the stubs package to `^0.17`, and the tags of the image and of the
+builder image to `0.17`; an app with native functions builds its binary
+again with that builder. A Laravel app takes `cairophp/laravel` `^0.4`,
+whose threads request a page the app does not have before they serve, and
+a Symfony app `cairophp/symfony-runtime` 0.2.2, which sends its response
+once.
+
+### Added
+
+- `cairo serve` asks the kernel for huge pages (2 MiB) for the part of
+  opcache's memory that is in use, the compiled scripts and the JIT's code,
+  which every request walks through: the kernel collapses it into huge pages
+  while the server runs (Linux 6.1 and newer; an older kernel, or one with
+  transparent huge pages off, changes nothing). It does so with the JIT
+  and without it: opcache's memory is put at an address where huge pages
+  fit, which without the JIT the kernel does not do by itself. PHP's own
+  `opcache.huge_code_pages` does nothing under Cairo. Measured with both
+  servers side by side on one CPU: a Laravel request costs 6% less CPU (7.5%
+  on a page with no query, 5.3% on one that reads a row), a Symfony page 2
+  to 3% less, and a plain PHP page the same within 1%. A server has a few
+  MiB more memory in use (2 to 4 measured), because a huge page that is
+  partly used is wholly there. `--huge-pages=false` or
+  `CAIRO_HUGE_PAGES=off` turns it off. PHP's heaps are left on small pages:
+  on huge pages (`USE_ZEND_ALLOC_HUGE_PAGES=1`, PHP's own switch) they
+  measured nothing more.
+
+### Changed
+
+- A Symfony or Laravel request is made as a front controller under PHP-FPM
+  makes it (`Request::createFromGlobals()`): from what the superglobals
+  would hold, by the request class's constructor or the factory the app
+  gave Symfony (`Request::setFactory()`). It was made with
+  `Request::create()`, which is for tests: it parsed a URL built for it,
+  wrote the query string anew and gave the request headers its client did
+  not send. So a request whose client sent no `User-Agent`, `Accept`,
+  `Accept-Language` or `Accept-Charset` now has none (it had `Symfony`,
+  `text/html,...`, `en-us,en;q=0.5` and `ISO-8859-1,...`), a `POST` with no
+  `Content-Type` has none (it had the form's), and `getRequestUri()` and
+  `QUERY_STRING` are the client's own text (`?a[]=1`, not
+  `?a%5B0%5D=1`). Measured side by side: a Symfony hello costs 6% less CPU
+  and a page that reads the database and renders a template 3% less, with
+  the Symfony runtime that sends its response once; a Laravel hello 3%
+  less and a page that reads a row 1%.
+- A request's headers are written for PHP in one pass over what Go read:
+  which names reach PHP (letters, digits and `-`, as before), their order
+  and the bytes PHP reads are made together. Before, a handler in front of
+  the routes walked the headers and deleted the names that are left out,
+  and the encoder collected, sorted and wrote them. PHP gets the same headers
+  in the same order. A plain PHP page with a browser's 13 headers costs 3%
+  less CPU (45 to 44 us); a Laravel or Symfony page, which is ten times
+  that, measures the same.
+- `cairo serve` starts with `mysqlnd.collect_statistics` off, which every
+  guide for Cairo told an app with MySQL to put in its `php.ini`: mysqlnd
+  counts each packet under one lock of the process, and the PHP threads of
+  a server queue for it (a plain PHP page that reads one row: 5% less CPU
+  with two threads on one CPU; a page of three queries on four threads:
+  594 to 445 us; a Laravel page that reads a row 1% less). So
+  `mysqli_get_client_stats()`, `mysqli_get_connection_stats()` and
+  `phpinfo()` show zeroes unless `php.ini` says
+  `mysqlnd.collect_statistics = 1`, which still counts. `cairo php` keeps
+  PHP's default.
+
+### Security
+
+- The static binaries and the image have curl 8.24.0 (from 8.23.0), which
+  fixes 19 flaws of curl's, among them two uses of freed memory that a
+  build like the binary's has (CVE-2026-111954, an upload whose reader
+  fails at a redirect, and CVE-2026-111952, in curl's code for OpenSSL).
+  With it, curl on OpenSSL no longer takes a certificate's common name for
+  its host: a certificate with no subject alternative names (an old
+  self-signed one, most often) fails `curl_exec()`'s check of the host, as
+  it fails Go's and a browser's. curl 8.24.0 has no NTLM any more, which
+  the binary's curl was built without before.
+
+## [0.16.1] - 2026-12-13
+
+Tracing extensions can run, a shared phpredis client is safe with nothing
+to set, and `'auto'` threads follow a container's CPU limit. No change to
+the PHP API: an app on the image tag `0.16` and the stubs `^0.16` has
+nothing to change. An app that was sized by the machine's CPUs inside a
+container with a CPU limit names its number of threads.
+
+### Changed
+
+- A loaded phpredis is on the list of extensions that fibers wait in with
+  no line of the app (`Hook::LOADED`), one fiber at a time on each
+  connection, as memcached and mongodb are: tasks that share a client each
+  get their own replies, and fibers with a client each are inside the
+  extension together. A call costs the same as before (1,077 requests a
+  second of 50 commands each against 1,074). `$app->blocking(['redis'])`
+  takes it off the list.
+- `'auto'` threads, the default of `threads()` and `offloadThreads()`, are
+  one for each CPU the process may use: in a container with a CPU limit
+  that is the limit (2 at least), where it was the CPUs of the machine.
+  Each thread boots the app, so a container limited to 2 CPUs of a 12-CPU
+  host started 12 request threads and 12 offload threads. With
+  `GOMAXPROCS` set, `'auto'` counts the machine's CPUs as before.
+
+### Fixed
+
+- Cairo takes one of PHP's reserved pointers, where it took five. PHP has
+  six for the whole process, and an extension that keeps something of its
+  own for each fiber or function asks for one as it starts: a tracer
+  (Datadog's ddtrace), a profiler, a debugger. With opcache's one and
+  Cairo's five none was left for it. What Cairo keeps for a fiber is now
+  one block behind its one pointer.
+
+## [0.16.0] - 2026-12-11
+
+A server that gets more requests than it can run keeps answering. The
+requests that wait are handed out newest first once the oldest has waited
+0.1 s, and `App::maxQueueWait()` can refuse one that has waited too long
+with a 503. The binary is built with Go 1.27.5 and the newest versions of
+its dependencies, which six security advisories named.
+
+**Upgrading from 0.15.** Nothing changes in an app's code. Two things are
+different once it runs: requests that wait are no longer always served in
+the order they came (`$app->newestFirstAfter(0)` keeps that order), and in
+fiber mode a request whose client left while it waited is never begun.
+Update the stubs package to `^0.16`, and the tags of the image and of the
+builder image to `0.16`; an app with native functions builds its binary
+again with that builder. A Laravel app takes `cairophp/laravel` `^0.3` and
+`cairophp/laravel-octane` `^0.5` for the two settings.
+
+### Added
+
+- `App::newestFirstAfter()` and `App::maxQueueWait()`: what a server does
+  with more requests than it can run. Requests wait for a PHP thread in
+  isolated and classic mode, and for a place of `maxInFlight()` in fiber
+  mode. Once the one that has waited longest has waited 0.1 s (the default
+  of `newestFirstAfter()`; 0 keeps the order of arrival), the newest goes
+  first: under overload the oldest is the one closest to its client's own
+  timeout, and a server that kept the order answered nobody in time. At 3
+  times its capacity, with clients that give up after 5 s, a server of 250
+  requests a second gave 95 good answers a second and gives 252.
+  `maxQueueWait()` (off by default) refuses a request that has waited that
+  long, right then: a 503 with `Retry-After`, a gRPC call UNAVAILABLE.
+
+### Changed
+
+- A request whose client left while it waited is never begun, in fiber mode
+  too. There it waits in its thread's inbox, and it used to begin once the
+  thread was free and end at its first wait with `Cairo\Context\Canceled`,
+  or run to its end when it never waited.
+- The requests that wait for a PHP thread in isolated and classic mode are
+  kept in a linked hash map, so one whose client left is out of the queue
+  at once, wherever it is in it.
+
+### Security
+
+- Cairo builds with Go 1.27.5 or newer (`go.mod`), and golang.org/x/net is
+  0.65.0. Six advisories name Go 1.27.4's net/http, its HTTP/2,
+  mime/multipart and encoding/json, and x/net 0.63.0 (GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052),
+  which `govulncheck` reports for a build with them.
+- Every Go module is at its newest version, among them grpc-go 1.86.0,
+  OpenTelemetry 1.48.0, coder/websocket 1.8.16, the Mercure hub 1.1.8,
+  golang.org/x/crypto 0.61.0 and golang.org/x/sys 0.51.0. The lock files
+  of the Rust code take serde 1.0.230, the static binary is built with
+  libzip 1.11.4, and the builds check with govulncheck 1.11.0.
+
+## [0.15.4] - 2026-12-10
+
+Faster answers, bodies and overload, and idle fibers that follow the load.
+No change to the PHP API: an app on the image tag `0.15` and the stubs
+`^0.15` has nothing to change.
+
+### Changed
+
+- An answer of 2 KiB or more leaves for its client from the memory PHP's
+  thread handed over, with no copy in Go, where that began at 32 KiB. A copy
+  was garbage for Go's collector besides its own time: with answers of
+  16 KiB it ran 36 times a second, and runs 10 times now. A route that only
+  answers serves 5 to 6% more requests a second at 2 to 4 KiB, 15% more at
+  8 KiB, 25% more at 16 KiB and 44% more at 30 KB, on two cores. Smaller
+  answers are copied as before (#180).
+- A request body that comes without its length (`Transfer-Encoding:
+  chunked`) is read into 8 KiB first, where it began with 64 KiB, and that
+  buffer doubles as the body fills it. A JSON POST of 270 bytes sent that
+  way is served 25 to 60% faster, and such a body holds at most twice its
+  size of the server's body budget (`maxBodies()`), or 8 KiB, where each
+  held 64 KiB from before its first byte. A body of 12 KB sent that way is
+  served 4% faster, one of 50 KB 3% slower and one of 100 KB 2% slower: its
+  buffer is allocated once or twice more on the way. A body with a
+  `Content-Length` is read as before (#180).
+- A PHP thread keeps as many idle fibers as its load used (1,024 at most),
+  where it kept 64, and gives them back after it: every second half of those
+  that nothing took are ended, down to 8. A fiber that ends unmaps its
+  stack, which interrupts every CPU that runs a thread of the process, so a
+  thread with more than 64 requests waiting at once paid that for each of
+  the others: with 1,024 requests waiting 20 ms each on two threads and two
+  cores, 38,100 requests a second against 28,300, and a p99 of 40 ms against
+  60. With 64 or fewer waiting nothing changes. A quiet thread holds 8 idle
+  stacks, not 64 (#181).
+- When every PHP thread's inbox is full (4,096 events each), the requests
+  that wait stand in a line and the first of them looks for room every
+  millisecond, where each looked for itself. With 10,000 requests waiting
+  for one thread, Go's threads took 6% of a CPU for it, where they took 158%
+  and left the PHP thread 42% of its own: 49 requests a second against 43
+  (#180).
+
+## [0.15.3] - 2026-12-09
+
+Fixes for pools and for the command line, and offload threads that boot
+only when they are used. No change to the PHP API: an app on the image tag
+`0.15` and the stubs `^0.15` has nothing to change.
+
+### Changed
+
+- An offload thread runs `server.php` when its first job comes, where it ran
+  it as the server started, unless the app names a number of offload threads
+  (`$app->offloadThreads(n)`, `--offload-threads N`), which then boot at the
+  start as before. An app that never calls `offload()` no longer boots once
+  more for each CPU core: a Laravel app on four cores booted 5 times where it
+  booted 9, and held 8 MB less. The first job of each offload thread waits
+  for the app's boot on it (25 ms for that app) (#176).
+
+### Fixed
+
+- The binary started with no argument and a script on its standard input
+  (a pipe, a file or a socket) runs the script, as `php` does: PHPUnit runs
+  a test in its own process that way, `PHP_BINARY` alone with the code on
+  stdin, and got Cairo's usage instead. At a terminal, or with nothing on
+  stdin, `cairo` alone still prints the usage (#177).
+- A fiber that waits for a connection of a `Cairo\Pool` with no
+  `acquireTimeout` stops waiting when its request ends: at its deadline, or
+  when it is cancelled. The wait ended only when a connection came back, so
+  a request that kept the pool's last connection while a task of its own
+  waited for one (`async()`, Laravel's `Concurrency::run()`) never ended: its
+  client got the 504, and the request stayed on the thread with its
+  connection and its place of `maxInFlight()`. A thread whose requests all
+  did so served nothing more until the server was restarted (#178).
+- `Cairo\Pool::get()` has the fiber's context give the connection back
+  once. It did so again at every `get()` that followed a `put()`, and each
+  was kept until the fiber ended: over 400 bytes and 0.4 µs for each statement of
+  a request that gives its connection back after every one (Laravel's
+  `--pool=statement`, and each Redis command there) (#178).
+
+## [0.15.2] - 2026-12-07
+
+One new command, for the coding agents that help build apps on Cairo. No
+change to the PHP API or to how a binary serves: an app on the image tag
+`0.15` and the stubs `^0.15` has nothing to change.
+
+### Added
+
+- `cairo skills publish` writes skills for coding agents into the app in
+  the working directory: `cairo` (the modes, HTTP and gRPC, the concurrency
+  API, non-blocking extensions, native functions in Go and Rust,
+  deployment, pitfalls), and with `--laravel` or `--symfony` the skill of
+  that framework's package. They go to `.agents/skills`, which Codex,
+  Copilot, Cursor and Gemini CLI read, and `.claude/skills` for Claude
+  Code, or to each `--dir` given. The `cairo` skill has the full
+  documentation beside it as Markdown (`docs/`). The skills are in the
+  binary and name its version, so publishing again after an upgrade brings
+  them up to date (#174).
+
+## [0.15.1] - 2026-12-07
+
+One change, to the lock files of the Rust code: serde_json is 1.0.157,
+because an advisory (RUSTSEC-2026-0649, "Deserializing RawValue from Map
+skips JSON validation") names 1.0.156. The binaries are as in 0.15.0, and no
+change to the PHP API.
+
+### Security
+
+- The lock files of the crate `cairo` (`rust/cairo`), of the example
+  (`examples/native-rust`) and of the tests' Rust library take serde_json
+  1.0.157. The crate does not use `RawValue`, which the advisory is about,
+  so no binary of 0.15.0 was exposed; but the builder's `cargo audit`
+  (`--strict`) refused to build the tests' library, so the builder images
+  are checked again on a lock file that passes. An app's own library is
+  built as its own `Cargo.lock` says: one that pins serde_json 1.0.156 is
+  refused by `--strict` and reported otherwise, and `cargo update -p
+  serde_json` moves it on (#172).
+
+## [0.15.0] - 2026-12-07
+
+Native functions are PHP functions now, and they can be written in Rust. A
+function that an app registered is its own PHP function in the namespace
+`Native\` (`geo.distance` is `Native\Geo\distance()`), with the fields of
+its argument as its parameters. An app's library in Rust, built on the crate
+`cairo`, registers functions that PHP calls the same way, calls PHP's
+handlers back, and is built into the binary by the builder images whose tag
+ends in `-rust`. And a crash at start that came once in a few hundred starts
+is fixed.
+
+**Upgrading from 0.14.** Nothing changes for an app that has no native
+functions. One that has them gets a PHP function for each, in the namespace
+`Native\`, which is for these alone: a function of the app's own with the
+same name in that namespace would be declared twice, and two registered names
+that PHP takes for one (`user_profile.get` and `userprofile.get`) stop the
+binary at start with both names. `Cairo\Native::call()` works as before.
+Update the stubs package to `^0.15`, and the tags of the image and of the
+builder image to `0.15`.
+
+### Added
+
+- A native function is a PHP function of its own: `geo.distance` is
+  `Native\Geo\distance()`, in the namespace `Native\`, with the words
+  before the last as PSR-4 writes a namespace (`user_profile.get` is
+  `Native\UserProfile\get()`). The fields of the function's argument are
+  its parameters, by their `json` names and in the struct's order, so a
+  call is `distance(from: $a, to: $b)` or `distance($a, $b)`, and PHP
+  checks the count, the names and the types of the arguments as it does
+  for any function. The last fields that are pointers or `omitempty` may
+  be left out. An argument that is no struct is the one parameter, an
+  array. The binary makes the functions when it starts, from the functions
+  that were registered and from nothing else; two names that PHP would
+  take for one stop the binary at start. `Cairo\Native::call()` stays as
+  it is, and the two answer alike.
+  A quick function whose parameters and result are numbers and bools gets
+  them with nothing packed. Measured on one thread of a cloud VM, PHP 8.6,
+  `Native::call()` against the function itself: four floats to a float
+  220 ns to 115 ns, two points to a float 415 ns to 370 ns, an order of
+  nine fields 2.1 µs either way. A request on four threads that makes 100
+  calls with numbers: 47,100 to 62,700 requests per second; with 10 calls,
+  or with arrays in the arguments, the difference is within the noise of
+  the measurement.
+- `cairo funcs --stubs DIR` writes the native functions as PHP stubs for
+  editors and static analysis, a file for each namespace
+  (`DIR/Native/Geo/functions.php`), and `cairo funcs` shows the PHP
+  function of each.
+- Native functions written in Rust. An app's library (a `staticlib`) is
+  built on the crate `cairo`, in `rust/cairo` of this repository, and
+  linked into the binary: a function takes a type that serde reads and
+  returns a `Result` of one that serde writes, and `cairo::module!`
+  registers each under its name, as `quick` (on the PHP thread) or `waits`
+  (with a `cairo::Context` that has the deadline and tells when the
+  request ended, while only the fiber is suspended). PHP calls them as it
+  calls Go's: `Native::call()`, and each as its own PHP function, whose
+  parameters are the fields of the argument's type (the last fields that
+  are `Option` may be left out); `cairo funcs` and the stubs list them.
+  A failure is an `Err` with a kind, a panic fails its own call as
+  `internal`, and a call that waits holds a thread for its length, so 64
+  run at a time (`CAIRO_NATIVE_WAITS`). The crate has two dependencies,
+  serde and serde_json, and builds from Rust 1.82 on.
+  A quick function in Rust is called from C with no Go on the way.
+  Measured on one thread of a cloud VM, PHP 8.6, the same function in Go
+  and in Rust as its own PHP function: two ints 95 ns and 32 ns, four
+  floats to a float 113 ns and 55 ns, two points to a float 355 ns and
+  238 ns, an order of nine fields 2.2 µs and 1.6 µs. Requests on four
+  threads, medians of five runs: with 100 calls of the order, 10,700 and
+  15,400 requests per second, and with 100 calls on two points, 38,500
+  and 48,600; with 10 calls, or with 100 calls on numbers alone, the two
+  are within the noise of the measurement. A function that waits costs
+  more in Rust than in Go: 1.3 µs against 0.8 µs for one that returns at
+  once.
+- The builder takes an app's library in Rust: `cairo-build --with-rust
+  /app/rust -o /app/bin/cairo`, in the images whose tag ends in `-rust`
+  (`ghcr.io/cairophp/cairo-builder:0.15-php8.6-rust`, and `-gnu-rust` for
+  glibc), which have Rust 1.97 in them. The directory has the package with
+  its `Cargo.toml` and its `Cargo.lock`, and cargo builds what the lock
+  file says and nothing newer; Go modules (`--with`) go into the same
+  binary. `cargo audit` looks up the lock file's crates among the known
+  vulnerabilities before anything is built: they are reported, and with
+  `--strict` nothing is built. As for Go modules, such a binary has no
+  Mercure hub unless `--mercure` asks for it.
+- Rust calls PHP: `cairo::call(ctx, "orders.paid", &order)` runs the
+  handler that `server.php` declared with `$app->handle()` and returns
+  what it returned, read into a type of the caller's, as `cairo.Call`
+  does for Go. A function that waits can call, under its own context: the
+  handler runs as a request does, in a fiber of a PHP thread, and ends
+  with the call that asked. A failure is an `Err` with its kind: the
+  handler's own, `php`, `unknown_handler`, `result`, `canceled` or
+  `deadline_exceeded` when the context ended first, and `reentrant` for a
+  call that could only wait for itself. And `start "name" => function` in
+  `cairo::module!` is a function that the server runs beside its requests
+  once it has started (a consumer, a timer), under a context that ends
+  when the server stops, as `cairo.OnStart` has it; PHP gets no function
+  for it. A Rust function that waits and is called from a handler that
+  another one is waiting for is refused as `reentrant`: it would wait for
+  one of the places that the first holds. The example
+  (`examples/native-rust`) has a watcher that asks PHP which services to
+  check and tells PHP when one changes.
+
+### Changed
+
+- A call of a quick native function (`cairo.QuickFunc`) costs less than
+  half. `Cairo\Native::call()` is written in C for it: it knows the
+  function by a number, Go reads the arguments where the PHP thread packed
+  them and writes the result into room on that thread's stack, and what the
+  function's argument and result types need is found once, when the
+  function is registered, with the memory for the two kept between calls
+  and zeroed after each. Measured on one thread of a cloud VM, PHP 8.6: a
+  function with no arguments 0.34 µs to 0.14 µs, with two points of two
+  floats 0.86 µs to 0.37 µs, with an order of nine fields and two items in
+  and out 3.5 µs to 1.8 µs. A request that makes 10 calls: 20,700 to
+  22,900 requests per second on four threads, and one that makes 100:
+  7,600 to 13,500. Nothing changes in how a function is written or called.
+- Reading the arguments of a Go operation costs less for a struct of two
+  fields or more (four floats 140 ns to 80 ns): the decoder of a type is
+  made once, as its encoder is. This is in every operation that PHP calls,
+  and in a native function that waits (`cairo.Func`).
+
+### Fixed
+
+- A server that crashed in `malloc()` or did not come up, once in a few
+  hundred starts of a binary that showed it at all. With its JIT on,
+  opcache reads the map of the process for free room near PHP's code and
+  then maps its shared memory there at a fixed address, which replaces
+  whatever is mapped at that address: PHP counts on being the only thread
+  while it starts. A thread of Go's that mapped memory between the two
+  steps (its allocator's arena, its stack) had it turned into zeroes. While
+  PHP starts, that one kind of mapping now refuses an address that is
+  taken, and opcache maps its memory where there is room, as it does when
+  it finds none near the code. Nothing was written over in 3,000 starts
+  that crashed 1 time in 200 before.
+
+## [0.14.0] - 2026-12-06
+
+Native functions: Go code of your app, compiled into the binary, that PHP
+calls by name (`Cairo\Native::call()`), and PHP handlers that your Go code
+calls by name (`$app->handle()`, `cairo.Call()`). The builder image,
+`ghcr.io/cairophp/cairo-builder`, makes such a binary from your Go modules,
+for each PHP, on musl and on glibc; this release is its first.
+
+**Upgrading from 0.13.** Nothing changes for an app that uses none of the
+new API. Update the stubs package to `^0.14`, and the image tag to `0.14`.
+
+### Added
+
+- Native functions: Go code of your app, compiled into the binary and
+  called from PHP by name. In Go, `cairo.Func("geo.geocode", fn)` registers
+  a function that may wait: it runs on a goroutine under the request's
+  context while the fiber that called is suspended, so its PHP thread
+  serves other requests meanwhile, and it ends with the request's deadline,
+  a client that left or `cancel()`. `cairo.QuickFunc("geo.distance", fn)`
+  registers one that only computes: it runs on the calling PHP thread. In
+  PHP, `Cairo\Native::call('geo.distance', ['from' => $a, 'to' => $b])`
+  passes an array, which is read into the function's argument struct by its
+  `json` tags, and returns the result as PHP values, with no JSON text in
+  between and strings that may hold any bytes. A failure is a
+  `Cairo\NativeException` whose `kind` is the function's own
+  (`cairo.Error{Kind: "not_found"}`) or one of `unknown`, `arguments`,
+  `error` and `internal`; a function that panics fails its own call and the
+  server goes on. Only a registered name can be called: a name that comes
+  from a request reaches nothing else in the binary. Measured on one thread
+  of a cloud VM: a quick function with no arguments 0.39 µs, with two
+  points of two floats 0.76 µs, and a function that waits 1.4 to 2.2 µs
+  when it is alone on its thread. `examples/native` has an app.
+- The builder: `ghcr.io/cairophp/cairo-builder` builds a static binary with
+  your Go modules in it, the code that registers your native functions.
+  `docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.14-php8.6
+  --with github.com/acme/geo@v1.2.0 --with /app/go/billing -o /app/bin/cairo`
+  adds a module at a version and one from a directory, or use the image as
+  a stage of your own Dockerfile (`RUN cairo-build ...`). There is an image
+  for each PHP, on musl and on glibc (`-gnu`, the binary that loads
+  extensions). Every `--with` value is checked by Go's own rules for a
+  module path and a version before anything runs, and a version has to be
+  a full one (`v1.2.0`, not `latest`). The build looks for known
+  vulnerabilities in the Go modules it reaches (`govulncheck`) and reports
+  them; `--strict` builds nothing when there is one. A binary of the
+  builder has no Mercure hub unless `--mercure` asks for it: the hub is
+  under the AGPL-3.0. `cairo version` lists the modules of such a binary,
+  each with its version and checksum.
+- Go calls PHP: `$app->handle('orders.paid', fn (array $order, Context $ctx) => ...)`
+  declares a handler by name in server.php, and your Go code runs it with
+  `cairo.Call(ctx, "orders.paid", order, &result)`. A call runs as a
+  request does: in a fiber of a PHP thread, so 50 calls whose handlers each
+  wait a second are answered by one thread in a second, under a context
+  that ends with the caller's, and with its route (`handler:orders.paid`)
+  in the slow request log. What the handler returns crosses back as a copy;
+  an exception fails the call with its kind (`Cairo\NativeException`), or
+  as `php` with its message. `cairo.OnStart(fn)` starts what lives beside
+  the requests, a consumer of a queue or a timer, once the server runs, and
+  its context ends when the server stops. Go reaches only the handlers that
+  server.php declared. A call that could only wait for itself is refused
+  at once (`reentrant`): from a `QuickFunc`, and from inside a `Func` in
+  isolated or classic mode or with `maxInFlight()`. Measured on one thread
+  of a cloud VM: 50 µs for a call alone (the thread is woken for it, as for
+  a request), and 220,000 to 390,000 calls a second when they come 8 to 64
+  at a time. `examples/native` keeps the app's stores in Go this way.
+- `cairo funcs` lists the native functions of a binary: each name, whether
+  it runs on the calling thread or waits, and its types.
+- The wire format between Go and PHP has a version (1) and a file of
+  examples that every decoder must agree on, valid and malformed
+  (`internal/wire/testdata/vectors.txt`); the decoders in Go and in C are
+  tested against it.
 
 ## [0.13.4] - 2026-12-06
 
@@ -1862,7 +3191,18 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/cairophp/cairo/compare/v0.18.0...v0.19.0
+[0.18.0]: https://github.com/cairophp/cairo/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/cairophp/cairo/compare/v0.16.1...v0.17.0
+[0.16.1]: https://github.com/cairophp/cairo/compare/v0.16.0...v0.16.1
+[0.16.0]: https://github.com/cairophp/cairo/compare/v0.15.4...v0.16.0
+[0.15.4]: https://github.com/cairophp/cairo/compare/v0.15.3...v0.15.4
+[0.15.3]: https://github.com/cairophp/cairo/compare/v0.15.2...v0.15.3
+[0.15.2]: https://github.com/cairophp/cairo/compare/v0.15.1...v0.15.2
+[0.15.1]: https://github.com/cairophp/cairo/compare/v0.15.0...v0.15.1
+[0.15.0]: https://github.com/cairophp/cairo/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/cairophp/cairo/compare/v0.13.4...v0.14.0
 [0.13.4]: https://github.com/cairophp/cairo/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/cairophp/cairo/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/cairophp/cairo/compare/v0.13.1...v0.13.2

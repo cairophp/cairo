@@ -6,9 +6,11 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +57,38 @@ func startFrameworks(t *testing.T, mode string, env ...string) string {
 		t.Fatal(err)
 	}
 	return "http://" + addr
+}
+
+// portOf is the port of a server's base URL.
+func portOf(t *testing.T, base string) int {
+	t.Helper()
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// An app that gave Symfony a request factory (Request::setFactory()) gets its
+// own request class, as from createFromGlobals() under PHP-FPM.
+func TestSymfonyRequestFactory(t *testing.T) {
+	base := startFrameworks(t, "fibers", "CAIRO_TEST_REQUEST_FACTORY=1")
+	req, _ := http.NewRequest("POST", base+"/sf/7?a[]=1&a[]=2", strings.NewReader("title=report"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept-Language", "ar")
+	out, _ := doJSON(t, req, 202)
+	for key, want := range map[string]any{
+		"class": "AppRequest", "uri": "/sf/7?a[]=1&a[]=2", "language": "ar",
+		"query": map[string]any{"a": []any{"1", "2"}}, "post": map[string]any{"title": "report"}, "id": "7",
+	} {
+		if !reflect.DeepEqual(out[key], want) {
+			t.Errorf("%s = %v, want %v", key, out[key], want)
+		}
+	}
 }
 
 func doJSON(t *testing.T, req *http.Request, wantStatus int) (map[string]any, http.Header) {
@@ -165,6 +199,11 @@ func testSymfonyKernel(t *testing.T, base, mode string) {
 		"query": map[string]any{"page": "2"}, "post": map[string]any{"title": "report"}, "json": nil,
 		"cookie": "xyz", "header": "sf", "file": []any{"r.txt", true, "contents"}, "id": "7",
 		"secure": false, "client_ip": "127.0.0.1",
+		// The request is the client's own: the host and port it named, the query as it wrote it,
+		// and no Accept-Language where it sent none.
+		"http_host": strings.TrimPrefix(base, "http://"), "port": float64(portOf(t, base)), "uri": "/sf/7?page=2",
+		"server_port": strconv.Itoa(portOf(t, base)),
+		"language":    nil, "class": "Symfony\\Component\\HttpFoundation\\Request",
 	}
 	if !reflect.DeepEqual(out, want) {
 		t.Errorf("symfony request:\n got  %v\n want %v", out, want)
@@ -214,5 +253,12 @@ func testSymfonyKernel(t *testing.T, base, mode string) {
 	}
 	if !reflect.DeepEqual(terminated, ran) {
 		t.Errorf("terminated = %s", b)
+	}
+	// SERVER_PORT is the listener's, as a web server sets it: a client that
+	// names another port in its Host does not choose it.
+	req, _ = http.NewRequest("GET", base+"/sf/9", nil)
+	req.Host = "example.com:8081"
+	if out, _ := doJSON(t, req, 202); out["server_port"] != strconv.Itoa(portOf(t, base)) {
+		t.Errorf("SERVER_PORT %v with Host example.com:8081, want the server's %d", out["server_port"], portOf(t, base))
 	}
 }

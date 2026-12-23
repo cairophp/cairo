@@ -153,7 +153,7 @@ func TestAppendWireEncodings(t *testing.T) {
 }
 
 func TestCompileLeavesOtherTypesToProtojson(t *testing.T) {
-	files, err := grpcserver.CompileProtos([]string{"../codegen/testdata/shop.proto"})
+	files, err := grpcserver.CompileProtos([]string{"../../codegen/testdata/shop.proto"})
 	if err != nil {
 		t.Fatal(err)
 	}

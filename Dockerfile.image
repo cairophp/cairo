@@ -6,7 +6,7 @@
 #   COPY --chown=cairo:cairo . /app
 # The Alpine the static binary is built on (Dockerfile.static); move both
 # before the one here reaches its end of life.
-FROM alpine:3.24
+FROM alpine:3.25
 # Not root: an app that is taken over cannot change the image or bind low ports.
 # /app is the user's own, so that a command run in the image (composer
 # install, artisan) can write next to the app.
@@ -17,7 +17,9 @@ ARG PHP
 COPY --chmod=755 dist/cairo-php${PHP}-linux-${TARGETARCH} /usr/local/bin/cairo
 # Under the name php the binary is PHP's command line (cairo php): for
 # scripts that start with #!/usr/bin/env php and for tools that call php.
-RUN ln -s cairo /usr/local/bin/php
+# Under the name cairo-runtime it is what the cairo CLI (cairophp/cli) runs:
+# the same binary, so commands written for either work in the image.
+RUN ln -s cairo /usr/local/bin/php && ln -s cairo /usr/local/bin/cairo-runtime
 # The licenses of what the binary contains: Cairo's own (Apache-2.0), PHP's,
 # and the Mercure hub's (AGPL-3.0), which asks that its text goes with it.
 COPY LICENSE NOTICE /usr/share/licenses/cairo/
@@ -26,4 +28,5 @@ WORKDIR /app
 USER cairo
 EXPOSE 8080
 ENTRYPOINT ["cairo"]
-CMD ["serve", "server.php"]
+# cairo.yml's app.entry where the app has one, else server.php.
+CMD ["serve"]

@@ -8,6 +8,7 @@ declare(strict_types=1);
 $file = $_FILES['doc'] ?? null;
 $to = sys_get_temp_dir() . '/cairo-upload-' . bin2hex(random_bytes(4));
 $moved = $file !== null && move_uploaded_file($file['tmp_name'], $to);
+header('Content-Type: application/json');
 echo json_encode([
     'name' => $file['name'] ?? null,
     'size' => $file['size'] ?? null,

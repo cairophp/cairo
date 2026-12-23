@@ -74,12 +74,15 @@ func TestCoreIncludes(t *testing.T) {
 }
 
 // The core's PHP files name nothing that an extension declares. Cairo\App is
-// the one exception: it is the declaration's public face, where server.php
-// finds every setting and where PHP names the servers.
+// the one exception (app.php, and app_servers.php, its servers): it is the
+// declaration's public face, where server.php finds every setting and where
+// PHP names the servers.
 func TestCorePHPNames(t *testing.T) {
 	const allowed = `internal/core/php/app.php: Cairo\Grpc\Server (php/grpc.php)
 internal/core/php/app.php: Cairo\Hook (php/hooks.php)
 internal/core/php/app.php: Cairo\Http\Server (php/http.php)
+internal/core/php/app_servers.php: Cairo\Grpc\Server (php/grpc.php)
+internal/core/php/app_servers.php: Cairo\Http\Server (php/http.php)
 `
 	php := phpCLI(t)
 	out, err := exec.Command(php, "../../scripts/core-names.php").CombinedOutput()

@@ -172,3 +172,18 @@ func TestPoolRetiresOldConnections(t *testing.T) {
 		}
 	}
 }
+
+// A fiber's connection goes back when the fiber ends, which the pool has
+// its context told once: a fiber that takes and gives back twenty thousand
+// times left a closure there for each turn, more than 400 bytes.
+func TestPoolKeepsNothingOfATurn(t *testing.T) {
+	fetch, _ := startPool(t)
+	var got struct {
+		Bytes int
+		Stats poolStats
+	}
+	fetch("/turns?n=20000", &got)
+	if got.Bytes > 64<<10 || got.Stats.Open != 1 || got.Stats.Idle != 1 {
+		t.Fatalf("got %+v, want the connection back and under 64 KiB kept of 20000 turns", got)
+	}
+}

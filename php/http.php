@@ -12,7 +12,12 @@ namespace Cairo\Http {
 
     final class Server
     {
-        /** @var list<array{id:int,method:string,path:string,cache?:array{ttl:float,stale_while_revalidate:float,vary:list<string>,tags:list<string>}}> */
+        use \Cairo\Configured;
+
+        /** What cairo.yml may set of an HTTP server (config.File.Declaration in Go). */
+        private const CONFIGURABLE = ['publicDir', 'static', 'compress', 'maxBodies', 'timeouts', 'metrics', 'health', 'tls', 'autoTls', 'redirectHttp'];
+
+        /** @var list<array{id:int,method:string,path:string,go?:string,rust?:string,cache?:array{ttl:float,stale_while_revalidate:float,vary:list<string>,tags:list<string>}}> */
         private array $routes = [];
         /** @var list<array{prefix:string,dir:string}> */
         private array $static = [];
@@ -39,42 +44,52 @@ namespace Cairo\Http {
         /** @var ?array<string, mixed> */
         private ?array $compress = null;
 
-        /** @internal */
-        public function __construct(private readonly App $app, private readonly string $listen)
+        /**
+         * @internal
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         */
+        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
         {
+            $this->configure($calls);
         }
 
-        public function get(string $path, callable|array $handler): static
+        public function get(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('GET', $path, $handler);
         }
 
-        public function post(string $path, callable|array $handler): static
+        public function post(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('POST', $path, $handler);
         }
 
-        public function put(string $path, callable|array $handler): static
+        public function put(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('PUT', $path, $handler);
         }
 
-        public function patch(string $path, callable|array $handler): static
+        public function patch(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('PATCH', $path, $handler);
         }
 
-        public function delete(string $path, callable|array $handler): static
+        public function delete(string $path, callable|array|GoRoute|RustRoute $handler): static
         {
             return $this->route('DELETE', $path, $handler);
         }
 
         /**
-         * @param callable|array{0:class-string,1:string} $handler a callable, or
-         *        [Controller::class, 'method'] (the controller is created once per thread)
+         * @param callable|array{0:class-string,1:string}|GoRoute|RustRoute $handler a callable,
+         *        [Controller::class, 'method'] (the controller is created once per thread),
+         *        or a handler compiled into the binary, named with its language
          */
         public function route(string $method, string $path, callable|array|object $handler): static
         {
+            if ($handler instanceof GoRoute || $handler instanceof RustRoute) {
+                $lang = $handler instanceof GoRoute ? 'go' : 'rust';
+                $this->routes[] = ['id' => 0, 'method' => strtoupper($method), 'path' => $path, $lang => $handler->name];
+                return $this;
+            }
             $id = $this->app->register($handler, strtoupper($method) . ' ' . $path);
             $this->routes[] = ['id' => $id, 'method' => strtoupper($method), 'path' => $path];
             return $this;
@@ -184,6 +199,7 @@ namespace Cairo\Http {
          */
         public function publicDir(string $dir): static
         {
+            $this->own(__FUNCTION__);
             if (!is_dir($dir)) {
                 throw new \InvalidArgumentException("publicDir: {$dir} is not a directory");
             }
@@ -271,15 +287,20 @@ namespace Cairo\Http {
          * request), an answer with a Content-Encoding of its own, and one
          * with `Cache-Control: no-transform`. Send that header with a page
          * that holds a secret next to text its client chose: the size of a
-         * compressed answer tells about both (BREACH).
+         * compressed answer tells about both (BREACH). $skipPrivate does it
+         * for every such page at once: an answer with `Cache-Control:
+         * private` or `no-store` to a request that has a cookie or an
+         * Authorization header leaves uncompressed (a signed-in user's pages:
+         * more bytes for them, nothing for the public ones).
          *
          * @param list<string> $encodings
          * @param list<string> $types
          * @param array<string, int> $levels
          */
-        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = []): static
+        public function compress(array $encodings = [], int $minBytes = 1024, array $types = [], array $levels = [], bool $skipPrivate = false): static
         {
-            $this->compress = ['encodings' => array_values($encodings), 'min_bytes' => $minBytes, 'types' => array_values($types), 'levels' => (object) $levels];
+            $this->own(__FUNCTION__);
+            $this->compress = ['encodings' => array_values($encodings), 'min_bytes' => $minBytes, 'types' => array_values($types), 'levels' => (object) $levels, 'skip_private' => $skipPrivate];
             return $this;
         }
 
@@ -297,6 +318,7 @@ namespace Cairo\Http {
          */
         public function maxBodies(int $bytes): static
         {
+            $this->own(__FUNCTION__);
             if ($bytes <= 0) {
                 throw new \InvalidArgumentException('maxBodies: give a number of bytes above 0');
             }
@@ -326,6 +348,7 @@ namespace Cairo\Http {
          */
         public function metrics(string $path = '/metrics'): static
         {
+            $this->own(__FUNCTION__);
             $this->metrics = $path;
             return $this;
         }
@@ -349,6 +372,7 @@ namespace Cairo\Http {
          */
         public function health(string $live = '/healthz', string $ready = '/readyz'): static
         {
+            $this->own(__FUNCTION__);
             $this->live = $live;
             $this->ready = $ready;
             return $this;
@@ -365,6 +389,7 @@ namespace Cairo\Http {
          */
         public function timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static
         {
+            $this->own(__FUNCTION__);
             if (min($read, $write, $header, $idle) < 0) {
                 throw new \InvalidArgumentException('timeouts must be 0 (none) or more');
             }
@@ -383,6 +408,7 @@ namespace Cairo\Http {
          */
         public function tls(string $certFile, string $keyFile): static
         {
+            $this->own('tls', 'autoTls');
             $this->tls = ['cert' => $certFile, 'key' => $keyFile];
             return $this;
         }
@@ -406,6 +432,7 @@ namespace Cairo\Http {
          */
         public function autoTls(array $domains, string $cacheDir, string $email = '', string $directory = ''): static
         {
+            $this->own('tls', 'autoTls');
             if ($domains === []) {
                 throw new \InvalidArgumentException('autoTls: name at least one domain');
             }
@@ -431,6 +458,7 @@ namespace Cairo\Http {
          */
         public function redirectHttp(string $listen = ':80'): static
         {
+            $this->own(__FUNCTION__);
             $this->redirectHttp = $listen;
             return $this;
         }

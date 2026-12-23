@@ -10,16 +10,18 @@ namespace Cairo {
 
     final class App
     {
-        /** @var array<string, list<Http\Server|Grpc\Server>> the name of an extension => the servers declared with it */
-        private array $servers = ['http' => [], 'grpc' => []];
+        use AppLimits;
+        use AppServers;
+        use Configured;
+
+        /** What cairo.yml may set of an App (config.File.Declaration in Go). */
+        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'tracing'];
+
         private int $threads = 0;
         private int $offloadThreads = 0;
-        private int $maxRequests = 0;
-        private int $maxMemory = 0;
         private float $detectBlocking = 0.0;
         private float $slowRequests = 0.0;
         private float $heavyRoutes = 0.0;
-        private int $maxInFlight = 0;
         /** @var array{on: bool, service: string, endpoint: string, sample: ?float} */
         private array $tracing = ['on' => false, 'service' => '', 'endpoint' => '', 'sample' => null];
         private bool $detectLeaks = false;
@@ -37,17 +39,42 @@ namespace Cairo {
         private array $handlers = [];
         /** @var list<string> handler id => route ("GET /users/{id}", "helloworld.Greeter") */
         private array $routes = [];
+        /** @var array<string, int> handle()'s names => handler id */
+        private array $named = [];
 
-        /** Number of PHP threads: 'auto' (one per CPU core) or a number. */
+        /** An App starts from what cairo.yml sets, when the server has one. */
+        public function __construct()
+        {
+            if (Internal\Runtime::$config !== null) {
+                $this->startFrom(Internal\Runtime::$config);
+            }
+        }
+
+        /**
+         * Number of PHP threads: 'auto' or a number. 'auto', the default,
+         * is one for each CPU the process may use: the machine's CPUs, or
+         * in a container with a CPU limit the limit, rounded up (2 at
+         * least). Each thread boots the app, so name a number where memory
+         * is the limit.
+         */
         public function threads(int|string $threads): static
         {
+            $this->own(__FUNCTION__);
             $this->threads = self::count($threads);
             return $this;
         }
 
-        /** Number of PHP threads for Cairo\offload() jobs: 'auto' (one per CPU core) or a number. */
+        /**
+         * Number of PHP threads for Cairo\offload() jobs: 'auto' (one for
+         * each CPU the process may use, as threads() counts them) or a
+         * number. With 'auto', the default, an offload thread runs
+         * server.php when its first job comes, so an app that never calls
+         * offload() does not boot on them. Name a number and they run it as
+         * the server starts, as the request threads do.
+         */
         public function offloadThreads(int|string $threads): static
         {
+            $this->own(__FUNCTION__);
             $this->offloadThreads = self::count($threads);
             return $this;
         }
@@ -77,6 +104,7 @@ namespace Cairo {
          */
         public function concurrency(string $mode): static
         {
+            $this->own(__FUNCTION__);
             if ($mode !== 'fibers' && $mode !== 'isolated' && $mode !== 'classic') {
                 throw new \InvalidArgumentException("concurrency must be 'fibers', 'isolated' or 'classic'");
             }
@@ -132,6 +160,7 @@ namespace Cairo {
          */
         public function detectBlocking(float $seconds = 0.1): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('detectBlocking must be 0 or more');
             }
@@ -160,6 +189,7 @@ namespace Cairo {
          */
         public function detectLeaks(bool $on = true, array $ignore = []): static
         {
+            $this->own(__FUNCTION__);
             $this->detectLeaks = $on;
             $this->leaksIgnored = $ignore;
             return $this;
@@ -193,6 +223,7 @@ namespace Cairo {
          */
         public function slowRequests(float $seconds = 1.0): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('slowRequests must be 0 or more');
             }
@@ -215,6 +246,7 @@ namespace Cairo {
          */
         public function heavyRoutes(float $seconds = 0.05): static
         {
+            $this->own(__FUNCTION__);
             if ($seconds < 0) {
                 throw new \InvalidArgumentException('heavyRoutes must be 0 or more');
             }
@@ -244,74 +276,12 @@ namespace Cairo {
          */
         public function tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static
         {
+            $this->own(__FUNCTION__);
             if ($sample !== null && ($sample < 0 || $sample > 1)) {
                 throw new \InvalidArgumentException('tracing: sample must be between 0 and 1');
             }
             $this->tracing = ['on' => true, 'service' => $service ?? '', 'endpoint' => $endpoint ?? '', 'sample' => $sample];
             return $this;
-        }
-
-        /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
-         */
-        public function maxInFlight(int $n): static
-        {
-            if ($n < 0) {
-                throw new \InvalidArgumentException('maxInFlight must be 0 or more');
-            }
-            $this->maxInFlight = $n;
-            return $this;
-        }
-
-        /**
-         * Replace a request thread with a fresh one after it has served $n
-         * requests (0, the default, never). The old thread finishes the
-         * requests it holds first, so none fail. Use it to bound slow leaks.
-         */
-        public function maxRequests(int $n): static
-        {
-            if ($n < 0) {
-                throw new \InvalidArgumentException('maxRequests must be 0 or more');
-            }
-            $this->maxRequests = $n;
-            return $this;
-        }
-
-        /**
-         * Replace a request thread with a fresh one once, after a request, its
-         * PHP memory use (memory_get_usage()) is at least $limit: bytes, or a
-         * string such as '256M' (0, the default, never).
-         */
-        public function maxMemory(int|string $limit): static
-        {
-            $bytes = is_int($limit) ? $limit : self::bytes($limit);
-            if ($bytes < 0) {
-                throw new \InvalidArgumentException('maxMemory must be 0 or more');
-            }
-            $this->maxMemory = $bytes;
-            return $this;
-        }
-
-        private static function bytes(string $size): int
-        {
-            if (!preg_match('/^\s*(\d+)\s*([KMG]?)B?\s*$/i', $size, $m)) {
-                throw new \InvalidArgumentException("invalid memory size '$size'; use bytes or a number with K, M or G");
-            }
-            return (int) $m[1] * match (strtoupper($m[2])) {
-                'K' => 1024,
-                'M' => 1024 ** 2,
-                'G' => 1024 ** 3,
-                default => 1,
-            };
-        }
-
-        /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
-        public function recycleLimits(): array
-        {
-            return [$this->maxRequests, $this->maxMemory];
         }
 
         /**
@@ -475,18 +445,38 @@ namespace Cairo {
             return $this->detectBlocking;
         }
 
-        public function http(string $listen): Http\Server
+        /**
+         * Declares a handler that the app's Go code calls by name, with
+         * cairo.Call(ctx, 'orders.paid', $in, &$out): a consumer of a queue
+         * or a timer that Go runs (cairo.OnStart) and whose work is PHP's.
+         *
+         *     $app->handle('orders.paid', function (array $order, Context $ctx): array {
+         *         return ['ok' => $orders->markPaid((int) $order['id'])];
+         *     });
+         *
+         * $handler is fn (array $args, Context $ctx): mixed. A call runs as
+         * a request does: in a fiber of its own, under a context that ends
+         * with the caller's, and it counts against maxInFlight(). What it
+         * returns goes back to Go as a copy. An exception fails the call:
+         * a Cairo\NativeException with its kind, anything else as "php"
+         * with its message, and its trace in the log.
+         *
+         * A name is lowercase words of letters, digits and underscores
+         * joined by dots, 64 bytes at most. Go reaches the handlers
+         * declared here and nothing else of the app's PHP.
+         *
+         * @param callable(array<mixed>, Context): mixed $handler
+         */
+        public function handle(string $name, callable $handler): static
         {
-            $server = new Http\Server($this, $listen);
-            $this->servers['http'][] = $server;
-            return $server;
-        }
-
-        public function grpc(string $listen): Grpc\Server
-        {
-            $server = new Grpc\Server($this, $listen);
-            $this->servers['grpc'][] = $server;
-            return $server;
+            if (strlen($name) > 64 || preg_match('/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/D', $name) !== 1) {
+                throw new \InvalidArgumentException("handle(): '$name' is not a handler's name: lowercase words joined by dots, 64 bytes at most");
+            }
+            if (isset($this->named[$name])) {
+                throw new \LogicException("handle(): the handler $name is declared twice");
+            }
+            $this->named[$name] = $this->register($handler, 'handler:' . $name);
+            return $this;
         }
 
         /** @internal */
@@ -503,6 +493,9 @@ namespace Cairo {
          */
         public function scriptsOnly(): bool
         {
+            if ($this->named !== []) {
+                return false;   // a handler call is no script: the scheduler answers it
+            }
             foreach ($this->servers as $servers) {
                 foreach ($servers as $server) {
                     if (!$server instanceof Http\Server || !$server->scriptsOnly()) {
@@ -530,13 +523,17 @@ namespace Cairo {
         {
             // Go's core reads the settings; what an extension declared goes
             // under its name, for the extension's Go half to read.
-            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'extensions' => []];
+            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'max_running' => $this->isolated() && !$this->classic() ? $this->maxRunning : 0, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'extensions' => []];
             foreach ($this->servers as $extension => $servers) {
                 $spec['extensions'][$extension] = array_map(static fn (Http\Server|Grpc\Server $server): array => $server->spec(), $servers);
             }
             $spec['extensions']['timing'] = ['slow_requests' => $this->slowRequests, 'heavy_routes' => $this->isolated() ? 0.0 : $this->heavyRoutes];
             $spec['extensions']['blocking'] = ['after' => $this->detectBlocking];
+            $spec['extensions']['slices'] = ['seconds' => $this->timeSlice];
             $spec['extensions']['tracing'] = $this->tracing;
+            if ($this->named !== []) {
+                $spec['extensions']['handlers'] = $this->named;
+            }
             return $spec;
         }
     }

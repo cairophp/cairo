@@ -29,6 +29,11 @@ const (
 // sapi/cli/php_cli.c).
 const cliINI = "html_errors=0\nimplicit_flush=1\noutput_buffering=0\nmax_execution_time=0\nmax_input_time=-1\nregister_argc_argv=1\n"
 
+// What no -d changes: opcache's huge code pages remap the binary's code, Go's
+// runtime with it, while Go's threads run (the CLI's SAPI is named cli, for
+// which opcache does it).
+const cliForcedINI = "opcache.huge_code_pages=0\n"
+
 // CLI is one run of PHP's command line.
 type CLI struct {
 	Mode CLIMode
@@ -103,7 +108,7 @@ func RunCLI(o CLI) (int, error) {
 		code:    cstring(o.Code),
 		argc:    C.int(len(o.Args)),
 		argv:    argv,
-		ini:     cstring(cliINI + o.INI),
+		ini:     cstring(cliINI + o.INI + cliForcedINI),
 		binary:  cstring(binary),
 	}
 	if o.INIPath != "" {

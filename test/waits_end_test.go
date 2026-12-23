@@ -32,9 +32,10 @@ func (s nonblockingServer) say(t *testing.T, addr, query string) said {
 // PHP has one persistent stream for all requests of a thread. A request
 // that uses it while another waits for its answer on it is refused, where
 // it took that answer for its own: the second request here holds the thread
-// while the first one's answer arrives, and then asks.
+// while the first one's answer arrives, and then asks. It holds the thread by
+// computing, so the server has no time slices.
 func TestPersistentStreamAnswersTheRequestThatAsked(t *testing.T) {
-	s := startNonblocking(t, "off")
+	s := startNonblocking(t, "off", "CAIRO_TIME_SLICE=0")
 	addr := linesAfter(t, 100*time.Millisecond)
 
 	first := make(chan said, 1)

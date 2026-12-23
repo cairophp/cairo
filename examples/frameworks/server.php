@@ -118,6 +118,14 @@ final class MiniKernel
             'id' => $request->attributes->get('id'),
             'secure' => $request->isSecure(),
             'client_ip' => $request->getClientIp(),
+            // As the client sent them: its address for the server, its own words for the page, no header it did not send.
+            'http_host' => $request->getHttpHost(),
+            'port' => $request->getPort(),
+            // What the server listens on, whatever Host the client named.
+            'server_port' => $request->server->get('SERVER_PORT'),
+            'uri' => $request->getRequestUri(),
+            'language' => $request->headers->get('Accept-Language'),
+            'class' => $request::class,
         ], 202);
         $response->headers->setCookie(Cookie::create('seen', 'yes'));
         return $response;
@@ -127,6 +135,14 @@ final class MiniKernel
     {
         self::$terminated[] = $request->getPathInfo();
     }
+}
+
+/** The request class of an app that has its own (Request::setFactory()). */
+final class AppRequest extends SymfonyRequest
+{
+}
+if (getenv('CAIRO_TEST_REQUEST_FACTORY')) {
+    SymfonyRequest::setFactory(static fn (mixed ...$values): AppRequest => new AppRequest(...$values));
 }
 
 $app = new App();

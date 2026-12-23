@@ -1,0 +1,16 @@
+{
+  "extensions": [
+    {"name": "shmop"},
+    {"name": "mailparse", "pecl": "mailparse-3.2.2", "sha256": "3d7219423e72e01bc525b2b3307724ebf5820aba642a122cbd4876f50c1db073"},
+    {
+      "name": "redis",
+      "pie": "phpredis/phpredis",
+      "version": "6.4.0RC3",
+      "commit": "a56db95f3b6add7180ae810f9d2aa1754b9f6426",
+      "url": "https://api.github.com/repos/phpredis/phpredis/zipball/a56db95f3b6add7180ae810f9d2aa1754b9f6426",
+      "files": "h1:6/XjYsXU381F2QCtfKPyCA2S3IABNEDhwQIk5EdFteY=",
+      "options": ["--disable-redis-json"]
+    },
+    {"name": "hello", "path": "ext/hello", "options": ["--enable-hello"]}
+  ]
+}

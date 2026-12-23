@@ -19,16 +19,18 @@ typedef struct {
 	int64_t served;   // how many of them began a call or were an offload job
 	cairo_msg *next;  // the events it took and has not read yet, oldest first
 	int64_t fiber;    // when it last went on from one fiber to the next without a visit, in unix ns
+	int64_t kept;     // since when the fiber that runs computes, while it is one that gave way and went on; else 0
 	int32_t handed;   // 1 when the thread gave Go an operation or an answer since its last visit
 	// What the thread writes at every visit and what senders write share no
 	// cache line, with each other or with another thread's mailbox.
-	char pad[12];
+	char pad[4];
 	cairo_msg *inbox; // the events queued for the thread (queue.h)
 	int64_t pushed;   // how many events were ever queued for it
 	int32_t asleep;   // while the thread sleeps, 1 on this word or 2 in its epoll (sockets.h): the sender that takes it off wakes the thread
 	int32_t waker;    // 1 + the descriptor that wakes the thread from its epoll; 0 before it has one
 	int32_t lent;     // 1 while a sender or the thread has the mailbox's own message for a short event (loop.c)
-	char end[36];
+	int32_t gone;     // how many of its calls have lost their caller and are not answered yet (gone.go)
+	char end[32];
 } cairo_mailbox;
 
 enum { cairo_mailbox_inbox_at = offsetof(cairo_mailbox, inbox) };
@@ -52,6 +54,22 @@ void cairo_loop_look(int64_t ns);
 // function calls Go.
 int64_t cairo_wait_began(int64_t request);
 void cairo_wait_ended(int64_t request, int kind, int64_t began);
+
+// What a fiber that gives way takes along: what it has run so far (0 when
+// requests are not probed) and since when it computes, in unix ns.
+typedef struct {
+	int64_t ran, since;
+} cairo_stretch;
+
+// A fiber of request gives way (cairo_give_way() in parked.c), which is no
+// wait: its request goes on computing. cairo_loop_gave_way() returns the
+// stretch it is in and cairo_loop_went_on() takes that back when the fiber
+// runs again, so that the probe is told of one stretch when the fiber waits
+// or answers, and dispatch of a thread that one request has kept since it
+// began to compute (kept in the mailbox), as it is of one that does not
+// give way.
+cairo_stretch cairo_loop_gave_way(void);
+void cairo_loop_went_on(int64_t request, cairo_stretch stretch);
 
 // The calling PHP thread gave Go an answer: it looks before it sleeps, and
 // when requests are probed, Go learns how long the thread ran up to here,

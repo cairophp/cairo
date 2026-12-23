@@ -37,17 +37,27 @@ type mailbox struct {
 	// visit to its loop (unix ns): later than since while it runs a fiber
 	// that began so, which is then the one that keeps it (EachBusyThread).
 	fiber atomic.Int64
+	// Since when the fiber that runs computes (unix ns), while it is one
+	// that gave way to the thread's other fibers and went on (a time
+	// slice): the thread has been to its loop meanwhile, and one request
+	// keeps it all the same (leastBusy). 0 for any other fiber.
+	kept atomic.Int64
 	// 1 when the thread gave Go an operation or an answer since it last
 	// came to its loop: a goroutine has to take that over, and the thread
 	// looks before it sleeps (look). Only the thread itself reads and
 	// writes it, in C and in its calls into Go.
 	handed int32
-	_      [12]byte // the thread's fields and the senders' share no cache line
+	_      [4]byte // the thread's fields and the senders' share no cache line
 	// The events queued for the thread (queue.h), which C pushes for send.
 	inbox unsafe.Pointer
 	// How many events were ever queued for the thread.
 	pushed atomic.Int64
-	_      [48]byte // how the thread sleeps and is woken, and who has its own message for a short event, which are C's (loop.h)
+	_      [12]byte // how the thread sleeps and is woken, and who has its own message for a short event, which are C's (loop.h)
+	// How many of the thread's calls are gone: their context ended before
+	// PHP answered (abandon). While it is not 0, the loop asks Go about each
+	// call it is about to begin (goCallGone).
+	gone atomic.Int32
+	_    [32]byte
 }
 
 // The two layouts are one: neither size, and neither place of the inbox, may

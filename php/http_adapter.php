@@ -20,6 +20,9 @@ namespace Cairo\Http {
         private const WHOLE = 1 << 20;
         private const PIECE = 1 << 16;
 
+        /** Reads the factory an app gave Symfony's Request class (Request::setFactory()), which is the class's own to see. */
+        private static ?\Closure $symfonyFactory = null;
+
         /** @internal turns a framework object given as a handler into a Cairo handler */
         public static function wrap(object $handler): mixed
         {
@@ -134,13 +137,38 @@ namespace Cairo\Http {
             }, $response->getStatusCode(), $response->getHeaders());
         }
 
-        /** A Symfony (or Laravel) Request for $req; route parameters become attributes. */
+        /**
+         * A Symfony (or Laravel) Request for $req; route parameters become
+         * attributes. It is made as a front controller under PHP-FPM makes
+         * it (Request::createFromGlobals()): from what the superglobals
+         * would hold, by the factory the app set (Request::setFactory()) or
+         * the class's constructor. Not with Request::create(), which is for
+         * tests: it parses a URL made for it, builds the query string anew
+         * and gives the request headers its client did not send
+         * (User-Agent, Accept, Accept-Language, Accept-Charset).
+         */
         public static function toSymfony(Request $req, string $class = 'Symfony\Component\HttpFoundation\Request'): object
         {
             $event = $req->event();
             $g = \Cairo\Internal\Superglobals::build($event);
-            $body = ($event['files'] ?? []) !== [] ? '' : $req->body();
-            $request = $class::create(self::url($event), $req->method(), $req->method() === 'GET' ? [] : $g['post'], $g['cookies'], $g['files'], $g['server'], $body);
+            $server = $g['server'];
+            // What a web server says of itself and Go does not: the port it
+            // listens on (as PHP-FPM behind nginx has it, never the
+            // client's Host), no script, and a name for a client that sent
+            // no Host.
+            $server['SCRIPT_FILENAME'] = '';
+            $host = (string) ($event['host'] ?? '');
+            $server['SERVER_PORT'] = (string) ($event['port'] ?? (!empty($event['tls']) ? 443 : 80));
+            if ($host === '') {
+                $server['SERVER_NAME'] = $server['HTTP_HOST'] = 'localhost';
+            }
+            $values = [
+                $g['get'], $req->method() === 'GET' ? [] : $g['post'], [], $g['cookies'], $g['files'], $server,
+                ($event['files'] ?? []) !== [] ? '' : $req->body(),
+            ];
+            self::$symfonyFactory ??= \Closure::bind(static fn (): ?callable => self::$requestFactory, null, 'Symfony\Component\HttpFoundation\Request');
+            $factory = (self::$symfonyFactory)();
+            $request = $factory === null ? new $class(...$values) : $factory(...$values);
             foreach ($event['params'] ?? [] as $name => $value) {
                 $request->attributes->set((string) $name, $value);
             }

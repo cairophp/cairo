@@ -19,7 +19,7 @@ func TestMessageRoundTrip(t *testing.T) {
 		"shop.v1.Item":  {"sku": "a-1", "qty": "7", "blob": "aGk="},
 		"shop.v1.Order": {"id": "7", "createdAt": "2026-11-22T10:00:00Z", "items": []any{map[string]any{"sku": "a-1"}}},
 	} {
-		m := NewMessage(describe(t, "../codegen/testdata/shop.proto", name))
+		m := NewMessage(describe(t, "../../codegen/testdata/shop.proto", name))
 		if direct := m.plan != nil; direct != (name == "shop.v1.Item") {
 			t.Errorf("%s: converted directly is %v", name, direct)
 		}
@@ -44,7 +44,7 @@ func TestMessageRoundTrip(t *testing.T) {
 
 // What protojson refuses is an error either way, in protojson's words.
 func TestMessageErrors(t *testing.T) {
-	m := NewMessage(describe(t, "../codegen/testdata/shop.proto", "shop.v1.Item"))
+	m := NewMessage(describe(t, "../../codegen/testdata/shop.proto", "shop.v1.Item"))
 	if _, err := m.FromPHP(wire.Encode(map[string]any{"nobody": 1})); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Errorf("an unknown field: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMessageDamagedMapEntry(t *testing.T) {
 	entry = protowire.AppendFixed64(protowire.AppendTag(entry, 1, protowire.Fixed64Type), 9)
 	data := protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), entry) // Order.tags
 	for _, name := range []protoreflect.FullName{"shop.v1.Order", "kinds.Tagged"} {
-		path := "../codegen/testdata/shop.proto"
+		path := "../../codegen/testdata/shop.proto"
 		if name == "kinds.Tagged" {
 			path = "../pbwire/testdata/kinds.proto"
 		}

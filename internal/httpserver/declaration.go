@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cairophp/cairo/internal/funcs"
 	"github.com/cairophp/cairo/internal/mercurehub"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
@@ -61,11 +62,18 @@ type Declaration struct {
 	Compress *Compression `json:"compress"`
 }
 
-// Route maps an HTTP method and path pattern to a PHP handler id.
+// Route maps an HTTP method and path pattern to a PHP handler id, or to a
+// handler compiled into the binary (native.go).
 type Route struct {
 	ID     int    `json:"id"`
 	Method string `json:"method"`
 	Path   string `json:"path"`
+	// Go and Rust name the route's handler when it is a native one
+	// (Cairo\Http\GoRoute, RustRoute): ID is then 0, and no PHP runs.
+	Go   string `json:"go,omitempty"`
+	Rust string `json:"rust,omitempty"`
+	// native is that handler, found as the declaration is checked.
+	native *funcs.Route
 	// Cache is the route's ->cache(...), nil when it has none.
 	Cache *RouteCache `json:"cache,omitempty"`
 	// NoTimeout is the route's ->noTimeout(): the timeout middleware
@@ -127,7 +135,7 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
 	seen := map[string]bool{}
-	for _, r := range d.Routes {
+	for i, r := range d.Routes {
 		key := strings.ToUpper(r.Method) + " " + r.Path
 		if seen[key] {
 			return fmt.Errorf("route %s is declared twice on %s", key, d.Listen)
@@ -135,6 +143,15 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		seen[key] = true
 		if !strings.HasPrefix(r.Path, "/") {
 			return fmt.Errorf("route path %q must start with /", r.Path)
+		}
+		if r.isNative() {
+			if err := d.Routes[i].resolve(); err != nil {
+				return fmt.Errorf("route %s: %w", key, err)
+			}
+			if err := d.holdsTwice(d.Routes[i].native); err != nil {
+				return fmt.Errorf("route %s: %w", key, err)
+			}
+			continue
 		}
 		if err := claims.Handler(r.ID); err != nil {
 			return err
@@ -152,6 +169,22 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
 	return d.validateOps(seen)
+}
+
+// holdsTwice refuses a Rust route on a server whose budget for bodies is
+// under twice the largest body: the route's function gets a copy of its
+// own, so such a body would be refused whenever it came, on an idle server
+// too. With no post_max_size the budget is the only bound, and a body past
+// half of it is answered as too large.
+func (d *Declaration) holdsTwice(r *funcs.Route) error {
+	budget := d.MaxBodies
+	if budget <= 0 {
+		budget = defaultBodies
+	}
+	if r.Lang != funcs.Rust || !r.WholeBody || 2*d.Inputs.PostMaxSize <= budget {
+		return nil
+	}
+	return fmt.Errorf("maxBodies() is %d bytes and post_max_size %d: a Rust route's function gets a copy of the body, so maxBodies() must be twice post_max_size at least", budget, d.Inputs.PostMaxSize)
 }
 
 // validateMercure refuses the routes and endpoints that the hub would hide.

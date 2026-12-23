@@ -160,4 +160,19 @@ $http->get('/lifetime', function (Request $req): Response {
     return Response::json(['before' => $before, 'after' => Conn::$opened, 'stats' => $pool->stats()]);
 });
 
+// A fiber that takes its connection and gives it back many times (a
+// statement at a time, a Redis command at a time): what the pool keeps of
+// each turn until the fiber ends.
+$http->get('/turns', function (Request $req): Response {
+    $pool = new Pool(fn () => new Conn(), max: 1);
+    $pool->get();
+    $pool->put();
+    $before = memory_get_usage();
+    for ($i = 0; $i < (int) $req->query('n'); $i++) {
+        $pool->get();
+        $pool->put();
+    }
+    return Response::json(['bytes' => memory_get_usage() - $before, 'stats' => $pool->stats()]);
+});
+
 return $app;

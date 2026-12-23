@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -20,12 +21,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cairophp/cairo/internal/codegen"
+	"github.com/cairophp/cairo/codegen"
+	"github.com/cairophp/cairo/config"
+	"github.com/cairophp/cairo/internal/adminserver"
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/filewatch"
 	"github.com/cairophp/cairo/internal/grpcserver"
 	"github.com/cairophp/cairo/internal/httpserver"
-	_ "github.com/cairophp/cairo/internal/sapi" // the extensions: each joins the core from its init()
+	"github.com/cairophp/cairo/internal/sapi" // the extensions: each joins the core from its init()
 	"github.com/cairophp/cairo/internal/spec"
 	"github.com/cairophp/cairo/internal/telemetry"
 )
@@ -39,25 +42,65 @@ var version = "dev"
 const plainEntry = `Cairo\Internal\Plain::entry`
 
 func main() {
-	if args, ok := phpCommand(os.Args); ok {
-		os.Exit(php(args))
+	if args, ok := phpCommand(os.Args, os.Stdin); ok {
+		exit(php(args, typedCairoPHP(os.Args)))
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "cairo:", err)
-		os.Exit(1)
+		exit(1)
 	}
+	exit(0)
+}
+
+// beforeExit runs when the process ends on its own, the way main ends it.
+// Only the binary that counts what PHP runs has something to do then
+// (pgo_generate.go).
+var beforeExit = func() {}
+
+func exit(code int) {
+	beforeExit()
+	os.Exit(code)
 }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  cairo serve <server.php> [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s] [--php-ini FILE]
-                           [--watch] [--watch-path PATH]...
+  cairo serve [server.php] [--config cairo.yml] [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s]
+                           [--php-ini FILE] [--time-slice 5ms] [--watch] [--watch-path PATH]...
+                           with no file, the app.entry of cairo.yml in the current directory,
+                           whose settings and servers the App starts from
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
                            a folder, or a PHP file that declares no Cairo\App, is served
                            as PHP-FPM serves it: classic mode, each request runs its script
   cairo php [options] <file.php> [args...]    PHP's command line (cairo php -h)
   cairo gen [--out DIR] [-I DIR]... <file.proto>...
+  cairo funcs [--stubs DIR]                   the native functions compiled into this binary,
+                                              or their PHP functions as stubs for IDEs
+  cairo skills publish [--laravel] [--symfony] [--dir DIR]...
+                                              the skills that tell coding agents how to build on
+                                              this release, into .agents/skills and .claude/skills
+  cairo admin <info|stats|config|reload|drain|stop|logs [-f]> [--socket PATH]
+                                              the admin API of the running server of the
+                                              cairo.yml here, on its Unix socket
   cairo version`)
+}
+
+// commands are Cairo's own: run dispatches on them, and phpCommand never
+// takes one for a script, whatever file of its name the directory holds.
+var commands = map[string]func([]string) error{
+	"help":    help,
+	"-h":      help,
+	"--help":  help,
+	"version": func([]string) error { printVersion(); return nil },
+	"serve":   serve,
+	"gen":     gen,
+	"funcs":   listFuncs,
+	"skills":  publishSkills,
+	"admin":   adminCommand,
+}
+
+func help([]string) error {
+	usage()
+	return nil
 }
 
 func run(args []string) error {
@@ -65,21 +108,12 @@ func run(args []string) error {
 		usage()
 		return errors.New("missing command")
 	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		usage()
-		return nil
-	case "version":
-		fmt.Println("cairo", version)
-		return nil
-	case "serve":
-		return serve(args[1:])
-	case "gen":
-		return gen(args[1:])
-	default:
+	command, ok := commands[args[0]]
+	if !ok {
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+	return command(args[1:])
 }
 
 type multiFlag []string
@@ -164,7 +198,7 @@ func (d *declarations) metrics() bool {
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	threads := fs.Int("threads", 0, "PHP request threads (overrides server.php; default: one per CPU core)")
-	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs (overrides server.php; default: one per CPU core)")
+	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs, which then load the app at the start (overrides server.php; default: one per CPU core, each loading the app at its first job)")
 	grace := fs.Duration("grace", 30*time.Second, "how long to wait for in-flight requests on shutdown")
 	drain := fs.Duration("drain", 0, "how long to keep serving after a stop signal while the readiness endpoint answers 503")
 	phpIni := fs.String("php-ini", os.Getenv("CAIRO_PHP_INI"), "php.ini file or directory (default: $PHPRC, then PHP's own search; also CAIRO_PHP_INI)")
@@ -172,35 +206,51 @@ func serve(args []string) error {
 	listen := fs.String("listen", "", "the address to serve a folder or a plain script on (default :8080; a declaration names its own)")
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
+	hugePages := fs.Bool("huge-pages", !config.Off(os.Getenv("CAIRO_HUGE_PAGES")), "run Cairo's code and opcache's memory on 2 MiB pages (also CAIRO_HUGE_PAGES=off, no, false or 0, any case)")
+	schedBatch := fs.Bool("sched-batch", !config.Off(os.Getenv("CAIRO_SCHED_BATCH")), "run the server's threads under Linux's batch policy, so that a thread that wakes waits for a free CPU instead of interrupting PHP (also CAIRO_SCHED_BATCH=off, no, false or 0, any case)")
+	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
+	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
+	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off, no, false or 0 (any case) for none (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
-	// Accept the server file before or after the flags.
-	var file string
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
-		file, args = args[0], args[1:]
-	}
-	if err := fs.Parse(args); err != nil {
+	file, err := oneArgument(fs, args)
+	if err != nil {
 		return err
 	}
-	if file == "" {
-		file = fs.Arg(0)
+	proj, err := loadProject(*configFile)
+	if err != nil {
+		return err
 	}
-	if file == "" {
-		file = "server.php"
-	}
+	file = cmp.Or(file, proj.entry(), "server.php")
+	*grace = proj.duration(fs, "grace", *grace, limit(proj, func(l config.Limits) *config.Duration { return l.Grace }))
+	*drain = proj.duration(fs, "drain", *drain, limit(proj, func(l config.Limits) *config.Duration { return l.Drain }))
 
 	if *timeout < 0 {
 		return fmt.Errorf("--timeout %s: must not be negative", *timeout)
+	}
+	if *timeSlice != "" {
+		slice, err := time.ParseDuration(*timeSlice)
+		if err != nil || slice < 0 || slice > time.Minute {
+			return fmt.Errorf("--time-slice %s: a time such as 10ms, a minute at most, or 0", *timeSlice)
+		}
+		sapi.TimeSlice(slice)
 	}
 	path, err := filepath.Abs(file)
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logs := adminserver.NewLogs()
+	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logs), nil))
+	proj.warnVersions(log)
+	if moved, known := sapi.HugeCodeAsked(); known && moved != *hugePages {
+		log.Warn("--huge-pages was read in two ways: Cairo's code is placed before the flags are read, by every --huge-pages on the command line, the value of another flag included; write it as an argument of its own",
+			"code", moved, "opcache", *hugePages)
+	}
+	listenInFile := proj.listen(*listen)
 	var decls declarations
 	validate := func(s *spec.Spec) error {
-		if (*listen != "" || *timeout != 0 || *compress) && !s.Entry {
-			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script: %s declares its own", file)
+		if ((*listen != "" && !listenInFile) || *timeout != 0 || *compress) && !s.Entry {
+			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script, or --listen for the first server of cairo.yml: %s declares its own", file)
 		}
 		return decls.read(s)
 	}
@@ -212,13 +262,28 @@ func serve(args []string) error {
 		if watchRoots, err = watchPaths(file, watched); err != nil {
 			return err
 		}
+		watchRoots = append(watchRoots, proj.settings()...)
 		if seen, err = filewatch.Scan(watchRoots); err != nil {
 			return fmt.Errorf("watch: %w", err)
 		}
 	}
+	if *hugePages {
+		sapi.HugePages()
+	}
+	if *schedBatch {
+		if err := sapi.SchedBatch(); err != nil {
+			log.Warn("the server's threads keep the normal scheduling policy", "error", err)
+		}
+	}
+	iniPath, noINI, iniLines := proj.ini(*phpIni)
+	entryListen := *listen
+	if listenInFile {
+		entryListen = "" // the file's server has it
+	}
 	engine, err := core.Start(core.Options{
-		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, PHPIni: *phpIni, Logger: log, Validate: validate,
-		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": cmp.Or(*listen, ":8080"), "timeout": timeout.Seconds(), "compress": *compress},
+		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
+		PHPIni: iniPath, NoINI: noINI, INI: iniLines, Config: proj.declaration(),
+		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
 	})
 	if err != nil {
 		return err
@@ -258,6 +323,11 @@ func serve(args []string) error {
 	// without the drain.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	closeAdmin := startAdmin(proj.adminSocket(*adminFlag, file), &running{
+		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), stop: sig, log: log,
+		config: configOf(proj, iniPath, noINI, flagsGiven(fs)),
+	}, logs)
+	defer closeAdmin()
 	reloadOnSignal(engine, log)
 	errs := make(chan error, len(servers))
 	for _, s := range servers {
@@ -268,7 +338,7 @@ func serve(args []string) error {
 	if watchRoots != nil {
 		watchCtx, stopWatching := context.WithCancel(context.Background())
 		defer stopWatching()
-		restart = watch(watchCtx, engine, log, watchRoots, seen)
+		restart = watch(watchCtx, engine, log, watchRoots, seen, proj.settings())
 		log.Info("watching for changes", "paths", strings.Join(watchRoots, ", "))
 	}
 

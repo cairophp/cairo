@@ -16,69 +16,28 @@ namespace Cairo {
      * Context\Canceled is thrown). After close(), receivers drain what is
      * buffered, then get Channel\Closed; send() throws Channel\Closed.
      *
+     * Its values and the fibers that wait on it are kept in C, by the class
+     * it extends (channel.c), which has send() and recv() themselves: a
+     * channel can be neither cloned nor serialized.
+     *
+     * @method void send(mixed $value) Send $value: waits until a receiver takes it, or with a capacity until there is room. Throws Channel\Closed on a closed channel.
+     * @method mixed recv() The next value: waits for one. Throws Channel\Closed once the channel is closed and drained.
+     *
      * @implements \IteratorAggregate<int, mixed>
      */
-    final class Channel implements \IteratorAggregate, \Countable
+    final class Channel extends Internal\ChannelCore implements \IteratorAggregate, \Countable
     {
-        /**
-         * The buffered values, the oldest at key $head and each new one at the
-         * next key: taking a value is an unset, with nothing to move.
-         *
-         * @var array<int, mixed>
-         */
-        private array $buffer = [];
-        private int $head = 0;
-        private bool $closed = false;
-        /** @var array<int, array{Internal\Waiter, int|string}> waiting receivers: object id => [waiter, case key] */
-        private array $receivers = [];
-        /** @var array<int, array{Internal\Waiter, int|string, mixed}> waiting senders: [waiter, case key, value] */
-        private array $senders = [];
-        private ?Context $context = null;
-
         public function __construct(private readonly int $capacity = 0)
         {
-            if ($capacity < 0) {
-                throw new \InvalidArgumentException('capacity must be 0 or more');
-            }
+            parent::__construct($capacity);
         }
 
         /** @internal the channel behind Context::done() */
         public static function forContext(Context $context): self
         {
             $ch = new self();
-            $ch->context = $context;
+            $ch->ofContext($context);
             return $ch;
-        }
-
-        public function send(mixed $value): void
-        {
-            // The commonest case by itself: room, and no receiver to hand the
-            // value to.
-            if (!$this->closed && $this->receivers === [] && count($this->buffer) < $this->capacity) {
-                $this->buffer[] = $value;
-            } elseif (!$this->pollSend($value)) {
-                $this->parkSend($value);
-            }
-        }
-
-        /** The next value; throws Channel\Closed once the channel is closed and drained. */
-        public function recv(): mixed
-        {
-            // The commonest case by itself: a value, and no sender who waits
-            // for the room it leaves.
-            if ($this->buffer !== [] && $this->senders === []) {
-                $value = $this->buffer[$this->head];
-                unset($this->buffer[$this->head++]);
-                return $value;
-            }
-            $got = $this->pollRecv();
-            if (!$got[0]) {
-                $got = $this->parkRecv();
-            }
-            if (!$got[2]) {
-                throw new Channel\Closed();
-            }
-            return $got[1];
         }
 
         /** Like recv() without waiting: false when no value is ready. */
@@ -100,31 +59,18 @@ namespace Cairo {
 
         public function close(): void
         {
-            if ($this->context !== null) {
-                throw new \LogicException('a context\'s done() channel closes when the context ends');
-            }
-            if ($this->closed) {
-                return;
-            }
-            $this->closed = true;
-            foreach ($this->receivers as [$waiter, $key]) {
-                $waiter->wake($key, null, false);
-            }
-            foreach ($this->senders as [$waiter]) {
-                $waiter->fail(new Channel\Closed());
-            }
-            $this->receivers = $this->senders = [];
+            $this->shut();
         }
 
         public function isClosed(): bool
         {
-            return $this->context !== null ? $this->context->err() !== null : $this->closed;
+            return $this->isShut();
         }
 
         /** Values buffered now. */
         public function count(): int
         {
-            return count($this->buffer);
+            return $this->buffered();
         }
 
         public function capacity(): int
@@ -136,73 +82,13 @@ namespace Cairo {
         public function getIterator(): \Generator
         {
             while (true) {
-                $got = $this->pollRecv();
-                if (!$got[0]) {
-                    $got = $this->parkRecv();
-                }
-                if (!$got[2]) {
+                try {
+                    $value = $this->recv();
+                } catch (Channel\Closed) {
                     return;
                 }
-                yield $got[1];
+                yield $value;
             }
-        }
-
-        /** @internal a done() channel's context ended: wake whoever waits on it */
-        public function contextEnded(): void
-        {
-            foreach ($this->receivers as [$waiter, $key]) {
-                $waiter->wake($key, null, false);
-            }
-            $this->receivers = [];
-        }
-
-        /** @internal the context behind a done() channel */
-        public function context(): ?Context
-        {
-            return $this->context;
-        }
-
-        /** @internal try to receive now: [true, value, ok] or [false] */
-        public function pollRecv(): array
-        {
-            if ($this->buffer !== []) {
-                $value = $this->buffer[$this->head];
-                unset($this->buffer[$this->head++]);
-                // Room now: the longest waiting sender fills it.
-                if ($this->senders !== [] && ($s = $this->takeSender()) !== null) {
-                    $this->buffer[] = $s[2];
-                    $s[0]->wake($s[1], null, true);
-                }
-                return [true, $value, true];
-            }
-            if ($this->senders !== [] && ($s = $this->takeSender()) !== null) {
-                $s[0]->wake($s[1], null, true);
-                return [true, $s[2], true];
-            }
-            if ($this->isClosed()) {
-                return [true, null, false];
-            }
-            return [false];
-        }
-
-        /** @internal try to send now: whether the value was taken */
-        public function pollSend(mixed $value): bool
-        {
-            if ($this->context !== null) {
-                throw new \LogicException('cannot send on a context\'s done() channel');
-            }
-            if ($this->closed) {
-                throw new Channel\Closed();
-            }
-            if ($this->receivers !== [] && ($r = $this->takeReceiver()) !== null) {
-                $r[0]->wake($r[1], $value, true);
-                return true;
-            }
-            if (count($this->buffer) < $this->capacity) {
-                $this->buffer[] = $value;
-                return true;
-            }
-            return false;
         }
 
         /**
@@ -227,103 +113,6 @@ namespace Cairo {
                     }
                 } elseif ($case[0]->pollSend($case[1])) {
                     return [$key, null, true];
-                }
-            }
-            return null;
-        }
-
-        /** @internal */
-        public function addReceiver(Internal\Waiter $waiter, int|string $key): void
-        {
-            $this->receivers[spl_object_id($waiter)] = [$waiter, $key];
-        }
-
-        /** @internal */
-        public function addSender(Internal\Waiter $waiter, int|string $key, mixed $value): void
-        {
-            $this->senders[spl_object_id($waiter)] = [$waiter, $key, $value];
-        }
-
-        /** @internal */
-        public function remove(Internal\Waiter $waiter): void
-        {
-            unset($this->receivers[spl_object_id($waiter)], $this->senders[spl_object_id($waiter)]);
-        }
-
-        /**
-         * recv() when it must wait: what select([$this]) does for one case
-         * and no timeout, and nothing of what several cases need. It has
-         * just been tried, so it is not tried again, and the only deadline
-         * is the running context's. select() itself where the wait is more
-         * than a park: on a context's done() channel, whose deadline is
-         * another context's, on the thread's own stack, outside a request.
-         *
-         * @return array{int|string|null, mixed, bool} as select()
-         */
-        private function parkRecv(): array
-        {
-            $ctx = Context::current();
-            if ($this->context !== null || $ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
-                return select([$this]);
-            }
-            $waiter = new Internal\Waiter();
-            $id = spl_object_id($waiter);
-            $this->receivers[$id] = [$waiter, 0];
-            try {
-                $ended = $waiter->park($ctx);
-            } finally {
-                unset($this->receivers[$id]);
-            }
-            if ($waiter->done) {
-                return $waiter->result;
-            }
-            if ($ended !== null) {
-                throw Internal\Waits::exceptionOf($ctx, $ended);
-            }
-            return [null, null, false];
-        }
-
-        /** send() when it must wait, as parkRecv() is for recv(). */
-        private function parkSend(mixed $value): void
-        {
-            $ctx = Context::current();
-            if ($ctx->requestId === 0 || \Fiber::getCurrent() === null || !Internal\Scheduler::running()) {
-                select([[$this, $value]]);
-                return;
-            }
-            $waiter = new Internal\Waiter();
-            $id = spl_object_id($waiter);
-            $this->senders[$id] = [$waiter, 0, $value];
-            try {
-                $ended = $waiter->park($ctx);
-            } finally {
-                unset($this->senders[$id]);
-            }
-            if ($waiter->error !== null) {
-                throw $waiter->error;
-            }
-            if (!$waiter->done && $ended !== null) {
-                throw Internal\Waits::exceptionOf($ctx, $ended);
-            }
-        }
-
-        private function takeSender(): ?array
-        {
-            foreach ($this->senders as $id => $s) {
-                unset($this->senders[$id]);
-                if (!$s[0]->done) {
-                    return $s;
-                }
-            }
-            return null;
-        }
-
-        private function takeReceiver(): ?array
-        {
-            foreach ($this->receivers as $id => $r) {
-                unset($this->receivers[$id]);
-                if (!$r[0]->done) {
-                    return $r;
                 }
             }
             return null;
@@ -443,7 +232,7 @@ namespace Cairo\Internal {
 
     use Cairo\Context;
 
-    /** @internal a fiber waiting in select(), or in a channel's recv() or send() */
+    /** @internal a fiber waiting in select(), for an offload job, for a pool's connection or at a gate */
     final class Waiter
     {
         /** The id of its wait (Waits::park), 0 before it waits. */
@@ -454,40 +243,30 @@ namespace Cairo\Internal {
         public ?\Throwable $error = null;
 
         /**
-         * Park the running fiber, which is a request's, until wake() or
-         * fail(), or until $ctx ends: how it ended then ('canceled' or
-         * 'deadline_exceeded'), else null. Waits::park() for a wait with no
-         * limit of its own, as one call into C: the context is asked before,
-         * and after only when nobody woke the waiter.
+         * Another fiber completed one of this waiter's cases. Whether it
+         * did: false for a waiter that was done already, whose case the
+         * channel then passes over (channel.c).
          */
-        public function park(Context $ctx): ?string
-        {
-            if (($ended = $ctx->endedAs()) !== null) {
-                return $ended;
-            }
-            \cairo_park($this->op = ++Waits::$lastId, $ctx, $ctx->requestId, $ctx->deadlineTick(), Waits::PARKED);
-            return $this->done ? null : $ctx->endedAs();
-        }
-
-        /** Another fiber completed one of this waiter's cases. */
-        public function wake(int|string $key, mixed $value, bool $ok): void
+        public function wake(int|string $key, mixed $value, bool $ok): bool
         {
             if ($this->done) {
-                return;
+                return false;
             }
             $this->done = true;
             $this->result = [$key, $value, $ok];
             \cairo_wake($this->op);
+            return true;
         }
 
-        public function fail(\Throwable $error): void
+        public function fail(\Throwable $error): bool
         {
             if ($this->done) {
-                return;
+                return false;
             }
             $this->done = true;
             $this->error = $error;
             \cairo_wake($this->op);
+            return true;
         }
     }
 }

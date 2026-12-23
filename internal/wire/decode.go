@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"strings"
-	"sync"
 )
 
 // Unmarshal decodes one value, what PHP sent as the arguments of a Go
@@ -32,14 +30,16 @@ func Unmarshal(data []byte, v any) error {
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return errors.New("wire: Unmarshal needs a pointer")
 	}
-	r := reader{b: data}
-	if err := r.value(rv.Elem(), 0); err != nil {
-		return err
+	return read(decoderOf(rv.Type().Elem()), data, rv.Elem())
+}
+
+// read has the decoder of v's type read data into v, all of it.
+func read(d decoder, data []byte, v reflect.Value) error {
+	end, err := d(reader{b: data}, v, 0)
+	if err == nil && end != len(data) {
+		err = errors.New("wire: bytes left after the value")
 	}
-	if r.i != len(r.b) {
-		return errors.New("wire: bytes left after the value")
-	}
-	return nil
+	return err
 }
 
 var errCut = errors.New("wire: value cut short")
@@ -175,6 +175,8 @@ func (r *reader) value(v reflect.Value, depth int) error {
 		case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8:
 			// An empty string is an empty slice: nil is what null gives.
 			v.SetBytes(append(make([]byte, 0, len(s)), s...))
+		case v.Kind() == reflect.Array && v.Type().Elem().Kind() == reflect.Uint8 && v.Len() == len(s):
+			reflect.Copy(v, reflect.ValueOf(s))
 		default:
 			return mismatch("a string", v)
 		}
@@ -189,11 +191,27 @@ func (r *reader) value(v reflect.Value, depth int) error {
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(s, v.Addr().Interface())
+		return jsonError(json.Unmarshal(s, v.Addr().Interface()))
 	}
 	return fmt.Errorf("wire: unknown tag %d", tag)
 }
 
+// jsonError is why JSON text was refused, without the value that
+// encoding/json quotes (as the Rust crate's json_error): an argument's value
+// can be a client's, and the message can reach one.
+func jsonError(err error) error {
+	var typed *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &typed):
+		return errors.New("wire: JSON text with a value that does not fit its type")
+	default:
+		return errors.New("wire: malformed JSON text")
+	}
+}
+
+// mismatch names what came and the type it was for, never the value.
 func mismatch(what string, v reflect.Value) error {
 	return fmt.Errorf("wire: %s does not fit a %s", what, v.Type())
 }
@@ -202,12 +220,12 @@ func setInt(v reflect.Value, i int64) error {
 	switch v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		if v.OverflowInt(i) {
-			return mismatch(fmt.Sprintf("the integer %d", i), v)
+			return mismatch("the integer", v)
 		}
 		v.SetInt(i)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		if i < 0 || v.OverflowUint(uint64(i)) {
-			return mismatch(fmt.Sprintf("the integer %d", i), v)
+			return mismatch("the integer", v)
 		}
 		v.SetUint(uint64(i))
 	case reflect.Float32, reflect.Float64:
@@ -263,22 +281,7 @@ func (r *reader) mapping(v reflect.Value, depth int) error {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		fields := fieldsOf(v.Type())
-		for i := 0; i < n; i++ {
-			key, err := r.bytes()
-			if err != nil {
-				return err
-			}
-			if f, ok := fields.find(key); ok {
-				err = r.value(v.FieldByIndex(f), depth+1)
-			} else {
-				err = r.skip(depth + 1)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return nil
+		return planOf(v.Type()).fill(r, v, n, depth)
 	case reflect.Map:
 		if v.Type().Key().Kind() != reflect.String {
 			break
@@ -299,48 +302,4 @@ func (r *reader) mapping(v reflect.Value, depth int) error {
 		return nil
 	}
 	return mismatch("a map", v)
-}
-
-// structFields is where each key of a struct type goes: the index path of
-// the field with that `json` name, the fields of an embedded struct included.
-type structFields map[string][]int
-
-var fieldCache sync.Map // reflect.Type -> structFields
-
-func fieldsOf(t reflect.Type) structFields {
-	if f, ok := fieldCache.Load(t); ok {
-		return f.(structFields)
-	}
-	fields := structFields{}
-	for _, f := range reflect.VisibleFields(t) {
-		if !f.IsExported() || f.Anonymous {
-			continue
-		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "-" {
-			continue
-		}
-		if name == "" {
-			name = f.Name
-		}
-		if _, taken := fields[name]; !taken {
-			fields[name] = f.Index
-		}
-	}
-	fieldCache.Store(t, fields)
-	return fields
-}
-
-// find looks a key up as it is and then, as encoding/json does, without
-// regard to case.
-func (f structFields) find(key []byte) ([]int, bool) {
-	if i, ok := f[string(key)]; ok {
-		return i, true
-	}
-	for name, i := range f {
-		if strings.EqualFold(name, string(key)) {
-			return i, true
-		}
-	}
-	return nil, false
 }

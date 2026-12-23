@@ -18,6 +18,7 @@
 #include "extension.h"
 #include "loop.h"
 #include "fibers.h"
+#include "isolated.h"
 #include "offload.h"
 #include "parked.h"
 #include "sockets.h"
@@ -276,12 +277,14 @@ static cairo_msg *nap(cairo_mailbox *box, int64_t wait)
 	// With a socket to wait on the thread sleeps in its epoll, where a sender
 	// wakes it with a write; with none on a futex, which costs both less.
 	int sockets = cairo_sockets_armed() > 0;
+	cairo_isolated_asleep((int)(box - boxes));
 	for (;;) {
 		__atomic_store_n(&box->asleep, sockets ? 2 : 1, __ATOMIC_SEQ_CST);
 		int64_t left = wait > 0 ? until - mono_ns() : 1;
 		if (left <= 0 || __atomic_load_n(&box->inbox, __ATOMIC_SEQ_CST) != NULL
 			|| (sockets && cairo_sockets_wait(wait > 0 ? left : -1))) {
 			__atomic_store_n(&box->asleep, 0, __ATOMIC_SEQ_CST);
+			cairo_isolated_awake();
 			return take(box);
 		}
 		if (!sockets) {
@@ -292,15 +295,48 @@ static cairo_msg *nap(cairo_mailbox *box, int64_t wait)
 	}
 }
 
+// What the fiber that runs had run when it last gave way, when requests are
+// probed (cairo_loop_gave_way(), cairo_loop_went_on()): the stretch of PHP
+// that a probe is told of is what its request computed between two waits,
+// with time slices as without.
+static __thread int64_t carried;
+
+// Since when the fiber that runs has the thread; 0 while the thread is in
+// its loop.
+static int64_t fiber_began(const cairo_mailbox *box)
+{
+	int64_t since = __atomic_load_n(&box->since, __ATOMIC_RELAXED);
+	int64_t fiber = __atomic_load_n(&box->fiber, __ATOMIC_RELAXED);
+	return since == 0 || since > fiber ? since : fiber;
+}
+
+static int64_t fiber_ran(const cairo_mailbox *box, int64_t now)
+{
+	int64_t began = fiber_began(box);
+	return began == 0 ? 0 : now - began;
+}
+
+// The stretch of ran nanoseconds that ends at now, for the probe: with what
+// its fiber carried, it is that fiber's whole run.
+static void stretch_ran(int tid, int64_t ran, int64_t now)
+{
+	if (carried != 0) {
+		ran = carried + fiber_ran(&boxes[tid], now);
+		carried = 0;
+	}
+	goRan(tid, (long long)ran);
+}
+
 // The thread is back at its loop at now, from a stretch of PHP unless it
 // only just started. Returns whether it handed Go something on its way.
 static int came_back(cairo_mailbox *box, int tid, int64_t now)
 {
+	__atomic_store_n(&box->kept, 0, __ATOMIC_RELAXED);
 	if (box->since != 0) {   // only this thread writes since and stretch, and Go reads them as a hint
 		int64_t ran = now - box->since;
 		__atomic_store_n(&box->stretch, box->stretch + (ran - box->stretch) / 8, __ATOMIC_RELAXED);
 		if (__atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
-			goRan(tid, (long long)ran);
+			stretch_ran(tid, ran, now);
 		}
 	}
 	int handed = box->handed;   // only this thread reads and writes it, here and in its calls into Go
@@ -315,6 +351,7 @@ static __thread bool fresh;
 void cairo_loop_request_end(void)
 {
 	fresh = holding = false;
+	carried = 0;
 }
 
 void cairo_loop_resumes(void)
@@ -325,7 +362,59 @@ void cairo_loop_resumes(void)
 	}
 	int tid = cairo_thread_id();
 	if (tid >= 0) {
-		__atomic_store_n(&boxes[tid].fiber, unix_ns(), __ATOMIC_RELAXED);
+		int64_t now = unix_ns();
+		if (carried != 0) {   // the fiber that went on waits: its run is over
+			stretch_ran(tid, 0, now);
+		}
+		__atomic_store_n(&boxes[tid].kept, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&boxes[tid].fiber, now, __ATOMIC_RELAXED);
+	}
+}
+
+int64_t cairo_thread_runs_since(int tid)
+{
+	return tid < 0 || tid >= CAIRO_MAX_THREADS ? 0 : fiber_began(&boxes[tid]);
+}
+
+bool cairo_thread_went_on(int tid)
+{
+	return tid >= 0 && tid < CAIRO_MAX_THREADS && __atomic_load_n(&boxes[tid].kept, __ATOMIC_RELAXED) != 0;
+}
+
+int64_t cairo_fiber_ran(void)
+{
+	int tid = cairo_thread_id();
+	return tid < 0 ? 0 : fiber_ran(&boxes[tid], unix_ns());
+}
+
+cairo_stretch cairo_loop_gave_way(void)
+{
+	cairo_stretch s = {0, 0};
+	int tid = cairo_thread_id();
+	if (tid < 0) {
+		return s;
+	}
+	cairo_mailbox *box = &boxes[tid];
+	s.since = box->kept != 0 ? box->kept : fiber_began(box);   // only this thread writes kept
+	if (__atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
+		s.ran = carried + fiber_ran(box, unix_ns());
+		carried = 0;
+	}
+	return s;
+}
+
+void cairo_loop_went_on(int64_t request, cairo_stretch s)
+{
+	int tid = cairo_thread_id();
+	if (tid < 0) {
+		return;
+	}
+	// The thread visited its loop meanwhile, and since says so: kept is
+	// what tells dispatch that one request has had the thread all along.
+	__atomic_store_n(&boxes[tid].kept, s.since, __ATOMIC_RELAXED);
+	if (s.ran != 0) {
+		carried = s.ran;
+		goTook(tid, (long long)request);   // the stretch that goes on is its request's
 	}
 }
 
@@ -334,7 +423,8 @@ void cairo_loop_answered(int tid)
 	cairo_mailbox *box = &boxes[tid];
 	box->handed = 1;
 	if (box->since != 0 && __atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
-		goRan(tid, (long long)(unix_ns() - box->since));
+		int64_t now = unix_ns();
+		stretch_ran(tid, now - box->since, now);
 	}
 }
 
@@ -387,10 +477,15 @@ static void took(cairo_mailbox *box, int tid, cairo_msg *m, int64_t now)
 	if (m->kind == CAIRO_EVENT_CALL || m->kind == CAIRO_EVENT_JOB) {
 		__atomic_store_n(&box->served, box->served + 1, __ATOMIC_RELAXED);
 	}
+	if (m->kind == CAIRO_EVENT_CALL) {
+		cairo_isolated_began(m->id);
+	}
 	if (__atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
 		goTook(tid, (long long)m->id);
 	}
 }
+
+static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m);
 
 cairo_msg *cairo_loop_take_call(int tid)
 {
@@ -399,7 +494,16 @@ cairo_msg *cairo_loop_take_call(int tid)
 	int64_t now = unix_ns();
 	int handed = came_back(box, tid, now);
 	cairo_msg *m;
-	while ((m = next_msg(box, -1, handed, &now)) == NULL) {
+	for (;;) {
+		while ((m = next_msg(box, -1, handed, &now)) == NULL) {
+			handed = 0;
+		}
+		// A call whose client left while it waited here is not served,
+		// as cairo_next_event() does not begin one.
+		if (!left_before(box, tid, m)) {
+			break;
+		}
+		event_done(tid, m);
 		handed = 0;
 	}
 	if (m->kind != CAIRO_EVENT_CALL) {
@@ -426,6 +530,7 @@ static int fail_alone(const cairo_msg *m, int why, zval *event)
 		? "cairo: an event does not fit in memory_limit" : "cairo: an event is malformed";
 	int64_t io;
 	if (m->kind == CAIRO_EVENT_CALL && cairo_answer(m->id, "", 0, NULL, 0) == 0) {
+		cairo_isolated_over(cairo_thread_id(), m->id);   // no PHP of it runs
 		php_log_err(reason);
 		return SUCCESS;
 	}
@@ -438,6 +543,22 @@ static int fail_alone(const cairo_msg *m, int why, zval *event)
 		return SUCCESS;
 	}
 	return FAILURE;
+}
+
+// A call whose caller left while its event waited here is not begun: it is
+// answered with nothing, for the goroutine that sees it through (abandon in
+// gone.go), and PHP gets no event of it. Go is asked only while the thread
+// has a call that is gone, so a thread with none pays one load for it.
+static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m)
+{
+	if (m->kind != CAIRO_EVENT_CALL
+		|| __atomic_load_n(&box->gone, __ATOMIC_RELAXED) == 0
+		|| !goCallGone(tid, (long long)m->id)
+		|| cairo_answer(m->id, "", 0, NULL, 0) != 0) {
+		return false;
+	}
+	cairo_isolated_over(tid, m->id);   // over before it began
+	return true;
 }
 
 // cairo_next_event(bool $idle, bool $turn = true): ?array
@@ -471,7 +592,13 @@ PHP_FUNCTION(cairo_next_event)
 	int64_t now = unix_ns();
 	int handed = came_back(box, tid, now);
 	int64_t wait = turn ? cairo_parked_tick() : 0;
-	if (!idle || cairo_fibers_queued() > 0) {
+	if (turn && EG(active_fiber) == NULL) {
+		int64_t trim = cairo_fibers_trim(now);
+		if (trim >= 0 && (wait < 0 || trim < wait)) {
+			wait = trim;
+		}
+	}
+	if (!idle || cairo_fibers_queued() > 0 || cairo_parked_behind()) {
 		wait = 0;
 	}
 	// A thread with nothing else to run takes one socket a turn and no event
@@ -481,8 +608,13 @@ PHP_FUNCTION(cairo_next_event)
 	// what the blocking detector reads it as.
 	int woke = cairo_sockets_take(!idle) || (turn && sockets_ready(box, wait) && cairo_sockets_take(!idle));
 	cairo_msg *m = woke && idle ? NULL : next_msg(box, woke ? 0 : wait, handed, &now);
-	if (m == NULL && !woke) {
-		cairo_sockets_take(!idle);   // what ended the thread's sleep
+	while (m != NULL && left_before(box, tid, m)) {
+		event_done(tid, m);
+		m = next_msg(box, 0, 0, &now);
+	}
+	if (m == NULL && !woke && !cairo_sockets_take(!idle)   // what ended the thread's sleep
+		&& idle && cairo_fibers_queued() == 0) {
+		cairo_parked_go_on();   // nothing else to run: a fiber that gave way goes on
 	}
 	fresh = m == NULL;   // PHP runs the fiber of an event before those that are ready
 	if (m == NULL) {

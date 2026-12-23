@@ -7,7 +7,7 @@ servers in PHP; Go does the serving. Every request runs in its own PHP Fiber,
 and a fiber that waits on I/O parks while its thread runs the others, so one
 PHP thread can hold thousands of requests at once.
 
-> Status: v0.13.4. The PHP API may still change before 1.0:
+> Status: v0.19.0. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
 > [CHANGELOG.md](CHANGELOG.md) lists what changed. The documentation is at
 > [cairophp.github.io/docs](https://cairophp.github.io/docs/), and
@@ -57,8 +57,10 @@ cairo php artisan migrate
 Cairo ships as one static binary for Linux on amd64 and arm64, with PHP 8.6,
 opcache and the extensions built in. Nothing else is needed at run time, not even
 libc. Each release also has a binary and an image for PHP 8.3, 8.4 and 8.5
-(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.13-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
-it against the release's `SHA256SUMS`:
+(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.19-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
+it against the release's `SHA256SUMS` and, where a current GitHub CLI (`gh`) is
+there, against the release's attestation (`CAIRO_REQUIRE_ATTESTATION=1` requires it;
+a release after 0.18.0 that shows no attestation is refused either way):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | bash
@@ -69,7 +71,7 @@ yourself. In a container, and on macOS and Windows through Docker, use the
 [official image](https://github.com/cairophp/docs/blob/main/docker.md):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.13
+FROM ghcr.io/cairophp/cairo:0.19
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -132,6 +134,9 @@ and as a site at [cairophp.github.io/docs](https://cairophp.github.io/docs/):
   [finding blocking code](https://github.com/cairophp/docs/blob/main/blocking.md)
 - **Data and I/O:** [MySQL and MariaDB](https://github.com/cairophp/docs/blob/main/mysql.md), [PostgreSQL](https://github.com/cairophp/docs/blob/main/postgresql.md),
   [connection pools](https://github.com/cairophp/docs/blob/main/pools.md), [`Cairo\Net`](https://github.com/cairophp/docs/blob/main/net.md)
+- **Native code:** [native functions: Go code that PHP calls](https://github.com/cairophp/docs/blob/main/native-functions.md),
+  [native routes: HTTP routes that Go or Rust answers](https://github.com/cairophp/docs/blob/main/native-routes.md),
+  [the wire format between Go and PHP](https://github.com/cairophp/docs/blob/main/wire-format.md)
 - **Running applications:** [isolated mode](https://github.com/cairophp/docs/blob/main/isolated-mode.md),
   [classic mode](https://github.com/cairophp/docs/blob/main/classic.md),
   [PSR-15, Symfony and Laravel](https://github.com/cairophp/docs/blob/main/frameworks.md),
@@ -185,7 +190,10 @@ log of every performance change with its measured effect, are in
 ## Layout
 
 ```
-cmd/cairo/            the binary (serve, php, gen, version)
+cmd/cairo/            the binary (serve, php, gen, admin, version)
+config/               cairo.yml: read and checked, for the runtime and the CLI
+admin/                the admin API's types and client (the CLI's way to a running server)
+codegen/              cairo gen: PHP classes and clients from .proto files (the CLI's too)
 internal/core/        the core engine: embedded PHP (C bridge), PHP threads, the scheduler's loop, the queues between Go and PHP, the goroutines of Go operations, offload pool
 internal/core/php/    the core's PHP side (embedded in the binary); runtime.php is what every PHP thread runs
 internal/wire/        the binary format of what crosses between Go and the PHP threads
@@ -201,7 +209,6 @@ internal/cachetag/    tags of cached responses, for Cairo\Cache::purge()
 internal/telemetry/   metrics (Prometheus), traces (OpenTelemetry) and readiness, as server.php declared them
 internal/mercurehub/  the Mercure hub of $http->mercure() (AGPL-3.0; left out with TAGS=nomercure)
 internal/filewatch/   tells cairo serve --watch when the code of the app changes
-internal/codegen/     cairo gen: PHP classes and clients from .proto files
 php/                  the PHP side of the extensions, one file per concern (embedded in the binary)
 examples/             a runnable app for each feature, which the end-to-end tests serve:
                       greeter (HTTP + gRPC), isolated, classic, frameworks, worlds, streaming,

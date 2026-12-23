@@ -33,6 +33,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
 	"github.com/cairophp/cairo/internal/telemetry"
@@ -303,6 +304,12 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 	}
 	meta, body, err := s.php.Dispatch(ctx, ev)
 	if err != nil {
+		var o interface{ Overloaded() bool }
+		if errors.As(err, &o) && o.Overloaded() {
+			// It waited its longest for a PHP thread and was not run
+			// (core.ErrOverloaded).
+			return status.Error(codes.Unavailable, "the server is overloaded")
+		}
 		if ctx.Err() == nil {
 			// The PHP thread died with the call (a fatal error).
 			return status.Error(codes.Internal, err.Error())
@@ -340,9 +347,7 @@ func compileProtos(paths []string) (*protoregistry.Files, error) {
 			return nil, err
 		}
 		c := protocompile.Compiler{
-			Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{
-				ImportPaths: []string{filepath.Dir(abs)},
-			}),
+			Resolver: protocompile.WithStandardImports(codegen.Imports([]string{filepath.Dir(abs)})),
 		}
 		compiled, err := c.Compile(context.Background(), filepath.Base(abs))
 		if err != nil {

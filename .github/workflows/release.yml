@@ -1,5 +1,5 @@
 name: release
-# Push a tag such as v0.1.0 to publish a GitHub release with one static
+# Push a tag such as v0.1.0, on a commit of main, to publish a GitHub release with one static
 # binary per PHP version of .github/php-versions.json and architecture
 # (cairo-php8.4-linux-amd64), the newest PHP's also under the plain name
 # (cairo-linux-amd64), and their SHA-256 checksums. Each also has a glibc
@@ -9,43 +9,79 @@ name: release
 # publishes the stubs as the cairophp/stubs package under the same tag, and
 # calls image.yml.
 #
-# Run it from the Actions page ("Run workflow" on main, with the version) to
-# release without a tag push: it tags the head of main itself. A tag made
-# with the workflow's token starts no workflow, so nothing runs twice.
+# A tag push is the only way it starts: the "release tags" ruleset lets only
+# the repository's admins create, move or delete a v* tag.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version to release from the head of main, such as v0.13.4
-        required: true
-        type: string
 
+# Each job asks for what it does: the ones that write the release, contents:
+# write; the one that publishes it also attests its assets, and the one
+# that checks the profiles reads their attestations.
 permissions:
-  contents: write
+  contents: read
 
 env:
-  TAG: ${{ inputs.version || github.ref_name }}
+  TAG: ${{ github.ref_name }}
 
 jobs:
+  # The profile that each binary's PHP is compiled with
+  # (scripts/pgo-profiles), before anything of the release exists: every
+  # binary has one, and each was made by the pgo-profile workflow on main,
+  # as its attestation says. The list names an image by its digest, so what
+  # is verified here is what the builds below compile with.
+  profiles:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Each binary has its profile, made on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for php in $(jq -r '.[]' .github/php-versions.json); do
+            for libc in musl gnu; do
+              for arch in amd64 arm64; do
+                profile="$(scripts/pgo-profile.sh "$php" "$libc" "$arch")"
+                if [ "$profile" = scratch ]; then
+                  echo "scripts/pgo-profiles has no profile for PHP $php, $libc, $arch: a release is compiled with one" >&2
+                  exit 1
+                fi
+                gh attestation verify "oci://$profile" --repo "$GITHUB_REPOSITORY" \
+                  --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pgo-profile.yml" \
+                  --source-ref refs/heads/main
+              done
+            done
+          done
+
   # The binaries go straight onto a draft release, not through workflow
   # artifacts, so the release does not depend on the Actions storage quota.
   draft:
+    needs: profiles
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check the version
-        if: github.event_name == 'workflow_dispatch'
         run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "Run it on main, not $GITHUB_REF" >&2
-            exit 1
-          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "Not a version: $TAG (want v1.2.3 or v1.2.3-rc.1)" >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # main too, for the next step
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "$TAG names $GITHUB_SHA, which is not on main: a release is made from main" >&2
+            exit 1
+          fi
       - name: Release notes from CHANGELOG.md
         run: |
           version="${TAG#v}"
@@ -66,19 +102,17 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          # A tag push names an existing tag; a run by hand makes it here,
-          # at the commit every job of this run checked out.
-          target="--verify-tag"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then target="--target $GITHUB_SHA"; fi
-          gh release create "$TAG" --draft \
-            --title "Cairo $TAG" --notes-file notes.md $target $prerelease
+          gh release create "$TAG" --draft --verify-tag \
+            --title "Cairo $TAG" --notes-file notes.md $prerelease
 
   versions:
     runs-on: ubuntu-24.04
     outputs:
       php: ${{ steps.list.outputs.php }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: list
         run: echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
 
@@ -95,17 +129,26 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
     env:
       # What the binary's name ends with: nothing for musl, -gnu for glibc.
       SUFFIX: ${{ matrix.libc == 'gnu' && '-gnu' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: "1.27"
-      - uses: docker/setup-buildx-action@v3
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The profile that the job profiles verified for this binary.
+      - id: profile
+        run: |
+          image="$(scripts/pgo-profile.sh "${{ matrix.php }}" "${{ matrix.libc }}" "${{ matrix.arch }}")"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Build the static binary
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false   # no .dockerbuild artifact, which counts against storage
         with:
@@ -114,17 +157,24 @@ jobs:
           build-args: |
             CAIRO_VERSION=${{ env.TAG }}
             PHP_VERSION=${{ matrix.php }}
+            PGO_PROFILE=${{ steps.profile.outputs.image }}
           outputs: type=local,dest=dist
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ matrix.php }}
       - name: Check it
         env:
           CAIRO_TEST_BIN: ${{ github.workspace }}/dist/cairo
           CAIRO_TEST_STATIC: ${{ matrix.libc == 'musl' && '1' || '' }}
+          PROFILE: ${{ steps.profile.outputs.image }}
         run: |
           file dist/cairo
-          test "$(dist/cairo version)" = "cairo $TAG"
+          # The version, then the profile its PHP was compiled with, and no more.
+          test "$(dist/cairo version)" = "$(printf 'cairo %s\n  PHP profile: %s' "$TAG" "$PROFILE")"
           test "$(dist/cairo php -r 'echo PHP_VERSION;')" = "${{ matrix.php }}"
           go test ./test -count=1 -run 'TestStaticBinary|TestPHPBuildHasOpcacheAndExtensions'
+          # The release's install.sh unpacks the kit only when it passes the script's own rules.
+          if [ -e dist/cairo-dev.tar.gz ]; then
+            CAIRO_TEST_KIT="$PWD/dist/cairo-dev.tar.gz" go test ./internal/installscript -count=1 -run '^TestTheBuiltKit$' -v
+          fi
           minor="$(echo "${{ matrix.php }}" | cut -d. -f1,2)"
           name="cairo-php$minor-linux-${{ matrix.arch }}$SUFFIX"
           mv dist/cairo "dist/$name"
@@ -137,8 +187,14 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write       # the attestation's signing certificate
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,9 +209,36 @@ jobs:
             cp "cairo-php$newest-linux-$arch-gnu-dev.tar.gz" "cairo-linux-$arch-gnu-dev.tar.gz"
           done
           gh release upload "$TAG" cairo-linux-amd64* cairo-linux-arm64* --clobber
-          sha256sum cairo-linux-* cairo-php*-linux-* > SHA256SUMS
+          # The skills of this release, for the cairo CLI, which runs on
+          # machines where this binary does not: the same files that
+          # cairo skills publish writes, in an archive whose bytes depend on
+          # them alone (no times, owners or order of the runner's).
+          chmod +x cairo-linux-amd64
+          ./cairo-linux-amd64 skills publish --laravel --symfony --dir "$RUNNER_TEMP/skills"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/skills" -cf - . | gzip -n9 > cairo-skills.tar.gz
+          gh release upload "$TAG" cairo-skills.tar.gz --clobber
+          sha256sum cairo-linux-* cairo-php*-linux-* cairo-skills.tar.gz > SHA256SUMS
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
+      # Who built each asset, from which commit and workflow, signed by
+      # GitHub: `gh attestation verify <file> --repo cairophp/cairo`.
+      # One attestation covers every asset; it is on the release too, as
+      # attestation.sigstore.json, which install.sh and the cairo CLI read
+      # (`gh attestation verify <file> --bundle attestation.sigstore.json`).
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/cairo-linux-*
+            dist/cairo-php*-linux-*
+            dist/cairo-skills.tar.gz
+      - name: Attach the attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" attestation.sigstore.json
+          gh release upload "$TAG" attestation.sigstore.json --clobber
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,7 +253,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check the app
         env:
           APP_ID: ${{ vars.STUBS_APP_ID }}
@@ -180,7 +265,7 @@ jobs:
             echo "No STUBS_APP_ID variable or STUBS_APP_KEY secret: the stubs were not published" >&2
             exit 1
           fi
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         with:
           app-id: ${{ vars.STUBS_APP_ID }}
@@ -209,6 +294,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/image.yml
     with:
-      tag: ${{ inputs.version || github.ref_name }}
+      tag: ${{ github.ref_name }}

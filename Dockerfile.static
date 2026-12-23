@@ -1,38 +1,137 @@
 # One static cairo binary, linked against musl, for any x86-64 or arm64 Linux:
 #   docker build -f Dockerfile.static --output dist .
 # writes dist/cairo. See scripts/build-static.sh.
-FROM golang:1.27-alpine3.24 AS build
+
+# The profile that PHP is compiled with (PHP_PGO_PROFILE of the script): an
+# image that holds the counts of a training run and nothing else, the stage
+# pgo-counts below. A release takes the one that scripts/pgo-profiles pins
+# for it, by its digest. scratch, Docker's empty image, is none: PHP is then
+# compiled as it is without a profile.
+ARG PGO_PROFILE=scratch
+FROM ${PGO_PROFILE} AS pgo-profile
+
+FROM golang:1.27-alpine3.25 AS source
 RUN apk add --no-cache bash build-base autoconf bison flex re2c pkgconf cmake linux-headers curl tar xz perl patch \
       openssl-dev openssl-libs-static zlib-dev zlib-static bzip2-dev bzip2-static xz-dev xz-static \
       libxml2-dev libxml2-static sqlite-dev sqlite-static oniguruma-dev \
       libsodium-dev libsodium-static gmp-dev gmp-static libpng-dev libpng-static \
       libjpeg-turbo-dev libjpeg-turbo-static libwebp-dev libwebp-static \
       freetype-dev freetype-static brotli-dev brotli-static
+# The user that an app's build runs as in the builder image (below).
+RUN adduser -D -u 10001 builder
 WORKDIR /src
 # The libraries and PHP take most of the build. They depend only on the
-# script, its patches and PHP_VERSION, so this layer stays cached while Cairo's
-# code changes. The default is the newest of .github/php-versions.json.
-ARG PHP_VERSION=8.6.0
+# script, its patches and PHP_VERSION, so these layers stay cached while
+# Cairo's code changes. The default is the newest of .github/php-versions.json.
+ARG PHP_VERSION=8.6.1
 ENV WORK=/work
+COPY scripts/build-static.sh scripts/
+# The C libraries first, in a layer of their own: nothing below changes
+# them, so a change of the extensions builds PHP again and no library.
+RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
+COPY scripts/php-sha256 scripts/pgo-check.sh scripts/
+COPY scripts/php-patches scripts/php-patches
 # More extensions built in (scripts/build-static.sh): PHP's own that are off
 # by default and PECL packages, with APK_PACKAGES for the static libraries
 # that one needs:
 #   docker build -f Dockerfile.static --output dist \
-#     --build-arg PECL_EXTENSIONS="apcu-5.1.28" \
+#     --build-arg PECL_EXTENSIONS="apcu-5.1.28=ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf" \
 #     --build-arg EXTRA_EXTENSIONS="--enable-apcu --enable-shmop" .
 ARG APK_PACKAGES=""
 ARG PECL_EXTENSIONS=""
 ARG EXTRA_EXTENSIONS=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
-COPY scripts/build-static.sh scripts/
-COPY scripts/php-patches scripts/php-patches
-RUN STAGE=php scripts/build-static.sh "$PHP_VERSION"
+# PHP, compiled with the profile where the build names one. It is mounted
+# for this step alone and cannot be written, so no image keeps it.
+# PHP_PGO=generate is the other build of a profile: a PHP that counts what
+# it runs, for the stage pgo-train below and for no binary to serve with.
+ARG PGO_PROFILE
+ARG PHP_PGO=""
+RUN --mount=type=bind,from=pgo-profile,target=/pgo-profile \
+    if [ "$PGO_PROFILE" != scratch ]; then export PHP_PGO_PROFILE=/pgo-profile PHP_PGO_NAME="$PGO_PROFILE"; fi; \
+    STAGE=php scripts/build-static.sh "$PHP_VERSION"
 COPY go.mod go.sum ./
+# Go's modules are the builder's user's, who may add an app's.
+RUN mkdir -p /go && chown builder /go
+USER builder
 RUN go mod download
-COPY . .
+USER root
+COPY --chown=builder . .
 ARG CAIRO_VERSION=dev
+# What the stages below build, and what the builder says of itself.
+ENV CAIRO_PHP_VERSION=$PHP_VERSION CAIRO_VERSION=$CAIRO_VERSION
+
+FROM source AS build
 ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
-RUN --mount=type=cache,target=/root/.cache/go-build scripts/build-static.sh "$PHP_VERSION" /out/cairo
+RUN --mount=type=cache,target=/root/.cache/go-build scripts/build-static.sh "$CAIRO_PHP_VERSION" /out/cairo
+
+# The builder, ghcr.io/cairophp/cairo-builder:0.19-php8.6: this build's
+# libraries, PHP and source, for a binary with an app's Go modules and PHP
+# extensions in it (scripts/cairo-build, its entry point, also on PATH as
+# cairo-build). One build here leaves Go's caches
+# of Cairo's packages and of govulncheck in the image, so a build of an
+# app's is a compile of what it adds and a link. Not a stage of the binary:
+#   docker build -f Dockerfile.static --target builder -t cairo-builder .
+FROM source AS builder
+# An app's build runs as the user builder (the cairo CLI's): it writes what
+# a build makes, Go's build cache, WORK's outputs and the headers that one
+# extension installs for the next (PHP's include/php/ext), and cannot change
+# the libraries and PHP above, or put others in their place: WORK stays
+# root's, with the sticky bit, so the user makes its own files there and
+# moves none of root's (CI tries). The image's user stays root, which older
+# CLIs run it as. cairo-ext builds the extensions (scripts/build-static.sh).
+# util-linux's setpriv: cairo-build started as root runs the build as
+# builder with it (busybox's has no --reuid).
+RUN apk add --no-cache setpriv
+RUN CGO_ENABLED=0 GOCACHE=/tmp/go-ext go build -trimpath -o /usr/local/bin/cairo-ext ./scripts/cairo-ext \
+    && rm -rf /tmp/go-ext \
+    && ln -s /src/scripts/cairo-build /usr/local/bin/cairo-build \
+    && mkdir /var/cache/go-build \
+    && chown builder /src /var/cache/go-build "$WORK/php/include/php/ext" \
+    && chmod 1777 /work
+ENV GOCACHE=/var/cache/go-build
+USER builder
+RUN scripts/cairo-build -o /tmp/cairo && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
+USER root
+# What the cairo CLI may ask of this builder: 2 is a build in two steps
+# (cairo-build fetch, then the build with no network, as the user builder)
+# and --extensions. A builder with no label is run whole, as root.
+LABEL io.cairophp.cairo-build="2"
+ENTRYPOINT ["/src/scripts/cairo-build"]
+
+# The builder with Rust, ghcr.io/cairophp/cairo-builder:0.19-php8.6-rust: the
+# builder and Rust's own release for this machine (scripts/install-rust.sh),
+# for an app's library in Rust (cairo-build --with-rust). The build of the
+# example's library shows that one links here, and leaves the crates that
+# an app's library shares with it in cargo's cache:
+#   docker build -f Dockerfile.static --target builder-rust -t cairo-builder-rust .
+FROM builder AS builder-rust
+RUN scripts/install-rust.sh && mkdir /var/cache/cargo && chown builder /var/cache/cargo
+ENV CARGO_HOME=/var/cache/cargo
+USER builder
+RUN scripts/cairo-build --with-rust /src/examples/native-rust -o /tmp/cairo \
+    && /tmp/cairo funcs | grep -q monitor.uptime \
+    && rm -f /tmp/cairo /tmp/cairo-dev.tar.gz
+USER root
+
+# The first build of a profile: a binary whose PHP counts what it runs, the
+# training run with it (scripts/pgo-train: the pages of this repository's
+# own training app and classic example) and, as an image of their own, the
+# counts it left, which is what PGO_PROFILE above takes:
+#   docker build -f Dockerfile.static --build-arg PHP_PGO=generate --target pgo-counts -t cairo-pgo .
+# .github/workflows/pgo-profile.yml makes a release's. The training has no
+# network: what shapes the profile is in this build before it starts.
+FROM source AS pgo-train
+ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
+ARG PHP_PGO=""
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    if [ "$PHP_PGO" != generate ]; then echo "the stage pgo-train needs --build-arg PHP_PGO=generate" >&2; exit 1; fi; \
+    scripts/build-static.sh "$CAIRO_PHP_VERSION" /tmp/cairo \
+    && CGO_ENABLED=0 go build -o /tmp/pgo-train ./scripts/pgo-train
+RUN --network=none /tmp/pgo-train /tmp/cairo && ls "$WORK"/pgo/*.gcda > /dev/null
+
+FROM scratch AS pgo-counts
+COPY --from=pgo-train /work/pgo/ /
 
 FROM scratch
 COPY --from=build /out/cairo /cairo

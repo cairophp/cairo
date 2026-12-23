@@ -25,6 +25,7 @@
 #include <ext/spl/spl_exceptions.h>
 #include <zend_exceptions.h>
 
+#include "extension.h"
 #include "persistent_stream.h"
 
 // The connect that failed before the stream was made, kept for the connect
@@ -140,6 +141,10 @@ bool cairo_persistent_busy(const php_stream *stream)
 bool cairo_persistent_refused(const php_stream *stream)
 {
 	if (!cairo_persistent_busy(stream)) {
+		// What this fiber begins on the stream, it ends in a later call (a
+		// question, then the read of its answer): no time slice ends
+		// between the two and lets another request use the stream.
+		cairo_fiber_keeps_turn();
 		return false;
 	}
 	if (EG(exception) == NULL) {

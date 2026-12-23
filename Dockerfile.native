@@ -2,7 +2,7 @@
 # against the official php image's own thread-safe PHP (its libphp.so), so an
 # app adds the extensions it needs with that image's tools, and Cairo loads
 # them as PHP does:
-#   FROM ghcr.io/cairophp/cairo:0.13-php8.6-trixie
+#   FROM ghcr.io/cairophp/cairo:0.19-php8.6-trixie
 #   USER root
 #   RUN docker-php-ext-install pdo_mysql intl && pecl install redis && docker-php-ext-enable redis
 #   USER cairo
@@ -12,7 +12,10 @@ ARG PHP_IMAGE=php:8.6-cli-trixie
 FROM golang:1.27-trixie AS go
 
 FROM ${PHP_IMAGE} AS build
+# libicu-dev in this stage alone: the layout check compares intl's globals,
+# which an app's image adds later (docker-php-ext-install intl).
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev \
+        libxml2-dev libssl-dev libpq-dev libicu-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
@@ -22,8 +25,15 @@ RUN go mod download
 COPY . .
 ARG CAIRO_VERSION=dev
 ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
+# The struct layouts that Cairo copied from PHP's extensions are those of
+# this image's PHP (internal/sapi/copied_layouts.h), by its own source.
+# pdo_pgsql is added to the image below, so this PHP's own configuration
+# does not name it; intl, mysqli and sockets, which an app's image may add,
+# are compared whatever this PHP has.
+RUN scripts/check-layouts.sh /usr/local/bin/php-config /usr/src/php.tar.xz -DHAVE_PDO_PGSQL
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" TAGS="$CAIRO_TAGS"
+    make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" TAGS="$CAIRO_TAGS" \
+    && CGO_ENABLED=0 go build -trimpath -o bin/cairo-ext ./scripts/cairo-ext
 
 FROM ${PHP_IMAGE}
 # PDO pgsql is PHP's own pdo_pgsql, on libpq, as in the static binary. The
@@ -36,6 +46,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libpq-de
 # for that and back (above).
 RUN useradd -u 1000 -m cairo && mkdir /app && chown cairo:cairo /app
 COPY --from=build /src/bin/cairo /usr/local/bin/cairo
+# The name the cairo CLI (cairophp/cli) runs the runtime under.
+RUN ln -s cairo /usr/local/bin/cairo-runtime
+# The sources of the extensions that an app's cairo.lock pins, for the
+# cairo CLI's Debian build (cairo build --debian): cairo-ext sources fetches
+# and checks each as the builder does, where docker-php-ext-install builds
+# it. It reads the PHP it checks a package against from CAIRO_PHP_VERSION.
+COPY --from=build /src/bin/cairo-ext /usr/local/bin/cairo-ext
+ENV CAIRO_PHP_VERSION=${PHP_VERSION}
+LABEL io.cairophp.cairo-ext="1"
 # The licenses of what the binary contains: Cairo's own (Apache-2.0) and the
 # Mercure hub's (AGPL-3.0), which asks that its text goes with it. PHP's own
 # is the base image's.
@@ -45,4 +64,5 @@ WORKDIR /app
 USER cairo
 EXPOSE 8080
 ENTRYPOINT ["cairo"]
-CMD ["serve", "server.php"]
+# cairo.yml's app.entry where the app has one, else server.php.
+CMD ["serve"]

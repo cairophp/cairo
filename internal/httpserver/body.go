@@ -10,9 +10,20 @@ import (
 )
 
 // bodyStep is the first buffer of a body: it then doubles as it fills, so
-// a client makes Cairo reserve at most twice what it has sent, whatever
-// length it declared.
+// a client makes Cairo reserve at most twice what it has sent, or bodyStep,
+// whatever length it declared.
 const bodyStep = 64 << 10
+
+// chunkedStep is the first buffer of a body that came without its length
+// (chunked): nothing says how much will come, and most such bodies are
+// small. With bodyStep there, a JSON POST of 270 bytes allocated 64 KiB and
+// measured a third slower, and each client that sent its head and then
+// waited held 64 KiB of the budget. It doubles as it fills, as any body's
+// buffer does, so the rule of bodyStep holds from here: a jump to bodyStep
+// had a client that sent 8 KiB and a byte hold 64, and served a body of
+// 12 KB 5% slower than before, for 3% at 50 KB (cairophp/benchmarks,
+// IMPROVEMENTS.md, step 44).
+const chunkedStep = 8 << 10
 
 // bodyWait is how long a body may take to arrive on a server that declared
 // no read timeout: without one, a client that sends its head and then
@@ -101,6 +112,7 @@ func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte
 	size := int64(bodyStep)
 	if n < 0 { // chunked: the length is not known
 		r = http.MaxBytesReader(w, req.Body, limit)
+		size = chunkedStep
 	} else {
 		size = min(n, size)
 	}
@@ -126,6 +138,14 @@ func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte
 		case err != nil:
 			return nil, held, err // the client sent less than it declared, too much, or went away
 		}
+		var next []byte // of a body without a length: its byte past the full buffer
+		if n < 0 {
+			if next, err = more(r); err != nil {
+				return nil, held, err
+			} else if next == nil {
+				return buf, held, nil
+			}
+		}
 		size = 2 * int64(len(buf))
 		if n >= 0 {
 			size = min(n, size)
@@ -136,7 +156,24 @@ func (t *intake) readBody(w http.ResponseWriter, req *http.Request) (body []byte
 		held = size
 		grown := make([]byte, size)
 		copy(grown, buf)
+		read += copy(grown[read:], next)
 		buf = grown
+	}
+}
+
+// more reads one byte, or nothing from a reader that has ended. A body
+// without a length is asked for it before its full buffer grows: nothing
+// says that it goes on, and one that ended there took twice its size from
+// the budget, and a new buffer, for a read that found nothing.
+func more(r io.Reader) ([]byte, error) {
+	next := make([]byte, 1)
+	switch _, err := io.ReadFull(r, next); err {
+	case nil:
+		return next, nil
+	case io.EOF:
+		return nil, nil
+	default:
+		return nil, err
 	}
 }
 

@@ -19,11 +19,13 @@ func TestSleepsWakeInOrder(t *testing.T) {
 
 // Three hundred tasks that sleep at once, more than the thread's lists of
 // fibers hold at first, wake in the order they went to sleep. A fiber whose
-// task is done runs another one: 64 wait for that, the others end.
+// task is done runs another one: the second round's tasks run on the fibers
+// of the first, but for one, which gets the fiber that waited for the first
+// round's tasks (all() is a task too, and the last to be done).
 func TestBurstOfSleepsWakesInOrderOnReusedFibers(t *testing.T) {
 	out := getJSON(t, "/waits/burst?n=300")
-	if out["inOrder"] != true || out["reused"] != 64.0 {
-		t.Errorf("two rounds of 300 sleeps: in order %v, %v fibers ran a task of both rounds; want true and 64", out["inOrder"], out["reused"])
+	if out["inOrder"] != true || out["reused"] != 299.0 {
+		t.Errorf("two rounds of 300 sleeps: in order %v, %v fibers ran a task of both rounds; want true and 299", out["inOrder"], out["reused"])
 	}
 }
 

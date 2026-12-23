@@ -51,10 +51,10 @@ import (
 )
 
 // inboxSize bounds how many events can queue for one PHP thread before a
-// call for it waits, and looks again every inboxRetry (acquire). It does
-// not limit requests in flight. What Go has for a fiber that already runs
-// (the result of an operation, the end of its context) is queued
-// regardless: a fiber waits for one result at most.
+// call for it waits, and the first that waits looks again every inboxRetry
+// (acquire). It does not limit requests in flight. What Go has for a fiber
+// that already runs (the result of an operation, the end of its context) is
+// queued regardless: a fiber waits for one result at most.
 const (
 	inboxSize  = 4096
 	inboxRetry = time.Millisecond
@@ -67,6 +67,9 @@ type Engine struct {
 	runtimeFile string
 	log         *slog.Logger
 	phpIni      string
+	noINI       bool           // Options.NoINI
+	ini         string         // Options.INI
+	config      map[string]any // Options.Config
 	cli         bool           // PHP's command line runs (RunCLI): no server file, one thread
 	entry       string         // Options.Entry
 	entryArgs   map[string]any // Options.EntryArgs
@@ -78,6 +81,10 @@ type Engine struct {
 	table   [maxThreads]atomic.Pointer[thread] // live PHP threads by thread id
 	workers []atomic.Pointer[thread]           // run requests as fibers; a slot's thread is replaced on recycle
 	offload []atomic.Pointer[thread]           // run Cairo\offload() jobs, one at a time each
+	// lateOffload: nobody named a number of offload threads, so each runs
+	// server.php when its first job comes, not at its start: an app that
+	// never calls offload() boots on its request threads alone.
+	lateOffload bool
 
 	drainMu  sync.Mutex
 	draining int // request threads replaced at a limit that have not ended (drain.go)
@@ -91,7 +98,10 @@ type Engine struct {
 
 	// slots caps requests in flight (App::maxInFlight() per request thread);
 	// nil when there is no cap.
-	slots chan struct{}
+	slots *gate
+	// policy is which waiting request goes next, and for how long one waits
+	// (overload.go).
+	policy queuePolicy
 	// isolated: a request thread runs one request at a time (isolated.go).
 	isolated bool
 
@@ -131,6 +141,9 @@ type thread struct {
 	pool     pool
 	slot     int // index in its pool
 	inflight atomic.Int64
+	// The request it was given last in isolated mode: the one whose pool
+	// slot it can still hold when it ends (threadExited).
+	last atomic.Int64
 
 	// What the thread's loop reads and writes without a call into Go: its
 	// inbox, and since when it runs PHP.
@@ -191,8 +204,15 @@ type Options struct {
 	// Threads and OffloadThreads override server.php when > 0.
 	Threads        int
 	OffloadThreads int
-	// PHPIni is a php.ini file or directory; empty searches PHP's usual places.
+	// PHPIni is a php.ini file or directory; empty searches PHP's usual
+	// places, unless NoINI reads none at all.
 	PHPIni string
+	NoINI  bool
+	// INI is php.ini lines that come after the file's (a cairo.yml's ini).
+	INI string
+	// Config is what the App of each thread starts from (a cairo.yml's
+	// declaration), handed to PHP as it is: the core does not read it.
+	Config map[string]any
 	Logger *slog.Logger
 	// Validate checks what the extensions declared: the engine reads only
 	// the core's part. It runs in the declare phase, so its error fails
@@ -234,6 +254,9 @@ func Start(opts Options) (*Engine, error) {
 		serverFile:  serverFile,
 		runtimeFile: runtimeFile,
 		phpIni:      opts.PHPIni,
+		noINI:       opts.NoINI,
+		ini:         opts.INI,
+		config:      opts.Config,
 		log:         logger,
 		validate:    opts.Validate,
 		entry:       opts.Entry,
@@ -254,6 +277,7 @@ func Start(opts Options) (*Engine, error) {
 
 	nw := pick(opts.Threads, e.spec.Threads)
 	no := pick(opts.OffloadThreads, e.spec.OffloadThreads)
+	e.lateOffload = opts.OffloadThreads <= 0 && e.spec.OffloadThreads <= 0
 	if nw+no > maxThreads/2 {
 		return nil, fmt.Errorf("too many PHP threads: %d (at most %d)", nw+no, maxThreads/2)
 	}
@@ -269,15 +293,20 @@ func Start(opts Options) (*Engine, error) {
 		// about 10% more requests per second for about 12 MiB more memory.
 		debug.SetGCPercent(400)
 	}
+	e.policy = policyOf(e.spec)
+	setIsolatedPolicy(e.policy)
 	if e.spec.MaxInFlight > 0 {
-		e.slots = make(chan struct{}, e.spec.MaxInFlight*nw)
+		e.slots = newGate(e.spec.MaxInFlight*nw, e.policy)
 	}
 	e.isolated = e.spec.Isolated
-	isolatedSlots := 0
+	isolatedSlots, running := 0, 0
 	if e.isolated {
 		isolatedSlots = nw
+		if !e.spec.Classic { // PHP's own waits hold a classic thread: they would hold a place
+			running = e.spec.MaxRunning
+		}
 	}
-	if err := startIsolated(isolatedSlots); err != nil {
+	if err := startIsolated(isolatedSlots, running); err != nil {
 		return nil, err
 	}
 	e.workers = make([]atomic.Pointer[thread], nw)
@@ -357,8 +386,21 @@ func pick(override, declared int) int {
 	if declared > 0 {
 		return declared
 	}
-	return runtime.NumCPU()
+	return autoThreads
 }
+
+// autoThreads is what 'auto' means: the CPUs the process may use. Go's own
+// default for GOMAXPROCS counts a container's CPU limit (cgroup quota),
+// which runtime.NumCPU() does not: in a container limited to 2 CPUs of a
+// 12-CPU host that was 12 threads, each with its booted app. Read before
+// New() raises GOMAXPROCS, and only where no GOMAXPROCS was set, which
+// would say how many Go threads, not PHP threads, to run.
+var autoThreads = func() int {
+	if os.Getenv("GOMAXPROCS") != "" {
+		return runtime.NumCPU()
+	}
+	return runtime.GOMAXPROCS(0)
+}()
 
 // Errors reports a PHP thread that could not be restarted, and
 // ErrRestartNeeded (see supervise.go). The engine serves on with the threads
@@ -375,7 +417,6 @@ func (e *Engine) Spec() *spec.Spec { return e.spec }
 func Logger() *slog.Logger { return engine.log }
 
 func (e *Engine) bootThread() {
-	runtime.LockOSThread()
 	cfile := C.CString(e.runtimeFile)
 	defer C.free(unsafe.Pointer(cfile))
 
@@ -384,7 +425,11 @@ func (e *Engine) bootThread() {
 		cini = C.CString(e.phpIni)
 		defer C.free(unsafe.Pointer(cini))
 	}
-	status := C.cairo_boot(cfile, cini)
+	cextra := C.CString(e.ini)
+	defer C.free(unsafe.Pointer(cextra))
+	// On a thread made in C, as the request threads are: Go takes the calls
+	// that a fiber of server.php makes from its own stack only there.
+	status := C.cairo_boot_start(cfile, cini, C.bool(e.noINI), cextra)
 	switch {
 	case status != 0:
 		e.bootDone <- fmt.Errorf("server.php failed during the declare phase (exit status %d)", int(status))
@@ -396,8 +441,8 @@ func (e *Engine) bootThread() {
 
 	<-e.shutdownCh
 	e.threadsWG.Wait()
-	e.outbox.Close() // ends collect: no thread is left to send
-	C.cairo_shutdown()
+	e.outbox.Close()    // ends collect: no thread is left to send
+	C.cairo_boot_stop() // cairo_shutdown() on the boot thread, which then ends
 	os.RemoveAll(filepath.Dir(e.runtimeFile))
 	close(e.stopped)
 }
@@ -486,6 +531,10 @@ func goCairoInfo(tid C.int) *C.char {
 	info := map[string]any{
 		"mode": mode, "server": e.serverFile, "thread": int(tid), "script": e.script, "php": phpAtStart, "classes": phpOnUse,
 		"reloaded": e.reloads.Load() > 0,
+		"late":     mode == "offload" && e.lateOffload,
+	}
+	if e.config != nil && mode != "cli" {
+		info["config"] = e.config
 	}
 	if e.entry != "" && (mode == "declare" || e.spec.Entry) {
 		info["entry"], info["args"] = e.entry, e.entryArgs

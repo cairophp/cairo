@@ -142,6 +142,8 @@ namespace Cairo\Internal {
     {
         /** @var list<\Closure(self): void> what onStart() was given */
         private static array $starters = [];
+        /** @var list<\Closure(): void> what beforeJob() was given */
+        private array $beforeJob = [];
         /** @var list<\Closure(): void> what afterJob() was given */
         private array $afterJob = [];
         private static ?self $current = null;
@@ -165,6 +167,18 @@ namespace Cairo\Internal {
         }
 
         /**
+         * @internal Calls $before before each job of this thread: a job
+         * begins with nothing of what ran on the thread before it, as a
+         * request does.
+         *
+         * @param \Closure(): void $before
+         */
+        public function beforeJob(\Closure $before): void
+        {
+            $this->beforeJob[] = $before;
+        }
+
+        /**
          * @internal Calls $after when each job of this thread has ended:
          * the thread's one PHP request runs the jobs of every request, and
          * what one of them left on the thread is not for the next.
@@ -176,20 +190,60 @@ namespace Cairo\Internal {
             $this->afterJob[] = $after;
         }
 
+        /**
+         * The value of each registered static now (Cairo\RequestLocal), for
+         * the jobs to begin with, as each request begins with it.
+         *
+         * @return list<array{\ReflectionProperty, mixed}>
+         */
+        private static function registeredValues(): array
+        {
+            if (!class_exists(\Cairo\RequestLocal::class, false)) {
+                return [];
+            }
+            $values = [];
+            foreach (\Cairo\RequestLocal::registered() as $name => $_) {
+                [$class, $property] = explode('::$', $name, 2);
+                $p = new \ReflectionProperty($class, $property);
+                if ($p->isInitialized()) {
+                    $values[] = [$p, $p->getValue()];
+                }
+            }
+            return $values;
+        }
+
         public function run(): void
         {
             self::$current = $this;
             foreach (self::$starters as $start) {
                 $start($this);
             }
+            // What a job begins with is what a request begins with: the
+            // buffers and the values of the registered statics that the
+            // thread had before its first job, once server.php has run.
+            $level = ob_get_level();
+            $statics = self::registeredValues();
             while (true) {
-                $event = \cairo_next_event(true);   // null: woken for nothing
+                // The job a thread waited for before it ran server.php comes first.
+                $event = Runtime::$first ?? \cairo_next_event(true);   // null: woken for nothing
+                Runtime::$first = null;
                 $type = $event['type'] ?? null;
                 if ($type === 'shutdown') {
                     return;
                 }
                 if ($type !== 'offload') {
                     continue;
+                }
+                if (ob_get_level() !== $level) {
+                    \cairo_output_drop($level);
+                }
+                if ($statics !== []) {
+                    foreach ($statics as [$p, $value]) {
+                        $p->setValue(null, $value);   // an object is the same object, an array a copy
+                    }
+                }
+                foreach ($this->beforeJob as $before) {
+                    $before();
                 }
                 try {
                     [$fn, $args] = unserialize($event['payload']);

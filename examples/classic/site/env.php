@@ -11,6 +11,7 @@ for ($i = 0; $i < 50; $i++) {
 putenv('CLASSIC_SEEN=' . ($_GET['n'] ?? '1'));
 putenv('HOME');
 
+header('Content-Type: application/json');
 echo json_encode([
     'before' => $before,
     'after' => getenv('CLASSIC_SEEN'),

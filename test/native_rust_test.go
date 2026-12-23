@@ -325,3 +325,21 @@ func TestRustExample(t *testing.T) {
 		}
 	}
 }
+
+// A static binary has 128 thread keys for the process (musl), and from
+// PHP 8.5 on each PHP thread takes three of them, until none is left.
+// Rust's standard library needs one, which the crate takes as the library
+// starts: taken when a thread first needed it, the binary's functions that
+// start with the server raced with the PHP threads for it, and a server
+// with this many threads sometimes ended there.
+func TestRustLibraryBesideManyPHPThreads(t *testing.T) {
+	needsRust(t)
+	addr := freeAddr()
+	base := startScripts(t, addr, []string{"testdata/native-rust/server.php", "--threads", "64", "--offload-threads", "1"},
+		[]string{"CAIRO_HTTP=" + addr})
+	status, raw := body(t, base+"/checks")
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %.300s", status, raw)
+	}
+	passed(t, raw)
+}

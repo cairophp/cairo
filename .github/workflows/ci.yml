@@ -102,6 +102,10 @@ jobs:
           cargo fmt --manifest-path rust/cairo/Cargo.toml --check
           cargo clippy --manifest-path rust/cairo/Cargo.toml --locked --all-targets -- -D warnings
           cargo test --manifest-path rust/cairo/Cargo.toml --locked
+          # A static binary is built on musl, where the standard library
+          # needs its thread key for more (rust/cairo/tests/thread_key.rs).
+          rustup target add x86_64-unknown-linux-musl
+          cargo test --manifest-path rust/cairo/Cargo.toml --locked --target x86_64-unknown-linux-musl --test thread_key
           scripts/rust-lib.sh examples/native-rust
       # CAIRO_TEST_RUST: the tests' binary has the Rust functions too
       # (test/native_rust_test.go).
@@ -387,6 +391,19 @@ jobs:
             test "$(grep -c '^go-modules: ' refused.log)" = 1
           done
           if docker run --rm cairo-builder --with 'rsc.io/quote@v1.5.2 -x' -o /tmp/cairo; then exit 1; fi
+      # Started as root, the builder makes a folder for the build's user and
+      # removes it as it ends, also when the build failed.
+      - name: A build that fails leaves its folder nowhere
+        if: matrix.arch == 'amd64'
+        run: |
+          if docker run --name failed cairo-builder --with rsc.io/quote -o /tmp/cairo; then exit 1; fi
+          docker diff failed > left.log
+          docker rm failed > /dev/null
+          cat left.log
+          if grep -q '^A /tmp/tmp\.' left.log; then
+            echo "the builder left the folder of a build that failed" >&2
+            exit 1
+          fi
       # Before anything is fetched or built: what is no directory of a
       # package with its lock file, a second library, and Rust asked of the
       # image that has none.

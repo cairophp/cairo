@@ -124,6 +124,34 @@ change the PHP API; patch versions do not.
   no profile unless the build names one (`PGO_PROFILE`), and an app's
   binary from the builder has the builder's PHP.
 
+- **`cairo serve` runs its threads under Linux's batch policy.** A thread
+  that wakes takes the CPU from the thread that runs there, and Go's
+  threads wake about three times a request: on a server whose CPUs all run
+  PHP, each wake pushed PHP off its CPU for a few microseconds of Go's
+  work. Under the batch policy (`SCHED_BATCH`, which needs no privilege) a
+  thread that wakes waits for a free CPU, or for the turn of the thread
+  that runs to end, and Go takes what arrived meanwhile in one turn.
+  Measured on a laptop, 2 PHP threads on 2 CPUs, 16 connections, the
+  switch on against off in one binary: a plain page 10% more requests a
+  second with its 99th percentile at 1.6 ms where it was 3.3, a Laravel
+  page with a query 9% more, a Symfony page with a query 6% more, a plain
+  page with a MySQL query 3% more, for 2 to 10% less CPU a request, and
+  the same with the database on the server's own CPUs. What Go answers
+  alone while every CPU runs PHP (a file, a cached answer, a native route)
+  waits for that turn's end, a few milliseconds at most: a file beside a
+  Laravel server at full load had a median of 0.43 ms where it had 0.13,
+  and a light page beside requests that compute was answered 13% less
+  often. In a container limited to one CPU, with 2 PHP threads, a plain
+  page cost 9% less CPU a request and a Laravel page was unchanged.
+  Measured on Linux 6.18 and 7.0, not on kernels before 6.6. A policy that
+  the server was started with (`chrt`, a systemd unit's
+  `CPUSchedulingPolicy`) is left as it is, a kernel or a sandbox that
+  refuses has the server say so and run as before, as does a `/proc` that
+  belongs to another pid namespace than the server's, and the programs an
+  app starts inherit the policy (`chrt -o 0 program` starts one under the
+  normal policy).
+  `--sched-batch=false` or `CAIRO_SCHED_BATCH=off` turns it off.
+
 ### Fixed
 
 - A `catch` reads what the local variables of its function held when the

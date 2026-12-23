@@ -207,6 +207,7 @@ func serve(args []string) error {
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
 	hugePages := fs.Bool("huge-pages", !config.Off(os.Getenv("CAIRO_HUGE_PAGES")), "run Cairo's code and opcache's memory on 2 MiB pages (also CAIRO_HUGE_PAGES=off, no, false or 0, any case)")
+	schedBatch := fs.Bool("sched-batch", !config.Off(os.Getenv("CAIRO_SCHED_BATCH")), "run the server's threads under Linux's batch policy, so that a thread that wakes waits for a free CPU instead of interrupting PHP (also CAIRO_SCHED_BATCH=off, no, false or 0, any case)")
 	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
 	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
 	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off, no, false or 0 (any case) for none (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
@@ -268,6 +269,11 @@ func serve(args []string) error {
 	}
 	if *hugePages {
 		sapi.HugePages()
+	}
+	if *schedBatch {
+		if err := sapi.SchedBatch(); err != nil {
+			log.Warn("the server's threads keep the normal scheduling policy", "error", err)
+		}
 	}
 	iniPath, noINI, iniLines := proj.ini(*phpIni)
 	entryListen := *listen

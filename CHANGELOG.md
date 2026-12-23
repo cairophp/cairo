@@ -50,6 +50,23 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **The static musl binary allocates with mimalloc.** Every `malloc()` and
+  `free()` of the binary (PHP's own memory comes from its allocator as
+  before; the rest is the libraries', Go's calls into C and Cairo's
+  messages between threads) is mimalloc's (v3.7.2, hardened: guard pages,
+  encoded free lists, a check of each free), linked in the place of musl's,
+  which takes one lock for all threads and maps and unmaps each block of a
+  few KiB. Cairo gives the memory that threads freed back to the system
+  (`mi_collect()` where a PHP thread has ended and every 10 s), which
+  mimalloc does not do by itself. Measured side by side against the same
+  build with musl's: 16% less CPU for an answer of 16 KiB, 18% for one of
+  100 KiB, 38% for one of 1 MiB, 20% for a POST of 100 KiB, 4.6% for a
+  Symfony page with a query, 3.1 to 3.7% for a plain PHP page with a MySQL
+  or PostgreSQL query, 3.5% for a plain hello, 1.8% for a page that makes a
+  curl request, a Laravel and a Symfony hello the same, for 3 to 4 MB more
+  memory a server with 2 PHP threads, 8 MB with 8 and 14 to 20 MB with 16.
+  The glibc binary keeps glibc's allocator.
+
 - **A time slice ends in a loop that the JIT compiled in pieces.** PHP
   takes the end of a slice at a jump, as a function begins and after a
   call, and code that the JIT compiled as traces which hand over to one

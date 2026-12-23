@@ -14,6 +14,12 @@ change the PHP API; patch versions do not.
   Ubuntu's package) says that the check could not be made and installs by
   `SHA256SUMS`, as it does with no `gh`; `CAIRO_REQUIRE_ATTESTATION=1`
   still refuses.
+- A PHP thread that ended left PHP's lists for turning numbers into text
+  behind, about 300 bytes (PHP 8.4 to 8.6 free them only when the process
+  ends, and at a thread's end from their next releases), so a server that
+  replaces its threads, as `maxRequests()` has it do, grew for as long as
+  it ran: a Laravel app by about 0.6 MB for every million requests. The
+  thread frees them as it ends.
 
 ## [0.19.0] - 2026-12-22
 

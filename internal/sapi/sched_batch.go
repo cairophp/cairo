@@ -50,15 +50,30 @@ func SchedBatch() error {
 	// yet, is found by the next.
 	for pass := 0; pass < 8; pass++ {
 		changed, err := batchThreads()
-		if err != nil || !changed {
+		if err != nil {
 			return err
+		}
+		if !changed {
+			return listedOwn()
 		}
 	}
 	return errors.New("the process kept starting threads")
 }
 
+// listedOwn says whether the threads that /proc listed were this process's.
+// A /proc that was mounted in another pid namespace lists them by numbers
+// that are not theirs here: none was changed then, and the thread that asks
+// still has the normal policy.
+func listedOwn() error {
+	if C.cairo_sched_batch_missed() != 0 {
+		return errors.New("/proc/self/task lists none of this process's threads: the /proc mounted here is another pid namespace's")
+	}
+	return nil
+}
+
 // batchThreads gives the policy to each thread of the process that has the
-// normal one, and says whether there was one.
+// normal one, and says whether there was one. A number that /proc lists is
+// only asked about: C changes it when it is a thread of this process.
 func batchThreads() (bool, error) {
 	tasks, err := os.ReadDir("/proc/self/task")
 	if err != nil {

@@ -36,11 +36,22 @@ static int set_policy(pid_t tid, int policy)
 // Nothing here sets one before it has.
 static atomic_int allowed;
 
+// A thread's number as /proc lists it is a number of the pid namespace that
+// the /proc was mounted in, which is not the process's own where it got a
+// namespace afterwards (unshare --pid without a new /proc, a chroot into
+// another tree): there the number is nobody's here, or a thread of another
+// process. tgkill() with no signal answers for a thread of this process
+// alone, in the namespace that the calls below mean.
+static int own_thread(pid_t tid)
+{
+	return syscall(SYS_tgkill, getpid(), tid, 0) == 0;
+}
+
 // Only the normal policy is replaced: a thread with another one has it
 // from whoever started the server (chrt, a service's CPUSchedulingPolicy).
 int cairo_sched_batch_thread(int tid)
 {
-	if (!atomic_load(&allowed)) {
+	if (!atomic_load(&allowed) || !own_thread(tid)) {
 		return 0;
 	}
 	int policy = policy_of(tid);
@@ -54,6 +65,17 @@ int cairo_sched_batch_thread(int tid)
 		return errno == ESRCH ? 0 : -errno;
 	}
 	return 1;
+}
+
+// Whether the calling thread still has the normal policy after every listed
+// thread was given the batch one: its own number was not among them.
+int cairo_sched_batch_missed(void)
+{
+	if (!atomic_load(&allowed)) {
+		return 0;
+	}
+	int policy = policy_of(0);
+	return policy >= 0 && (policy & ~SCHED_RESET_ON_FORK) == SCHED_OTHER;
 }
 
 // The child's exit status when its policy is one that nobody would change.

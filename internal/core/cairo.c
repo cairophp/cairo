@@ -33,6 +33,7 @@
 #include <time.h>
 #include <ext/standard/php_fopen_wrappers.h>
 
+#include "alloc_trim.h"
 #include "cairo.h"
 #include "classic.h"
 #include "cserve.h"
@@ -1152,6 +1153,9 @@ static void *cairo_thread_main(void *p)
 	int tid = arg->tid;
 	free(arg->file);
 	free(arg);
+	// The thread's PHP freed its memory as it ended; the allocator gives it
+	// back to the system only when asked (alloc_trim.c).
+	cairo_alloc_trim(true);
 	cairo_outbox_exit(tid, status);
 	return NULL;
 }

@@ -15,11 +15,16 @@ change the PHP API; patch versions do not.
   messages between threads) is mimalloc's (v3.7.2, hardened: guard pages,
   encoded free lists, a check of each free), linked in the place of musl's,
   which takes one lock for all threads and maps and unmaps each block of a
-  few KiB. Measured side by side against the same build with musl's: 4.1%
-  less CPU for a Symfony page with a query, 4.6% for a plain PHP page with a
-  MySQL query, 3.3% for a plain hello, 1.3% for a Symfony hello, a Laravel
-  page the same, for 4 to 6 MB more memory a server. The glibc binary keeps
-  glibc's allocator.
+  few KiB. Cairo gives the memory that threads freed back to the system
+  (`mi_collect()` where a PHP thread has ended and every 10 s), which
+  mimalloc does not do by itself. Measured side by side against the same
+  build with musl's: 16% less CPU for an answer of 16 KiB, 18% for one of
+  100 KiB, 38% for one of 1 MiB, 20% for a POST of 100 KiB, 4.6% for a
+  Symfony page with a query, 3.1 to 3.7% for a plain PHP page with a MySQL
+  or PostgreSQL query, 3.5% for a plain hello, 1.8% for a page that makes a
+  curl request, a Laravel and a Symfony hello the same, for 3 to 4 MB more
+  memory a server with 2 PHP threads, 8 MB with 8 and 14 to 20 MB with 16.
+  The glibc binary keeps glibc's allocator.
 
 ### Fixed
 

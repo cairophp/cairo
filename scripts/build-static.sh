@@ -275,8 +275,10 @@ fi
 # (hugecode.c, hugepages.c). The link checks that no part of musl's
 # allocator was taken. C++'s new and delete
 # stay libstdc++'s (MI_NO_OVERRIDE_CXX: they are in libstdc++.a too, which
-# the link has for ICU), and those call malloc() and free(). Not beside a
-# shared glibc, whose allocator has none of that cost.
+# the link has for ICU), and those call malloc() and free(). mimalloc gives
+# freed memory back only when Cairo asks it to (internal/core/alloc_trim.c),
+# and the link checks that the binary has that call. Not beside a shared
+# glibc, whose allocator has none of that cost.
 STATIC_MALLOC=""
 if [ -z "$GLIBC" ]; then STATIC_MALLOC="$DEPS/lib/mimalloc.o"; fi
 if [ -n "$STATIC_MALLOC" ] && ! built "mimalloc-$MIMALLOC_VERSION"; then
@@ -643,6 +645,14 @@ fi
 musl_malloc='libc\.a(\(malloc\|free\|calloc\|libc_calloc\|lite_malloc\|realloc\|reallocarray\|aligned_alloc\|memalign\|posix_memalign\|valloc\|malloc_usable_size\|donate\|replaced\)\.'
 if [ -n "$STATIC_MALLOC" ] && [ "$(grep -c "$musl_malloc" "$WORK/cairo.map" || true)" != 0 ]; then
   echo "the binary has musl's allocator beside mimalloc: $(grep -o "$musl_malloc[a-z]*)" "$WORK/cairo.map" | sort -u | tr '\n' ' ')" >&2
+  exit 1
+fi
+# mimalloc gives freed memory back to the system only when Cairo asks it
+# to, with mi_collect() (internal/core/alloc_trim.c), which the binary
+# references weakly: a mimalloc without that name would link and never
+# give anything back.
+if [ -n "$STATIC_MALLOC" ] && ! grep -Eq '^[[:space:]]+0x[0-9a-f]+[[:space:]]+mi_collect$' "$WORK/cairo.map"; then
+  echo "the binary has no mi_collect: mimalloc would keep the memory that threads freed" >&2
   exit 1
 fi
 

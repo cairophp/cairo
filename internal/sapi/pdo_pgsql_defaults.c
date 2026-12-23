@@ -14,7 +14,11 @@
 // wait is the fiber's here (libpq_wait.c takes that poll() while the fiber
 // that called getNotify() runs it).
 //
-// Both are done by wrapping PHP's own functions at startup, after every
+// Statements kept prepared. A connection made with the option
+// 'cairo.keep_statements' has the server keep the statements it runs again
+// and again (pgsql_kept.c).
+//
+// The first two are done by wrapping PHP's own functions at startup, after every
 // extension has started: PDO's constructors, Pdo\Pgsql::getNotify() and the
 // driver methods of a pgsql connection (PDO::pgsqlGetNotify()). The
 // constructors of every driver go through pdo_persistent.c, which decides
@@ -28,9 +32,11 @@
 #include <php.h>
 #include <ext/pdo/php_pdo_driver.h>
 
+#include "copied_layouts.h"
 #include "libpq_wait.h"
 #include "pdo_persistent.h"
 #include "pdo_transactions.h"
+#include "pgsql_kept.h"
 
 // pdo_pgsql's PDO_PGSQL_ATTR_DISABLE_PREPARES, the first attribute of a driver
 // since PHP 5.6; its header is not installed.
@@ -112,6 +118,17 @@ static void copy_driver_methods(pdo_dbh_t *dbh)
 	pgsql_orig_methods = dbh->methods;
 }
 
+// Whether the options of a new connection ask the server to keep its
+// statements prepared (pgsql_kept.c). The key is a string, which PDO itself
+// passes over, so the same options make a connection under any PHP.
+static bool keeps_statements(zval *options)
+{
+	zval *keep = options != NULL && Z_TYPE_P(options) == IS_ARRAY
+		? zend_hash_str_find(Z_ARRVAL_P(options), ZEND_STRL("cairo.keep_statements"))
+		: NULL;
+	return keep != NULL && zend_is_true(keep);
+}
+
 // What Cairo makes of a connection that a PDO constructor just made.
 static void adopt(zend_object *obj, zval *options)
 {
@@ -126,6 +143,7 @@ static void adopt(zend_object *obj, zval *options)
 		ZVAL_TRUE(&on);
 		dbh->methods->set_attribute(dbh, CAIRO_PGSQL_DISABLE_PREPARES, &on);
 	}
+	cairo_pgsql_keep(((cairo_pgsql_handle *)dbh->driver_data)->server, keeps_statements(options));
 	pthread_mutex_lock(&methods_lock);
 	if (pgsql_orig_methods == NULL) {
 		copy_driver_methods(dbh);

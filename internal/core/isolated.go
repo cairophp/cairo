@@ -70,11 +70,13 @@ func doneWaiting(ref int32) *call {
 	return c
 }
 
-// startIsolated readies C's queue for n request threads; 0 in fiber mode.
-func startIsolated(n int) error {
+// startIsolated readies C's queue for n request threads, of which running
+// run a request at a time (0: all of them); 0 threads in fiber mode.
+func startIsolated(n, running int) error {
 	if C.cairo_isolated_start(C.int(n)) != 0 {
 		return errNoMemory
 	}
+	C.cairo_isolated_limit(C.int(running))
 	return nil
 }
 

@@ -139,6 +139,17 @@ func TestDeclaration(t *testing.T) {
 	}
 }
 
+func TestDeclarationOfTheThreadsThatRun(t *testing.T) {
+	f, err := Parse("/app/cairo.yml", []byte("app:\n  mode: isolated\nthreads: 64\nlimits:\n  max_running: 4\n"), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(f.Declaration())
+	if want := `["maxRunning",[4],"/app/cairo.yml:5 (limits.max_running)"]`; err != nil || !strings.Contains(string(data), want) {
+		t.Errorf("declaration lacks %s (%v)\n%s", want, err, data)
+	}
+}
+
 func TestMistakes(t *testing.T) {
 	cases := []struct{ name, yml, want string }{
 		{"unknown key", "cairo: \"0.17\"\nthreds: 4\n", ":2: threds: no such setting (the file has admin, app, build,"},
@@ -146,6 +157,7 @@ func TestMistakes(t *testing.T) {
 		{"twice", "threads: 2\nthreads: 3\n", ":2: threads: set twice"},
 		{"type", "limits:\n  max_requests: lots\n", ":2: limits.max_requests: want a whole number, got \"lots\""},
 		{"count", "threads: 0\n", `:1: threads: want "auto" or a number above 0, got "0"`},
+		{"running", "limits:\n  max_running: -1\n", ":2: limits.max_running: want 0 (none) or more"},
 		{"duration", "limits:\n  grace: 30\n", ":2: limits.grace: want a time with its unit"},
 		{"size", "limits:\n  max_memory: 12X\n", ":2: limits.max_memory: want a size such as 8M"},
 		{"mode", "app:\n  mode: threads\n", ":2: app.mode: want fibers, isolated or classic"},

@@ -45,6 +45,23 @@ void cairo_isolated_release(int slot);
 // own timeout. Before the PHP threads start.
 void cairo_isolated_policy(int64_t newest_after_ns);
 
+// At most n of the slots run a request at a time (App::maxRunning(); 0, or
+// a number that is no less than the slots: all of them). A request waits
+// in the queue while n run, although a slot is free. A slot whose thread
+// sleeps with its request does not count, so what n bounds is the threads
+// that compute: a thread that wakes goes on at once, whatever runs then.
+// After cairo_isolated_start(), before the PHP threads start.
+void cairo_isolated_limit(int n);
+
+// The calling thread has taken request id out of its loop, and is about to
+// sleep, and is awake again: a thread that sleeps while its slot's request
+// is its own gives its place among the slots that run to a request that
+// waits (which it hands to its thread before it sleeps), and counts again
+// from when it wakes.
+void cairo_isolated_began(int64_t id);
+void cairo_isolated_asleep(int tid);
+void cairo_isolated_awake(void);
+
 // Request id of thread tid is over: what its PHP runs after the answer
 // (deferred work, afterRequest(), what follows fastcgi_finish_request()) has
 // run too. In the request pool its slot takes the next request, unless the

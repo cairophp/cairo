@@ -12,7 +12,14 @@ export CGO_ENABLED = 1
 # Go's build cache does not see PHP's headers change: the version in the
 # flags keeps it from linking code compiled against another PHP.
 export CGO_CFLAGS  = $(shell $(PHP_CONFIG) --includes) -DCAIRO_PHP_VERNUM=$(shell $(PHP_CONFIG) --vernum)
-export CGO_LDFLAGS = -L$(PHP_PREFIX)/lib -Wl,-rpath,$(PHP_PREFIX)/lib
+# The binary's own PQexecParams(), PQfinish() and PQreset()
+# (internal/sapi/pgsql_kept.c) are for pdo_pgsql's calls. The linker lists a
+# symbol of the executable for other libraries only when one that it links
+# with asks for it, and a pdo_pgsql that PHP loads as an extension comes
+# later, so these are listed in any case. Here and not in a #cgo line, which
+# may not name the flag.
+KEPT_EXPORTS = -Wl,--export-dynamic-symbol=PQexecParams -Wl,--export-dynamic-symbol=PQfinish -Wl,--export-dynamic-symbol=PQreset
+export CGO_LDFLAGS = -L$(PHP_PREFIX)/lib -Wl,-rpath,$(PHP_PREFIX)/lib $(KEPT_EXPORTS)
 
 .PHONY: build test vuln run php static stubs
 

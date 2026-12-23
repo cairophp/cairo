@@ -183,6 +183,27 @@ func TestNetTLSUDPAndDNS(t *testing.T) {
 	}
 }
 
+// What PHP writes and reads are bytes, whatever they are: each value of a
+// byte, text that is no UTF-8, an end of line of such bytes, a line longer
+// than a connection reads ahead, a datagram, and the same from an offload
+// thread, which waits for Go itself.
+func TestNetCarriesEveryByte(t *testing.T) {
+	raw := get(t, "/net/bytes")
+	var out map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	want := map[string]any{
+		"length": float64(517), "exact": true, "some": true, "line": true, "rest": true,
+		"long_line": true, "offload": true, "datagram_written": float64(517), "datagram": true,
+	}
+	for k, v := range want {
+		if out[k] != v {
+			t.Fatalf("%s = %#v, want %#v; got %s", k, out[k], v, strings.TrimSpace(raw))
+		}
+	}
+}
+
 // A read asks Go for memory that PHP's memory_limit does not count, so it
 // has a limit, and a datagram from a unix socket with no name has no sender.
 func TestNetReadLimitsAndANamelessSender(t *testing.T) {

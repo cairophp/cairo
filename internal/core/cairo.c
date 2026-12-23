@@ -33,7 +33,9 @@
 #include <time.h>
 #include <ext/standard/php_fopen_wrappers.h>
 
+#include "alloc_trim.h"
 #include "cairo.h"
+#include "channel.h"
 #include "classic.h"
 #include "cserve.h"
 #include "module.h"
@@ -633,6 +635,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
+	cairo_channel_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
@@ -1170,6 +1173,9 @@ static void *cairo_thread_main(void *p)
 	int tid = arg->tid;
 	free(arg->file);
 	free(arg);
+	// The thread's PHP freed its memory as it ended; the allocator gives it
+	// back to the system only when asked (alloc_trim.c).
+	cairo_alloc_trim(true);
 	cairo_outbox_exit(tid, status);
 	return NULL;
 }

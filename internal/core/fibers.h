@@ -26,6 +26,12 @@ bool cairo_fiber_may_switch(void);
 // exception: there is no fiber to suspend, or it is being destroyed.
 zend_result cairo_fiber_suspend(zval *ret);
 
+// The Cairo\Context of the code that runs, as Context::current() has it:
+// the one its fiber is bound to, or the one that Context::run() has named
+// there for a while. NULL for code that is bound to none. No reference is
+// taken: the fiber, or run()'s frame, holds it while that code runs.
+zend_object *cairo_fiber_current(void);
+
 // Whether ctx is a fiber that the scheduler runs under a context, not one
 // that the app made itself (new Fiber), nor PHP's main context in fiber mode.
 bool cairo_fiber_bound(const zend_fiber_context *ctx);

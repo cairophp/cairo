@@ -7,7 +7,65 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- **PostgreSQL keeps a connection's statements prepared when the
+  connection asks for it.** Cairo runs a PDO pgsql statement in one round
+  trip, and the server parsed and planned the same SQL again for every
+  request. A connection made with the option `'cairo.keep_statements' =>
+  true` has the server prepare a statement at its fifth use and runs it by
+  name from then on, still in one round trip, as the drivers of other
+  languages do: the app's code and its PDO statements are as they were. Off
+  unless the option is there, because it asks something of what stands
+  between the app and the server: a pooler that hands one server session to
+  several clients must know prepared statements (PgBouncer from 1.21 with
+  `max_prepared_statements`). A statement is run by its kept name only
+  outside a transaction, where a statement that the server no longer has,
+  or whose result has other columns after a migration, is run again as it
+  came and its caller sees nothing of it; a connection keeps 256
+  statements. Measured on one CPU beside its database, 16 connections: a
+  page of two lookups by key answered 4,600 to 5,400 requests a second and
+  6,700 to 9,400 with the option, a page of one join 4,200 to 4,400 and
+  7,200 to 8,200.
+
+- **`$app->maxRunning()`: many threads in isolated mode, a few of them
+  running at a time.** A thread of isolated mode has one request, so an app
+  whose requests wait wants many threads, and then every thread computes at
+  once when the requests do not wait: the system shares the CPUs among them
+  in turns and the slowest requests get slower. With `maxRunning(threads: 4)`
+  (`limits.max_running` in `cairo.yml`; off by default) a request begins
+  only while fewer than that many threads run one, and a thread that waits with
+  its request (a database, an HTTP call, a sleep) gives its place to a
+  request that waits for one. Measured on 2 CPUs with 100 threads and 200
+  connections: a page that only computes was answered 27,400 times a second
+  and 36,000 to 39,000 with two running, its 99th percentile 74 ms and
+  17; a fast page beside 50 requests that sleep had a 99th percentile of 36
+  ms and has 10; requests that only wait were answered as often. It is for
+  apps whose requests mostly compute: a page that waits 10 ms and computes
+  for half a millisecond was answered 12 to 16% less often at full load,
+  because each request then begins on a thread that has to be woken.
+- The parameter of `$app->maxInFlight()` is named for what it counts,
+  `maxInFlight(requests: 500)`, as `maxRunning(threads: 4)` is. A call that
+  named it `n:` names it `requests:` now; a call by position is as it was.
+
 ### Changed
+
+- **The static musl binary allocates with mimalloc.** Every `malloc()` and
+  `free()` of the binary (PHP's own memory comes from its allocator as
+  before; the rest is the libraries', Go's calls into C and Cairo's
+  messages between threads) is mimalloc's (v3.7.2, hardened: guard pages,
+  encoded free lists, a check of each free), linked in the place of musl's,
+  which takes one lock for all threads and maps and unmaps each block of a
+  few KiB. Cairo gives the memory that threads freed back to the system
+  (`mi_collect()` where a PHP thread has ended and every 10 s), which
+  mimalloc does not do by itself. Measured side by side against the same
+  build with musl's: 16% less CPU for an answer of 16 KiB, 18% for one of
+  100 KiB, 38% for one of 1 MiB, 20% for a POST of 100 KiB, 4.6% for a
+  Symfony page with a query, 3.1 to 3.7% for a plain PHP page with a MySQL
+  or PostgreSQL query, 3.5% for a plain hello, 1.8% for a page that makes a
+  curl request, a Laravel and a Symfony hello the same, for 3 to 4 MB more
+  memory a server with 2 PHP threads, 8 MB with 8 and 14 to 20 MB with 16.
+  The glibc binary keeps glibc's allocator.
 
 - **A time slice ends in a loop that the JIT compiled in pieces.** PHP
   takes the end of a slice at a jump, as a function begins and after a
@@ -23,6 +81,27 @@ change the PHP API; patch versions do not.
   on the same two threads had a 99th percentile of 1.0 to 1.4 s and has 9
   ms, and was answered 11,000 to 12,000 times in 6 s where it was 73 to
   5,000 times; beside requests that gave way before, it measured the same.
+
+- **`Cairo\Net` costs less for each connection and each byte.** A
+  connection was given 64 KiB to read ahead into, which is 14 µs to
+  allocate and wipe, and most connections are made for one exchange: it
+  has 4 KiB now, and a read of more goes straight into its own memory, as
+  before. What a connection or a datagram socket writes and reads crossed
+  between PHP and Go as base64 text and crosses as the bytes it is. The
+  API is unchanged. Measured as CPU for a request that dials, writes and
+  reads once: 371 µs to 310 for a line of 20 bytes, 379 to 303 for 4 KiB
+  each way, 2.6 ms to 1.3 for 256 KiB each way.
+
+- **A `Cairo\Channel` hands a value over in about half the time.** What a
+  channel holds and who waits on it is kept in C now, and `send()` and
+  `recv()` are C: a value that is there, or a fiber that waits for one,
+  costs no PHP call. The API and what `select()`, `close()`, `foreach` and
+  a context's `done()` do are unchanged. Measured on one thread: a send and
+  a receive on a channel with room 49 ns to 21, a round trip between two
+  fibers 1,530 ns to 790, a sender that waits for its receiver 920 to 440,
+  and a round trip through `select()` 3,080 to 2,740. A channel can no
+  longer be cloned or serialized: a copy shared nothing with the fibers
+  that waited on the original.
 
 ### Fixed
 

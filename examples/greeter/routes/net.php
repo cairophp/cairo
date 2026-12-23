@@ -24,6 +24,18 @@ if (!function_exists('cairo_example_net_line')) {
     }
 }
 
+if (!function_exists('cairo_example_net_bytes')) {
+    /** Sends $data to the echo server at $addr and says whether the same bytes came back. */
+    function cairo_example_net_bytes(string $addr, string $data): bool
+    {
+        $conn = Net\dial('tcp', $addr, ['timeout' => 5]);
+        $conn->write($data);
+        $back = $conn->readExactly(strlen($data));
+        $conn->close();
+        return $back === $data;
+    }
+}
+
 return function ($http): void {
     // A line echo server and its client, both in this request.
     $http->get('/net/echo', function (Request $req): Response {
@@ -168,6 +180,49 @@ return function ($http): void {
         } catch (NetException $e) {
             $out['second'] = $e->kind;
         }
+        return Response::json($out);
+    });
+
+    // Bytes cross as they are: every value of a byte, text that is no
+    // UTF-8, and a line longer than what a connection reads ahead.
+    $http->get('/net/bytes', function (Request $req): Response {
+        $data = str_repeat(implode('', array_map('chr', range(0, 255))), 2) . "\xC3\x28\xFF\xFE\x00";
+        $listener = Net\listen('tcp', '127.0.0.1:0');
+        $server = Cairo\async(function () use ($listener): void {
+            for ($i = 0; $i < 2; $i++) {
+                $conn = $listener->accept(5);
+                while (($piece = $conn->read()) !== '') {
+                    $conn->write($piece);
+                }
+                $conn->close();
+            }
+        });
+        $conn = Net\dial('tcp', $listener->address);
+        $conn->write($data);
+        $out = ['length' => strlen($data), 'exact' => $conn->readExactly(strlen($data)) === $data];
+        $conn->write($data);
+        $some = '';
+        while (strlen($some) < strlen($data)) {
+            $some .= (string) $conn->read();
+        }
+        $out['some'] = $some === $data;
+        $eol = "\x00\xFF\r";
+        $conn->write("\x80\x00line" . $eol . 'rest');
+        $out['line'] = $conn->readLine($eol) === "\x80\x00line" . $eol;
+        $long = str_repeat("\xF0", 20000) . "\n";
+        $conn->write($long);
+        $out['rest'] = $conn->readExactly(4) === 'rest';
+        $out['long_line'] = $conn->readLine() === $long;
+        $conn->close();
+        $out['offload'] = Cairo\offload('cairo_example_net_bytes', $listener->address, $data);
+        Cairo\await($server);
+        $listener->close();
+
+        $a = Net\listenPacket('udp', '127.0.0.1:0');
+        $b = Net\listenPacket('udp', '127.0.0.1:0');
+        $out['datagram_written'] = $a->writeTo($data, $b->address);
+        [$got] = $b->readFrom(2048, 2);
+        $out['datagram'] = $got === $data;
         return Response::json($out);
     });
 

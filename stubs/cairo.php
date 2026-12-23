@@ -28,12 +28,32 @@ namespace Cairo {
     trait AppLimits
     {
         /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
+         * Backpressure: at most $requests requests in flight per request
+         * thread (0, the default, means no cap). Further requests wait in
+         * Go, which costs a goroutine, not PHP memory, until one finishes or
+         * their context ends. Use it when each request holds a lot of
+         * memory.
          */
-        public function maxInFlight(int $n): static
+        public function maxInFlight(int $requests): static
+        {
+        }
+
+        /**
+         * Isolated mode with more threads than CPUs: at most $threads
+         * request threads run a request at a time (0, the default: all of
+         * them). A thread that waits with its request (a database, an HTTP
+         * call, a sleep) gives its place to a request that waits for one,
+         * so an app can have the many threads that its waits want without
+         * having them all compute at once, which is what makes the slowest
+         * requests slower. Give it about the number of CPUs. A thread that
+         * wakes goes on at once, whatever runs then: $threads bounds the
+         * requests that begin, not the ones that come back from a wait. A
+         * call that waits where Cairo does not see it (an extension that is
+         * not on the non-blocking list) keeps its place meanwhile. No
+         * effect in fiber mode, and none in classic mode, where PHP's own
+         * waits hold their thread.
+         */
+        public function maxRunning(int $threads): static
         {
         }
 
@@ -843,6 +863,13 @@ namespace Cairo {
      * Context\Canceled is thrown). After close(), receivers drain what is
      * buffered, then get Channel\Closed; send() throws Channel\Closed.
      *
+     * Its values and the fibers that wait on it are kept in C, by the class
+     * it extends (channel.c), which has send() and recv() themselves: a
+     * channel can be neither cloned nor serialized.
+     *
+     * @method void send(mixed $value) Send $value: waits until a receiver takes it, or with a capacity until there is room. Throws Channel\Closed on a closed channel.
+     * @method mixed recv() The next value: waits for one. Throws Channel\Closed once the channel is closed and drained.
+     *
      * @implements \IteratorAggregate<int, mixed>
      */
     final class Channel implements \IteratorAggregate, \Countable
@@ -853,15 +880,6 @@ namespace Cairo {
 
         /** @internal the channel behind Context::done() */
         public static function forContext(Context $context): self
-        {
-        }
-
-        public function send(mixed $value): void
-        {
-        }
-
-        /** The next value; throws Channel\Closed once the channel is closed and drained. */
-        public function recv(): mixed
         {
         }
 
@@ -897,26 +915,6 @@ namespace Cairo {
         {
         }
 
-        /** @internal a done() channel's context ended: wake whoever waits on it */
-        public function contextEnded(): void
-        {
-        }
-
-        /** @internal the context behind a done() channel */
-        public function context(): ?Context
-        {
-        }
-
-        /** @internal try to receive now: [true, value, ok] or [false] */
-        public function pollRecv(): array
-        {
-        }
-
-        /** @internal try to send now: whether the value was taken */
-        public function pollSend(mixed $value): bool
-        {
-        }
-
         /**
          * @internal Do the first of select()'s $cases that can go now, tried in
          * a random order: [key, value, ok], or null when none can.
@@ -925,21 +923,6 @@ namespace Cairo {
          * @return array{int|string, mixed, bool}|null
          */
         public static function firstReady(array $cases): ?array
-        {
-        }
-
-        /** @internal */
-        public function addReceiver(Internal\Waiter $waiter, int|string $key): void
-        {
-        }
-
-        /** @internal */
-        public function addSender(Internal\Waiter $waiter, int|string $key, mixed $value): void
-        {
-        }
-
-        /** @internal */
-        public function remove(Internal\Waiter $waiter): void
         {
         }
     }

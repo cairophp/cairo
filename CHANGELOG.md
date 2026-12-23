@@ -9,6 +9,16 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A `catch` reads what the local variables of its function held when the
+  exception was thrown, also in code that PHP's JIT compiled. With the
+  server's default JIT on PHP 8.4 and newer, a `catch` could read an old
+  value of an integer or float local, or find it unset, after a function of
+  PHP's own threw in the same function (a flaw of PHP's tracing JIT,
+  php/php-src#24445, in the binaries of PHP 8.5 and 8.6 and in a native
+  build of 8.4). The default is now `opcache.jit = 1054` there: the tracing
+  JIT without the locals it kept in CPU registers, which measured within 1%
+  of the CPU of a plain, a Laravel and a Symfony page. A `php.ini` that
+  sets `opcache.jit = tracing` itself keeps PHP's behaviour.
 - A request of which something failed no longer ends its PHP thread when
   what it left behind is freed. Cairo has PHP collect the cycles such a
   request leaves once it is over, and what is freed then can wait (a
@@ -24,6 +34,25 @@ change the PHP API; patch versions do not.
   Ubuntu's package) says that the check could not be made and installs by
   `SHA256SUMS`, as it does with no `gh`; `CAIRO_REQUIRE_ATTESTATION=1`
   still refuses.
+- The builder removes the folder it made for a build when the build
+  failed too. Started as root, as `docker run` starts it, `cairo-build`
+  left that folder behind, with what the build had written there, and
+  ended with `work: unbound variable` after the build's own error.
+- A server whose binary has a Rust library no longer ends as it starts
+  with `fatal runtime error: out of TLS keys`. A static binary has 128
+  thread keys for the process, PHP 8.5 and newer take three of them for
+  each PHP thread (an OpenSSL context of its own) until none is left, and
+  Rust's standard library made the one it needs when a thread first needed
+  it: with about 38 PHP threads or more, that was sometimes too late. The
+  crate takes the key as the library starts, so the fix is in a library
+  that is built on this release's crate. The PHP threads that found no key
+  share OpenSSL's default context, as every thread does on PHP 8.4.
+- A PHP thread that ended left PHP's lists for turning numbers into text
+  behind, about 300 bytes (PHP 8.4 to 8.6 free them only when the process
+  ends, and at a thread's end from their next releases), so a server that
+  replaces its threads, as `maxRequests()` has it do, grew for as long as
+  it ran: a Laravel app by about 0.6 MB for every million requests. The
+  thread frees them as it ends.
 
 ## [0.19.0] - 2026-12-22
 

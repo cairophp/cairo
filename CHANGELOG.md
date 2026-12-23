@@ -47,6 +47,7 @@ change the PHP API; patch versions do not.
 - The parameter of `$app->maxInFlight()` is named for what it counts,
   `maxInFlight(requests: 500)`, as `maxRunning(threads: 4)` is. A call that
   named it `n:` names it `requests:` now; a call by position is as it was.
+- Documentation: an Arabic README (`README.ar.md`), linked from the top of `README.md`.
 
 ### Changed
 

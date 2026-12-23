@@ -349,6 +349,24 @@ func TestTimeSliceInCompiledCode(t *testing.T) {
 	}
 }
 
+// A loop that PHP's JIT compiled in pieces that hand over to one another
+// (/builds: a method that was compiled before the loop that calls it) takes
+// the interrupt in one place only, as a function of PHP's own returns, here
+// the clock's. The fiber gives way there, and the requests beside it are
+// answered meanwhile: without that, the first of them waited until the loop
+// was done.
+func TestTimeSliceInACompiledLoop(t *testing.T) {
+	get := serveSlices(t)
+	get("/builds?ms=200") // compiled from here on
+	stop := quickClients(t, get, 4)
+	get("/builds?ms=600")
+	slowest := stop()
+	t.Logf("beside 600 ms of a compiled loop on one thread, the slowest quick request took %s", slowest.Round(time.Millisecond))
+	if slowest > 250*time.Millisecond {
+		t.Errorf("a quick request waited %s behind the loop, want the loop to give way", slowest.Round(time.Millisecond))
+	}
+}
+
 // A request that computes past its deadline is stopped there, whether it
 // runs then or has given way, and the requests beside it are served all
 // along: the deadline of each is its own.

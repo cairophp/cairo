@@ -277,12 +277,14 @@ static cairo_msg *nap(cairo_mailbox *box, int64_t wait)
 	// With a socket to wait on the thread sleeps in its epoll, where a sender
 	// wakes it with a write; with none on a futex, which costs both less.
 	int sockets = cairo_sockets_armed() > 0;
+	cairo_isolated_asleep((int)(box - boxes));
 	for (;;) {
 		__atomic_store_n(&box->asleep, sockets ? 2 : 1, __ATOMIC_SEQ_CST);
 		int64_t left = wait > 0 ? until - mono_ns() : 1;
 		if (left <= 0 || __atomic_load_n(&box->inbox, __ATOMIC_SEQ_CST) != NULL
 			|| (sockets && cairo_sockets_wait(wait > 0 ? left : -1))) {
 			__atomic_store_n(&box->asleep, 0, __ATOMIC_SEQ_CST);
+			cairo_isolated_awake();
 			return take(box);
 		}
 		if (!sockets) {
@@ -474,6 +476,9 @@ static void took(cairo_mailbox *box, int tid, cairo_msg *m, int64_t now)
 	__atomic_store_n(&box->since, now, __ATOMIC_RELAXED);
 	if (m->kind == CAIRO_EVENT_CALL || m->kind == CAIRO_EVENT_JOB) {
 		__atomic_store_n(&box->served, box->served + 1, __ATOMIC_RELAXED);
+	}
+	if (m->kind == CAIRO_EVENT_CALL) {
+		cairo_isolated_began(m->id);
 	}
 	if (__atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
 		goTook(tid, (long long)m->id);

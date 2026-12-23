@@ -247,6 +247,19 @@ static zval *running_of(zend_object *context)
 	return OBJ_PROP(context, offset);
 }
 
+zend_object *cairo_fiber_current(void)
+{
+	zend_fiber_context *ctx = EG(current_fiber_context);
+	zend_object *context = ctx != NULL ? bound_to(ctx) : NULL;
+	if (context != NULL) {
+		zval *running = running_of(context);
+		if (running != NULL && Z_TYPE_P(running) == IS_OBJECT) {
+			context = Z_OBJ_P(running);
+		}
+	}
+	return context;
+}
+
 // Cairo\Internal\CurrentContext::current(): Cairo\Context
 // Context::current(), which Cairo\Context inherits: the context that the
 // running fiber is bound to, or the one that Context::run() has named
@@ -256,8 +269,7 @@ static zval *running_of(zend_object *context)
 static ZEND_METHOD(Cairo_Internal_CurrentContext, current)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	zend_fiber_context *ctx = EG(current_fiber_context);
-	zend_object *context = ctx != NULL ? bound_to(ctx) : NULL;
+	zend_object *context = cairo_fiber_current();
 	if (context == NULL) {
 		zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context"), 0);
 		zend_class_entry *ce = zend_lookup_class(name);
@@ -266,10 +278,6 @@ static ZEND_METHOD(Cairo_Internal_CurrentContext, current)
 			zend_call_method_with_0_params(NULL, ce, NULL, "background", return_value);
 		}
 		return;
-	}
-	zval *running = running_of(context);
-	if (running != NULL && Z_TYPE_P(running) == IS_OBJECT) {
-		context = Z_OBJ_P(running);
 	}
 	RETURN_OBJ_COPY(context);
 }

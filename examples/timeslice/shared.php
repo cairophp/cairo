@@ -36,11 +36,11 @@ function pieces(string $addr, string $tag, int $ms): string
 }
 
 /**
- * Raises a notice that names $id, decodes JSON, parses XML and reads a key
- * (each invalid for "a", valid for the others, which also clear what libxml
- * and openssl hold), computes, and then reads what PHP says of the last
- * error of each, again and again for $ms milliseconds: the times that was
- * not its own. A request that runs in between raises and clears its own.
+ * Raises a notice that names $id, decodes JSON, parses a date and XML and
+ * reads a key (each invalid for "a", valid for the others, which also clear
+ * what libxml and openssl hold), computes, and then reads what PHP says of
+ * the last error of each, again and again for $ms milliseconds: the times
+ * that was not its own. A request that runs in between raises and clears its own.
  */
 function lastErrors(string $id, int $ms): int
 {
@@ -51,6 +51,7 @@ function lastErrors(string $id, int $ms): int
     while (hrtime(true) < $end) {
         @trigger_error("from $id", E_USER_NOTICE);
         json_decode($failing ? '{' : '{}');
+        DateTime::createFromFormat('Y-m-d', $failing ? 'no date' : '2026-01-02');
         if ($failing) {
             simplexml_load_string('<a>');
             openssl_pkey_get_private('not a key');
@@ -63,6 +64,7 @@ function lastErrors(string $id, int $ms): int
         compute(500);
         $own = (error_get_last()['message'] ?? '') === "from $id"
             && (json_last_error() !== JSON_ERROR_NONE) === $failing
+            && ((DateTime::getLastErrors() ?: ['error_count' => 0])['error_count'] > 0) === $failing
             && (libxml_get_errors() !== []) === $failing
             && (openssl_error_string() !== false) === $failing;
         $wrong += $own ? 0 : 1;

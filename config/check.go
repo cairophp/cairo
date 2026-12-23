@@ -117,7 +117,7 @@ func (f *File) checkINI() error {
 
 func (f *File) checkLimits() error {
 	l := f.Limits
-	for key, n := range map[string]*int{"limits.max_in_flight": l.MaxInFlight, "limits.max_requests": l.MaxRequests} {
+	for key, n := range map[string]*int{"limits.max_in_flight": l.MaxInFlight, "limits.max_running": l.MaxRunning, "limits.max_requests": l.MaxRequests} {
 		if n != nil && *n < 0 {
 			return f.at(key, "want 0 (none) or more")
 		}

@@ -51,6 +51,9 @@ func (f *File) appCalls() [][]any {
 	if l.MaxInFlight != nil {
 		add("limits.max_in_flight", "maxInFlight", *l.MaxInFlight)
 	}
+	if l.MaxRunning != nil {
+		add("limits.max_running", "maxRunning", *l.MaxRunning)
+	}
 	if l.NewestFirstAfter != nil {
 		add("limits.newest_first_after", "newestFirstAfter", l.NewestFirstAfter.Seconds())
 	}

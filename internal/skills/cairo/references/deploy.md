@@ -106,7 +106,14 @@ opcache; `opcache.jit = disable` turns the JIT off.
 - Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
   memory) ends the whole thread: its in-flight requests get 500, the thread
   is replaced.
-- `$app->maxInFlight(n)`: cap requests per thread; extra requests wait in Go.
+- `$app->maxInFlight(requests: 500)`: cap requests per thread; extra
+  requests wait in Go.
+- `$app->maxRunning(threads: 4)` (isolated mode, off by default): with many
+  threads for the requests that wait, at most that many run a request at a
+  time (about the number of CPUs); a thread that waits gives its place away. For
+  apps whose requests mostly compute and sometimes wait long: the fast
+  requests keep their speed and their p99. Leave it off where every request
+  waits a while and computes little: there it costs throughput at full load.
 - Overload (more requests than the server can run): requests wait for a
   thread (isolated/classic) or for a place of `maxInFlight()` (fiber mode).
   `$app->newestFirstAfter(0.1)` (the default): once the oldest has waited

@@ -299,11 +299,14 @@ func Start(opts Options) (*Engine, error) {
 		e.slots = newGate(e.spec.MaxInFlight*nw, e.policy)
 	}
 	e.isolated = e.spec.Isolated
-	isolatedSlots := 0
+	isolatedSlots, running := 0, 0
 	if e.isolated {
 		isolatedSlots = nw
+		if !e.spec.Classic { // PHP's own waits hold a classic thread: they would hold a place
+			running = e.spec.MaxRunning
+		}
 	}
-	if err := startIsolated(isolatedSlots); err != nil {
+	if err := startIsolated(isolatedSlots, running); err != nil {
 		return nil, err
 	}
 	e.workers = make([]atomic.Pointer[thread], nw)

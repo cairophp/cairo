@@ -35,6 +35,7 @@
 
 #include "alloc_trim.h"
 #include "cairo.h"
+#include "channel.h"
 #include "classic.h"
 #include "cserve.h"
 #include "module.h"
@@ -634,6 +635,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
+	cairo_channel_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;

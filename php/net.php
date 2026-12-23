@@ -148,7 +148,7 @@ namespace Cairo\Net {
         /** Writes all of $data; returns its length. */
         public function write(string $data): int
         {
-            $r = Net::call('net.write', ['id' => $this->id, 'data' => base64_encode($data), 'timeout' => $this->timeout]);
+            $r = Net::call('net.write', ['id' => $this->id, 'data' => $data, 'timeout' => $this->timeout]);
             return (int) $r['written'];
         }
 
@@ -170,7 +170,7 @@ namespace Cairo\Net {
         private function readMode(string $mode, int $max, string $eol = "\n"): array
         {
             $r = Net::call('net.read', ['id' => $this->id, 'mode' => $mode, 'max' => $max, 'eol' => $eol, 'timeout' => $this->timeout]);
-            return [base64_decode((string) $r['data']), (bool) ($r['eof'] ?? false)];
+            return [(string) $r['data'], (bool) ($r['eof'] ?? false)];
         }
     }
 
@@ -222,12 +222,12 @@ namespace Cairo\Net {
         public function readFrom(int $max = 65536, ?float $timeout = null): array
         {
             $r = Net::call('net.readFrom', ['id' => $this->id, 'max' => $max, 'timeout' => (float) $timeout]);
-            return [base64_decode((string) $r['data']), (string) $r['from']];
+            return [(string) $r['data'], (string) $r['from']];
         }
 
         public function writeTo(string $data, string $address, ?float $timeout = null): int
         {
-            $r = Net::call('net.writeTo', ['id' => $this->id, 'data' => base64_encode($data), 'address' => $address, 'timeout' => (float) $timeout]);
+            $r = Net::call('net.writeTo', ['id' => $this->id, 'data' => $data, 'address' => $address, 'timeout' => (float) $timeout]);
             return (int) $r['written'];
         }
 

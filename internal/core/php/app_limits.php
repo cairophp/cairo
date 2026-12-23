@@ -14,6 +14,7 @@ namespace Cairo {
     trait AppLimits
     {
         private int $maxInFlight = 0;
+        private int $maxRunning = 0;
         private int $maxRequests = 0;
         private int $maxMemory = 0;
         private float $newestFirstAfter = 0.1;
@@ -21,18 +22,44 @@ namespace Cairo {
         private float $timeSlice = 0.005;
 
         /**
-         * Backpressure: at most $n requests in flight per request thread (0,
-         * the default, means no cap). Further requests wait in Go, which costs
-         * a goroutine, not PHP memory, until one finishes or their context
-         * ends. Use it when each request holds a lot of memory.
+         * Backpressure: at most $requests requests in flight per request
+         * thread (0, the default, means no cap). Further requests wait in
+         * Go, which costs a goroutine, not PHP memory, until one finishes or
+         * their context ends. Use it when each request holds a lot of
+         * memory.
          */
-        public function maxInFlight(int $n): static
+        public function maxInFlight(int $requests): static
         {
             $this->own(__FUNCTION__);
-            if ($n < 0) {
+            if ($requests < 0) {
                 throw new \InvalidArgumentException('maxInFlight must be 0 or more');
             }
-            $this->maxInFlight = $n;
+            $this->maxInFlight = $requests;
+            return $this;
+        }
+
+        /**
+         * Isolated mode with more threads than CPUs: at most $threads
+         * request threads run a request at a time (0, the default: all of
+         * them). A thread that waits with its request (a database, an HTTP
+         * call, a sleep) gives its place to a request that waits for one,
+         * so an app can have the many threads that its waits want without
+         * having them all compute at once, which is what makes the slowest
+         * requests slower. Give it about the number of CPUs. A thread that
+         * wakes goes on at once, whatever runs then: $threads bounds the
+         * requests that begin, not the ones that come back from a wait. A
+         * call that waits where Cairo does not see it (an extension that is
+         * not on the non-blocking list) keeps its place meanwhile. No
+         * effect in fiber mode, and none in classic mode, where PHP's own
+         * waits hold their thread.
+         */
+        public function maxRunning(int $threads): static
+        {
+            $this->own(__FUNCTION__);
+            if ($threads < 0) {
+                throw new \InvalidArgumentException('maxRunning must be 0 or more');
+            }
+            $this->maxRunning = $threads;
             return $this;
         }
 

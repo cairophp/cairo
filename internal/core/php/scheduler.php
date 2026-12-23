@@ -568,6 +568,13 @@ namespace Cairo\Internal {
                         $after($id, $route);
                     }
                 }
+                // Before the thread is given its next request: what is
+                // collected can wait, and code of the next one would run
+                // beside it where requests run one at a time.
+                if ($early || $this->failed) {
+                    $this->failed = true;
+                    $this->collectAfterFailure($context);
+                }
                 if ($this->isolated && !$this->script) {
                     $this->endAlone();
                     // Only now does the thread get its next request: one
@@ -577,10 +584,6 @@ namespace Cairo\Internal {
                 }
                 $this->active--;
                 $this->served++;
-                if ($early || $this->failed) {
-                    $this->failed = true;
-                    $this->collectAfterFailure();
-                }
                 if (!$this->retireAsked && ($this->maxRequests > 0 || $this->maxMemory > 0)) {
                     $this->checkRecycle();
                 }
@@ -630,8 +633,14 @@ namespace Cairo\Internal {
          * descriptors. PHP frees cycles only after 10,000 possible roots, so
          * collect them now, at most once a second so a burst of failures does
          * not collect for each one.
+         *
+         * A destructor that runs then can wait (a statement tells its server
+         * that it is gone) or throw. $ctx, the request's context, has ended,
+         * and nothing above this would catch: the collection runs as cleanup
+         * does, under a context of its own for 5 s, and what it throws is
+         * logged.
          */
-        private function collectAfterFailure(): void
+        private function collectAfterFailure(Context $ctx): void
         {
             $now = hrtime(true) / 1e9;
             if ($now - $this->lastCollect < 1.0) {
@@ -639,7 +648,11 @@ namespace Cairo\Internal {
             }
             $this->failed = false;
             $this->lastCollect = $now;
-            gc_collect_cycles();
+            try {
+                $ctx->withoutCancel(5.0)->run(static fn (): int => gc_collect_cycles());
+            } catch (\Throwable $e) {
+                error_log('cairo: freeing what a failed request left failed: ' . $e);
+            }
         }
 
         /** @internal The handler registered as $id; a class given by name becomes an object, once per thread. */

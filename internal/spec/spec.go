@@ -16,6 +16,10 @@ type Spec struct {
 	// MaxInFlight caps the requests each PHP request thread holds at once
 	// (0: no cap). Requests over it wait in Go until one finishes.
 	MaxInFlight int `json:"max_in_flight"`
+	// MaxRunning: isolated mode, at most this many request threads run a
+	// request at a time (0: all of them). A thread that sleeps with its
+	// request gives its place to one that waits.
+	MaxRunning int `json:"max_running"`
 	// NewestFirstAfter: once the request that has waited longest for a PHP
 	// thread (isolated mode) or for a place of MaxInFlight has waited this
 	// many seconds, the newest one goes first (0: always the oldest).
@@ -57,7 +61,7 @@ func Parse(b []byte) (*Spec, error) {
 
 // Validate checks the core's part of the spec before anything is served.
 func (s *Spec) Validate() error {
-	if s.Threads < 0 || s.OffloadThreads < 0 || s.MaxInFlight < 0 {
+	if s.Threads < 0 || s.OffloadThreads < 0 || s.MaxInFlight < 0 || s.MaxRunning < 0 {
 		return fmt.Errorf("threads must be 'auto' or a positive number")
 	}
 	for _, wait := range []float64{s.NewestFirstAfter, s.MaxQueueWait} {

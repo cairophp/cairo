@@ -53,6 +53,7 @@ offload_threads: auto
 
 limits:
   max_in_flight: 0             # 0: no limit
+  max_running: 0               # isolated mode: threads that run at a time; 0: all
   max_queue_wait: 5s
   newest_first_after: 100ms
   max_requests: 10000          # recycle a thread after it served this many

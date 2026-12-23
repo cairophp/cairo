@@ -69,6 +69,10 @@ typedef struct cairo_extension {
 // the engine boots: nothing guards the table.
 int cairo_extension_add(const cairo_extension *ext);
 
+// The allocator's freed memory, given back to the system:
+// cairo_alloc_trim() and cairo_alloc_trims(), for internal/sapi/alloctrim.go.
+#include "alloc_trim.h"
+
 // How an extension gets the attention of a request thread that is running
 // PHP: its Go code calls Engine.InterruptThread() with the thread's id, and
 // at its next safe point (a loop back-edge or a call) that thread runs the

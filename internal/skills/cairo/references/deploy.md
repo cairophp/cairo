@@ -23,7 +23,7 @@ The release binary has: bcmath bz2 calendar ctype curl date dom exif
 fileinfo filter gd gmp hash iconv intl json mbstring mysqli mysqlnd openssl
 pcntl (scripts only) pcre PDO pdo_mysql pdo_pgsql pdo_sqlite posix random
 session SimpleXML sockets sodium sqlite3 tokenizer xml xmlreader xmlwriter
-zip zlib, and OPcache (JIT `tracing` on by default where built in). It
+zip zlib, and OPcache (the tracing JIT on by default where built in). It
 cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
 
 ## More extensions
@@ -97,7 +97,11 @@ display_errors = Off
 `Middleware::timeout()`. `mysqlnd.collect_statistics` is off unless `php.ini`
 turns it on (its counters take a process-wide lock). PHP's log lines go to Cairo's stderr log with
 `source=php` unless `error_log` names a file. `CAIRO_OPCACHE=0` disables
-opcache; `opcache.jit = disable` turns the JIT off.
+opcache; `opcache.jit = disable` turns the JIT off. From PHP 8.4 the default
+is `opcache.jit = 1054` (the tracing JIT with no locals in registers): do not
+set `opcache.jit = tracing` or `on` in an app's `php.ini`, PHP 8.4 to 8.6 can
+then hand a `catch` a stale local after a built-in function throws
+(php-src#24445).
 
 ## Threads and memory
 

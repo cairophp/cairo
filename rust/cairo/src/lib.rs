@@ -76,6 +76,7 @@ mod error;
 mod route;
 mod ser;
 mod slots;
+mod thread_key;
 pub mod wire;
 
 #[doc(hidden)]

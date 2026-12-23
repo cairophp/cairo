@@ -1103,6 +1103,14 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	}
 	cairo_hardlimit_request(false);
 	cairo_persistent_close();
+#if PHP_VERSION_ID >= 80400
+	// PHP 8.4 to 8.6 free the lists that zend_dtoa() keeps for the thread
+	// (EG(strtod_state)) only when the process ends: each thread that was
+	// replaced left about 300 bytes. PHP's own fix (GH-26008, in its next
+	// releases) then finds them empty. Not before 8.4, where the lists are
+	// the process's and the call frees the mutexes every thread takes.
+	zend_shutdown_strtod();
+#endif
 	ts_free_thread();
 	return status;
 }

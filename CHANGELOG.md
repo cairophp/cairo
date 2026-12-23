@@ -19,6 +19,23 @@ change the PHP API; patch versions do not.
   JIT without the locals it kept in CPU registers, which measured within 1%
   of the CPU of a plain, a Laravel and a Symfony page. A `php.ini` that
   sets `opcache.jit = tracing` itself keeps PHP's behaviour.
+- A request of which something failed no longer ends its PHP thread when
+  what it left behind is freed. Cairo has PHP collect the cycles such a
+  request leaves once it is over, and what is freed then can wait (a
+  statement that PostgreSQL prepared tells the server that it is gone) or
+  throw (a destructor): the wait was refused, because the request's context
+  had ended, and either way the thread ended with a fatal error, and the
+  other requests it held failed with it. The collection now runs as cleanup
+  does, with five seconds of its own (`withoutCancel()`), what it throws is
+  logged, and in isolated mode it is over before the thread takes its next
+  request.
+- `DateTime::getLastErrors()` (and `date_get_last_errors()`) is each
+  request's own in fiber and isolated mode, as the last error of PHP's
+  other calls is since 0.19: a request whose time slice ended, or that
+  waited, between parsing a date and asking for its errors could read those
+  of another request's date.
+- A binary whose PHP has no ext/libxml no longer crashes when a request's
+  kept last errors are dropped.
 - `install.sh` with a `gh` that cannot check an attestation (one from
   before `gh attestation verify --source-digest`, such as the 2.46 of
   Ubuntu's package) says that the check could not be made and installs by

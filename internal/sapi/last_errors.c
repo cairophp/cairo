@@ -69,6 +69,7 @@ typedef struct {
 	cairo_intl_errors *intl;
 	cairo_mysqli_errors *mysqli;
 	cairo_errno_global *sockets, *posix;
+	zend_date_globals *date;
 } extension_globals;
 static __thread extension_globals seen;
 
@@ -81,6 +82,7 @@ static extension_globals *globals(void)
 		seen.mysqli = globals_of("mysqli", sizeof(cairo_mysqli_errors));
 		seen.sockets = globals_of("sockets", sizeof(cairo_errno_global));
 		seen.posix = globals_of("posix", sizeof(cairo_errno_global));
+		seen.date = globals_of("date", sizeof(zend_date_globals));
 		pthread_once(&xml2_once, find_xml2);
 		if (xml2.own != NULL) {
 			xml2_own = xml2.own();
@@ -95,6 +97,7 @@ static void take_xml(cairo_last_errors *into)
 	cairo_libxml_errors *g = globals()->xml;
 	into->xml = g != NULL && g->error_list != NULL;
 	if (g == NULL) {
+		into->xml_message = (smart_str){0};   // drop() frees it
 		return;
 	}
 	into->xml_message = g->error_buffer;
@@ -309,6 +312,50 @@ static void give_errnos(cairo_last_errors *from)
 	}
 }
 
+// What the last parse of a date said (DateTime::getLastErrors(), which
+// Carbon reads after every date it makes from a format): timelib's list,
+// which PHP builds on its own allocator, so it is the request's memory.
+// timelib's own function for it is not one that libphp exports.
+static void free_date(timelib_error_container *e)
+{
+	if (e == NULL) {
+		return;
+	}
+	for (int i = 0; i < e->warning_count; i++) {
+		efree(e->warning_messages[i].message);
+	}
+	for (int i = 0; i < e->error_count; i++) {
+		efree(e->error_messages[i].message);
+	}
+	if (e->warning_messages != NULL) {
+		efree(e->warning_messages);
+	}
+	if (e->error_messages != NULL) {
+		efree(e->error_messages);
+	}
+	efree(e);
+}
+
+static void take_date(cairo_last_errors *into)
+{
+	zend_date_globals *g = globals()->date;
+	into->date = g != NULL ? g->last_errors : NULL;
+	if (g != NULL) {
+		g->last_errors = NULL;
+	}
+}
+
+static void give_date(cairo_last_errors *from)
+{
+	zend_date_globals *g = globals()->date;
+	if (g == NULL) {
+		free_date(from->date);
+		return;
+	}
+	free_date(g->last_errors);
+	g->last_errors = from->date;
+}
+
 // What a switch between requests could not take is cleared: the request
 // that runs next reads none of it, and the one it was left by loses it.
 static void forget_xml(void)
@@ -348,6 +395,7 @@ static void forget(void)
 	give_intl(&none);
 	give_mysqli(&none);
 	give_errnos(&none);
+	give_date(&none);
 #if PHP_VERSION_ID >= 80600
 	php_json_error_details_clear(&JSON_G(error_details));
 #else
@@ -393,6 +441,7 @@ cairo_last_errors *cairo_last_errors_take(void)
 	take_intl(into);
 	take_mysqli(into);
 	take_errnos(into);
+	take_date(into);
 	return into;
 }
 
@@ -416,6 +465,7 @@ static void give(cairo_last_errors *from)
 	give_intl(from);
 	give_mysqli(from);
 	give_errnos(from);
+	give_date(from);
 }
 
 // Lets go of what a state holds. After a fatal error the request's memory
@@ -437,6 +487,7 @@ static void drop(cairo_last_errors *e, bool request_memory)
 		if (e->mysqli_message != NULL) {
 			efree(e->mysqli_message);
 		}
+		free_date(e->date);
 	} else if (e->xml && e->xml_errors.dtor != NULL) {
 		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
 			e->xml_errors.dtor(el->data);   // libxml's own strings
@@ -508,6 +559,9 @@ static bool empty(void)
 		return false;
 	}
 	if ((sockets != NULL && sockets->last_error != 0) || (posix != NULL && posix->last_error != 0)) {
+		return false;
+	}
+	if (g->date != NULL && g->date->last_errors != NULL) {
 		return false;
 	}
 	// libxml2's own: a read of its code where the thread's error is known

@@ -30,6 +30,32 @@ final class Boot
     public static array $leak = [];
     /** How many requests wait in /slow on this thread. */
     public static int $waiting = 0;
+    /** How many objects of /leftover waited in their destructor and went on. */
+    public static int $freed = 0;
+}
+
+/** What /leftover leaves in a cycle, for PHP's collector to free. */
+final class Leftover
+{
+    private self $cycle;
+
+    public function __construct(private readonly bool $throws)
+    {
+        $this->cycle = $this;
+    }
+
+    public function __destruct()
+    {
+        if ($this->throws) {
+            throw new RuntimeException('thrown by a destructor');
+        }
+        // As a statement does that tells its server it is gone: a wait for
+        // an answer, here one that takes 10 ms and does not come.
+        [$here, $there] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        stream_set_timeout($here, 0, 10_000);
+        fread($here, 1);
+        Boot::$freed++;
+    }
 }
 Boot::$id = bin2hex(random_bytes(6));
 usleep((int) getenv('CAIRO_BOOT_MS') * 1000);
@@ -138,6 +164,33 @@ $http->get('/exit/after', function (): Response {
     });
     return Response::text(Boot::$id);
 });
+
+// A request that leaves an object in a cycle, and a task of which failed:
+// Cairo has PHP collect such cycles when the request is over, after its
+// context has ended. What is freed then waits (?leaves=waits: a destructor;
+// ?leaves=statement: a statement that PostgreSQL has prepared, which tells
+// the server that it is gone) or throws (?leaves=throws): neither ends the
+// thread, and the wait is one that cleanup may make.
+$http->get('/leftover', function (Request $req): Response {
+    if ($req->query('leaves') === 'statement') {
+        $pdo = new PDO((string) getenv('CAIRO_TEST_PGSQL'), (string) getenv('CAIRO_TEST_PGSQL_USER'), (string) getenv('CAIRO_TEST_PGSQL_PASSWORD'), [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::PGSQL_ATTR_DISABLE_PREPARES => false,
+        ]);
+        $held = new ArrayObject();
+        $held['cycle'] = $held;
+        $held['statement'] = $pdo->prepare('SELECT 1');
+        $held['statement']->execute();
+    } else {
+        new Leftover($req->query('leaves') === 'throws');
+    }
+    try {
+        await(async(static fn () => throw new RuntimeException('a task that fails')));
+    } catch (RuntimeException) {
+    }
+    return Response::text(Boot::$id);
+});
+$http->get('/freed', fn (): Response => Response::text((string) Boot::$freed));
 
 // Its client leaves, and it still has work to do: PHP for a while, then a
 // question to Go, which answers that the request is over. A server that is

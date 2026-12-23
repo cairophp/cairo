@@ -7,6 +7,23 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- **A time slice ends in a loop that the JIT compiled in pieces.** PHP
+  takes the end of a slice at a jump, as a function begins and after a
+  call, and code that the JIT compiled as traces which hand over to one
+  another (a loop that calls methods which were compiled before it) has
+  one such place left: where a function of PHP's own returns. No fiber gave
+  way there, so a request in such a loop kept its thread until the loop was
+  done, and every request that had begun on that thread waited for it. A
+  fiber now gives way there too (from PHP 8.4, where PHP takes the
+  interrupt before the function's frame is gone, and not where another call
+  follows at once, as `json_last_error()` follows `json_decode()`). Beside
+  one request after another of half a second in such a loop, a light page
+  on the same two threads had a 99th percentile of 1.0 to 1.4 s and has 9
+  ms, and was answered 11,000 to 12,000 times in 6 s where it was 73 to
+  5,000 times; beside requests that gave way before, it measured the same.
+
 ### Fixed
 
 - A `catch` reads what the local variables of its function held when the

@@ -154,6 +154,21 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A server no longer freezes for a minute or two as it starts, which a
+  binary built with Go 1.27 did on rare starts. Before Go 1.28 the runtime
+  looks once at the threads that are in C when it stops the program (for a
+  collection, or to set the number of its threads, which a server does as
+  it starts), and can miss one: a thread that is on its way into C just
+  then, or one that its monitor looks at in the same moment. The stop then
+  waits for the monitor, which sleeps until the next timer of Go's, a
+  minute with none. One timer is now always pending, so such a stop ends
+  within about a second. Measured on builds whose runtime was slowed at
+  either place for the test: a start froze for 121 s and for 60 s, and with
+  the timer every one of 210 such starts answered, the slowest after 1.5 s.
+  A running server could be held the same way when a thread of its went to
+  rest at that moment, which a small program showed and no server did. An
+  idle server wakes 6 more times a second for the timer (0.15 ms of CPU a
+  second), and a build with Go 1.28 has none.
 - A `catch` reads what the local variables of its function held when the
   exception was thrown, also in code that PHP's JIT compiled. With the
   server's default JIT on PHP 8.4 and newer, a `catch` could read an old

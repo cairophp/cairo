@@ -706,7 +706,17 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 #ifdef HAVE_JIT
 		// PHP 8.4 turned opcache's JIT off by default; a long-lived server
 		// gains from it (Laravel isolated +12%, a real GET +5 to 12%).
+#if PHP_VERSION_ID >= 80400
+		// "tracing" (1254) without its second digit, the locals that a trace
+		// keeps in registers: PHP 8.4's JIT does not store them when a
+		// function of PHP's own throws inside the trace, and the catch reads
+		// what a local held before, or finds it unset (php/php-src#24445).
+		// The server's pages cost the same without (within 1% of CPU on a
+		// plain, a Laravel and a Symfony page).
+		{"opcache.jit", "1054"},
+#else
 		{"opcache.jit", "tracing"},
+#endif
 		{"opcache.jit_buffer_size", "64M"},
 #endif
 	};

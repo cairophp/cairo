@@ -131,7 +131,7 @@ fi
 # that the build left running there: root reads and removes what is in it
 # with builder's rights (builder, take), never through a name of it.
 as_builder() {
-  local work input
+  local input
   local -a args=()
   for input in "$lock" "$rust" ${modules[@]+"${modules[@]}"}; do
     case "$input" in
@@ -141,6 +141,8 @@ as_builder() {
           } ;;
     esac
   done
+  # No local of this function: when the build fails, the script ends from
+  # outside it, and the trap would find a local gone and leave the folder.
   work="$(mktemp -d)"
   trap 'builder rm -rf -- "$work"' EXIT
   chown builder: "$work"

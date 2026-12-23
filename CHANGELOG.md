@@ -14,6 +14,10 @@ change the PHP API; patch versions do not.
   Ubuntu's package) says that the check could not be made and installs by
   `SHA256SUMS`, as it does with no `gh`; `CAIRO_REQUIRE_ATTESTATION=1`
   still refuses.
+- The builder removes the folder it made for a build when the build
+  failed too. Started as root, as `docker run` starts it, `cairo-build`
+  left that folder behind, with what the build had written there, and
+  ended with `work: unbound variable` after the build's own error.
 - A server whose binary has a Rust library no longer ends as it starts
   with `fatal runtime error: out of TLS keys`. A static binary has 128
   thread keys for the process, PHP 8.5 and newer take three of them for

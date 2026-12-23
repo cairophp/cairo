@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::describe::{self, Kind, Param};
 use crate::route::{self, Answer};
 use crate::slots::{self, Slots};
-use crate::{sys, wire, Context, Error, Request, Response};
+use crate::{sys, thread_key, wire, Context, Error, Request, Response};
 
 /// The most parameters a call with numbers alone has (`funcs.MaxSlots`).
 const MAX_SLOTS: usize = 8;
@@ -48,6 +48,7 @@ pub unsafe fn init(host: *const sys::Host) -> bool {
         return false;
     }
     HOST.store(host.cast_mut(), Ordering::Release);
+    thread_key::take();
     true
 }
 

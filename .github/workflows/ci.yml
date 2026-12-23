@@ -102,6 +102,10 @@ jobs:
           cargo fmt --manifest-path rust/cairo/Cargo.toml --check
           cargo clippy --manifest-path rust/cairo/Cargo.toml --locked --all-targets -- -D warnings
           cargo test --manifest-path rust/cairo/Cargo.toml --locked
+          # A static binary is built on musl, where the standard library
+          # needs its thread key for more (rust/cairo/tests/thread_key.rs).
+          rustup target add x86_64-unknown-linux-musl
+          cargo test --manifest-path rust/cairo/Cargo.toml --locked --target x86_64-unknown-linux-musl --test thread_key
           scripts/rust-lib.sh examples/native-rust
       # CAIRO_TEST_RUST: the tests' binary has the Rust functions too
       # (test/native_rust_test.go).

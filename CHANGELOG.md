@@ -18,6 +18,15 @@ change the PHP API; patch versions do not.
   failed too. Started as root, as `docker run` starts it, `cairo-build`
   left that folder behind, with what the build had written there, and
   ended with `work: unbound variable` after the build's own error.
+- A server whose binary has a Rust library no longer ends as it starts
+  with `fatal runtime error: out of TLS keys`. A static binary has 128
+  thread keys for the process, PHP 8.5 and newer take three of them for
+  each PHP thread (an OpenSSL context of its own) until none is left, and
+  Rust's standard library made the one it needs when a thread first needed
+  it: with about 38 PHP threads or more, that was sometimes too late. The
+  crate takes the key as the library starts, so the fix is in a library
+  that is built on this release's crate. The PHP threads that found no key
+  share OpenSSL's default context, as every thread does on PHP 8.4.
 
 ## [0.19.0] - 2026-12-22
 

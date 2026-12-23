@@ -124,13 +124,15 @@ change the PHP API; patch versions do not.
   waits for that turn's end, a few milliseconds at most: a file beside a
   Laravel server at full load had a median of 0.43 ms where it had 0.13,
   and a light page beside requests that compute was answered 13% less
-  often. Measured on Linux 6.18 and 7.0, not on kernels before 6.6 or
-  under a container's CPU limit. A policy that the server was
-  started with (`chrt`, a systemd unit's `CPUSchedulingPolicy`) is left as
-  it is, a kernel or a sandbox that refuses has the server say so and run
-  as before, as does a `/proc` that belongs to another pid namespace than
-  the server's, and the programs an app starts inherit the policy
-  (`chrt -o 0 program` starts one under the normal policy).
+  often. In a container limited to one CPU, with 2 PHP threads, a plain
+  page cost 9% less CPU a request and a Laravel page was unchanged.
+  Measured on Linux 6.18 and 7.0, not on kernels before 6.6. A policy that
+  the server was started with (`chrt`, a systemd unit's
+  `CPUSchedulingPolicy`) is left as it is, a kernel or a sandbox that
+  refuses has the server say so and run as before, as does a `/proc` that
+  belongs to another pid namespace than the server's, and the programs an
+  app starts inherit the policy (`chrt -o 0 program` starts one under the
+  normal policy).
   `--sched-batch=false` or `CAIRO_SCHED_BATCH=off` turns it off.
 
 ### Fixed

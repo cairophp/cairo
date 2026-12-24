@@ -471,6 +471,7 @@ OWN_FN_ void own_array_init_size_(zval *z, uint32_t size) { array_init_size(z, s
 OWN_FN_ void own_stream_to_zval_(php_stream *stream, zval *z) { php_stream_to_zval(stream, z); }
 
 #include "own_mem.h"
+#include "own_walk.h"
 
 // ---- text that is built (smart_str) -----------------------------------------
 

@@ -24,6 +24,13 @@
 #include "tls_options.h"
 #include "wire.h"
 #include "_cgo_export.h"
+#include "own.h"
+
+// unsafe: each writes its error as a C.CString() for its caller to free, or
+// leaves the place as it is (hookops.go).
+FILLS_LIBC(goDialTLS);
+FILLS_LIBC(goStartTLS);
+FILLS_LIBC(goStopTLS);
 
 // What a hooked ops table is for. TLS streams are plain sockets to Go, which
 // does the TLS; the kind also carries the protocol version the transport
@@ -51,8 +58,9 @@ static const php_stream_ops *find_orig_ops(const php_stream_ops *hooked)
 
 // Hooks::wait and Hooks::waitPgsql as this PHP request found them at its first wait: a wait is too
 // frequent to look the method up by its name each time. The class is the
-// request's, so its end forgets it (cairo_socket_request_end()).
-static __thread zend_function *wait_fn, *wait_pgsql_fn;
+// request's, so its end forgets it.
+REQUEST_PTR(zend_function *, wait_fn);
+REQUEST_PTR(zend_function *, wait_pgsql_fn);
 
 // The tick of cairo_mono_ns()'s clock that comes timeout seconds after now.
 // INT64_MAX, which never comes, for no timeout (below 0) and for one that
@@ -100,9 +108,9 @@ static int wait_on_stack(int fd, int write, double timeout)
 
 bool cairo_hook_ended(void)
 {
-	zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context\\ContextException"), 0);
-	zend_class_entry *ended = zend_lookup_class_ex(name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
-	zend_string_release(name);
+	OWN_STR(name);
+	str_set_lit(&name, "Cairo\\Context\\ContextException");
+	zend_class_entry *ended = zend_lookup_class_ex(str_of(&name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
 	return ended != NULL && EG(exception) != NULL && instanceof_function(EG(exception)->ce, ended);
 }
 
@@ -113,9 +121,9 @@ int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 	}
 	zend_function **fn = pgsql ? &wait_pgsql_fn : &wait_fn;
 	if (*fn == NULL) {
-		zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Internal\\Hooks"), 0);
-		zend_class_entry *hooks = zend_lookup_class(name);
-		zend_string_release(name);
+		OWN_STR(name);
+		str_set_lit(&name, "Cairo\\Internal\\Hooks");
+		zend_class_entry *hooks = zend_lookup_class(str_of(&name));
 		*fn = hooks == NULL ? NULL : pgsql
 			? zend_hash_str_find_ptr(&hooks->function_table, ZEND_STRL("waitpgsql"))
 			: zend_hash_str_find_ptr(&hooks->function_table, ZEND_STRL("wait"));
@@ -123,20 +131,15 @@ int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 			return 0;
 		}
 	}
-	zend_function *wait = *fn;
-	zval args[3], retval;
-	ZVAL_LONG(&args[0], (zend_long)fd);
-	ZVAL_BOOL(&args[1], write);
-	ZVAL_DOUBLE(&args[2], timeout);
-	ZVAL_UNDEF(&retval);
-	zend_call_known_function(wait, NULL, wait->common.scope, &retval, 3, args, NULL);
-	if (EG(exception) != NULL) {
-		zval_ptr_dtor(&retval);
+	OWN_ARGS(args, 3);
+	ZVAL_LONG(arg(args, 0), (zend_long)fd);
+	ZVAL_BOOL(arg(args, 1), write);
+	ZVAL_DOUBLE(arg(args, 2), timeout);
+	OWN_VAL(retval);
+	if (!own_call_known(*fn, NULL, args, &retval)) {
 		return cairo_hook_ended() ? -2 : -4;
 	}
-	int out = Z_TYPE(retval) == IS_LONG ? (int)Z_LVAL(retval) : 0;
-	zval_ptr_dtor(&retval);
-	return out;
+	return Z_TYPE_P(val_of(&retval)) == IS_LONG ? (int)Z_LVAL_P(val_of(&retval)) : 0;
 }
 
 void cairo_hook_cut(int fd)
@@ -171,51 +174,54 @@ static void cairo_connect_result(php_netstream_data_t *sock, php_stream_xport_pa
 	}
 	xparam->outputs.returncode = -1;
 	xparam->outputs.error_code = ECONNREFUSED;
-	if (xparam->want_errortext) {
-		xparam->outputs.error_text = Z_TYPE_P(result) == IS_STRING
-			? zend_string_copy(Z_STR_P(result))
-			: zend_string_init("connect failed", sizeof("connect failed") - 1, 0);
+	if (!xparam->want_errortext) {
+		return;
+	}
+	if (Z_TYPE_P(result) == IS_STRING) {
+		str_share(&xparam->outputs.error_text, Z_STR_P(result));
+	} else {
+		str_set_lit(&xparam->outputs.error_text, "connect failed");
+	}
+}
+
+// What Go answered a call of this thread with, as the hooks answer a fiber:
+// the descriptor, or why there is none.
+static void go_answer(zval *result, int fd, const char *why, const char *otherwise)
+{
+	if (fd >= 0) {
+		ZVAL_LONG(result, fd);
+	} else {
+		ZVAL_STRING(result, why != NULL ? why : otherwise);
 	}
 }
 
 // What a TLS call that this thread waits for asks Go: req with opts under
 // "tls", in internal/wire's form, which carries a string's bytes as they
-// are (a name, a path or a passphrase need not be UTF-8). FAILURE for one
-// that cannot cross, which then is not asked for at all; out is the
-// caller's to free either way.
-static int tls_request(zval *req, zval *opts, smart_str *out)
+// are (a name, a path or a passphrase need not be UTF-8). false for one
+// that cannot cross, which then is not asked for at all.
+static bool tls_request(zval *req, zval *opts, smart_str *out)
 {
-	Z_ADDREF_P(opts);
-	add_assoc_zval(req, "tls", opts);
-	int ok = cairo_wire_encode(Z_ARRVAL_P(req), out);
-	zval_ptr_dtor(req);
-	return ok == SUCCESS && ZSTR_LEN(out->s) <= INT_MAX ? SUCCESS : FAILURE;
+	arr_put_shared(req, "tls", opts);
+	return cairo_wire_encode(Z_ARRVAL_P(req), out) == SUCCESS && out->s != NULL && ZSTR_LEN(out->s) <= INT_MAX;
 }
 
 // Connects a TLS stream without a fiber: Go dials and handshakes while this
 // thread waits.
 static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_param *xparam, double timeout, zval *opts)
 {
-	smart_str wire = {0};
-	zval req;
-	array_init(&req);
-	add_assoc_stringl(&req, "address", xparam->inputs.name, xparam->inputs.namelen);
-	add_assoc_double(&req, "timeout", timeout);
-	char *errmsg = NULL;
+	OWN_VAL(req);
+	array_init(val_of(&req));
+	add_assoc_stringl(val_of(&req), "address", xparam->inputs.name, xparam->inputs.namelen);
+	add_assoc_double(val_of(&req), "timeout", timeout);
+	OWN_TEXT(wire);
+	OWN_LIBC(char, why);
 	int fd = -1;
-	if (tls_request(&req, opts, &wire) == SUCCESS) {
-		fd = goDialTLS(ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+	if (tls_request(val_of(&req), opts, text_of(&wire))) {
+		fd = goDialTLS(text_span_int(&wire), libc_out(why, goDialTLS));
 	}
-	smart_str_free(&wire);
-	zval result;
-	if (fd >= 0) {
-		ZVAL_LONG(&result, fd);
-	} else {
-		ZVAL_STRING(&result, errmsg != NULL ? errmsg : "TLS connect failed");
-	}
-	free(errmsg);
-	cairo_connect_result(sock, xparam, &result);
-	zval_ptr_dtor(&result);
+	OWN_VAL(result);
+	go_answer(val_of(&result), fd, libc_of(why), "TLS connect failed");
+	cairo_connect_result(sock, xparam, val_of(&result));
 }
 
 // The crypto method that a TLS transport's name asks for, 0 for the
@@ -262,10 +268,9 @@ static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_s
 	if (xparam->inputs.timeout != NULL) {
 		timeout = (double)xparam->inputs.timeout->tv_sec + (double)xparam->inputs.timeout->tv_usec / 1e6;
 	}
-	zval opts;
-	ZVAL_UNDEF(&opts);
+	OWN_VAL(opts);
 	if (is_tls) {
-		cairo_tls_options(stream, tls_method(kind), &opts);
+		cairo_tls_options(stream, tls_method(kind), val_of(&opts));
 	}
 	// Options Go's dialer does not take (a local bind address): let PHP do it.
 	if (!is_tls && (EG(active_fiber) == NULL || (kind == SOCK_TCP && PHP_STREAM_CONTEXT(stream)
@@ -273,45 +278,33 @@ static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_s
 		return 0;
 	}
 	if (EG(active_fiber) == NULL) {
-		cairo_tls_connect_sync(sock, xparam, timeout, &opts);
-		zval_ptr_dtor(&opts);
+		cairo_tls_connect_sync(sock, xparam, timeout, val_of(&opts));
 		return 1;
 	}
-	zval fname, args[4], retval;
-	ZVAL_STRING(&fname, "Cairo\\Internal\\Hooks::connect");
-	ZVAL_STRING(&args[0], is_tls ? "tls" : kind == SOCK_UNIX ? "unix" : "tcp");
-	ZVAL_STRINGL(&args[1], xparam->inputs.name, xparam->inputs.namelen);
-	ZVAL_DOUBLE(&args[2], timeout);
+	OWN_ARGS(args, 4);
+	ZVAL_STRING(arg(args, 0), is_tls ? "tls" : kind == SOCK_UNIX ? "unix" : "tcp");
+	ZVAL_STRINGL(arg(args, 1), xparam->inputs.name, xparam->inputs.namelen);
+	ZVAL_DOUBLE(arg(args, 2), timeout);
 	if (is_tls) {
-		ZVAL_COPY(&args[3], &opts);
+		val_share(arg(args, 3), &opts);
 	} else {
-		array_init(&args[3]);
+		array_init(arg(args, 3));
 	}
-	ZVAL_UNDEF(&retval);
-	int rc = call_user_function(NULL, NULL, &fname, &retval, 4, args);
-	zval_ptr_dtor(&fname);
-	zval_ptr_dtor(&args[0]);
-	zval_ptr_dtor(&args[1]);
-	zval_ptr_dtor(&args[3]);
+	OWN_VAL(retval);
+	bool returned = own_call("Cairo\\Internal\\Hooks::connect", args, &retval);
 	if (EG(exception) != NULL) {
-		zval_ptr_dtor(&retval);
-		zval_ptr_dtor(&opts);
 		xparam->outputs.returncode = -1;
 		return 1;
 	}
-	if (rc != SUCCESS || Z_TYPE(retval) == IS_NULL || Z_TYPE(retval) == IS_UNDEF) {
-		zval_ptr_dtor(&retval);
+	if (!returned || Z_TYPE_P(val_of(&retval)) == IS_NULL || Z_TYPE_P(val_of(&retval)) == IS_UNDEF) {
 		if (is_tls) {
 			// Hooks are off: still TLS through Go, just blocking.
-			cairo_tls_connect_sync(sock, xparam, timeout, &opts);
-			zval_ptr_dtor(&opts);
+			cairo_tls_connect_sync(sock, xparam, timeout, val_of(&opts));
 			return 1;
 		}
 		return 0;
 	}
-	zval_ptr_dtor(&opts);
-	cairo_connect_result(sock, xparam, &retval);
-	zval_ptr_dtor(&retval);
+	cairo_connect_result(sock, xparam, val_of(&retval));
 	return 1;
 }
 
@@ -325,23 +318,24 @@ static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_s
 
 // The method passed to STREAM_XPORT_CRYPTO_OP_SETUP, for the ENABLE call that
 // stream_socket_enable_crypto() makes right after it on the same thread.
-static __thread php_stream *crypto_setup_stream;
+REQUEST_PTR(php_stream *, crypto_setup_stream);
 static __thread int crypto_setup_method;
 
 // The peer's host name, from the stream's "host:port" or "tcp://host:port".
-static zend_string *crypto_peer_host(php_stream *stream)
+static void crypto_peer_host(php_stream *stream, str_slot *host)
 {
 	const char *p = stream->orig_path != NULL ? stream->orig_path : "";
 	const char *scheme = strstr(p, "://");
 	if (scheme != NULL) {
 		p = scheme + 3;
 	}
-	if (*p == '[') {
-		const char *end = strchr(p, ']');
-		return end != NULL ? zend_string_init(p + 1, end - p - 1, 0) : zend_string_init(p, strlen(p), 0);
+	const char *end = *p == '[' ? strchr(p, ']') : NULL;
+	if (end != NULL) {
+		str_set(host, p + 1, end - p - 1);
+		return;
 	}
-	const char *colon = strrchr(p, ':');
-	return zend_string_init(p, colon != NULL ? (size_t)(colon - p) : strlen(p), 0);
+	const char *colon = *p == '[' ? NULL : strrchr(p, ':');
+	str_set(host, p, colon != NULL ? (size_t)(colon - p) : strlen(p));
 }
 
 static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *sock, int method)
@@ -350,9 +344,10 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		php_error_docref(NULL, E_WARNING, "Cairo supports TLS only as a client");
 		return -1;
 	}
-	zval opts;
-	cairo_tls_options(stream, method, &opts);
-	zend_string *host = crypto_peer_host(stream);
+	OWN_VAL(opts);
+	cairo_tls_options(stream, method, val_of(&opts));
+	OWN_STR(host);
+	crypto_peer_host(stream, str_out(&host));
 	double timeout = -1;
 	if (sock->timeout.tv_sec != -1) {
 		timeout = (double)sock->timeout.tv_sec + (double)sock->timeout.tv_usec / 1e6;
@@ -361,49 +356,35 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 	int fl = fcntl(fd, F_GETFL);
 	int fdfl = fcntl(fd, F_GETFD);
 
-	zval result;
-	ZVAL_UNDEF(&result);
+	OWN_VAL(answer);
+	zval *result = val_of(&answer);
 	if (EG(active_fiber) != NULL) {
-		zval fname, args[4];
-		ZVAL_STRING(&fname, "Cairo\\Internal\\Hooks::startTLS");
-		ZVAL_LONG(&args[0], fd);
-		ZVAL_STR_COPY(&args[1], host);
-		ZVAL_DOUBLE(&args[2], timeout);
-		ZVAL_COPY(&args[3], &opts);
-		int rc = call_user_function(NULL, NULL, &fname, &result, 4, args);
-		zval_ptr_dtor(&fname);
-		zval_ptr_dtor(&args[1]);
-		zval_ptr_dtor(&args[3]);
-		if (rc != SUCCESS) {
-			zval_ptr_dtor(&result);
-			ZVAL_UNDEF(&result);
+		OWN_ARGS(args, 4);
+		ZVAL_LONG(arg(args, 0), fd);
+		val_set_str_shared(arg(args, 1), str_of(&host));
+		ZVAL_DOUBLE(arg(args, 2), timeout);
+		val_share(arg(args, 3), &opts);
+		if (!own_call("Cairo\\Internal\\Hooks::startTLS", args, &answer)) {
+			val_drop(&answer);
 		}
 	}
-	if (EG(exception) == NULL && (Z_TYPE(result) == IS_UNDEF || Z_TYPE(result) == IS_NULL)) {
-		zval req;
-		array_init(&req);
-		add_assoc_str(&req, "host", zend_string_copy(host));
-		add_assoc_double(&req, "timeout", timeout);
-		smart_str wire = {0};
-		char *errmsg = NULL;
+	if (EG(exception) == NULL && (Z_TYPE_P(result) == IS_UNDEF || Z_TYPE_P(result) == IS_NULL)) {
+		OWN_VAL(req);
+		array_init(val_of(&req));
+		arr_put_str(val_of(&req), "host", &host);
+		add_assoc_double(val_of(&req), "timeout", timeout);
+		OWN_TEXT(wire);
+		OWN_LIBC(char, why);
 		int nfd = -1;
-		if (tls_request(&req, &opts, &wire) == SUCCESS) {
-			nfd = goStartTLS(fd, ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+		if (tls_request(val_of(&req), val_of(&opts), text_of(&wire))) {
+			nfd = goStartTLS(fd, text_span_int(&wire), libc_out(why, goStartTLS));
 		}
-		smart_str_free(&wire);
-		if (nfd >= 0) {
-			ZVAL_LONG(&result, nfd);
-		} else {
-			ZVAL_STRING(&result, errmsg != NULL ? errmsg : "TLS handshake failed");
-		}
-		free(errmsg);
+		go_answer(result, nfd, libc_of(why), "TLS handshake failed");
 	}
-	zend_string_release(host);
-	zval_ptr_dtor(&opts);
 
 	int out = -1;
-	if (Z_TYPE(result) == IS_LONG && Z_LVAL(result) >= 0) {
-		int nfd = (int)Z_LVAL(result);
+	if (Z_TYPE_P(result) == IS_LONG && Z_LVAL_P(result) >= 0) {
+		int nfd = (int)Z_LVAL_P(result);
 		if (dup2(nfd, fd) >= 0) {
 			out = 1;
 			cairo_tls_capture(stream, fd);
@@ -411,8 +392,8 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 			php_error_docref(NULL, E_WARNING, "SSL: could not swap the socket: %s", strerror(errno));
 		}
 		close(nfd);
-	} else if (Z_TYPE(result) == IS_STRING) {
-		php_error_docref(NULL, E_WARNING, "SSL operation failed: %s", Z_STRVAL(result));
+	} else if (Z_TYPE_P(result) == IS_STRING) {
+		php_error_docref(NULL, E_WARNING, "SSL operation failed: %s", Z_STRVAL_P(result));
 	}
 	// Go set the shared socket non-blocking; give the stream's descriptor back
 	// its own flags.
@@ -422,7 +403,6 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 	if (fdfl >= 0) {
 		fcntl(fd, F_SETFD, fdfl);
 	}
-	zval_ptr_dtor(&result);
 	return out;
 }
 
@@ -431,15 +411,12 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 static void cairo_stream_unread(php_stream *stream, const char *buf, size_t n)
 {
 	if (stream->readpos > 0) {
-		memmove(stream->readbuf, stream->readbuf + stream->readpos, stream->writepos - stream->readpos);
+		buf_move(stream->readbuf, stream->readbuflen, 0, stream->readpos, stream->writepos - stream->readpos);
 		stream->writepos -= stream->readpos;
 		stream->readpos = 0;
 	}
-	if (stream->readbuflen - stream->writepos < n) {
-		stream->readbuflen = stream->writepos + n;
-		stream->readbuf = perealloc(stream->readbuf, stream->readbuflen, stream->is_persistent);
-	}
-	memcpy(stream->readbuf + stream->writepos, buf, n);
+	buf_grow(stream->readbuf, stream->readbuflen, stream->writepos + n, stream->is_persistent);
+	buf_write(stream->readbuf, stream->readbuflen, stream->writepos, buf, n);
 	stream->writepos += n;
 }
 
@@ -457,34 +434,25 @@ static int cairo_sock_disable_crypto(php_stream *stream, php_netstream_data_t *s
 	int fl = fcntl(fd, F_GETFL);
 	int fdfl = fcntl(fd, F_GETFD);
 
-	zval result;
-	ZVAL_UNDEF(&result);
+	OWN_VAL(answer);
+	zval *result = val_of(&answer);
 	if (EG(active_fiber) != NULL) {
-		zval fname, args[2];
-		ZVAL_STRING(&fname, "Cairo\\Internal\\Hooks::stopTLS");
-		ZVAL_LONG(&args[0], fd);
-		ZVAL_DOUBLE(&args[1], timeout);
-		int rc = call_user_function(NULL, NULL, &fname, &result, 2, args);
-		zval_ptr_dtor(&fname);
-		if (rc != SUCCESS) {
-			zval_ptr_dtor(&result);
-			ZVAL_UNDEF(&result);
+		OWN_ARGS(args, 2);
+		ZVAL_LONG(arg(args, 0), fd);
+		ZVAL_DOUBLE(arg(args, 1), timeout);
+		if (!own_call("Cairo\\Internal\\Hooks::stopTLS", args, &answer)) {
+			val_drop(&answer);
 		}
 	}
-	if (EG(exception) == NULL && (Z_TYPE(result) == IS_UNDEF || Z_TYPE(result) == IS_NULL)) {
-		char *errmsg = NULL;
-		int nfd = goStopTLS(fd, timeout, &errmsg);
-		if (nfd >= 0) {
-			ZVAL_LONG(&result, nfd);
-		} else {
-			ZVAL_STRING(&result, errmsg != NULL ? errmsg : "TLS shutdown failed");
-		}
-		free(errmsg);
+	if (EG(exception) == NULL && (Z_TYPE_P(result) == IS_UNDEF || Z_TYPE_P(result) == IS_NULL)) {
+		OWN_LIBC(char, why);
+		int nfd = goStopTLS(fd, timeout, libc_out(why, goStopTLS));
+		go_answer(result, nfd, libc_of(why), "TLS shutdown failed");
 	}
 
 	int out = -1;
-	if (Z_TYPE(result) == IS_LONG && Z_LVAL(result) >= 0) {
-		int nfd = (int)Z_LVAL(result);
+	if (Z_TYPE_P(result) == IS_LONG && Z_LVAL_P(result) >= 0) {
+		int nfd = (int)Z_LVAL_P(result);
 		// Go has closed its end of the pair: read what it left until EOF.
 		fcntl(fd, F_SETFL, (fl >= 0 ? fl : 0) | O_NONBLOCK);
 		char buf[8192];
@@ -505,8 +473,8 @@ static int cairo_sock_disable_crypto(php_stream *stream, php_netstream_data_t *s
 			php_error_docref(NULL, E_WARNING, "SSL: could not swap the socket: %s", strerror(errno));
 		}
 		close(nfd);
-	} else if (Z_TYPE(result) == IS_STRING) {
-		php_error_docref(NULL, E_WARNING, "SSL: could not turn TLS off: %s", Z_STRVAL(result));
+	} else if (Z_TYPE_P(result) == IS_STRING) {
+		php_error_docref(NULL, E_WARNING, "SSL: could not turn TLS off: %s", Z_STRVAL_P(result));
 	}
 	if (fl >= 0) {
 		fcntl(fd, F_SETFL, fl);
@@ -514,7 +482,6 @@ static int cairo_sock_disable_crypto(php_stream *stream, php_netstream_data_t *s
 	if (fdfl >= 0) {
 		fcntl(fd, F_SETFD, fdfl);
 	}
-	zval_ptr_dtor(&result);
 	return out;
 }
 
@@ -551,7 +518,7 @@ static int cairo_sock_xport_connect(php_stream *stream, php_stream_xport_param *
 	}
 	xparam->outputs.returncode = -1;
 	if (xparam->want_errortext) {
-		xparam->outputs.error_text = zend_string_init(ZEND_STRL("this stream cannot be connected over TLS"), 0);
+		str_set_lit(&xparam->outputs.error_text, "this stream cannot be connected over TLS");
 	}
 	return 1;
 }
@@ -848,11 +815,4 @@ static void cairo_hook_sockets(void)
 	}
 }
 
-static void cairo_socket_request_end(void)
-{
-	wait_fn = wait_pgsql_fn = NULL;
-	crypto_setup_stream = NULL;
-	cairo_persistent_request_end();
-}
-
-const cairo_extension cairo_socket_hooks = {.startup = cairo_hook_sockets, .request_end = cairo_socket_request_end};
+const cairo_extension cairo_socket_hooks = {.startup = cairo_hook_sockets, .request_end = cairo_persistent_request_end};

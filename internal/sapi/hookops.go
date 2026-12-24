@@ -96,7 +96,7 @@ func opStopTLS(ctx context.Context, payload []byte) (any, string) {
 // hookTimeout is a hook's timeout in seconds as a duration; none (<= 0) is 0.
 func hookTimeout(seconds float64) time.Duration {
 	if seconds > 0 {
-		return time.Duration(seconds * float64(time.Second))
+		return wire.Seconds(seconds)
 	}
 	return 0
 }

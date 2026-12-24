@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/internal/spec"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // ErrOverloaded is returned for a request that waited longer than the
@@ -33,8 +34,8 @@ type queuePolicy struct {
 
 func policyOf(s *spec.Spec) queuePolicy {
 	return queuePolicy{
-		newestAfter: time.Duration(s.NewestFirstAfter * float64(time.Second)),
-		maxWait:     time.Duration(s.MaxQueueWait * float64(time.Second)),
+		newestAfter: wire.Seconds(s.NewestFirstAfter),
+		maxWait:     wire.Seconds(s.MaxQueueWait),
 	}
 }
 

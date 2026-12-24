@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/internal/core"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // The time slices of App::timeSlice(). Fibers do not interrupt one another:
@@ -52,7 +53,7 @@ func startTimeSlices(e *core.Engine) error {
 	if declared.Seconds < 0 || declared.Seconds > 60 {
 		return errors.New("timeSlice must be 0, or between 0.001 and 60 seconds")
 	}
-	slice := time.Duration(declared.Seconds * float64(time.Second))
+	slice := wire.Seconds(declared.Seconds)
 	if sliceOverride != nil {
 		slice = *sliceOverride
 	}

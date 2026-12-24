@@ -58,12 +58,12 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	}()
 	srv := &http.Server{
 		Handler:      handler,
-		ReadTimeout:  seconds(decl.ReadTimeout),
-		WriteTimeout: seconds(decl.WriteTimeout),
+		ReadTimeout:  wire.Seconds(decl.ReadTimeout),
+		WriteTimeout: wire.Seconds(decl.WriteTimeout),
 		// A client that sends its head slowly, or keeps a connection open
 		// with nothing to ask, holds a file descriptor (slowloris).
-		ReadHeaderTimeout: seconds(decl.HeaderTimeout),
-		IdleTimeout:       seconds(decl.IdleTimeout),
+		ReadHeaderTimeout: wire.Seconds(decl.HeaderTimeout),
+		IdleTimeout:       wire.Seconds(decl.IdleTimeout),
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	srv.RegisterOnShutdown(stopStreams)
@@ -592,5 +592,3 @@ func (r *response) head(h http.Header) {
 		h[k] = vs
 	}
 }
-
-func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }

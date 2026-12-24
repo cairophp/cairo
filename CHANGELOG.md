@@ -67,6 +67,18 @@ change the PHP API; patch versions do not.
   years or more did not fit the thread's clock, which counts nanoseconds:
   the context was past its deadline as it was made, and every wait under
   it threw `DeadlineExceeded`.
+- **A timeout that no clock counts to is thirty years, whatever the CPU.**
+  A time in seconds that server.php or a call gives Go counts as thirty
+  years when it is that long or longer (`PHP_INT_MAX`, `1e10`, which is
+  how code says "never"). Such a number did not fit Go's count of
+  nanoseconds, and what it became was the CPU's choice, on amd64 a time
+  already over: under `Middleware::timeout()` with such a time every
+  request was answered 504, a route's `cache()` kept no answer, and a call
+  of a gRPC client with such a `timeout` failed with its deadline. And a
+  request whose own deadline is past the year 2262 (a gRPC client may give
+  its call 292 years) has no deadline for PHP and for a Rust function that
+  waits, where nanoseconds since 1970 tell none; Go still ends the call at
+  it.
 
 ## [0.20.0] - 2026-12-24
 

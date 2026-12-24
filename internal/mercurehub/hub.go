@@ -9,10 +9,11 @@ import (
 	"log/slog"
 	"net/http"
 	"sync/atomic"
-	"time"
 
 	"github.com/dunglas/mercure"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // Hub is the hub of the process: one HTTP server serves its clients, and
@@ -54,9 +55,9 @@ func Start(d Declaration, log *slog.Logger, reg prometheus.Registerer) (*Hub, er
 func (d *Declaration) options(log *slog.Logger) ([]mercure.Option, error) {
 	opts := []mercure.Option{
 		mercure.WithLogger(log),
-		mercure.WithHeartbeat(seconds(d.Heartbeat)),
-		mercure.WithWriteTimeout(seconds(d.WriteTimeout)),
-		mercure.WithDispatchTimeout(seconds(d.DispatchTimeout)),
+		mercure.WithHeartbeat(wire.Seconds(d.Heartbeat)),
+		mercure.WithWriteTimeout(wire.Seconds(d.WriteTimeout)),
+		mercure.WithDispatchTimeout(wire.Seconds(d.DispatchTimeout)),
 		mercure.WithCORSOrigins(d.CORSOrigins),
 		mercure.WithPublishOrigins(d.PublishOrigins),
 		mercure.WithSubscriptionLimits(mercure.SubscriptionLimits{
@@ -123,8 +124,6 @@ func verifier(key, algorithm string) mercure.Verifier {
 	}
 	return mercure.Static{Key: []byte(key), Algorithm: algorithm}
 }
-
-func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 // Routes answers the requests for the hub and gives every other to next.
 func (h *Hub) Routes(next http.Handler) http.Handler {

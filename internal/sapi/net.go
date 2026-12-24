@@ -109,7 +109,7 @@ func netTimeout(seconds float64) time.Duration {
 	if seconds <= 0 {
 		return 0
 	}
-	return time.Duration(seconds * float64(time.Second))
+	return wire.Seconds(seconds)
 }
 
 // withDeadline runs fn with set(deadline) applied: the op's own timeout, cut

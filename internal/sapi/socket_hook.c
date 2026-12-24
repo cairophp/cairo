@@ -17,12 +17,12 @@
 #include <unistd.h>
 #include <php.h>
 #include <php_network.h>
-#include <ext/json/php_json.h>
 #include <ext/standard/php_fopen_wrappers.h>
 #include <zend_smart_str.h>
 #include "hooks.h"
 #include "persistent_stream.h"
 #include "tls_options.h"
+#include "wire.h"
 #include "_cgo_export.h"
 
 // What a hooked ops table is for. TLS streams are plain sockets to Go, which
@@ -54,6 +54,20 @@ static const php_stream_ops *find_orig_ops(const php_stream_ops *hooked)
 // request's, so its end forgets it (cairo_socket_request_end()).
 static __thread zend_function *wait_fn, *wait_pgsql_fn;
 
+// The tick of cairo_mono_ns()'s clock that comes timeout seconds after now.
+// INT64_MAX, which never comes, for no timeout (below 0) and for one that
+// the clock cannot count to: PHP_INT_MAX seconds is how code says "never".
+static int64_t timeout_ends(int64_t now, double timeout)
+{
+	// In whole seconds, which a double holds exactly, so that the product
+	// below stays within what is left of the clock.
+	double room = (double)((INT64_MAX - now) / 1000000000);
+	if (!(timeout >= 0 && timeout < room)) {
+		return INT64_MAX;
+	}
+	return now + (int64_t)(timeout * 1e9);
+}
+
 // A wait that no fiber can be parked for: of a classic request on its
 // thread's own stack, or in a fiber that the app made (new Fiber). The
 // thread waits, as PHP would, but no longer than the request's deadline.
@@ -65,7 +79,7 @@ static int wait_on_stack(int fd, int write, double timeout)
 		return 0;
 	}
 	int64_t now = cairo_mono_ns();
-	int64_t end = timeout < 0 ? INT64_MAX : now + (int64_t)(timeout * 1e9);
+	int64_t end = timeout_ends(now, timeout);
 	struct pollfd pfd = {.fd = fd, .events = write ? POLLOUT : POLLIN};
 	for (;;) {
 		int64_t ms = ((end < at ? end : at) - now + 999999) / 1000000;
@@ -164,23 +178,35 @@ static void cairo_connect_result(php_netstream_data_t *sock, php_stream_xport_pa
 	}
 }
 
+// What a TLS call that this thread waits for asks Go: req with opts under
+// "tls", in internal/wire's form, which carries a string's bytes as they
+// are (a name, a path or a passphrase need not be UTF-8). FAILURE for one
+// that cannot cross, which then is not asked for at all; out is the
+// caller's to free either way.
+static int tls_request(zval *req, zval *opts, smart_str *out)
+{
+	Z_ADDREF_P(opts);
+	add_assoc_zval(req, "tls", opts);
+	int ok = cairo_wire_encode(Z_ARRVAL_P(req), out);
+	zval_ptr_dtor(req);
+	return ok == SUCCESS && ZSTR_LEN(out->s) <= INT_MAX ? SUCCESS : FAILURE;
+}
+
 // Connects a TLS stream without a fiber: Go dials and handshakes while this
 // thread waits.
 static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_param *xparam, double timeout, zval *opts)
 {
-	smart_str json = {0};
+	smart_str wire = {0};
 	zval req;
 	array_init(&req);
 	add_assoc_stringl(&req, "address", xparam->inputs.name, xparam->inputs.namelen);
 	add_assoc_double(&req, "timeout", timeout);
-	Z_ADDREF_P(opts);
-	add_assoc_zval(&req, "tls", opts);
-	php_json_encode(&json, &req, 0);
-	zval_ptr_dtor(&req);
-	smart_str_0(&json);
 	char *errmsg = NULL;
-	int fd = goDialTLS(ZSTR_VAL(json.s), (int)ZSTR_LEN(json.s), &errmsg);
-	smart_str_free(&json);
+	int fd = -1;
+	if (tls_request(&req, opts, &wire) == SUCCESS) {
+		fd = goDialTLS(ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+	}
+	smart_str_free(&wire);
 	zval result;
 	if (fd >= 0) {
 		ZVAL_LONG(&result, fd);
@@ -358,15 +384,13 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		array_init(&req);
 		add_assoc_str(&req, "host", zend_string_copy(host));
 		add_assoc_double(&req, "timeout", timeout);
-		Z_ADDREF(opts);
-		add_assoc_zval(&req, "tls", &opts);
-		smart_str json = {0};
-		php_json_encode(&json, &req, 0);
-		smart_str_0(&json);
-		zval_ptr_dtor(&req);
+		smart_str wire = {0};
 		char *errmsg = NULL;
-		int nfd = goStartTLS(fd, ZSTR_VAL(json.s), (int)ZSTR_LEN(json.s), &errmsg);
-		smart_str_free(&json);
+		int nfd = -1;
+		if (tls_request(&req, &opts, &wire) == SUCCESS) {
+			nfd = goStartTLS(fd, ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+		}
+		smart_str_free(&wire);
 		if (nfd >= 0) {
 			ZVAL_LONG(&result, nfd);
 		} else {

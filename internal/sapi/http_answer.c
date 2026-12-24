@@ -23,6 +23,31 @@ static void put_string(smart_str *out, const char *s, size_t len)
 	smart_str_appendl(out, s, len);
 }
 
+// One header's values. The list is held while it is walked: a value that is
+// an object becomes a string through code of the app (__toString()), which
+// can reach the list through a reference, and what it writes there then
+// goes to a copy of its own. The answer has the values that the list had
+// when the walk began.
+static int put_list(smart_str *out, HashTable *list)
+{
+	int done = SUCCESS;
+	zval *item;
+	GC_TRY_ADDREF(list);
+	smart_str_appendc(out, TAG_LIST);
+	put_u32(out, zend_hash_num_elements(list));
+	ZEND_HASH_FOREACH_VAL(list, item) {
+		zend_string *s = zval_try_get_string(item);
+		if (s == NULL) {
+			done = FAILURE;
+			break;
+		}
+		put_string(out, ZSTR_VAL(s), ZSTR_LEN(s));
+		zend_string_release(s);
+	} ZEND_HASH_FOREACH_END();
+	zend_array_release(list);
+	return done;
+}
+
 int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *out)
 {
 	uint64_t u = (uint64_t)(int64_t)status;
@@ -58,17 +83,9 @@ int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *ou
 			zend_string_release(s);
 			continue;
 		}
-		smart_str_appendc(out, TAG_LIST);
-		put_u32(out, zend_hash_num_elements(Z_ARRVAL_P(val)));
-		zval *item;
-		ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(val), item) {
-			zend_string *s = zval_try_get_string(item);
-			if (s == NULL) {
-				return FAILURE;
-			}
-			put_string(out, ZSTR_VAL(s), ZSTR_LEN(s));
-			zend_string_release(s);
-		} ZEND_HASH_FOREACH_END();
+		if (put_list(out, Z_ARRVAL_P(val)) == FAILURE) {
+			return FAILURE;
+		}
 	} ZEND_HASH_FOREACH_END();
 	return SUCCESS;
 }

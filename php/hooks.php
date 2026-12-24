@@ -166,11 +166,14 @@ namespace Cairo\Internal {
             if (!self::on(\Cairo\Hook::CONNECT)) {
                 return null;
             }
+            // PHP has one empty array for a list and a map, and Go would read it
+            // as options that verify nothing: with none, none are sent, and Go
+            // makes no TLS without them.
             $dial = ['network' => $network, 'address' => $address, 'timeout' => $timeout];
-            if ($network === 'tls') {
+            if ($network === 'tls' && $tls !== []) {
                 $dial['tls'] = $tls;
             }
-            $result = Scheduler::instance()->call('dial', json_encode($dial, JSON_THROW_ON_ERROR));
+            $result = Scheduler::instance()->call('dial', $dial);
             return isset($result['fd']) ? (int) $result['fd'] : (string) ($result['err'] ?? 'connect failed');
         }
 
@@ -186,8 +189,11 @@ namespace Cairo\Internal {
             if (!self::on(\Cairo\Hook::CONNECT)) {
                 return null;
             }
-            $request = ['fd' => $fd, 'host' => $host, 'timeout' => $timeout, 'tls' => $tls];
-            $result = Scheduler::instance()->call('starttls', json_encode($request, JSON_THROW_ON_ERROR));
+            $start = ['fd' => $fd, 'host' => $host, 'timeout' => $timeout];
+            if ($tls !== []) {
+                $start['tls'] = $tls;   // as in connect()
+            }
+            $result = Scheduler::instance()->call('starttls', $start);
             return isset($result['fd']) ? (int) $result['fd'] : (string) ($result['err'] ?? 'TLS handshake failed');
         }
 
@@ -196,8 +202,7 @@ namespace Cairo\Internal {
             if (!self::on(\Cairo\Hook::CONNECT)) {
                 return null;
             }
-            $request = ['fd' => $fd, 'timeout' => $timeout];
-            $result = Scheduler::instance()->call('stoptls', json_encode($request, JSON_THROW_ON_ERROR));
+            $result = Scheduler::instance()->call('stoptls', ['fd' => $fd, 'timeout' => $timeout]);
             return isset($result['fd']) ? (int) $result['fd'] : (string) ($result['err'] ?? 'TLS shutdown failed');
         }
 
@@ -240,7 +245,7 @@ namespace Cairo\Internal {
             if (ip2long($host) !== false) {
                 return [$host];
             }
-            return (array) Scheduler::instance()->call('lookup', json_encode(['host' => $host], JSON_THROW_ON_ERROR));
+            return (array) Scheduler::instance()->call('lookup', ['host' => $host]);
         }
 
         /**

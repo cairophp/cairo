@@ -8,18 +8,26 @@ import "C"
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/pem"
 	"time"
 	"unsafe"
 
 	"github.com/cairophp/cairo/internal/core"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // What PHP's hooked functions (connect, TLS on and off, gethostbyname) ask Go
 // for. Inside a fiber they are fiber operations, run under the request's
 // context so its deadline ends them; outside one (or with hooks off) the
 // PHP thread calls goDialTLS, goStartTLS and goStopTLS below and waits.
+//
+// A request comes in internal/wire's form on either way, never as JSON
+// text: a host name, a path or a passphrase is the app's bytes, which need
+// not be UTF-8, and Go gets them as they are and fails what it cannot use
+// as PHP's own connect would. The options of a TLS request say what to
+// verify (cairo_tls_options() writes both checks first), and a fiber's
+// request that has none is refused: the zero value of tlsOptions verifies
+// nothing.
 
 func init() {
 	registerPHP("hooks.php")
@@ -39,7 +47,7 @@ func opDial(ctx context.Context, payload []byte) (any, string) {
 		Timeout float64     `json:"timeout"`
 		TLS     *tlsOptions `json:"tls"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil {
+	if err := wire.Unmarshal(payload, &req); err != nil {
 		return nil, err.Error()
 	}
 	timeout := hookTimeout(req.Timeout)
@@ -61,15 +69,13 @@ func opStartTLS(ctx context.Context, payload []byte) (any, string) {
 		Timeout float64     `json:"timeout"`
 		TLS     *tlsOptions `json:"tls"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil {
+	if err := wire.Unmarshal(payload, &req); err != nil {
 		return nil, err.Error()
 	}
-	timeout := hookTimeout(req.Timeout)
-	var opts tlsOptions
-	if req.TLS != nil {
-		opts = *req.TLS
+	if req.TLS == nil {
+		return map[string]any{"err": "TLS handshake asked for with no options"}, ""
 	}
-	fd, err := startTLS(ctx, req.Fd, req.Host, timeout, opts)
+	fd, err := startTLS(ctx, req.Fd, req.Host, hookTimeout(req.Timeout), *req.TLS)
 	return fdResult(ctx, fd, err)
 }
 
@@ -79,7 +85,7 @@ func opStopTLS(ctx context.Context, payload []byte) (any, string) {
 		Fd      int     `json:"fd"`
 		Timeout float64 `json:"timeout"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil {
+	if err := wire.Unmarshal(payload, &req); err != nil {
 		return nil, err.Error()
 	}
 	timeout := hookTimeout(req.Timeout)
@@ -90,7 +96,7 @@ func opStopTLS(ctx context.Context, payload []byte) (any, string) {
 // hookTimeout is a hook's timeout in seconds as a duration; none (<= 0) is 0.
 func hookTimeout(seconds float64) time.Duration {
 	if seconds > 0 {
-		return time.Duration(seconds * float64(time.Second))
+		return wire.Seconds(seconds)
 	}
 	return 0
 }
@@ -115,7 +121,7 @@ func opLookup(ctx context.Context, payload []byte) (any, string) {
 	var req struct {
 		Host string `json:"host"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil {
+	if err := wire.Unmarshal(payload, &req); err != nil {
 		return nil, err.Error()
 	}
 	ips, err := lookupIPv4(ctx, req.Host)
@@ -140,7 +146,7 @@ func goDialTLS(data *C.char, n C.int, errOut **C.char) C.int {
 		Timeout float64    `json:"timeout"`
 		TLS     tlsOptions `json:"tls"`
 	}
-	if err := json.Unmarshal(C.GoBytes(unsafe.Pointer(data), n), &req); err != nil {
+	if err := wire.Unmarshal(C.GoBytes(unsafe.Pointer(data), n), &req); err != nil {
 		*errOut = C.CString(err.Error())
 		return -1
 	}
@@ -164,7 +170,7 @@ func goStartTLS(fd C.int, data *C.char, n C.int, errOut **C.char) C.int {
 		Timeout float64    `json:"timeout"`
 		TLS     tlsOptions `json:"tls"`
 	}
-	if err := json.Unmarshal(C.GoBytes(unsafe.Pointer(data), n), &req); err != nil {
+	if err := wire.Unmarshal(C.GoBytes(unsafe.Pointer(data), n), &req); err != nil {
 		*errOut = C.CString(err.Error())
 		return -1
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -123,6 +124,36 @@ func TestContextWithoutCancel(t *testing.T) {
 func TestContextWithoutCancelNeedsAFiniteTime(t *testing.T) {
 	if got := get(t, "/ctx/without-cancel/forever"); got != "refused\n" {
 		t.Errorf("withoutCancel(INF): %q, want it refused", got)
+	}
+}
+
+// A time that the thread's clock cannot count to is how code says "never". A
+// context made with one has no deadline of its own: what runs under it waits
+// and reaches Go, and it ends with the context it derives from or a cancel.
+// withoutCancel() counts such a time as the longest it has. A time that the
+// clock does count ends its context, as before.
+func TestContextTimeThatNeverComes(t *testing.T) {
+	out := getJSON(t, "/ctx/long-times?addr="+pongAfter(t))
+	const canceled, late = `Cairo\Context\Canceled`, `Cairo\Context\DeadlineExceeded`
+	// What ran under the context, its err(), whether it has no deadline, and
+	// whether more than a second of it is left.
+	for _, tc := range []struct {
+		name string
+		want []any
+	}{
+		{"ten billion seconds", []any{"pong", nil, true, true}},
+		{"PHP_INT_MAX seconds", []any{"pong", nil, true, true}},
+		{"INF", []any{"pong", nil, true, true}},
+		{"the year 9999", []any{"pong", nil, true, true}},
+		{"under five seconds", []any{"pong", nil, false, true}},
+		{"cleanup, ten billion seconds", []any{"pong", nil, false, true}},
+		{"cleanup, PHP_INT_MAX seconds", []any{"pong", nil, false, true}},
+		{"canceled", []any{canceled, canceled, true, true}},
+		{"a millisecond", []any{late, late, false, false}},
+	} {
+		if got, _ := out[tc.name].([]any); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("a context of %s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

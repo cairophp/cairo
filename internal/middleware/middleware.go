@@ -16,6 +16,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // Declaration is one `$server->use(Middleware::...)`: Go runs it before PHP.
@@ -69,7 +71,7 @@ func timeoutOf(m Declaration) (time.Duration, error) {
 	if o.Seconds <= 0 {
 		return 0, fmt.Errorf("seconds must be positive")
 	}
-	return time.Duration(o.Seconds * float64(time.Second)), nil
+	return wire.Seconds(o.Seconds), nil
 }
 
 // timeoutHTTP gives each request a deadline; Dispatch answers 504 past it.

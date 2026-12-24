@@ -12,6 +12,7 @@ import (
 
 	"github.com/cairophp/cairo/internal/duplex"
 	"github.com/cairophp/cairo/internal/middleware"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // A streamed answer: PHP sends the head and then the body in pieces, while
@@ -112,7 +113,7 @@ const stallPiece = 64 << 10
 // stallOf is the time one write has on a server with this write timeout.
 func stallOf(writeTimeout float64) time.Duration {
 	if writeTimeout > 0 {
-		return seconds(writeTimeout)
+		return wire.Seconds(writeTimeout)
 	}
 	return defaultStall
 }

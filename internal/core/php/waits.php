@@ -81,11 +81,17 @@ namespace Cairo\Internal {
             \cairo_give_way(++self::$lastId, $ctx, $ctx->requestId, $at);
         }
 
-        /** Cairo\sleep() and the hooked sleep functions: throws when the fiber's context ends first. */
+        /**
+         * Cairo\sleep() and the hooked sleep functions: throws when the
+         * fiber's context ends first. A time that is not more than none
+         * (negative, NAN) is none, by a comparison: max(0.0, NAN) is 0.0
+         * on PHP 8.3 and NAN from PHP 8.4 on, which park() takes for no
+         * limit.
+         */
         public function sleep(float $seconds): void
         {
             $ctx = Context::current();
-            if (($ended = $this->park($ctx, max(0.0, $seconds), null, self::SLEEP)) !== null) {
+            if (($ended = $this->park($ctx, $seconds > 0 ? $seconds : 0.0, null, self::SLEEP)) !== null) {
                 throw self::exceptionOf($ctx, $ended);
             }
         }

@@ -177,9 +177,13 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 	// that a thread that frees up gets it at once.
 	id := e.nextID.Add(1)
 	r := requests.Get().(*request)
+	// PHP's clock counts nanoseconds: a deadline they do not count to is
+	// none for PHP, and Go's own context still ends the call at it.
 	var deadline float64
 	if dl, ok := ctx.Deadline(); ok {
-		deadline = float64(dl.UnixNano()) / 1e9
+		if ns, told := wire.UnixNano(dl); told {
+			deadline = float64(ns) / 1e9
+		}
 	}
 	r.buf = ev.AppendWire(r.buf[:0], id, deadline)
 	var tail []byte

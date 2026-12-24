@@ -530,6 +530,16 @@ Cairo is a server: per-request code runs millions of times.
 
 ## Releasing
 
+0. Check `scripts/pgo-profiles`: a release stops at its first job unless
+   every line names a profile that the `pgo-profile` workflow made on
+   `main`, so a line that says `scratch` needs that workflow first (run by
+   hand on `main`; it pushes to `ghcr.io/cairophp/cairo-pgo`) and a pull
+   request that pins the digests of its summary, whose CI compiles PHP with
+   them. A profile is made once and reused for every release after it, and
+   made again only for a line that a change to how PHP is compiled set
+   back to `scratch`: a new PHP version, PHP's patches or configure's
+   options, a header PHP includes, the builder image or the compiler.
+   Cairo's own Go code makes no profile stale.
 1. Copy the docs that describe the release into the skills:
    `scripts/skills-docs.sh ../docs` on cairophp/docs at the commit that
    documents it, and commit `internal/skills/cairo/docs`.

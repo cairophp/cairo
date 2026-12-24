@@ -347,14 +347,14 @@ namespace Cairo {
          */
         public function withTimeout(float $seconds): self
         {
-            return $this->derive(max(0.0, $seconds));
+            return $this->derive($seconds);
         }
 
         /** Like withTimeout(), with an absolute time. */
         public function withDeadline(\DateTimeInterface|float $at): self
         {
             $at = $at instanceof \DateTimeInterface ? (float) $at->format('U.u') : $at;
-            return $this->derive(max(0.0, $at - microtime(true)));
+            return $this->derive($at - microtime(true));
         }
 
         /** A child context that ends when cancel() is called on it, or when this one ends. */
@@ -399,9 +399,16 @@ namespace Cairo {
         private function derive(?float $timeout): self
         {
             $deadline = $this->deadline;
-            if ($timeout !== null && $timeout < self::LONGEST) {
-                $at = microtime(true) + $timeout;
-                $deadline = $deadline === null ? $at : min($deadline, $at);
+            if ($timeout !== null) {
+                // Not more than none (negative, NAN) is none: the context is
+                // past its deadline at once. Not max(), which is NAN for NAN
+                // from PHP 8.4 on, nor a negated comparison, which opcache
+                // turns round. Thirty years or more is no deadline of its own.
+                $timeout = $timeout > 0 ? $timeout : 0.0;
+                if ($timeout < self::LONGEST) {
+                    $at = microtime(true) + $timeout;
+                    $deadline = $deadline === null ? $at : min($deadline, $at);
+                }
             }
             return new self($this->requestId, $deadline, $this, true);
         }

@@ -149,7 +149,10 @@ namespace Cairo {
         if (($ready = Channel::firstReady($cases)) !== null) {
             return $ready;
         }
-        if ($timeout !== null && $timeout <= 0) {
+        // A timeout that is NAN is none too, not a wait with no end. Asked
+        // by name: opcache turns !($timeout > 0) into $timeout <= 0, which
+        // NAN is not.
+        if ($timeout !== null && ($timeout <= 0 || is_nan($timeout))) {
             return [null, null, false];
         }
         $ctx = Context::current();

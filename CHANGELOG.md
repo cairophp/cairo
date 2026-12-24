@@ -89,6 +89,16 @@ change the PHP API; patch versions do not.
   what was left over of that count before PHP 8.6 (`Cairo\sleep(4295)`
   after 33 ms) and threw a `ValueError` on PHP 8.6, a negative time threw
   one, and `INF` returned at once.
+- **A time that is `NAN` is no time on every PHP.** `Cairo\sleep()` with
+  it returns, a `select()` that finds no case ready gives up, and
+  `Context::withTimeout()` and `withDeadline()` derive a context that is
+  past its deadline, as each does with zero and with a negative time, and
+  `Cairo\Pool` refuses one for `$acquireTimeout`, `$maxLifetime` and
+  `$maxIdleTime` as it refuses a negative time. Such a time was cut off
+  with `max(0.0, ...)`, which is `0.0` for `NAN` on PHP 8.3 and `NAN` from
+  PHP 8.4 on: there the sleep and the `select()` waited until their
+  context ended, and the derived context's deadline was `NAN`. A pool took
+  it for no limit.
 
 ## [0.20.0] - 2026-12-24
 

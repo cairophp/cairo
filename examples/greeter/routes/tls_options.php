@@ -13,17 +13,24 @@ use Cairo\Http\Response;
 if (!function_exists('cairo_example_tls')) {
     /**
      * Says "ECHO hello" to a TLS server, or to one that starts TLS after
-     * "STARTTLS", with $ssl as the context's options.
+     * "STARTTLS", with $ssl as the context's options. $flags are those of
+     * stream_socket_client(), and $scheme is the TLS transport's name.
      *
      * @param array<string, mixed> $ssl
      * @return array<string, mixed>
      */
-    function cairo_example_tls(string $addr, array $ssl, bool $startTLS): array
-    {
+    function cairo_example_tls(
+        string $addr,
+        array $ssl,
+        bool $startTLS,
+        int $flags = STREAM_CLIENT_CONNECT,
+        string $scheme = 'tls',
+    ): array {
         $ctx = stream_context_create(['ssl' => $ssl]);
-        $s = @stream_socket_client(($startTLS ? 'tcp://' : 'tls://') . $addr, $errno, $error, 5, STREAM_CLIENT_CONNECT, $ctx);
+        $s = @stream_socket_client(($startTLS ? 'tcp' : $scheme) . '://' . $addr, $errno, $error, 5, $flags, $ctx);
         if ($s === false) {
-            return ['error' => $error];
+            // ext/openssl says why in a warning alone.
+            return ['error' => $error !== '' ? $error : (error_get_last()['message'] ?? 'no connection')];
         }
         if ($startTLS) {
             fgets($s);
@@ -51,7 +58,8 @@ if (!function_exists('cairo_example_tls')) {
 return function ($http): void {
     // GET /tls-options?addr=host:port&ssl={"peer_fingerprint":"..."}[&starttls=1][&offload=1]
     // [&pin-string=1][&pin-array=1]: also a pin written in the code, which
-    // PHP does not count references of.
+    // PHP does not count references of. [&async=1][&persistent=1] are flags
+    // of stream_socket_client(), and [&scheme=ssl] another name for TLS.
     $http->get('/tls-options', function (Request $req): Response {
         $ssl = json_decode($req->query('ssl') ?? '{}', true, 8, JSON_THROW_ON_ERROR);
         if ($req->query('pin-string') !== null) {
@@ -60,7 +68,14 @@ return function ($http): void {
         if ($req->query('pin-array') !== null) {
             $ssl['peer_fingerprint'] = ['sha1' => '0000000000000000000000000000000000000000'];
         }
-        $args = [(string) $req->query('addr'), $ssl, $req->query('starttls') !== null];
+        $flags = STREAM_CLIENT_CONNECT
+            | ($req->query('async') !== null ? STREAM_CLIENT_ASYNC_CONNECT : 0)
+            | ($req->query('persistent') !== null ? STREAM_CLIENT_PERSISTENT : 0);
+        $scheme = (string) ($req->query('scheme') ?? 'tls');
+        if (!in_array($scheme, ['tls', 'ssl', 'tlsv1.2', 'tlsv1.3'], true)) {
+            return Response::json(['error' => 'no such scheme'], 400);
+        }
+        $args = [(string) $req->query('addr'), $ssl, $req->query('starttls') !== null, $flags, $scheme];
         if ($req->query('offload') !== null) {
             return Response::json(Cairo\offload('cairo_example_tls', ...$args));
         }

@@ -60,7 +60,8 @@ type tlsOptionsResult struct {
 	Chain   int    `json:"chain"`
 }
 
-// tlsWith has PHP connect to addr with the context's "ssl" options.
+// tlsWith has PHP connect to addr with the context's "ssl" options. A mode
+// is a switch of the route, or one with its value ("scheme=ssl").
 func tlsWith(t *testing.T, addr string, ssl map[string]any, mode ...string) tlsOptionsResult {
 	t.Helper()
 	options, err := json.Marshal(ssl)
@@ -69,7 +70,11 @@ func tlsWith(t *testing.T, addr string, ssl map[string]any, mode ...string) tlsO
 	}
 	q := url.Values{"addr": {addr}, "ssl": {string(options)}}
 	for _, m := range mode {
-		q.Set(m, "1")
+		name, value, found := strings.Cut(m, "=")
+		if !found {
+			value = "1"
+		}
+		q.Set(name, value)
 	}
 	raw := get(t, "/tls-options?"+q.Encode())
 	var out tlsOptionsResult

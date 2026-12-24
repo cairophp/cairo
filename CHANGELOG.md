@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `tls://` stream is connected by Go whichever connect it was opened
+  with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
+  `tlsv1.x://` stream once Go has connected it, checked the server's
+  certificate and finished the handshake, with
+  `STREAM_CLIENT_ASYNC_CONNECT` among its flags too, as ext/openssl
+  handshakes before the call returns with that flag, and on a persistent
+  stream as well. PHP's own connect is a plain socket's alone (`tcp://`,
+  `unix://`), where that flag waits for nothing as before; a TLS stream
+  that Go cannot connect has failed its connect.
+
 ## [0.20.0] - 2026-12-24
 
 A release about what a request costs. The static musl binary allocates

@@ -22,8 +22,10 @@ change the PHP API; patch versions do not.
   (`internal/core/own.h`). In a file on it the compiler refuses a free, a
   count or a copy by hand, memory knows its size, and a reach past its end
   ends the PHP request with a fatal error (`cairo: C code reached for
-  element ...`) before a byte is touched. The socket code of PHP's streams
-  and their TLS options are on it; an app sees no change.
+  element ...`) before a byte is touched. A loop over a PHP array holds the
+  array until it is left (`own_walk.h`), and PHP's own loops do not compile
+  there. The socket code of PHP's streams and their TLS options are on it;
+  an app sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

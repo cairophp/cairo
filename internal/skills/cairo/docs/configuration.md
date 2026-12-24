@@ -148,6 +148,7 @@ assertions compiled out.
 | `threads` | `auto`: one per CPU the process may use | PHP request threads (`threads()`) |
 | `offload_threads` | `auto` | Threads for `offload()` jobs (`offloadThreads()`) |
 | `limits.max_in_flight` | 0: none | Requests at once ([Overload](overload.md); `maxInFlight()`) |
+| `limits.max_running` | 0: all | Isolated mode: how many threads run a request at a time ([Isolated mode](isolated-mode.md#many-threads-a-few-of-them-running); `maxRunning()`) |
 | `limits.max_queue_wait` | 0: none | How long a request may wait for its turn (`maxQueueWait()`) |
 | `limits.newest_first_after` | `100ms`; 0 keeps the order of arrival | When a queue serves its newest first (`newestFirstAfter()`) |
 | `limits.max_requests` | 0: never | A thread is replaced after this many requests (`maxRequests()`) |

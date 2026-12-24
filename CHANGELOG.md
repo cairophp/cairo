@@ -7,6 +7,19 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-24
+
+A release about what a request costs. The static musl binary allocates
+with mimalloc and its PHP is compiled with a profile of what requests run,
+`cairo serve` runs its threads under Linux's batch policy, a
+`Cairo\Channel` hands a value over in half the time and `Cairo\Net` costs
+less for each connection and byte. PostgreSQL can keep a connection's
+statements prepared (`'cairo.keep_statements' => true`), and
+`$app->maxRunning()` lets an app in isolated mode have many threads with a
+few of them running. The JIT's default on PHP 8.4 and newer is `1054`,
+because PHP's tracing JIT could hand a `catch` an old value of a local
+(php-src#24445), and a server no longer freezes for a minute as it starts.
+
 ### Added
 
 - **PostgreSQL keeps a connection's statements prepared when the
@@ -3205,7 +3218,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/cairophp/cairo/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/cairophp/cairo/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/cairophp/cairo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/cairophp/cairo/compare/v0.16.1...v0.17.0

@@ -25,8 +25,8 @@ name, so Cairo presents itself under another name only while opcache starts;
 `PHP_SAPI` is still `cairo`. Its usual ini settings apply, and `CAIRO_OPCACHE=0`
 leaves it out.
 
-The server also turns on opcache's JIT where PHP has it built in, with
-`opcache.jit = tracing` and `opcache.jit_buffer_size = 64M`. PHP 8.4 and
+The server also turns on opcache's JIT where PHP has it built in: the
+tracing JIT, with `opcache.jit_buffer_size = 64M`. PHP 8.4 and
 later leave the JIT off by default, but a server that runs the same code for
 hours gains from it: Laravel through Octane in isolated mode served 12% more
 requests, and a real API request 5 to 12% more, for 11 to 24 MB more memory.
@@ -36,6 +36,18 @@ JIT (see below), and `cairo php` leaves opcache to `opcache.enable_cli` as
 PHP does. An extension that replaces `zend_execute_ex()`, such as some
 profilers, makes opcache turn the JIT off and log a warning; set
 `opcache.jit = disable` to keep that quiet.
+
+From PHP 8.4 the default is `opcache.jit = 1054`, and `tracing` before.
+`1054` is `tracing` (which is `1254`) without the local variables that
+compiled code keeps in CPU registers. PHP 8.4 to 8.6 have a bug there
+([php-src#24445](https://github.com/php/php-src/issues/24445)): when a
+function of PHP's own throws inside compiled code, a `catch` in the same
+function can read an old value of a local variable, or find it unset, and
+nothing reports it. Without the registers the pages that were measured cost
+the same (a plain PHP page, a Laravel and a Symfony page, each within 1% of
+CPU). A `php.ini` that sets `opcache.jit` to `tracing`, `on` or a number
+whose second digit is not `0` has the bug again, on Cairo as under PHP-FPM:
+leave the line out until a PHP release has the fix.
 
 PHP settings come from a php.ini: `cairo serve --php-ini FILE` (or
 `CAIRO_PHP_INI`, or `PHPRC`), otherwise PHP's own search, never the current
@@ -74,6 +86,30 @@ The binary cannot load extensions at run time, but a build can add more
 `docker build -f Dockerfile.gnu --output dist .` builds the same binary on
 Debian 13 with glibc left shared, which loads extensions, and the kit to
 build them, `dist/cairo-dev.tar.gz` ([the glibc binary](extensions.md#the-glibc-binary)).
+The musl binary's allocator is mimalloc, hardened, in the place of musl's,
+which takes one lock for all threads: an answer of 100 KiB costs 18% less CPU
+with it, one of 1 MiB 38%, a page with a query 3 to 5%, for 4 MB more memory
+with 2 PHP threads and 15 to 20 MB with 16. The glibc binary keeps glibc's
+allocator.
+A release's binaries have a PHP that gcc compiled with a profile
+(profile-guided optimization): the counts of a run of Cairo's own training
+pages, so PHP's code is laid out for what a request runs. A Laravel page
+costs 1.5 to 3% less CPU with it on musl and 4 to 5% on glibc, a Symfony page
+2 to 3% and 3 to 5%, a plain PHP page 1 to 2% and 2 to 3%. `make static`
+builds without one. `scripts/pgo-profiles` in the Cairo repository names the
+profile of each PHP, libc and architecture by its digest, and a build takes
+it as `PGO_PROFILE`:
+
+```sh
+docker build -f Dockerfile.static --output dist \
+  --build-arg PGO_PROFILE="$(scripts/pgo-profile.sh 8.6.1 musl amd64)" .
+```
+
+A profile fits one build of PHP. The build stops when the profile is of
+another compiler or another PHP, or when a function of PHP is not the code
+that was counted, so a build that changes PHP (`PHP_VERSION`,
+`EXTRA_EXTENSIONS`) takes none. `cairo version` names the profile that a
+binary's PHP was compiled with.
 Both builds link in the [Mercure hub](mercure.md), which is AGPL-3.0;
 `make build TAGS=nomercure` and `--build-arg CAIRO_TAGS=nomercure`
 [leave it out](mercure.md#a-binary-without-the-hub).

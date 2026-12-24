@@ -88,8 +88,14 @@ serde = { version = "1.0", features = ["derive"] }
 - `cairo::module!` is written once in a library. It lists every function
   under the name PHP knows it by: lowercase words joined by dots, as for
   Go.
-- The crate `cairo` needs Rust 1.82 or newer. It depends on `serde` and
-  `serde_json` and on nothing else.
+- The crate `cairo` needs Rust 1.82 or newer. It depends on `serde`,
+  `serde_json` and `http` (the types of a [route](#routes)) and on
+  nothing else.
+- Take the crate from the tag of the release that builds your binary,
+  as above. A library on the crate of 0.19.0 or older can end the server
+  as it starts, with `fatal runtime error: out of TLS keys`, where a
+  static binary with PHP 8.5 or newer runs about 38 PHP threads or more
+  ([Limits](#limits)).
 - Keep the default `panic = "unwind"`. A library built with
   `panic = "abort"` does not compile, because a panic would then end the
   whole server.
@@ -462,3 +468,12 @@ step 38.
   waits ([above](#calls-that-are-refused-as-reentrant)).
 - `async fn` is not taken. A function that waits holds its thread until
   it returns.
+- A static binary has 128 thread keys for the whole process, which is
+  the limit of its C library (musl). From PHP 8.5 on, each PHP thread
+  takes three of them for an OpenSSL context of its own, so about 38 PHP
+  threads use them up, and the threads after that share OpenSSL's default
+  context, as every thread does on PHP 8.4. Rust's standard library needs
+  one key, which the crate takes as your library starts. A C library that
+  your crate wraps and that makes a thread key of its own
+  (`pthread_key_create`) can find none left with that many PHP threads.
+  The glibc binaries (`-gnu`) have 1,024 keys.

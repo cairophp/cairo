@@ -54,6 +54,20 @@ static const php_stream_ops *find_orig_ops(const php_stream_ops *hooked)
 // request's, so its end forgets it (cairo_socket_request_end()).
 static __thread zend_function *wait_fn, *wait_pgsql_fn;
 
+// The tick of cairo_mono_ns()'s clock that comes timeout seconds after now.
+// INT64_MAX, which never comes, for no timeout (below 0) and for one that
+// the clock cannot count to: PHP_INT_MAX seconds is how code says "never".
+static int64_t timeout_ends(int64_t now, double timeout)
+{
+	// In whole seconds, which a double holds exactly, so that the product
+	// below stays within what is left of the clock.
+	double room = (double)((INT64_MAX - now) / 1000000000);
+	if (!(timeout >= 0 && timeout < room)) {
+		return INT64_MAX;
+	}
+	return now + (int64_t)(timeout * 1e9);
+}
+
 // A wait that no fiber can be parked for: of a classic request on its
 // thread's own stack, or in a fiber that the app made (new Fiber). The
 // thread waits, as PHP would, but no longer than the request's deadline.
@@ -65,7 +79,7 @@ static int wait_on_stack(int fd, int write, double timeout)
 		return 0;
 	}
 	int64_t now = cairo_mono_ns();
-	int64_t end = timeout < 0 ? INT64_MAX : now + (int64_t)(timeout * 1e9);
+	int64_t end = timeout_ends(now, timeout);
 	struct pollfd pfd = {.fd = fd, .events = write ? POLLOUT : POLLIN};
 	for (;;) {
 		int64_t ms = ((end < at ? end : at) - now + 999999) / 1000000;

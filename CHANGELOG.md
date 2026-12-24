@@ -24,6 +24,11 @@ change the PHP API; patch versions do not.
   and a list of its own from a lookup that a fiber made. PHP's optimizer
   has these functions down as returning a new value, and the code its JIT
   compiles counts on that.
+- **A stream's timeout that no clock counts to is no timeout.** In a
+  classic request that has a deadline, a read or a write of a stream whose
+  own timeout is longer than 292 years
+  (`stream_set_timeout($stream, PHP_INT_MAX)`, which is how code says
+  "never") waits for its peer, where it ended at once as timed out.
 
 ## [0.20.0] - 2026-12-24
 

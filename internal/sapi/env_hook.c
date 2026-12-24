@@ -171,10 +171,15 @@ static ZEND_NAMED_FUNCTION(cairo_getenv)
 			v = zend_hash_find(table, name);
 		}
 		if (v != NULL) {
-			if (Z_TYPE_P(v) == IS_NULL) {
-				RETURN_FALSE;
+			if (Z_TYPE_P(v) != IS_STRING) {
+				RETURN_FALSE;   // null: a name that was unset
 			}
-			RETURN_COPY(v);
+			// A string of the caller's own, as PHP's getenv() makes one for
+			// each call: PHP's optimizer has getenv() down as returning a new
+			// value, and code that the JIT compiled frees such a result
+			// without looking at its count. The table's string, or the one
+			// $_SERVER holds, is theirs to keep.
+			RETURN_STRINGL(Z_STRVAL_P(v), Z_STRLEN_P(v));
 		}
 	}
 	original_getenv(INTERNAL_FUNCTION_PARAM_PASSTHRU);

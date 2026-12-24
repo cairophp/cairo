@@ -79,9 +79,17 @@ func timeoutHTTP(h http.Handler, d time.Duration, untimed func(*http.Request) bo
 			h.ServeHTTP(w, r)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), d)
-		defer cancel()
-		h.ServeHTTP(w, r.WithContext(ctx))
+		ctx := r.Context()
+		if _, has := ctx.Deadline(); has {
+			// Which of two deadlines counts is the standard library's to say.
+			ctx, cancel := context.WithTimeout(ctx, d)
+			defer cancel()
+			h.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		dl := &deadline{Context: ctx, at: time.Now().Add(d)}
+		defer dl.end()
+		h.ServeHTTP(w, r.WithContext(dl))
 	})
 }
 

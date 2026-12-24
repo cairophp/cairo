@@ -116,7 +116,7 @@ static void add_pin(zval *out, const zend_string *name, zval *val)
 		zend_string *algo;
 		zval *digest;
 		array_init(val_of(&pins));
-		ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(val), algo, digest) {
+		EACH_STR_KEY_VAL(Z_ARRVAL_P(val), algo, digest) {
 			ZVAL_DEREF(digest);
 			if (algo == NULL || Z_TYPE_P(digest) != IS_STRING) {
 				val_drop(&pins);
@@ -126,7 +126,7 @@ static void add_pin(zval *out, const zend_string *name, zval *val)
 			OWN_STR(copy);
 			str_share(&copy, Z_STR_P(digest));
 			arr_put_str_key(val_of(&pins), ZSTR_VAL(algo), ZSTR_LEN(algo), &copy);
-		} ZEND_HASH_FOREACH_END();
+		}
 	}
 	arr_put_key(out, ZSTR_VAL(name), ZSTR_LEN(name), &pins);
 }
@@ -161,7 +161,7 @@ static void context_options(php_stream *stream, int method, zval *out)
 		method = val != NULL && Z_TYPE_P(val) != IS_NULL ? (int)zval_get_long(val) : STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT;
 	}
 	add_assoc_long(out, "method", method);
-	ZEND_HASH_FOREACH_STR_KEY_VAL(ssl, name, val) {
+	EACH_STR_KEY_VAL(ssl, name, val) {
 		ZVAL_DEREF(val);
 		if (name == NULL || Z_TYPE_P(val) == IS_NULL) {
 			continue; // null is an option that is not set
@@ -201,7 +201,7 @@ static void context_options(php_stream *stream, int method, zval *out)
 			default:
 				refuse(out, name);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 }
 
 void cairo_tls_options(php_stream *stream, int method, zval *out)

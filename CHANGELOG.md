@@ -43,6 +43,11 @@ change the PHP API; patch versions do not.
   error handler runs. The connect holds the options it began with while it
   reads them, and what such a handler writes to the same context is the
   next connect's.
+- **An answer has the header values it began with.** A header's value that
+  is an object is turned into a string by the app's `__toString()` while
+  Cairo writes the answer's headers for Go. The list of values is held
+  while it is written, and what that code writes to the same list (one
+  that the headers hold by reference) goes to a copy.
 
 ## [0.20.0] - 2026-12-24
 

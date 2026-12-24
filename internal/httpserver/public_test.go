@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -80,5 +82,94 @@ func TestPublicFiles(t *testing.T) {
 		if got := rec.Body.String(); got != c.want {
 			t.Errorf("%s %s: got %q, want %q", c.method, c.path, got, c.want)
 		}
+	}
+}
+
+// Nothing of the directory is remembered: a file is served from the moment
+// it is there and not after it is gone, and a first part that the kernel
+// cannot say is missing (too long, a zero byte, a file where a directory is
+// asked for) is no file to serve.
+func TestPublicFilesSeeTheDirectoryAsItIs(t *testing.T) {
+	dir := t.TempDir()
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "app")
+	})
+	h, err := publicFiles(dir, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(target string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "http://x"+target, nil))
+		return rec.Body.String()
+	}
+	for _, target := range []string{"/new.txt", "/build/app.js"} {
+		if got := get(target); got != "app" {
+			t.Fatalf("%s before it is there: %q", target, got)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "build", "app.js"), []byte("js"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]string{
+		"/new.txt":                           "new",
+		"/build/app.js":                      "js",
+		"/new.txt/more":                      "app",
+		"/new.txt%00":                        "app",
+		"/%00":                               "app",
+		"/" + strings.Repeat("a", 300):       "app",
+		"/build/" + strings.Repeat("a", 300): "app",
+	} {
+		if got := get(target); got != want {
+			t.Errorf("%.20s: got %q, want %q", target, got, want)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := get("/new.txt"); got != "app" {
+		t.Errorf("/new.txt after it is gone: %q", got)
+	}
+}
+
+// cleanName names what path.Clean names, with and without the slash that
+// StripPrefix takes off.
+func TestCleanName(t *testing.T) {
+	for _, p := range []string{"", "/", "/a", "a", "/a/b", "a/b", "/a/", "//a", "/a//b/./c/..", "/../x", "/..", "../../x", "/a/../../b", "/.", "/./", "/a/b/../../.."} {
+		want := strings.TrimPrefix(path.Clean("/"+p), "/")
+		if got := cleanName(p); got != want {
+			t.Errorf("%q: got %q, want %q", p, got, want)
+		}
+	}
+}
+
+// What a publicDir() costs a request that is a route's: the question, and
+// then the app.
+func BenchmarkPublicMiss(b *testing.B) {
+	dir := b.TempDir()
+	for _, name := range []string{"index.php", "favicon.ico", "robots.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	h, err := publicFiles(dir, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, target := range []string{"/hello", "/api/items/42"} {
+		b.Run(target, func(b *testing.B) {
+			req := httptest.NewRequest("GET", target, nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				h.ServeHTTP(nil, req)
+			}
+		})
 	}
 }

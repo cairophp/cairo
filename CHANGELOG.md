@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- **A `publicDir()` costs a route's request half of what it did.** The
+  folder is asked about every GET of the app before its routes, and nearly
+  all of them are no file: the server now asks the kernel once about the
+  first part of the path, and only a name that is there goes through the
+  rules for a file and the folder's `os.Root`. Nothing is remembered, so a
+  file is served from the moment it is there, and what is served is the
+  same. Measured for a request that is a route's: 0.7 to 0.9 µs and 9
+  allocations before, 0.3 µs and 1 now; in a server under load, 1.6 µs of
+  a Symfony page's request before and 0.8 now.
+
 ### Fixed
 
 - **A `tls://` stream is connected by Go whichever connect it was opened

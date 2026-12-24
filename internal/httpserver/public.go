@@ -9,10 +9,11 @@ import (
 )
 
 // confined serves files from one directory through an os.Root, which keeps
-// every lookup inside it, symlinks included, and only the files publicName
-// allows: no PHP source, no hidden file, no directory listing.
+// every lookup inside it, symlinks included, and only the files that
+// allowed lets through: no PHP source, no hidden file, no directory listing.
 type confined struct {
 	root  *os.Root
+	top   *os.File // the directory itself, open as long as the server: lacks asks it
 	files http.Handler
 }
 
@@ -21,7 +22,12 @@ func openConfined(dir string) (*confined, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &confined{root: root, files: http.FileServerFS(root.FS())}, nil
+	top, err := root.Open(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return &confined{root: root, top: top, files: http.FileServerFS(root.FS())}, nil
 }
 
 // serve answers r with the file its URL path names and reports true, or
@@ -31,8 +37,9 @@ func (c *confined) serve(w http.ResponseWriter, r *http.Request, index bool) boo
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	name, ok := publicName(r.URL.Path)
-	if !ok {
+	name := cleanName(r.URL.Path)
+	first, _, _ := strings.Cut(name, "/")
+	if name == "" || c.lacks(first) || !allowed(name) {
 		return false
 	}
 	fi, err := c.root.Stat(name)
@@ -75,22 +82,30 @@ func staticFiles(prefix, dir string) (http.Handler, error) {
 	})), nil
 }
 
-// publicName is the file a URL path names under the root, or false for paths
-// never served as files: the root itself, PHP sources (index.php is the app,
-// not a download) and hidden files such as .env or .git/config. The one
-// hidden directory served is a top-level .well-known (RFC 8615: security.txt,
-// ACME challenges, app links).
-func publicName(urlPath string) (string, bool) {
-	name := strings.TrimPrefix(path.Clean("/"+urlPath), "/")
-	if name == "" || phpSource(path.Base(name)) {
-		return "", false
+// cleanName is the name a URL path has under the root: no "..", no empty
+// part, and "" for the root itself. A path that is clean already, as nearly
+// every request's is, is not copied.
+func cleanName(urlPath string) string {
+	if !strings.HasPrefix(urlPath, "/") {
+		urlPath = "/" + urlPath
+	}
+	return path.Clean(urlPath)[1:]
+}
+
+// allowed reports whether name, from cleanName, is ever served as a file: no
+// PHP source (index.php is the app, not a download) and no hidden file such
+// as .env or .git/config. The one hidden directory served is a top-level
+// .well-known (RFC 8615: security.txt, ACME challenges, app links).
+func allowed(name string) bool {
+	if phpSource(path.Base(name)) {
+		return false
 	}
 	for i, part := range strings.Split(name, "/") {
 		if strings.HasPrefix(part, ".") && (i > 0 || part != ".well-known") {
-			return "", false
+			return false
 		}
 	}
-	return name, true
+	return true
 }
 
 // phpSource reports whether a file's name says it holds PHP code: one of

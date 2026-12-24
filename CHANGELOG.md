@@ -58,6 +58,15 @@ change the PHP API; patch versions do not.
   `local_cert`, `peer_name`) failed a connect that plain PHP makes, in a
   script and in `stream_socket_enable_crypto()` of a classic request too.
   A request for TLS that carries no options is refused by Go.
+- **A context's time that no clock counts to is no deadline.**
+  `Context::withTimeout()` with thirty years or more (`INF`,
+  `PHP_INT_MAX`, which is how code says "never") and `withDeadline()` with
+  a date that far away derive a context that ends when the one it derives
+  from does or when it is canceled, as one of `withCancel()` does, and
+  `withoutCancel()` counts such a time as thirty years. A time of 292
+  years or more did not fit the thread's clock, which counts nanoseconds:
+  the context was past its deadline as it was made, and every wait under
+  it threw `DeadlineExceeded`.
 
 ## [0.20.0] - 2026-12-24
 

@@ -196,6 +196,42 @@ return function ($http): void {
         return Response::text("made\n");
     });
 
+    // A time that the thread's clock cannot count to, which is how code says
+    // "never" (INF, PHP_INT_MAX, a date in the year 9999), is no deadline:
+    // what runs under such a context waits and reaches Go (?addr=, the
+    // server of /ctx/go-operation) as under withCancel(), and cancel() still
+    // ends it. withoutCancel() counts such a time as its longest. A time
+    // that the clock does count ends the context, as before.
+    $http->get('/ctx/long-times', function (Request $req, Context $ctx): Response {
+        $addr = (string) $req->query('addr');
+        $under = static function (Context $c) use ($addr): array {
+            try {
+                $how = $c->run(static function () use ($addr): string {
+                    sleep(0.01);
+                    $conn = dial('tcp', $addr);
+                    $conn->write("0\n");
+                    return trim((string) $conn->readLine());
+                });
+            } catch (Context\ContextException $e) {
+                $how = $e::class;
+            }
+            return [$how, $c->err() ? $c->err()::class : null, $c->deadline() === null, $c->remaining() > 1];
+        };
+        $canceled = $ctx->withTimeout(INF);
+        $canceled->cancel();
+        return Response::json([
+            'ten billion seconds' => $under($ctx->withTimeout(1e10)),
+            'PHP_INT_MAX seconds' => $under($ctx->withTimeout(PHP_INT_MAX)),
+            'INF' => $under($ctx->withTimeout(INF)),
+            'the year 9999' => $under($ctx->withDeadline(new DateTimeImmutable('9999-12-31'))),
+            'under five seconds' => $under($ctx->withTimeout(5)->withTimeout(1e10)),
+            'cleanup, ten billion seconds' => $under($ctx->withoutCancel(1e10)),
+            'cleanup, PHP_INT_MAX seconds' => $under($ctx->withoutCancel(PHP_INT_MAX)),
+            'canceled' => $under($canceled),
+            'a millisecond' => $under($ctx->withTimeout(0.001)),
+        ]);
+    });
+
     // A value set by Go middleware (Middleware::requestId()).
     $http->get('/ctx/value', fn (Request $req, Context $ctx): Response => Response::json([
         'request_id' => $ctx->value('request_id'),

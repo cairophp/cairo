@@ -20,6 +20,25 @@
 // That event must still decode.
 #define WIRE_WRAP_DEPTH 8
 
+// PHP's JSON error is the app's: json_last_error() tells of the app's own
+// last call. PHP's encoder writes it at every call and its decoder when it
+// fails, so what Cairo encodes and decodes for itself puts it back.
+#if PHP_VERSION_ID >= 80600
+typedef php_json_error_details json_error;
+#define APPS_JSON_ERROR JSON_G(error_details)
+#else
+typedef php_json_error_code json_error;
+#define APPS_JSON_ERROR JSON_G(error_code)
+#endif
+
+int cairo_json_encode(smart_str *out, zval *value, int options)
+{
+	json_error apps = APPS_JSON_ERROR;
+	int ok = php_json_encode(out, value, options);
+	APPS_JSON_ERROR = apps;
+	return ok;
+}
+
 typedef struct {
 	const unsigned char *p;
 	const unsigned char *end;
@@ -117,7 +136,9 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 		// PHP's JSON scanner stops at a NUL byte past the end, so it gets
 		// its own terminated copy rather than the middle of the buffer.
 		zend_string *json = zend_string_init(s, n, 0);
+		json_error apps = APPS_JSON_ERROR;
 		int rc = php_json_decode_ex(out, ZSTR_VAL(json), n, PHP_JSON_OBJECT_AS_ARRAY, PHP_JSON_PARSER_DEFAULT_DEPTH);
+		APPS_JSON_ERROR = apps;
 		zend_string_release(json);
 		return rc;
 	}
@@ -296,7 +317,7 @@ static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 static int encode_object(smart_str *out, zval *v)
 {
 	smart_str json = {0};
-	int ok = php_json_encode(&json, v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
+	int ok = cairo_json_encode(&json, v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
 	if (ok == SUCCESS && !EG(exception) && json.s != NULL) {
 		smart_str_appendc(out, TAG_JSON);
 		ok = put_bytes(out, ZSTR_VAL(json.s), ZSTR_LEN(json.s));

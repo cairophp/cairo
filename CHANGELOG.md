@@ -29,6 +29,14 @@ change the PHP API; patch versions do not.
   own timeout is longer than 292 years
   (`stream_set_timeout($stream, PHP_INT_MAX)`, which is how code says
   "never") waits for its peer, where it ended at once as timed out.
+- **`json_last_error()` tells of the app's own last call.** What Cairo
+  itself writes and reads as JSON leaves it as it was: an object that
+  crosses to Go (an argument of a native function is sent as JSON text), a
+  value that Go answered as JSON, and what the thread asks Go for a
+  stream's TLS where no fiber waits for it (a `tls://` connect and
+  `stream_socket_enable_crypto()` in a script of `cairo php`, the latter in
+  a classic request too). Each of them reset the error of a `json_decode()`
+  before it, and one that failed left an error of its own.
 
 ## [0.20.0] - 2026-12-24
 

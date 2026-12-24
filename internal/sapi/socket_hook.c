@@ -17,12 +17,12 @@
 #include <unistd.h>
 #include <php.h>
 #include <php_network.h>
-#include <ext/json/php_json.h>
 #include <ext/standard/php_fopen_wrappers.h>
 #include <zend_smart_str.h>
 #include "hooks.h"
 #include "persistent_stream.h"
 #include "tls_options.h"
+#include "wire.h"
 #include "_cgo_export.h"
 
 // What a hooked ops table is for. TLS streams are plain sockets to Go, which
@@ -189,7 +189,7 @@ static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_
 	add_assoc_double(&req, "timeout", timeout);
 	Z_ADDREF_P(opts);
 	add_assoc_zval(&req, "tls", opts);
-	php_json_encode(&json, &req, 0);
+	cairo_json_encode(&json, &req, 0);
 	zval_ptr_dtor(&req);
 	smart_str_0(&json);
 	char *errmsg = NULL;
@@ -375,7 +375,7 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		Z_ADDREF(opts);
 		add_assoc_zval(&req, "tls", &opts);
 		smart_str json = {0};
-		php_json_encode(&json, &req, 0);
+		cairo_json_encode(&json, &req, 0);
 		smart_str_0(&json);
 		zval_ptr_dtor(&req);
 		char *errmsg = NULL;

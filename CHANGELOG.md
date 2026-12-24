@@ -18,6 +18,12 @@ change the PHP API; patch versions do not.
   stream as well. PHP's own connect is a plain socket's alone (`tcp://`,
   `unix://`), where that flag waits for nothing as before; a TLS stream
   that Go cannot connect has failed its connect.
+- **`getenv()`, `gethostbyname()` and `gethostbynamel()` return a value
+  that only their caller holds**, as PHP's own do: a string of its own for
+  a name that `putenv()` set and for a script's CGI variable, and a name
+  and a list of its own from a lookup that a fiber made. PHP's optimizer
+  has these functions down as returning a new value, and the code its JIT
+  compiles counts on that.
 
 ## [0.20.0] - 2026-12-24
 

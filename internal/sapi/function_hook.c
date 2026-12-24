@@ -106,6 +106,23 @@ static ZEND_NAMED_FUNCTION(cairo_hook_nanosleep)
 	hook_originals[HOOK_NANOSLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
+// Makes z a value that nobody else holds: the result of a function that
+// PHP's optimizer has down as returning a new value (@refcount 1 in PHP's
+// stubs: gethostbyname(), gethostbynamel()). Code that the JIT compiled
+// frees such a result without looking at its count, and what the runtime
+// returned can be held elsewhere: the answer of the lookup by its event, the
+// name itself by its caller.
+static void alone(zval *z)
+{
+	if (Z_TYPE_P(z) == IS_ARRAY) {
+		SEPARATE_ARRAY(z);
+	} else if (Z_TYPE_P(z) == IS_STRING && Z_REFCOUNTED_P(z) && Z_REFCOUNT_P(z) > 1) {
+		zend_string *held = Z_STR_P(z);
+		ZVAL_STRINGL(z, ZSTR_VAL(held), ZSTR_LEN(held));
+		GC_DELREF(held);
+	}
+}
+
 // Forwards a call to Cairo\Internal\Hooks::<name>(...$args). A null result
 // means the runtime declined, and the original function runs instead.
 static int forward(const char *method, zend_execute_data *execute_data, zval *return_value)
@@ -126,6 +143,7 @@ static int forward(const char *method, zend_execute_data *execute_data, zval *re
 		zval_ptr_dtor(&retval);
 		return 0;
 	}
+	alone(&retval);
 	ZVAL_COPY_VALUE(return_value, &retval);
 	return 1;
 }

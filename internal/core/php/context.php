@@ -341,17 +341,20 @@ namespace Cairo {
          * A child context that ends $seconds from now, or earlier if this one
          * ends. Run code under it with run(): every Cairo call it makes (HTTP,
          * gRPC, sockets, SQL, sleep, channels, async() tasks) ends with it.
+         * A time of thirty years or more (INF, PHP_INT_MAX) is no deadline:
+         * the context then ends when this one does or when it is canceled,
+         * as one of withCancel() does.
          */
         public function withTimeout(float $seconds): self
         {
-            return $this->derive(max(0.0, $seconds));
+            return $this->derive($seconds);
         }
 
         /** Like withTimeout(), with an absolute time. */
         public function withDeadline(\DateTimeInterface|float $at): self
         {
             $at = $at instanceof \DateTimeInterface ? (float) $at->format('U.u') : $at;
-            return $this->derive(max(0.0, $at - microtime(true)));
+            return $this->derive($at - microtime(true));
         }
 
         /** A child context that ends when cancel() is called on it, or when this one ends. */
@@ -371,7 +374,8 @@ namespace Cairo {
          *
          * $seconds is the whole bound of what runs under it: the deadline
          * of the request stops no code there, so keep it as short as the
-         * cleanup needs. A time that is not finite is refused. This is for
+         * cleanup needs. A time that is not finite is refused, and thirty
+         * years is the longest that is counted. This is for
          * what a `catch` or a `finally` does on the way out; the rest of
          * the request's code is stopped at the request's deadline as
          * before. PDO::rollBack() needs none: Cairo runs it so by itself.
@@ -381,15 +385,30 @@ namespace Cairo {
             if (!is_finite($seconds)) {
                 throw new \ValueError('withoutCancel() needs a finite number of seconds');
             }
-            return new self($this->requestId, microtime(true) + max(0.0, $seconds), $this, true, true);
+            return new self($this->requestId, microtime(true) + min(max(0.0, $seconds), self::LONGEST), $this, true, true);
         }
+
+        /**
+         * The longest time a deadline is counted for, in seconds: thirty
+         * years. The thread's clock counts nanoseconds, and a longer time
+         * does not fit it (a wait's own limit has the same bound,
+         * Waits::park()).
+         */
+        private const LONGEST = 1e9;
 
         private function derive(?float $timeout): self
         {
             $deadline = $this->deadline;
             if ($timeout !== null) {
-                $at = microtime(true) + $timeout;
-                $deadline = $deadline === null ? $at : min($deadline, $at);
+                // Not more than none (negative, NAN) is none: the context is
+                // past its deadline at once. Not max(), which is NAN for NAN
+                // from PHP 8.4 on, nor a negated comparison, which opcache
+                // turns round. Thirty years or more is no deadline of its own.
+                $timeout = $timeout > 0 ? $timeout : 0.0;
+                if ($timeout < self::LONGEST) {
+                    $at = microtime(true) + $timeout;
+                    $deadline = $deadline === null ? $at : min($deadline, $at);
+                }
             }
             return new self($this->requestId, $deadline, $this, true);
         }

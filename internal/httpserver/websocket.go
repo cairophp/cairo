@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/cairophp/cairo/internal/duplex"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // A WebSocket that PHP serves in the fiber of its request
@@ -100,7 +101,7 @@ func OpenSocket(ctx context.Context, opts SocketOptions, log *slog.Logger) (id i
 	s.ctx, s.leave = context.WithCancel(context.Background())
 	s.sends = duplex.NewSendQueue(s.write, nil)
 	s.reads = duplex.NewReadAhead(s.ctx, s.read)
-	if every := seconds(opts.Ping); every > 0 {
+	if every := wire.Seconds(opts.Ping); every > 0 {
 		go s.keepAlive(every)
 	}
 	ev.began = s

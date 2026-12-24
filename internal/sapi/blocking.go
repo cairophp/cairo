@@ -11,6 +11,7 @@ import (
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/spec"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // The development aid behind App::detectBlocking(): a request thread that
@@ -48,7 +49,7 @@ func blockingThreshold(s *spec.Spec) (time.Duration, error) {
 	if declared.After < 0 {
 		return 0, errors.New("detectBlocking must be 0 or more")
 	}
-	return time.Duration(declared.After * float64(time.Second)), nil
+	return wire.Seconds(declared.After), nil
 }
 
 // busyThreads is what the detector needs of the engine.

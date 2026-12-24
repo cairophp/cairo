@@ -103,8 +103,15 @@ namespace Cairo {
         if (\Fiber::getCurrent() === null) {
             if (Scheduler::onStack()) {
                 await(async(static fn () => sleep($seconds)));
-            } else {
-                usleep((int) ($seconds * 1e6));
+            } elseif ($seconds > 0) {
+                // The thread sleeps: a script with no scheduler, server.php
+                // as it starts, an offload() job. For as long as a wait in a
+                // fiber counts, thirty years (Waits::park()), in whole
+                // seconds and the rest: usleep() counts microseconds in 32
+                // bits, 71 minutes, and no number of them is INF.
+                $seconds = min($seconds, 1e9);
+                $whole = (int) $seconds;
+                time_nanosleep($whole, (int) (($seconds - $whole) * 1e9));
             }
             return;
         }

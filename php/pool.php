@@ -69,8 +69,11 @@ namespace Cairo {
             if ($max < 1) {
                 throw new \InvalidArgumentException('a pool needs max >= 1');
             }
-            if (($acquireTimeout ?? 0) < 0 || $maxLifetime < 0 || $maxIdleTime < 0) {
-                throw new \InvalidArgumentException('a pool\'s timeouts and lifetimes cannot be negative');
+            foreach ([$acquireTimeout ?? 0.0, $maxLifetime, $maxIdleTime] as $seconds) {
+                // NAN is below nothing, and get() would take it for no limit: asked by name.
+                if ($seconds < 0 || is_nan($seconds)) {
+                    throw new \InvalidArgumentException('a pool\'s timeouts and lifetimes cannot be negative or NAN');
+                }
             }
             $this->factory = \Closure::fromCallable($factory);
             $this->reset = $reset === null ? null : \Closure::fromCallable($reset);

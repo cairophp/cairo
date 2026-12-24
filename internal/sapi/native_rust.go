@@ -276,7 +276,10 @@ func rustLeave(place int) {
 func rustUnder(ctx context.Context, i int, number int64, args, out []byte) ([]byte, *funcs.Failure) {
 	in := rustIn{args: args, done: new(int32), ctx: number}
 	if at, has := ctx.Deadline(); has {
-		in.deadline = max(at.UnixNano(), 1)
+		// 0 is no deadline, which one that nanoseconds cannot tell is too.
+		if ns, told := wire.UnixNano(at); told {
+			in.deadline = max(ns, 1)
+		}
 	}
 	stop := context.AfterFunc(ctx, func() { atomic.StoreInt32(in.done, 1) })
 	defer stop()

@@ -24,6 +24,81 @@ change the PHP API; patch versions do not.
   and a list of its own from a lookup that a fiber made. PHP's optimizer
   has these functions down as returning a new value, and the code its JIT
   compiles counts on that.
+- **A stream's timeout that no clock counts to is no timeout.** In a
+  classic request that has a deadline, a read or a write of a stream whose
+  own timeout is longer than 292 years
+  (`stream_set_timeout($stream, PHP_INT_MAX)`, which is how code says
+  "never") waits for its peer, where it ended at once as timed out.
+- **`json_last_error()` tells of the app's own last call.** What Cairo
+  itself writes and reads as JSON leaves it as it was: an object that
+  crosses to Go (an argument of a native function is sent as JSON text), a
+  value that Go answered as JSON, and what the thread asks Go for a
+  stream's TLS where no fiber waits for it (a `tls://` connect and
+  `stream_socket_enable_crypto()` in a script of `cairo php`, the latter in
+  a classic request too). Each of them reset the error of a `json_decode()`
+  before it, and one that failed left an error of its own.
+- **A TLS connect reads the options its context had when it began.**
+  Reading the `ssl` options of a stream's context can run code of the app:
+  an option that is an object where a number is read warns, and the app's
+  error handler runs. The connect holds the options it began with while it
+  reads them, and what such a handler writes to the same context is the
+  next connect's.
+- **An answer has the header values it began with.** A header's value that
+  is an object is turned into a string by the app's `__toString()` while
+  Cairo writes the answer's headers for Go. The list of values is held
+  while it is written, and what that code writes to the same list (one
+  that the headers hold by reference) goes to a copy.
+- **A host name, a path or a passphrase that is not UTF-8 reaches Go as it
+  is.** What PHP's hooked functions ask Go for (a connect, TLS on and off, a
+  lookup) crosses in Cairo's binary form, as every other Go operation's
+  arguments do, where it was JSON text, which has no way to carry such a
+  byte: inside a request, `stream_socket_client()` and `gethostbyname()`
+  threw a `JsonException` for such a name where PHP returns `false` or the
+  name, and a TLS option with such a byte (`passphrase`, `cafile`,
+  `local_cert`, `peer_name`) failed a connect that plain PHP makes, in a
+  script and in `stream_socket_enable_crypto()` of a classic request too.
+  A request for TLS that carries no options is refused by Go.
+- **A context's time that no clock counts to is no deadline.**
+  `Context::withTimeout()` with thirty years or more (`INF`,
+  `PHP_INT_MAX`, which is how code says "never") and `withDeadline()` with
+  a date that far away derive a context that ends when the one it derives
+  from does or when it is canceled, as one of `withCancel()` does, and
+  `withoutCancel()` counts such a time as thirty years. A time of 292
+  years or more did not fit the thread's clock, which counts nanoseconds:
+  the context was past its deadline as it was made, and every wait under
+  it threw `DeadlineExceeded`.
+- **A timeout that no clock counts to is thirty years, whatever the CPU.**
+  A time in seconds that server.php or a call gives Go counts as thirty
+  years when it is that long or longer (`PHP_INT_MAX`, `1e10`, which is
+  how code says "never"). Such a number did not fit Go's count of
+  nanoseconds, and what it became was the CPU's choice, on amd64 a time
+  already over: under `Middleware::timeout()` with such a time every
+  request was answered 504, a route's `cache()` kept no answer, and a call
+  of a gRPC client with such a `timeout` failed with its deadline. And a
+  request whose own deadline is past the year 2262 (a gRPC client may give
+  its call 292 years) has no deadline for PHP and for a Rust function that
+  waits, where nanoseconds since 1970 tell none; Go still ends the call at
+  it.
+- **`Cairo\sleep()` on a thread sleeps the time it is given.** Where no
+  fiber runs it (server.php's own code as the server starts, an
+  `offload()` job, a script of `cairo php` with `CAIRO_SCHEDULER=off`) the
+  thread itself sleeps, in whole seconds and the rest: thirty years for
+  that long or longer and for `INF`, and not at all for a negative time or
+  `NAN`, as in a fiber. It slept through `usleep()`, which counts
+  microseconds in 32 bits: a sleep of more than 71 minutes returned after
+  what was left over of that count before PHP 8.6 (`Cairo\sleep(4295)`
+  after 33 ms) and threw a `ValueError` on PHP 8.6, a negative time threw
+  one, and `INF` returned at once.
+- **A time that is `NAN` is no time on every PHP.** `Cairo\sleep()` with
+  it returns, a `select()` that finds no case ready gives up, and
+  `Context::withTimeout()` and `withDeadline()` derive a context that is
+  past its deadline, as each does with zero and with a negative time, and
+  `Cairo\Pool` refuses one for `$acquireTimeout`, `$maxLifetime` and
+  `$maxIdleTime` as it refuses a negative time. Such a time was cut off
+  with `max(0.0, ...)`, which is `0.0` for `NAN` on PHP 8.3 and `NAN` from
+  PHP 8.4 on: there the sleep and the `select()` waited until their
+  context ended, and the derived context's deadline was `NAN`. A pool took
+  it for no limit.
 
 ## [0.20.0] - 2026-12-24
 

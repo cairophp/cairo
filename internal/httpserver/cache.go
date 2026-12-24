@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/internal/cachetag"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // Limits of one server's response cache. An entry costs its key, headers
@@ -43,7 +44,7 @@ func newCachePolicy(route int, c RouteCache) *cachePolicy {
 		vary = append(vary, textproto.CanonicalMIMEHeaderKey(h))
 	}
 	slices.Sort(vary)
-	p := &cachePolicy{route: route, ttl: seconds(c.TTL), stale: seconds(c.StaleWhileRevalidate), vary: slices.Compact(vary)}
+	p := &cachePolicy{route: route, ttl: wire.Seconds(c.TTL), stale: wire.Seconds(c.StaleWhileRevalidate), vary: slices.Compact(vary)}
 	for _, t := range c.Tags {
 		p.tags = append(p.tags, cachetag.Counter(t))
 	}

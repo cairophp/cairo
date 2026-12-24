@@ -84,7 +84,7 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 		methods:     map[string]method{},
 		services:    map[string]grpc.ServiceInfo{},
 		files:       files,
-		maxDuration: time.Duration(decl.MaxDuration * float64(time.Second)),
+		maxDuration: wire.Seconds(decl.MaxDuration),
 		php:         php,
 		log:         log,
 	}

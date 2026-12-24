@@ -93,6 +93,34 @@ static void ini_roots(zval *out)
 	}
 }
 
+// peer_fingerprint: a digest, or digests by their algorithm, as ext/openssl
+// takes it. The strings are copied and nothing else goes: what the options
+// hold for Go is then bools, numbers and strings alone, which cross as they
+// are and run no code of the app on the way. Any other value is false,
+// which Go refuses.
+static void add_pin(zval *out, const zend_string *name, zval *val)
+{
+	zval pins;
+	ZVAL_FALSE(&pins);
+	if (Z_TYPE_P(val) == IS_STRING) {
+		ZVAL_STR_COPY(&pins, Z_STR_P(val));
+	} else if (Z_TYPE_P(val) == IS_ARRAY) {
+		zend_string *algo;
+		zval *digest;
+		array_init(&pins);
+		ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(val), algo, digest) {
+			ZVAL_DEREF(digest);
+			if (algo == NULL || Z_TYPE_P(digest) != IS_STRING) {
+				zval_ptr_dtor(&pins);
+				ZVAL_FALSE(&pins);
+				break;
+			}
+			add_assoc_str_ex(&pins, ZSTR_VAL(algo), ZSTR_LEN(algo), zend_string_copy(Z_STR_P(digest)));
+		} ZEND_HASH_FOREACH_END();
+	}
+	add_assoc_zval_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), &pins);
+}
+
 void cairo_tls_options(php_stream *stream, int method, zval *out)
 {
 	array_init(out);
@@ -109,14 +137,20 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 		ini_roots(out);
 		return;
 	}
+	// Held while it is read: a value that becomes a number can warn, which
+	// runs the app's error handler, and a handler that writes the context
+	// then writes a copy of its own. The options are those the context had
+	// when the connect began, and nothing reads group after this line.
+	HashTable *ssl = Z_ARRVAL_P(group);
+	GC_TRY_ADDREF(ssl);
 	zend_string *name;
 	zval *val;
 	if (method == 0) {
-		val = zend_hash_str_find(Z_ARRVAL_P(group), "crypto_method", sizeof("crypto_method") - 1);
+		val = zend_hash_str_find(ssl, "crypto_method", sizeof("crypto_method") - 1);
 		method = val != NULL && Z_TYPE_P(val) != IS_NULL ? (int)zval_get_long(val) : STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT;
 	}
 	add_assoc_long(out, "method", method);
-	ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(group), name, val) {
+	ZEND_HASH_FOREACH_STR_KEY_VAL(ssl, name, val) {
 		ZVAL_DEREF(val);
 		if (name == NULL || Z_TYPE_P(val) == IS_NULL) {
 			continue; // null is an option that is not set
@@ -136,13 +170,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				add_assoc_long_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), zval_get_long(val));
 				break;
 			case OPT_PIN:
-				// A digest, or digests by their algorithm; Go refuses the rest.
-				if (Z_TYPE_P(val) == IS_STRING || Z_TYPE_P(val) == IS_ARRAY) {
-					Z_TRY_ADDREF_P(val);   // a literal of the script is not refcounted
-					add_assoc_zval_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), val);
-				} else {
-					add_assoc_bool_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), 0);
-				}
+				add_pin(out, name, val);
 				break;
 			case OPT_CAPTURE:
 				if (zend_is_true(val) && !can_capture()) {
@@ -161,6 +189,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				refuse(out, name);
 		}
 	} ZEND_HASH_FOREACH_END();
+	zend_array_release(ssl);
 	ini_roots(out);
 }
 

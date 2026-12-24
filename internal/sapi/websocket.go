@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 	"unsafe"
 
 	"github.com/cairophp/cairo/internal/core"
@@ -119,7 +118,7 @@ func registerTopicOps() {
 		if err := wire.Unmarshal(payload, &req); err != nil {
 			return nil, fmt.Errorf("http.topics.listen: %w", err)
 		}
-		keepAlive := time.Duration(req.KeepAlive * float64(time.Second))
+		keepAlive := wire.Seconds(req.KeepAlive)
 		return nil, httpserver.ListenTopics(ctx, req.Topics, req.Headers, keepAlive)
 	})
 }

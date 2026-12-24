@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -263,7 +262,7 @@ func grpcCall(ctx context.Context, req grpcCallRequest) map[string]any {
 	}
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.Timeout*float64(time.Second)))
+		ctx, cancel = context.WithTimeout(ctx, wire.Seconds(req.Timeout))
 		defer cancel()
 	}
 	if len(req.Metadata) > 0 {

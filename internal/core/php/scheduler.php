@@ -223,8 +223,8 @@ namespace Cairo\Internal {
 
         /**
          * Ask Go to run $op for the current fiber, and suspend the fiber
-         * until it is done. A Go operation takes its arguments as an array;
-         * what the hooks ask for takes the string they built.
+         * until it is done. A Go operation takes its arguments as an array,
+         * whose strings cross byte for byte; a string is passed on as it is.
          *
          * @param string|array<string, mixed> $payload
          */

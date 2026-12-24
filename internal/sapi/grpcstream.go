@@ -6,7 +6,6 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -124,7 +123,7 @@ func grpcStreamOpen(ctx context.Context, req grpcStreamRequest) map[string]any {
 	}
 	if req.Timeout > 0 {
 		var c2 context.CancelFunc
-		sctx, c2 = context.WithTimeout(sctx, time.Duration(req.Timeout*float64(time.Second)))
+		sctx, c2 = context.WithTimeout(sctx, wire.Seconds(req.Timeout))
 		prev := cancel
 		cancel = func() { c2(); prev() }
 	}

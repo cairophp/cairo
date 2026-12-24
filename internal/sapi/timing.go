@@ -44,8 +44,8 @@ func startTiming(e probed, log *slog.Logger) error {
 		return errors.New("slowRequests and heavyRoutes must be 0 or more")
 	}
 	tm := &timing{
-		slowAfter:  time.Duration(declared.SlowRequests * float64(time.Second)),
-		heavyAfter: time.Duration(declared.HeavyRoutes * float64(time.Second)),
+		slowAfter:  wire.Seconds(declared.SlowRequests),
+		heavyAfter: wire.Seconds(declared.HeavyRoutes),
 		log:        log,
 	}
 	if tm.slowAfter > 0 || tm.heavyAfter > 0 {

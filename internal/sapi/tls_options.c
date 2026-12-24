@@ -14,6 +14,10 @@
 #include <php.h>
 #include "tls_options.h"
 #include "_cgo_export.h"
+#include "own.h"
+
+// unsafe: returns a C.CString() for its caller to free, or NULL (hookops.go).
+MAKES_LIBC(goTLSPeerCerts);
 
 enum { OPT_UNKNOWN, OPT_BOOL, OPT_STRING, OPT_LONG, OPT_PIN, OPT_CAPTURE, OPT_LEVEL, OPT_NO_EFFECT };
 
@@ -63,10 +67,12 @@ static int how_of(const zend_string *name)
 	return OPT_UNKNOWN;
 }
 
-static void refuse(zval *out, const zend_string *name)
+static void refuse(zval *out, zend_string *name)
 {
 	if (zend_hash_str_find(Z_ARRVAL_P(out), "unsupported", sizeof("unsupported") - 1) == NULL) {
-		add_assoc_str(out, "unsupported", zend_string_copy((zend_string *)name));
+		OWN_STR(refused);
+		str_share(&refused, name);
+		arr_put_str(out, "unsupported", &refused);
 	}
 }
 
@@ -81,12 +87,13 @@ static bool can_capture(void)
 // context names none, each on its own, as ext/openssl takes them.
 static void ini_roots(zval *out)
 {
-	static const char *const names[][2] = {{"cafile", "openssl.cafile"}, {"capath", "openssl.capath"}};
+	// Not const: PHP before 8.3 takes a setting's name as a char *.
+	static char *const names[][2] = {{"cafile", "openssl.cafile"}, {"capath", "openssl.capath"}};
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		if (zend_hash_str_exists(Z_ARRVAL_P(out), names[i][0], strlen(names[i][0]))) {
 			continue;
 		}
-		const char *value = zend_ini_string((char *)names[i][1], strlen(names[i][1]), 0);
+		const char *value = zend_ini_string(names[i][1], strlen(names[i][1]), 0);
 		if (value != NULL && value[0] != '\0') {
 			add_assoc_string(out, names[i][0], value);
 		}
@@ -100,25 +107,27 @@ static void ini_roots(zval *out)
 // which Go refuses.
 static void add_pin(zval *out, const zend_string *name, zval *val)
 {
-	zval pins;
-	ZVAL_FALSE(&pins);
+	OWN_VAL(pins);
+	ZVAL_FALSE(val_of(&pins));
 	if (Z_TYPE_P(val) == IS_STRING) {
-		ZVAL_STR_COPY(&pins, Z_STR_P(val));
+		val_set_str_shared(&pins, Z_STR_P(val));
 	} else if (Z_TYPE_P(val) == IS_ARRAY) {
 		zend_string *algo;
 		zval *digest;
-		array_init(&pins);
+		array_init(val_of(&pins));
 		ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(val), algo, digest) {
 			ZVAL_DEREF(digest);
 			if (algo == NULL || Z_TYPE_P(digest) != IS_STRING) {
-				zval_ptr_dtor(&pins);
-				ZVAL_FALSE(&pins);
+				val_drop(&pins);
+				ZVAL_FALSE(val_of(&pins));
 				break;
 			}
-			add_assoc_str_ex(&pins, ZSTR_VAL(algo), ZSTR_LEN(algo), zend_string_copy(Z_STR_P(digest)));
+			OWN_STR(copy);
+			str_share(&copy, Z_STR_P(digest));
+			arr_put_str_key(val_of(&pins), ZSTR_VAL(algo), ZSTR_LEN(algo), &copy);
 		} ZEND_HASH_FOREACH_END();
 	}
-	add_assoc_zval_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), &pins);
+	arr_put_key(out, ZSTR_VAL(name), ZSTR_LEN(name), &pins);
 }
 
 void cairo_tls_options(php_stream *stream, int method, zval *out)
@@ -141,8 +150,9 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 	// runs the app's error handler, and a handler that writes the context
 	// then writes a copy of its own. The options are those the context had
 	// when the connect began, and nothing reads group after this line.
-	HashTable *ssl = Z_ARRVAL_P(group);
-	GC_TRY_ADDREF(ssl);
+	OWN_VAL(held);
+	val_share(&held, group);
+	HashTable *ssl = Z_ARRVAL_P(val_of(&held));
 	zend_string *name;
 	zval *val;
 	if (method == 0) {
@@ -163,7 +173,9 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				if (Z_TYPE_P(val) == IS_ARRAY || Z_TYPE_P(val) == IS_OBJECT) {
 					refuse(out, name);
 				} else {
-					add_assoc_str_ex(out, ZSTR_VAL(name), ZSTR_LEN(name), zval_get_string(val));
+					OWN_STR(text);
+					str_set_from(&text, val);
+					arr_put_str_key(out, ZSTR_VAL(name), ZSTR_LEN(name), &text);
 				}
 				break;
 			case OPT_LONG:
@@ -189,7 +201,6 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				refuse(out, name);
 		}
 	} ZEND_HASH_FOREACH_END();
-	zend_array_release(ssl);
 	ini_roots(out);
 }
 
@@ -212,33 +223,28 @@ void cairo_tls_capture(php_stream *stream, int fd)
 	if ((!leaf && !all) || !can_capture()) {
 		return;
 	}
-	char *pem = goTLSPeerCerts(fd); // the peer's chain, its own certificate first
-	if (pem == NULL) {
+	OWN_LIBC(char, pem);
+	libc_new(pem, goTLSPeerCerts, fd); // the peer's chain, its own certificate first
+	if (libc_of(pem) == NULL) {
 		return;
 	}
-	zval chain, fname;
-	array_init(&chain);
-	ZVAL_STRING(&fname, "openssl_x509_read");
-	for (char *p = pem, *end; (p = strstr(p, PEM_BEGIN)) != NULL && (end = strstr(p, PEM_END)) != NULL; p = end) {
+	OWN_VAL(chain);
+	array_init(val_of(&chain));
+	for (const char *p = libc_of(pem), *end; (p = strstr(p, PEM_BEGIN)) != NULL && (end = strstr(p, PEM_END)) != NULL; p = end) {
 		end += sizeof(PEM_END) - 1;
-		zval text, cert;
-		ZVAL_STRINGL(&text, p, end - p);
-		ZVAL_UNDEF(&cert);
-		if (call_user_function(NULL, NULL, &fname, &cert, 1, &text) == SUCCESS && Z_TYPE(cert) == IS_OBJECT) {
-			add_next_index_zval(&chain, &cert);
-		} else {
-			zval_ptr_dtor(&cert);
+		OWN_ARGS(text, 1);
+		ZVAL_STRINGL(arg(text, 0), p, end - p);
+		OWN_VAL(cert);
+		own_call("openssl_x509_read", text, &cert);
+		if (Z_TYPE_P(val_of(&cert)) == IS_OBJECT) {
+			arr_push(val_of(&chain), &cert);
 		}
-		zval_ptr_dtor(&text);
 	}
-	zval_ptr_dtor(&fname);
-	free(pem);
-	zval *first = zend_hash_index_find(Z_ARRVAL(chain), 0);
+	zval *first = zend_hash_index_find(Z_ARRVAL_P(val_of(&chain)), 0);
 	if (leaf && first != NULL) {
 		php_stream_context_set_option(ctx, "ssl", "peer_certificate", first);
 	}
 	if (all) {
-		php_stream_context_set_option(ctx, "ssl", "peer_certificate_chain", &chain);
+		php_stream_context_set_option(ctx, "ssl", "peer_certificate_chain", val_of(&chain));
 	}
-	zval_ptr_dtor(&chain);
 }

@@ -72,5 +72,4 @@ internal/sapi/request_state.c
 internal/sapi/sched_batch.c
 internal/sapi/signals.c
 internal/sapi/timeslice.c
-internal/sapi/tls_options.c
 internal/sapi/websocket.c

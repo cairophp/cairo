@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as the documentation says
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the error or the log lines, without passwords or tokens.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we see it?
+      description: The smallest server.php and request that show it help most.
+      render: php
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `cairo version`, and the PHP version.
+      placeholder: cairo v0.19.0, PHP 8.6
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - Official Docker image
+        - Release binary
+        - The cairo CLI
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Fiber mode (the default)
+        - Isolated
+        - Classic
+        - cairo php (command line)
+        - I don't know
+  - type: input
+    id: framework
+    attributes:
+      label: Framework and package versions, if any
+      placeholder: Laravel 13, cairophp/laravel 0.5

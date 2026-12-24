@@ -1,0 +1,39 @@
+name: App report
+description: You ran an app or a framework on Cairo, and it worked or it did not
+title: "App report: "
+body:
+  - type: input
+    id: app
+    attributes:
+      label: App or framework, with its version
+      placeholder: Drupal 11
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Works with changes
+        - Does not work
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How did you serve it, and what did you check?
+      description: The command or server.php, the mode, and the pages or features you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: trouble
+    attributes:
+      label: What did not work, or what did you have to change?
+  - type: input
+    id: version
+    attributes:
+      label: Cairo and PHP version
+      placeholder: cairo v0.19.0, PHP 8.6
+    validations:
+      required: true

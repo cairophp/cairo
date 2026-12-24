@@ -1,0 +1,20 @@
+name: Feature request
+description: Something Cairo should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem in your app, before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: An example of the PHP you would like to write is perfect.
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?

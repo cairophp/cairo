@@ -1,17 +1,76 @@
 # Cairo
 
-Cairo is a PHP application server written in Go. You declare HTTP and gRPC
-servers in PHP; Go does the serving. Every request runs in its own PHP Fiber,
-and a fiber that waits on I/O parks while its thread runs the others, so one
-PHP thread can hold thousands of requests at once.
+**A modern runtime for PHP.** Cairo is one binary with PHP inside. It serves
+your app over HTTP, gRPC and WebSockets, runs your commands and workers, and
+is non-blocking for network I/O like database queries and API calls.
+
+[Website](https://cairophp.github.io/docs/) ·
+[Guides](https://github.com/cairophp/docs/blob/main/guides/README.md) ·
+[Laravel](https://github.com/cairophp/laravel) ·
+[Symfony](https://github.com/cairophp/symfony-runtime) ·
+[Benchmarks](https://github.com/cairophp/benchmarks) ·
+[Changelog](CHANGELOG.md)
+
+![A PHP file with sleep(1) in its only route is served on one PHP thread. Fifty requests sent at once are all answered in 1.076 seconds.](.github/assets/demo.gif)
+
+Every request runs in its own PHP Fiber. When it waits, its thread runs the
+others, so one PHP thread can hold thousands of requests at once, and your
+code stays ordinary PHP.
+
+- **Run what you have:** Laravel, Symfony, PSR-15 apps, and WordPress or
+  plain scripts with a fresh PHP request each time, as under PHP-FPM.
+- **Do things at the same time:** `async()`, `await()`, channels and
+  deadlines, and `offload()` for heavy work on other threads.
+- **Use Go and Rust from PHP:** write a function in either and call it like
+  a PHP function. It can call your PHP back.
+- **Ship one file:** the web server, PHP, opcache and the extensions are in
+  one static binary, with HTTPS, metrics and reloads without downtime.
+
+## Try it
+
+Save this as `server.php`:
+
+```php
+<?php
+use Cairo\Http\Response;
+
+$app = new Cairo\App();
+$app->threads(1);   // one PHP thread
+
+$app->http(':8080')->get('/', function () {
+    sleep(1);       // as slow as a call to another API
+    return Response::text("hello\n");
+});
+
+return $app;
+```
+
+Run it with Docker, on Linux, macOS or Windows:
+
+```sh
+docker run --rm -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.19
+```
+
+Then send it 50 requests at once from another terminal. They take about one
+second together, not 50:
+
+```sh
+time (seq 50 | xargs -P50 -I{} curl -s localhost:8080 | sort | uniq -c)
+```
+
+From here, follow [Your first app](https://github.com/cairophp/docs/blob/main/guides/first-app.md),
+or bring your [Laravel](https://github.com/cairophp/docs/blob/main/guides/laravel.md),
+[Symfony](https://github.com/cairophp/docs/blob/main/guides/symfony.md) or
+[WordPress](https://github.com/cairophp/docs/blob/main/guides/wordpress.md) app.
 
 > Status: v0.19.0. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
-> [CHANGELOG.md](CHANGELOG.md) lists what changed. The documentation is at
-> [cairophp.github.io/docs](https://cairophp.github.io/docs/), and
-> [How Cairo works](https://cairophp.github.io/docs/how-cairo-works.html)
-> follows a request through the process, step by step. Design doc:
-> [Cairo: architecture and design proposal](https://claude.ai/artifact/PBihYMjib8P4eh56BboTPa)
+> [CHANGELOG.md](CHANGELOG.md) lists what changed.
+
+## A larger example
+
+Cairo is also a PHP application server: you declare HTTP and gRPC servers in
+PHP, and Go does the networking.
 
 ```php
 <?php // server.php
@@ -109,6 +168,10 @@ measured, once they are loaded
 The user documentation is in [cairophp/docs](https://github.com/cairophp/docs),
 and as a site at [cairophp.github.io/docs](https://cairophp.github.io/docs/):
 
+- **How it works:** [How Cairo works](https://cairophp.github.io/docs/how-cairo-works.html)
+  follows a request through the process, step by step, and the
+  [design doc](https://claude.ai/artifact/PBihYMjib8P4eh56BboTPa) says why
+  things are the way they are
 - **Guides:** [sixteen tutorials](https://github.com/cairophp/docs/blob/main/guides/README.md) that build a service
   step by step, from a first app to Laravel, Symfony, WordPress, gRPC and a
   server in production
@@ -176,10 +239,10 @@ TAGS=nomercure` builds a binary without the hub and without any AGPL code.
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) describes how to build, test and change Cairo, for
-people and coding agents alike. Changes go through pull requests against
-`main`; add a line to `CHANGELOG.md` under Unreleased. To report a security
-problem, see [SECURITY.md](SECURITY.md).
+Reports, questions and pull requests are welcome:
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to help and how to test a change,
+and [AGENTS.md](AGENTS.md) describes the code, for people and coding agents
+alike. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Benchmarks against PHP-FPM, FrankenPHP, RoadRunner, Swoole and others, and the
 log of every performance change with its measured effect, are in
@@ -220,6 +283,8 @@ AGENTS.md             how to build, test and change Cairo (CLAUDE.md points here
 install.sh            installs the release binary for this machine
 Dockerfile.image      the official image, built from a release's binaries
 Dockerfile.native     the native image, which loads extensions built with the PHP image's tools
+CONTRIBUTING.md       how to help, and how to test a change
+CODE_OF_CONDUCT.md    how we treat each other here
 SECURITY.md           how to report a vulnerability
 CHANGELOG.md          what changed in each release
 LICENSE, NOTICE       Apache-2.0

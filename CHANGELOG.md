@@ -63,6 +63,10 @@ because PHP's tracing JIT could hand a `catch` an old value of a local
 
 ### Changed
 
+- The README opens with what Cairo is for, a short demo and one command to
+  try it. New for contributors: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, a
+  pull request template and issue forms, one of them for reporting how an
+  app ran on Cairo.
 - **The static musl binary allocates with mimalloc.** Every `malloc()` and
   `free()` of the binary (PHP's own memory comes from its allocator as
   before; the rest is the libraries', Go's calls into C and Cairo's

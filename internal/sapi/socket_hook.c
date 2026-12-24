@@ -178,23 +178,35 @@ static void cairo_connect_result(php_netstream_data_t *sock, php_stream_xport_pa
 	}
 }
 
+// What a TLS call that this thread waits for asks Go: req with opts under
+// "tls", in internal/wire's form, which carries a string's bytes as they
+// are (a name, a path or a passphrase need not be UTF-8). FAILURE for one
+// that cannot cross, which then is not asked for at all; out is the
+// caller's to free either way.
+static int tls_request(zval *req, zval *opts, smart_str *out)
+{
+	Z_ADDREF_P(opts);
+	add_assoc_zval(req, "tls", opts);
+	int ok = cairo_wire_encode(Z_ARRVAL_P(req), out);
+	zval_ptr_dtor(req);
+	return ok == SUCCESS && ZSTR_LEN(out->s) <= INT_MAX ? SUCCESS : FAILURE;
+}
+
 // Connects a TLS stream without a fiber: Go dials and handshakes while this
 // thread waits.
 static void cairo_tls_connect_sync(php_netstream_data_t *sock, php_stream_xport_param *xparam, double timeout, zval *opts)
 {
-	smart_str json = {0};
+	smart_str wire = {0};
 	zval req;
 	array_init(&req);
 	add_assoc_stringl(&req, "address", xparam->inputs.name, xparam->inputs.namelen);
 	add_assoc_double(&req, "timeout", timeout);
-	Z_ADDREF_P(opts);
-	add_assoc_zval(&req, "tls", opts);
-	cairo_json_encode(&json, &req, 0);
-	zval_ptr_dtor(&req);
-	smart_str_0(&json);
 	char *errmsg = NULL;
-	int fd = goDialTLS(ZSTR_VAL(json.s), (int)ZSTR_LEN(json.s), &errmsg);
-	smart_str_free(&json);
+	int fd = -1;
+	if (tls_request(&req, opts, &wire) == SUCCESS) {
+		fd = goDialTLS(ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+	}
+	smart_str_free(&wire);
 	zval result;
 	if (fd >= 0) {
 		ZVAL_LONG(&result, fd);
@@ -372,15 +384,13 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 		array_init(&req);
 		add_assoc_str(&req, "host", zend_string_copy(host));
 		add_assoc_double(&req, "timeout", timeout);
-		Z_ADDREF(opts);
-		add_assoc_zval(&req, "tls", &opts);
-		smart_str json = {0};
-		cairo_json_encode(&json, &req, 0);
-		smart_str_0(&json);
-		zval_ptr_dtor(&req);
+		smart_str wire = {0};
 		char *errmsg = NULL;
-		int nfd = goStartTLS(fd, ZSTR_VAL(json.s), (int)ZSTR_LEN(json.s), &errmsg);
-		smart_str_free(&json);
+		int nfd = -1;
+		if (tls_request(&req, &opts, &wire) == SUCCESS) {
+			nfd = goStartTLS(fd, ZSTR_VAL(wire.s), (int)ZSTR_LEN(wire.s), &errmsg);
+		}
+		smart_str_free(&wire);
 		if (nfd >= 0) {
 			ZVAL_LONG(&result, nfd);
 		} else {

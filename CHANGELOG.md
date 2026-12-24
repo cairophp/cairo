@@ -48,6 +48,16 @@ change the PHP API; patch versions do not.
   Cairo writes the answer's headers for Go. The list of values is held
   while it is written, and what that code writes to the same list (one
   that the headers hold by reference) goes to a copy.
+- **A host name, a path or a passphrase that is not UTF-8 reaches Go as it
+  is.** What PHP's hooked functions ask Go for (a connect, TLS on and off, a
+  lookup) crosses in Cairo's binary form, as every other Go operation's
+  arguments do, where it was JSON text, which has no way to carry such a
+  byte: inside a request, `stream_socket_client()` and `gethostbyname()`
+  threw a `JsonException` for such a name where PHP returns `false` or the
+  name, and a TLS option with such a byte (`passphrase`, `cafile`,
+  `local_cert`, `peer_name`) failed a connect that plain PHP makes, in a
+  script and in `stream_socket_enable_crypto()` of a classic request too.
+  A request for TLS that carries no options is refused by Go.
 
 ## [0.20.0] - 2026-12-24
 

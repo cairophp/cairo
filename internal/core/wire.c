@@ -31,14 +31,6 @@ typedef php_json_error_code json_error;
 #define APPS_JSON_ERROR JSON_G(error_code)
 #endif
 
-int cairo_json_encode(smart_str *out, zval *value, int options)
-{
-	json_error apps = APPS_JSON_ERROR;
-	int ok = php_json_encode(out, value, options);
-	APPS_JSON_ERROR = apps;
-	return ok;
-}
-
 typedef struct {
 	const unsigned char *p;
 	const unsigned char *end;
@@ -317,7 +309,9 @@ static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 static int encode_object(smart_str *out, zval *v)
 {
 	smart_str json = {0};
-	int ok = cairo_json_encode(&json, v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
+	json_error apps = APPS_JSON_ERROR;
+	int ok = php_json_encode(&json, v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
+	APPS_JSON_ERROR = apps;
 	if (ok == SUCCESS && !EG(exception) && json.s != NULL) {
 		smart_str_appendc(out, TAG_JSON);
 		ok = put_bytes(out, ZSTR_VAL(json.s), ZSTR_LEN(json.s));

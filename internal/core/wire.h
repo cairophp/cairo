@@ -42,9 +42,4 @@ int cairo_wire_encode_value(zval *value, smart_str *out);
 // an array that cairo_wire_encode() takes.
 int cairo_wire_encode_member(zval *value, smart_str *out);
 
-// PHP's json_encode() for what Cairo itself sends as JSON text: json_last_error()
-// reads afterwards what it read before, where PHP's own encoder writes it at
-// every call. FAILURE as PHP's, with what was encoded until then in out.
-int cairo_json_encode(smart_str *out, zval *value, int options);
-
 #endif

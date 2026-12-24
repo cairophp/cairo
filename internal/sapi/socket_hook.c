@@ -494,6 +494,44 @@ static int cairo_sock_disable_crypto(php_stream *stream, php_netstream_data_t *s
 	return out;
 }
 
+// The kind of a stream with the hooked ops.
+static int kind_of(const php_stream *stream)
+{
+	for (int i = 0; i < CAIRO_MAX_SOCK_OPS; i++) {
+		if (&sock_ops_hooked[i] == stream->ops) {
+			return sock_ops_kind[i];
+		}
+	}
+	return SOCK_TCP;
+}
+
+// A connect that PHP asks of the stream. Returns 1 when it was made here
+// (xparam filled in) and 0 to let PHP connect itself, which is for a plain
+// socket alone: one whose connect was asked for with
+// STREAM_CLIENT_ASYNC_CONNECT, which waits for nothing, and what
+// cairo_sock_dial() leaves to PHP. A TLS stream is a plain socket to Go, so
+// PHP's own connect would leave it in clear text: each of its connects is
+// Go's, with that flag too (ext/openssl handshakes after either), and one
+// that Go cannot make has failed.
+static int cairo_sock_xport_connect(php_stream *stream, php_stream_xport_param *xparam)
+{
+	int kind = kind_of(stream);
+	if (kind < SOCK_TLS && xparam->op == STREAM_XPORT_OP_CONNECT_ASYNC) {
+		return 0;
+	}
+	if (cairo_sock_connect(stream, (php_netstream_data_t *)stream->abstract, xparam, kind)) {
+		return 1;
+	}
+	if (kind < SOCK_TLS) {
+		return 0;
+	}
+	xparam->outputs.returncode = -1;
+	if (xparam->want_errortext) {
+		xparam->outputs.error_text = zend_string_init(ZEND_STRL("this stream cannot be connected over TLS"), 0);
+	}
+	return 1;
+}
+
 static int cairo_sock_set_option(php_stream *stream, int option, int value, void *ptrparam)
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
@@ -526,16 +564,9 @@ static int cairo_sock_set_option(php_stream *stream, int option, int value, void
 	}
 	if (option == PHP_STREAM_OPTION_XPORT_API && ptrparam != NULL) {
 		php_stream_xport_param *xparam = (php_stream_xport_param *)ptrparam;
-		if (xparam->op == STREAM_XPORT_OP_CONNECT) {
-			int kind = SOCK_TCP;
-			for (int i = 0; i < CAIRO_MAX_SOCK_OPS; i++) {
-				if (&sock_ops_hooked[i] == stream->ops) {
-					kind = sock_ops_kind[i];
-				}
-			}
-			if (cairo_sock_connect(stream, (php_netstream_data_t *)stream->abstract, xparam, kind)) {
-				return PHP_STREAM_OPTION_RETURN_OK;
-			}
+		if ((xparam->op == STREAM_XPORT_OP_CONNECT || xparam->op == STREAM_XPORT_OP_CONNECT_ASYNC)
+			&& cairo_sock_xport_connect(stream, xparam)) {
+			return PHP_STREAM_OPTION_RETURN_OK;
 		}
 	}
 	// PHP asks before it hands a persistent stream to a request that opens
@@ -736,6 +767,15 @@ static php_stream *cairo_socket_make(const char *proto, size_t protolen,
 		const php_stream_ops *hooked = hooked_ops_for(stream->ops, kind);
 		if (hooked != NULL) {
 			stream->ops = hooked;
+		} else if (kind >= SOCK_TLS) {
+			// Without the hooked ops it is the plain socket it was made as.
+			php_error_docref(NULL, E_WARNING, "a %.*s:// stream could not be made", (int)protolen, proto);
+			if (persistent_id != NULL) {
+				php_stream_pclose(stream);
+			} else {
+				php_stream_close(stream);
+			}
+			return NULL;
 		}
 	}
 	return stream;
@@ -749,8 +789,11 @@ static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
 		struct timeval *timeout,
 		php_stream_context *context STREAMS_DC)
 {
-	if (persistent_id != NULL && EG(active_fiber) != NULL
-		&& (flags & (STREAM_XPORT_SERVER | STREAM_XPORT_CONNECT | STREAM_XPORT_CONNECT_ASYNC)) == STREAM_XPORT_CONNECT) {
+	// The connects that park the fiber (cairo_sock_xport_connect()): all but
+	// a plain socket's that was asked for with STREAM_CLIENT_ASYNC_CONNECT.
+	int connects = flags & (STREAM_XPORT_CONNECT | STREAM_XPORT_CONNECT_ASYNC);
+	bool parks = connects == STREAM_XPORT_CONNECT || (connects != 0 && sock_kind(proto, protolen) >= SOCK_TLS);
+	if (persistent_id != NULL && EG(active_fiber) != NULL && !(flags & STREAM_XPORT_SERVER) && parks) {
 		cairo_xport_args args = {proto, protolen, resourcename, resourcenamelen, persistent_id, options, flags, timeout, context};
 		return cairo_persistent_connected(cairo_socket_make, &args STREAMS_REL_CC);
 	}

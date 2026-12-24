@@ -73,10 +73,13 @@ func (a *reply) free() {
 }
 
 // request is what Dispatch needs for one request and keeps for the next:
-// the call with its channel, and the event's buffer.
+// the call with its channel, the event's buffer, and the timer that watches
+// a deadline nothing else does (watch).
 type request struct {
-	call call
-	buf  []byte
+	call  call
+	buf   []byte
+	timer *time.Timer
+	timed bool // timer is set
 }
 
 var requests = sync.Pool{New: func() any {
@@ -96,6 +99,7 @@ const (
 // event was never queued, or its thread answered the call, which drops the
 // call from the thread's table first.
 func (r *request) free() {
+	r.unwatch()
 	r.call = call{resp: r.call.resp}
 	if cap(r.buf) > maxEventBuf {
 		r.buf = make([]byte, 0, eventBuf)
@@ -209,6 +213,7 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 		defer t.Stop()
 		limit = t.C
 	}
+	done, late := r.watch(ctx)
 	for {
 		select {
 		case <-limit:
@@ -231,7 +236,15 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 				p.Done(ev, "")
 			}
 			return a, nil
-		case <-ctx.Done():
+		case <-late:
+			// The deadline that nothing watched: ctx says so itself now.
+			late, done = nil, ctx.Done()
+		case <-done:
+			if late != nil {
+				// The parent of ctx, whose end is the end of ctx.
+				late, done = nil, ctx.Done()
+				continue
+			}
 			p, release := c.probe, c.release
 			if unqueue(c) {
 				release()

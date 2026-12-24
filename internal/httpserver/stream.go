@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/internal/duplex"
+	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/wire"
 )
 
@@ -30,6 +31,13 @@ func (ev *event) Value(key any) any {
 		return ev
 	}
 	return ev.Context.Value(key)
+}
+
+// Pending is the deadline of the request's timeout while nothing watches it
+// (middleware.Pending): the engine, whose context the event is, then watches
+// it with a timer it keeps.
+func (ev *event) Pending() (context.Context, time.Time, bool) {
+	return middleware.Pending(ev.Context)
 }
 
 // exchangeOf returns the request that ctx is an operation of, when PHP may

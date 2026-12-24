@@ -19,6 +19,18 @@ change the PHP API; patch versions do not.
   allocations before, 0.3 µs and 1 now; in a server under load, 1.6 µs of
   a Symfony page's request before and 0.8 now.
 
+- **A route's `timeout()` costs a request half of what it did.** The
+  middleware gave every request a timer and a context of the standard
+  library's that ends with it: eight allocations, for a deadline that
+  nearly no request reaches. The request's context now says when it ends
+  and becomes the standard library's own the first time something asks
+  whether it has ended, and the engine, which waits for PHP's answer,
+  watches the deadline with a timer it keeps from one request to the
+  next. A request ends at its deadline, when its client leaves and when
+  its handler returns as before, and anything that asks the context gets
+  what it got. Measured in a server under load: 2.5 µs of a Symfony page's
+  request before and 1.2 now.
+
 ### Fixed
 
 - **A `tls://` stream is connected by Go whichever connect it was opened

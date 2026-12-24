@@ -37,6 +37,12 @@ change the PHP API; patch versions do not.
   `stream_socket_enable_crypto()` in a script of `cairo php`, the latter in
   a classic request too). Each of them reset the error of a `json_decode()`
   before it, and one that failed left an error of its own.
+- **A TLS connect reads the options its context had when it began.**
+  Reading the `ssl` options of a stream's context can run code of the app:
+  an option that is an object where a number is read warns, and the app's
+  error handler runs. The connect holds the options it began with while it
+  reads them, and what such a handler writes to the same context is the
+  next connect's.
 
 ## [0.20.0] - 2026-12-24
 

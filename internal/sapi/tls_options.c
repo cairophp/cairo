@@ -109,14 +109,20 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 		ini_roots(out);
 		return;
 	}
+	// Held while it is read: a value that becomes a number can warn, which
+	// runs the app's error handler, and a handler that writes the context
+	// then writes a copy of its own. The options are those the context had
+	// when the connect began, and nothing reads group after this line.
+	HashTable *ssl = Z_ARRVAL_P(group);
+	GC_TRY_ADDREF(ssl);
 	zend_string *name;
 	zval *val;
 	if (method == 0) {
-		val = zend_hash_str_find(Z_ARRVAL_P(group), "crypto_method", sizeof("crypto_method") - 1);
+		val = zend_hash_str_find(ssl, "crypto_method", sizeof("crypto_method") - 1);
 		method = val != NULL && Z_TYPE_P(val) != IS_NULL ? (int)zval_get_long(val) : STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT;
 	}
 	add_assoc_long(out, "method", method);
-	ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(group), name, val) {
+	ZEND_HASH_FOREACH_STR_KEY_VAL(ssl, name, val) {
 		ZVAL_DEREF(val);
 		if (name == NULL || Z_TYPE_P(val) == IS_NULL) {
 			continue; // null is an option that is not set
@@ -161,6 +167,7 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				refuse(out, name);
 		}
 	} ZEND_HASH_FOREACH_END();
+	zend_array_release(ssl);
 	ini_roots(out);
 }
 

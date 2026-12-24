@@ -79,6 +79,16 @@ change the PHP API; patch versions do not.
   its call 292 years) has no deadline for PHP and for a Rust function that
   waits, where nanoseconds since 1970 tell none; Go still ends the call at
   it.
+- **`Cairo\sleep()` on a thread sleeps the time it is given.** Where no
+  fiber runs it (server.php's own code as the server starts, an
+  `offload()` job, a script of `cairo php` with `CAIRO_SCHEDULER=off`) the
+  thread itself sleeps, in whole seconds and the rest: thirty years for
+  that long or longer and for `INF`, and not at all for a negative time or
+  `NAN`, as in a fiber. It slept through `usleep()`, which counts
+  microseconds in 32 bits: a sleep of more than 71 minutes returned after
+  what was left over of that count before PHP 8.6 (`Cairo\sleep(4295)`
+  after 33 ms) and threw a `ValueError` on PHP 8.6, a negative time threw
+  one, and `INF` returned at once.
 
 ## [0.20.0] - 2026-12-24
 

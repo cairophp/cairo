@@ -239,6 +239,76 @@ Laravel and a Symfony page, 1.3 to 2.3% on a plain PHP page.
   and there PHP's JIT must be off too (`opcache.jit=disable`), or the
   server does not start.
 
+## The batch policy
+
+`cairo serve` runs its threads under Linux's batch policy (`SCHED_BATCH`).
+Under the normal policy a thread that wakes takes the CPU from the thread
+that runs there. Go's threads, which take the requests in and write the
+answers out, wake about three times a request, and on a server whose CPUs
+all run PHP each of those wakes pushed PHP off its CPU for a few
+microseconds of Go's work. A batch thread that wakes waits for a CPU that
+is free, or for the turn of the thread that runs to end, and Go then takes
+all that arrived meanwhile in one turn. While a CPU is free nothing
+changes: the thread that wakes runs there at once.
+Measured on a laptop with 2 PHP threads on 2 CPUs and 16 connections, the
+switch on against off in one binary:
+
+| Page | Requests a second | CPU for a request | 99th percentile |
+|---|---|---|---|
+| Plain hello | +10.0% | -10.4% | 3.3 to 1.6 ms |
+| Laravel, a page with a query (SQLite) | +8.7% | -7.9% | -34% |
+| Symfony, a page with a query | +6.3% | -5.5% | level |
+| Symfony hello | +3.7% | -5.3% | -10% |
+| Plain, a MySQL query | +2.9% | -3.2% | -5% |
+| Laravel hello | +1.9% (+6.6% at 64 connections) | -1.9% | -12% |
+
+At half load nothing changes.
+
+- It needs no privilege, and it is not `nice`: the server has the same
+  share of the CPUs beside the machine's other programs, and a thread of
+  theirs that wakes interrupts it as before.
+- What it costs is what Go answers alone while every CPU runs PHP: a file
+  of `static()`, an answer from the [response cache](response-cache.md), a
+  [native route](native-routes.md), a health probe. Such an answer waits
+  for a turn's end there, a few milliseconds at most, where it interrupted
+  PHP before: a file on one connection beside a Laravel server at full load
+  had a median of 0.43 ms where it had 0.13, and a 99th percentile of 4.2 ms
+  where it had 3.4. A page that waits beside requests that compute is
+  answered a little later too: 13% fewer answers, with a 99th percentile of
+  10.5 ms where it was 9.4.
+- A database on the server's own CPUs keeps the normal policy and loses
+  nothing: a page with a MySQL query was answered 2.8% more often there,
+  for the same CPU of the database.
+- Under a container's CPU limit it gains what it gains outside one, or
+  nothing: in a container limited to one CPU, with 2 PHP threads, a plain
+  page cost 8.9% less CPU a request and was answered 7.2% more often, with
+  a 99th percentile of 34 ms where it was 38, and a Laravel page was
+  unchanged.
+- It was measured on Linux 6.18 and 7.0, not on a kernel before 6.6.
+- A policy that the server was started with stays. Under `chrt`, or a
+  systemd unit's `CPUSchedulingPolicy=`, the server changes no thread's
+  policy.
+- A program that the app starts (`proc_open()`, `exec()`) inherits the
+  policy, as it would a `nice`. `chrt -o 0 program` starts one under the
+  normal policy.
+- Where the kernel or a sandbox refuses, the server logs
+  `the server's threads keep the normal scheduling policy` with the reason
+  and runs as before. The default seccomp profiles of Docker and of
+  containerd, which Kubernetes' `RuntimeDefault` is, allow the call. A
+  sandbox that ends a process for a system call it does not allow (a
+  systemd unit's `SystemCallFilter=` without `SystemCallErrorNumber=`)
+  ends a child that asks first, never the server.
+- The server finds its threads in `/proc`. Where the `/proc` that is
+  mounted belongs to another pid namespace than the server's
+  (`unshare --pid` without `--mount-proc`), the numbers there are not its
+  threads': it changes no policy, logs the same line and runs as before.
+- `--sched-batch=false` or `CAIRO_SCHED_BATCH=off` turns it off, and the
+  server then sets no thread's policy. `cairo php` never does.
+- To see it: `ps -L -o tid,cls,comm -p $(pidof cairo)` shows `B` for a
+  batch thread and `TS` for a normal one. One thread stays normal: the
+  watcher of the [time slices](time-slices.md), whose wake is the one that
+  must come while every CPU runs PHP.
+
 ## Laravel in the image
 
 Laravel runs on Cairo through Octane and the

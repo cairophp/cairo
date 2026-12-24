@@ -130,6 +130,42 @@ Start with about 4 threads per CPU, raise it while requests wait more than
 they compute, and watch the p99 (the [metrics](observability.md) histogram has it) as
 you do.
 
+### Many threads, a few of them running
+
+An app can need both: many threads, because some requests wait for a long
+time, and few threads at work, because the others compute. `maxRunning()`
+(from the release after 0.19) is for that app:
+
+```php
+$app->concurrency('isolated')
+    ->threads(100)
+    ->maxRunning(threads: 4);   // about the number of CPUs
+```
+
+In `cairo.yml` it is `limits.max_running`. A request begins only while
+fewer than that many threads run one. A thread that waits with its request
+(a database, an HTTP call, `sleep()`) gives its place to a request that
+waits for one, and goes on at once when its wait is over, whatever runs
+then: the number bounds the requests that begin, not the ones that come
+back. A call that waits where Cairo does not see it (an extension that is
+not on the [non-blocking list](nonblocking.md)) keeps its place meanwhile.
+
+On 2 CPUs with 100 threads and 200 connections:
+
+| Requests | Without | `maxRunning(threads: 2)` |
+|----------|---------|-----------------|
+| Only compute | 27,400 req/s, p99 74 ms | 36,000 to 39,000 req/s, p99 17 ms |
+| Fast ones beside 50 that sleep | 27,200 req/s, p99 36 ms | 31,400 req/s, p99 10 ms |
+| Wait 2 ms and compute 2.5 ms | 740 req/s | 760 to 780 req/s |
+| Only wait (100 ms) | 976 req/s | 976 req/s |
+| Wait 10 ms and compute 0.5 ms | 2,740 req/s | 2,280 to 2,360 req/s |
+
+The last row is why it is off unless you set it: where every request
+waits a while and computes little, each request then begins on a thread
+that has to be woken, and at full load that costs more than the turns it
+saves. It has no effect in fiber mode, and none in
+[classic mode](classic.md), where PHP's own waits hold their thread.
+
 Uploads are parsed by Go into temporary files that are removed after the
 request, within the limits of `php.ini`
 ([Request bodies, forms and uploads](http-server.md#request-bodies-forms-and-uploads)).

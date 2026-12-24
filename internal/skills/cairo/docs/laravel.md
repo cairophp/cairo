@@ -130,6 +130,17 @@ What differs from isolated mode:
   `function_exists()`.
 - Output a request `echo`es instead of returning a response goes to the
   server's output, not to its client.
+- `$_SERVER`, `$_GET` and the other superglobals are not a request's own:
+  read the request through `request()` ([the modes side by
+  side](choose-a-mode.md#the-modes-side-by-side)).
+- Laravel's `file` session driver cleans old sessions inside a request now
+  and then (`lottery` in `config/session.php`, 2 requests in 100): it walks
+  the whole sessions folder. With a very large folder that is one long
+  stretch of PHP, which holds its thread, and the [blocking
+  detector](blocking.md) names it (`FileSessionHandler->gc()`). Keep
+  sessions in Redis, where they expire by themselves, or in the database,
+  where the cleanup is one query, or set the lottery to `[0, 100]` and run
+  `php artisan session:garbage-collect` (Laravel 13) on a schedule.
 
 This is the driver from 0.4 on, with Cairo 0.12.1. Fiber mode is served by
 [cairophp/laravel](https://github.com/cairophp/laravel), which the driver
@@ -159,6 +170,10 @@ itself, with no artisan in between. Packages that follow requests by
 Octane's events (Laravel Telescope, for one) keep working: the runtime fires
 them. Its [README](https://github.com/cairophp/laravel) has the settings,
 the connection pools and what stays shared between requests.
+
+On MySQL or MariaDB, two lines in `config/database.php` halve the round trips
+of every query, in each of the ways above:
+[One round trip a statement in Laravel](mysql.md#one-round-trip-a-statement-in-laravel).
 
 ## 6. Reload, queues and the scheduler
 

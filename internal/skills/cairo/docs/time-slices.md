@@ -128,10 +128,12 @@ longer than the setting, and its later slices are exact.
   a slice at a jump (a loop, an `if`), as a function begins and after a
   call of one of its own functions. Code that the JIT has compiled has
   fewer such places, and a tight loop that only calls small methods can end
-  up with almost none: beside a second of such a loop, 9 to 73 light
-  requests were answered on its thread, where 340 are with the JIT off. A
-  report over 2,000 rows, a callback for each row and a JSON round trip,
-  measured the same way, gave way as often with the JIT as without it.
+  up with one alone, where a function of PHP's own returns (`strlen()`, the
+  clock, a string or an array function). A slice ends there too, from PHP
+  8.4 and from the release after 0.19: beside such a loop, a page that
+  waits 2 ms was answered within 9 ms 99 times of 100, where it waited
+  until the loop was done before (1.2 s). A loop that the JIT compiled so
+  and that calls no function of PHP's own keeps its thread: `offload()` it.
 - **It is for fiber mode.** In [isolated](isolated-mode.md) and
   [classic](classic.md) mode a thread runs one request at a time, and a
   script of [`cairo php`](cli.md) has its thread to itself.
@@ -166,7 +168,8 @@ It is not switched, and keeps its thread until it is out again:
 PHP keeps the last error of a call for the whole thread: `error_get_last()`,
 `json_last_error()`, `preg_last_error()`, `libxml_get_errors()`,
 `libxml_get_last_error()`, `openssl_error_string()`, `intl_get_error_code()`,
-`mysqli_connect_errno()`, `socket_last_error()` and `posix_get_last_error()`. A fiber that gives way takes its own along, so
+`mysqli_connect_errno()`, `socket_last_error()`, `posix_get_last_error()` and
+`DateTime::getLastErrors()`. A fiber that gives way takes its own along, so
 code that reads it after some work of its own, or after a branch, reads
 what its own call left. Settings stay the thread's, as they are across a
 wait: `libxml_use_internal_errors()`, `bcscale()`,

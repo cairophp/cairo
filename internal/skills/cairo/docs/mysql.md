@@ -26,6 +26,77 @@ A transaction that a request left open is rolled back when the request ends,
 and `rollBack()` still reaches the server after a deadline: see
 [A PDO transaction ends with its request](runtime-hooks.md#a-pdo-transaction-ends-with-its-request).
 
+## One round trip a statement in Laravel
+
+PDO MySQL can run a statement with parameters in two ways:
+
+- **Emulated prepares**: PHP escapes the values, puts them into the SQL and
+  sends it once. This is PDO's own default for MySQL.
+- **Server-side prepares**: the statement is prepared on the server in one
+  round trip and executed in a second one.
+
+Laravel turns the first off, so each query of a Laravel app is two round
+trips. Two lines in `config/database.php` make it one, for the `mysql` and
+the `mariadb` connection:
+
+```php
+'options' => extension_loaded('pdo_mysql') ? array_filter([
+    // ... the options that are there already
+]) + [
+    PDO::ATTR_EMULATE_PREPARES => true,      // one round trip a query
+    Mysql::ATTR_MULTI_STATEMENTS => false,   // one statement a call: keep it with the line above
+] : [],
+```
+
+Add them behind `array_filter()`, as here, and not inside it: in many
+versions of that file it drops every value that is `false`, and the second
+line would be gone without a word. `Mysql` is `Pdo\Mysql`, which the file of
+a current Laravel app imports; in one that does not, write
+`PDO::MYSQL_ATTR_MULTI_STATEMENTS`. Then run `cairo php artisan config:cache`
+again if you cache the configuration, and reload or restart the server.
+
+**What it gives.** Measured on Cairo 0.19.0 with PHP 8.6 and Laravel 13 in
+fiber mode, MariaDB on the same machine, both settings served at the same
+time on one CPU:
+
+| Request | CPU time per request | Requests per second |
+|---|---|---|
+| One row and its author (2 queries), as JSON | -10% | +12% |
+| A page of 20 rows (3 queries), as JSON | -9% | +13% |
+
+A database on another machine is further away, so there each query also gets
+its answer sooner by one trip over the network.
+
+**Why the second line belongs to the first.** A statement that the server
+prepares can only be one statement. An emulated one is sent as text, and
+mysqlnd lets a text hold several, separated by `;`. Values that you bind
+(`where('id', $id)`, `whereRaw('id = ?', [$id])`) are escaped and safe either
+way. SQL that is put together from strings with user input in it is an SQL
+injection either way, but with the first line alone it could also carry a
+second statement, such as a `DELETE`. With the second line the server refuses
+that with a syntax error, as it does with Laravel's own setting.
+
+**What stops working.** `DB::unprepared()` with several statements in one
+call, which some migrations use to load a `.sql` file, fails with a syntax
+error; with one statement it works as before. Call it once for each
+statement, or give those migrations a connection of their own without the two
+lines. `php artisan migrate` loads the file of `schema:dump` with the `mysql`
+client, so that is not affected.
+
+**What stays the same.** The PHP types of the results: integers and floats
+still come back as `int` and `float`, and decimals as strings.
+
+An app that makes its own `new PDO('mysql:...')` has emulated prepares
+already, and needs only the second option:
+
+```php
+$pdo = new PDO($dsn, $user, $pass, [Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
+```
+
+[PostgreSQL](postgresql.md#one-round-trip-a-statement) needs none of this:
+Cairo sends a statement and its parameters in one round trip there by
+default.
+
 ## mysqlnd's statistics are off
 
 `cairo serve` starts with `mysqlnd.collect_statistics` off, so an app has

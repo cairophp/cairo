@@ -20,19 +20,19 @@
 # scratch in the same pull request, and new profiles are pinned from main
 # after it: run the pgo-profile workflow there, then put the lines it
 # prints here.
-8.3.38 musl amd64 scratch
-8.3.38 musl arm64 scratch
-8.3.38 gnu amd64 scratch
-8.3.38 gnu arm64 scratch
-8.4.29 musl amd64 scratch
-8.4.29 musl arm64 scratch
-8.4.29 gnu amd64 scratch
-8.4.29 gnu arm64 scratch
-8.5.14 musl amd64 scratch
-8.5.14 musl arm64 scratch
-8.5.14 gnu amd64 scratch
-8.5.14 gnu arm64 scratch
-8.6.1 musl amd64 scratch
-8.6.1 musl arm64 scratch
-8.6.1 gnu amd64 scratch
-8.6.1 gnu arm64 scratch
+8.3.38 musl amd64 ghcr.io/cairophp/cairo-pgo@sha256:5206090a556537d7e06327508fb42539e630a7006d744663ca0cff8971e68ee2
+8.3.38 musl arm64 ghcr.io/cairophp/cairo-pgo@sha256:55a0d95b430702bc143713542cda6e6d89f4ed7f564354f08394c53749fdce2c
+8.3.38 gnu amd64 ghcr.io/cairophp/cairo-pgo@sha256:09cf2b258e88428edca6dbe581aceda7b55194c3b137a9a78bb7e25c3f8c77e5
+8.3.38 gnu arm64 ghcr.io/cairophp/cairo-pgo@sha256:91afa34653f90777cb095679915a8508f9943ed0ae419df7f90d0fdae5c5a46f
+8.4.29 musl amd64 ghcr.io/cairophp/cairo-pgo@sha256:6cbf4aa00f9b4697cc505626d8089cdb9e9522fda2998aab7e8d00cb5040669e
+8.4.29 musl arm64 ghcr.io/cairophp/cairo-pgo@sha256:e5ab53c046c8af3c974c7b4ce14ebc1909e600a0f93874c380fbdabf5cb9cbf2
+8.4.29 gnu amd64 ghcr.io/cairophp/cairo-pgo@sha256:68ade326bc6a89c4303e70bd02ea9aa6a650c9c3e70cd943c951afed38ed95fc
+8.4.29 gnu arm64 ghcr.io/cairophp/cairo-pgo@sha256:41c68f45b67b8cdba16858bf5157ebddce4de0039847c073cf6cc8bc983f9bcd
+8.5.14 musl amd64 ghcr.io/cairophp/cairo-pgo@sha256:e025cea106321c7c81fd13ebd6f4b7dc93136db268b4954ceacb493841adeb77
+8.5.14 musl arm64 ghcr.io/cairophp/cairo-pgo@sha256:0a279e8f8312490b4cc070779be587128715fa868df341a2908f91ab11605c08
+8.5.14 gnu amd64 ghcr.io/cairophp/cairo-pgo@sha256:06260d433408e9910b45399290a7f17d2abbd96b715d56d16141a50192d8b68e
+8.5.14 gnu arm64 ghcr.io/cairophp/cairo-pgo@sha256:8c32e036b2bdf73177ef63fa1b0c7708aec46ade950f09e634522529fcb7753f
+8.6.1 musl amd64 ghcr.io/cairophp/cairo-pgo@sha256:b2a93b33d7ff39d772227fc2512478446c0073695f30f858c9855c4009e9d283
+8.6.1 musl arm64 ghcr.io/cairophp/cairo-pgo@sha256:1e5fce32afa46b31b1fb0f3a21d8925f3259b8dc2d1bcd75dc0f0b886e6c24c1
+8.6.1 gnu amd64 ghcr.io/cairophp/cairo-pgo@sha256:be795e47bf3f560fc098a2c20189b70ccca19df1603d7c7d2766902c856a5b6a
+8.6.1 gnu arm64 ghcr.io/cairophp/cairo-pgo@sha256:22560e7e3604529f978a39c056154d10f24f0c1b5a394780aa94e6bf89981b5b

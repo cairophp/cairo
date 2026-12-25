@@ -59,7 +59,7 @@ func TestOwnRefusesAFreeOrACountByHand(t *testing.T) {
 					atOnce <- struct{}{}
 					defer func() { <-atOnce }()
 					args := append([]string{"-O2", "-c", "-o", os.DevNull, file}, includes...)
-					out, err := exec.Command(cc, args...).CombinedOutput()
+					out, err := compilerOutput(cc, args...)
 					if err == nil {
 						t.Errorf("%s compiles", file)
 					} else if !saysOneOf(string(out), want) {
@@ -70,6 +70,16 @@ func TestOwnRefusesAFreeOrACountByHand(t *testing.T) {
 			all.Wait()
 		})
 	}
+}
+
+// compilerOutput runs a compiler whose messages a test reads, and returns
+// them as every machine writes them: in a UTF-8 locale GCC quotes a word
+// with ‘ and ’ where it writes ' in the C locale, and a locale can have its
+// messages translated.
+func compilerOutput(cc string, args ...string) ([]byte, error) {
+	cmd := exec.Command(cc, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd.CombinedOutput()
 }
 
 // An index into a list or into owned memory is checked as the code runs. In

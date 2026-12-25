@@ -49,7 +49,7 @@ func analyzer(t *testing.T) (gcc string, flags []string) {
 // reports, each with the line that names it.
 func faultsIn(t *testing.T, gcc string, flags []string, file string) []string {
 	t.Helper()
-	out, _ := exec.Command(gcc, append(flags, file)...).CombinedOutput()
+	out, _ := compilerOutput(gcc, append(flags, file)...)
 	if strings.Contains(string(out), " error: ") {
 		t.Errorf("%s does not compile for the analyzer:\n%s", file, out)
 	}

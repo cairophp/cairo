@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+// Run by test/own_test.go against the extension in own.c: every way out of
+// each function gives what the code by hand gives, and nothing is left
+// behind. Prints "ok" and the number of checks, or what differed.
+
+$checks = 0;
+$same = static function (string $what, mixed $got, mixed $want) use (&$checks): void {
+    $checks++;
+    if ($got !== $want) {
+        echo "FAIL $what: got ", var_export($got, true), ', want ', var_export($want, true), "\n";
+        exit(1);
+    }
+};
+
+/** @param array<string, mixed> $options */
+function own_t_connect(string $kind, string $host, float $timeout, array $options): mixed
+{
+    return match ($host) {
+        'throws' => throw new RuntimeException('refused'),
+        'null' => null,
+        default => [$kind, $host, $timeout, count($options)],
+    };
+}
+
+$group = ['verify_peer' => true, 'peer_name' => str_repeat('n', 40)];
+foreach ([true, false] as $tls) {
+    foreach (['example.org', 'null', 'throws'] as $host) {
+        $results = [];
+        foreach (['own_t_dial', 'own_t_dial_hand'] as $fn) {
+            try {
+                $results[] = $fn($tls, $host, 1.5, $group);
+            } catch (RuntimeException $e) {
+                $results[] = 'threw ' . $e->getMessage();
+            }
+        }
+        $same("dial tls=" . var_export($tls, true) . " $host", $results[0], $results[1]);
+    }
+}
+$same('the options are the caller\'s still', $group['peer_name'], str_repeat('n', 40));
+
+$same('sum', own_t_sum(1000), own_t_sum_hand(1000));
+$same('sum of none', own_t_sum(0), 0);
+$same('pushed', own_t_push(1000), own_t_push_hand(1000));
+$same('none pushed', own_t_push(0), 0);
+
+// A literal of the script has no count: PHP's own add would have taken a
+// reference that nobody gave (the peer_fingerprint fault).
+$same('a literal', own_t_pin('peer_fingerprint', 'ab:cd'), ['peer_fingerprint' => 'ab:cd']);
+$made = str_repeat('f', 64);
+$same('a counted string', own_t_pin('peer_fingerprint', $made), ['peer_fingerprint' => $made]);
+$same('and it is still the caller\'s', $made, str_repeat('f', 64));
+$same('an array', own_t_pin('k', ['sha256' => $made]), ['k' => ['sha256' => $made]]);
+
+$a = ['one' => str_repeat('1', 30)];
+$b = new stdClass();
+$verbs = own_t_verbs($a, $b);
+$same('swapped', [$verbs['first'], $verbs['second']], [$b, $a]);
+$same('a moved value leaves an empty place', $verbs['emptied'], true);
+$same('a dropped value leaves an empty place', $verbs['dropped'], true);
+
+$same('a host', own_t_host('tcp://db.internal:5432'), 'db.internal');
+$url = 'unix-socket-' . getmypid();
+$same('a shared string', own_t_host($url), $url);
+
+$same(
+    'json',
+    own_t_json(['verify_peer' => true]),
+    'said twice, freed once: {"timeout":1.5,"tls":{"verify_peer":true},"host":"db.internal"}',
+);
+
+// Memory that knows its size, and what reaches past it. (The calls that do
+// are a fatal error each, which test/own_test.go makes one at a time.)
+$same('memory', own_t_memory(4, ''), '38 of 8');
+$same('a list', own_t_list(5, ''), [3004010, 1, 5, 0]);
+$same('a list of the thread grows on', own_t_list(3, '')[2], 8);
+own_t_request_ended();
+$same('and is forgotten with the request', own_t_list(3, '')[2], 3);
+own_t_list_forget();
+$same('a buffer', own_t_buffer('abcd', 1), 'a!cdabcd');
+$same('a buffer written at its last byte', own_t_buffer('abcd', 15), 'abcdabcd');
+
+$thing = new stdClass();
+$same('an object', own_t_object($thing), $thing);
+$same('an array', own_t_array(['a' => $made, 'b' => [$made]]), ['a' => $made, 'b' => [$made], 0 => 2]);
+$same('an array that has no count', own_t_array([]), [0 => 0]);
+$same('tables', own_t_tables($made), 106);
+$same('a string that a function made', own_t_named(40), 'number 42');
+
+final class Watches
+{
+    public function __destruct()
+    {
+        own_t_seen();
+    }
+}
+own_t_drop_runs_code(new Watches());
+$same('the slot is empty when the destructor runs', own_t_drop_kept(), 1);
+
+$same('not known yet', own_t_known(), false);
+$same('known for the request', own_t_known(), true);
+$same('a known call', own_t_call_known(3), ['known', 'host', 3.0, 0]);
+own_t_request_ended();
+$same('forgotten with the request', own_t_known(), false);
+
+// Nothing is left behind: the same calls many times over leave the
+// request's memory where it was.
+$before = memory_get_usage();
+for ($i = 0; $i < 20000; $i++) {
+    foreach (['example.org', 'null', 'throws'] as $host) {
+        try {
+            own_t_dial(($i & 1) === 0, $host, 1.5, $group);
+        } catch (RuntimeException) {
+        }
+    }
+    own_t_pin('peer_fingerprint', 'ab:cd');
+    own_t_verbs($a, $b);
+    own_t_host('tcp://db.internal:5432');
+    own_t_json($group);
+    own_t_sum(64);
+    own_t_call_known($i);
+    own_t_memory(16, '');
+    own_t_list(12, '');
+    own_t_list_forget();
+    own_t_buffer('abcd', 0);
+    own_t_object($b);
+    own_t_array($a);
+    own_t_tables($made);
+    own_t_named($i);
+}
+$same('memory after 20,000 rounds', memory_get_usage() - $before <= 4096, true);
+
+echo "ok $checks\n";

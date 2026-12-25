@@ -23,24 +23,10 @@ func waitsExtension(t *testing.T) []string {
 // testExtension does that for the extension name, of testdata/<name>-ext/<name>.c.
 func testExtension(t *testing.T, name string) []string {
 	t.Helper()
-	config := ""
-	for _, dir := range []string{filepath.Dir(os.Getenv("PHP_BIN")), "/opt/php-zts/bin"} {
-		if _, err := os.Stat(filepath.Join(dir, "php-config")); err == nil {
-			config = filepath.Join(dir, "php-config")
-			break
-		}
-	}
-	cc, err := exec.LookPath("cc")
-	if config == "" || err != nil {
-		t.Skip("no php-config (beside PHP_BIN) or no C compiler to build the test extension")
-	}
-	includes, err := exec.Command(config, "--includes").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cc, includes := phpIncludes(t)
 	dir := t.TempDir()
 	args := append([]string{"-shared", "-fPIC", "-O2", "-o", filepath.Join(dir, name+".so"), "testdata/" + name + "-ext/" + name + ".c"},
-		strings.Fields(string(includes))...)
+		includes...)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -55,6 +41,29 @@ func testExtension(t *testing.T, name string) []string {
 		t.Skip("the binary under test does not load the test extension")
 	}
 	return env
+}
+
+// phpIncludes returns the C compiler and the flags that name the headers of
+// the PHP under test (php-config beside PHP_BIN, or of /opt/php-zts), and
+// skips the test where there is none.
+func phpIncludes(t *testing.T) (cc string, includes []string) {
+	t.Helper()
+	config := ""
+	for _, dir := range []string{filepath.Dir(os.Getenv("PHP_BIN")), "/opt/php-zts/bin"} {
+		if _, err := os.Stat(filepath.Join(dir, "php-config")); err == nil {
+			config = filepath.Join(dir, "php-config")
+			break
+		}
+	}
+	cc, err := exec.LookPath("cc")
+	if config == "" || err != nil {
+		t.Skip("no php-config (beside PHP_BIN) or no C compiler to build the test extension")
+	}
+	out, err := exec.Command(config, "--includes").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cc, strings.Fields(string(out))
 }
 
 // A record lock (fcntl()'s, lockf()'s) that another process holds suspends

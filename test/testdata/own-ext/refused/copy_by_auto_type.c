@@ -1,0 +1,6 @@
+// refused: poisoned
+#include <php.h>
+#include <zend_smart_str.h>
+#include "../../../../internal/core/own.h"
+
+void f(void) { OWN_STR(a); __auto_type b = a; (void)b; }

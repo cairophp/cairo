@@ -16,6 +16,7 @@
 #include "sockets.h"
 #include "switch_guard.h"
 #include "worlds.h"
+#include "own.h"
 
 static __thread bool again;
 static __thread bool checked;
@@ -34,6 +35,7 @@ void cairo_request_ended(void)
 	cairo_loop_request_end();
 	cairo_sockets_request_end();
 	cairo_extensions_request_end();
+	own_request_ended();
 }
 
 bool cairo_classic_again(void)

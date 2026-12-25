@@ -1,0 +1,608 @@
+// A PHP extension that the tests build (test/own_test.go): each function
+// uses one part of internal/core/own.h as Cairo's C does, and check.php
+// compares what it returns and what it leaves behind. The functions named
+// *_hand do the same with PHP's own calls, for the cost of the layer.
+#include <php.h>
+#include <ext/json/php_json.h>
+
+static void dial_sync(zval *opts, zval *return_value)
+{
+	ZVAL_LONG(return_value, 100 + (Z_TYPE_P(opts) == IS_ARRAY ? zend_hash_num_elements(Z_ARRVAL_P(opts)) : 0));
+}
+
+// The end of cairo_sock_dial() (internal/sapi/socket_hook.c) as it was
+// before the layer: 11 frees by hand on 4 ways out.
+static void dial_hand(bool is_tls, zend_string *host, double timeout, zval *group, zval *return_value)
+{
+	zval opts;
+	ZVAL_UNDEF(&opts);
+	if (is_tls) {
+		ZVAL_COPY(&opts, group);
+	}
+	zval fname, args[4], retval;
+	ZVAL_STRING(&fname, "own_t_connect");
+	ZVAL_STRING(&args[0], is_tls ? "tls" : "tcp");
+	ZVAL_STRINGL(&args[1], ZSTR_VAL(host), ZSTR_LEN(host));
+	ZVAL_DOUBLE(&args[2], timeout);
+	if (is_tls) {
+		ZVAL_COPY(&args[3], &opts);
+	} else {
+		array_init(&args[3]);
+	}
+	ZVAL_UNDEF(&retval);
+	int rc = call_user_function(NULL, NULL, &fname, &retval, 4, args);
+	zval_ptr_dtor(&fname);
+	zval_ptr_dtor(&args[0]);
+	zval_ptr_dtor(&args[1]);
+	zval_ptr_dtor(&args[3]);
+	if (EG(exception) != NULL) {
+		zval_ptr_dtor(&retval);
+		zval_ptr_dtor(&opts);
+		RETURN_LONG(-1);
+	}
+	if (rc != SUCCESS || Z_TYPE(retval) == IS_NULL || Z_TYPE(retval) == IS_UNDEF) {
+		zval_ptr_dtor(&retval);
+		if (is_tls) {
+			dial_sync(&opts, return_value);
+			zval_ptr_dtor(&opts);
+			return;
+		}
+		RETURN_LONG(0);
+	}
+	zval_ptr_dtor(&opts);
+	ZVAL_COPY(return_value, &retval);
+	zval_ptr_dtor(&retval);
+}
+
+static zend_long sum_hand(zend_long n)
+{
+	zend_long *numbers = safe_emalloc(n, sizeof(zend_long), 0);
+	zend_long sum = 0;
+	for (zend_long i = 0; i < n; i++) {
+		numbers[i] = i;
+	}
+	for (zend_long i = 0; i < n; i++) {
+		sum += numbers[i];
+	}
+	efree(numbers);
+	return sum;
+}
+
+// A list that grows, as parked.c and fibers.c grow theirs by hand: pushed,
+// then read by index.
+static zend_long push_hand(zend_long n)
+{
+	zend_long *numbers = NULL;
+	uint32_t count = 0, cap = 0;
+	for (zend_long i = 0; i < n; i++) {
+		if (count == cap) {
+			cap = cap == 0 ? 8 : cap * 2;
+			numbers = safe_erealloc(numbers, cap, sizeof(zend_long), 0);
+		}
+		numbers[count++] = i;
+	}
+	zend_long total = 0;
+	for (uint32_t i = 0; i < count; i++) {
+		total += numbers[i];
+	}
+	if (numbers != NULL) {
+		efree(numbers);
+	}
+	return total;
+}
+
+// A slot that the thread owns, and what a destructor found there.
+ZEND_TLS zval kept;
+ZEND_TLS int seen_at_destruct = -1;
+
+#include "../../../internal/core/own.h"
+
+static void dial(bool is_tls, zend_string *host, double timeout, zval *group, zval *return_value)
+{
+	OWN_VAL(opts);
+	if (is_tls) {
+		val_share(&opts, group);
+	}
+	OWN_ARGS(args, 4);
+	ZVAL_STRING(arg(args, 0), is_tls ? "tls" : "tcp");
+	ZVAL_STRINGL(arg(args, 1), ZSTR_VAL(host), ZSTR_LEN(host));
+	ZVAL_DOUBLE(arg(args, 2), timeout);
+	if (is_tls) {
+		val_share(arg(args, 3), &opts);
+	} else {
+		array_init(arg(args, 3));
+	}
+	OWN_VAL(retval);
+	bool ok = own_call("own_t_connect", args, &retval);
+	if (EG(exception) != NULL) {
+		RETURN_LONG(-1);
+	}
+	if (!ok || Z_TYPE_P(val_of(&retval)) == IS_NULL || Z_TYPE_P(val_of(&retval)) == IS_UNDEF) {
+		if (is_tls) {
+			dial_sync(val_of(&opts), return_value);
+			return;
+		}
+		RETURN_LONG(0);
+	}
+	val_move(return_value, &retval);
+}
+
+static zend_long sum(zend_long n)
+{
+	OWN_MEM(zend_long, numbers);
+	mem_new(numbers, n);
+	zend_long total = 0;
+	for (zend_long i = 0; i < n; i++) {
+		mem_at(numbers, i) = i;
+	}
+	for (zend_long i = 0; i < n; i++) {
+		total += mem_at(numbers, i);
+	}
+	return total;
+}
+
+static zend_long push(zend_long n)
+{
+	LIST(zend_long) numbers = {0};
+	for (zend_long i = 0; i < n; i++) {
+		list_push(&numbers, i);
+	}
+	zend_long total = 0;
+	for (uint32_t i = 0; i < list_count(&numbers); i++) {
+		total += list_at(&numbers, i);
+	}
+	list_drop(&numbers);
+	return total;
+}
+
+// What Go does for a C caller: memory of libc's, written where it is told,
+// or returned.
+static void libc_message(char **out, const char *text)
+{
+	*out = strdup(text);
+}
+static char *libc_text(const char *text)
+{
+	return strdup(text);
+}
+// unsafe: both hand over what strdup() made, and keep nothing of it.
+FILLS_LIBC(libc_message);
+MAKES_LIBC(libc_text);
+
+// A list of the thread's in the request's memory, as the parked fibers are.
+REQUEST_LIST(zend_long, numbers_kept);
+
+REQUEST_PTR(zend_function *, connect_fn);
+
+ZEND_BEGIN_ARG_INFO_EX(no_args, 0, 0, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(one_arg, 0, 0, 1)
+	ZEND_ARG_INFO(0, value)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(two_args, 0, 0, 2)
+	ZEND_ARG_INFO(0, first)
+	ZEND_ARG_INFO(0, second)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(dial_args, 0, 0, 4)
+	ZEND_ARG_INFO(0, tls)
+	ZEND_ARG_INFO(0, host)
+	ZEND_ARG_INFO(0, timeout)
+	ZEND_ARG_INFO(0, options)
+ZEND_END_ARG_INFO()
+
+#define DIAL(name, fn) \
+	PHP_FUNCTION(name) \
+	{ \
+		bool tls; \
+		zend_string *host; \
+		double timeout; \
+		zval *group; \
+		if (zend_parse_parameters(ZEND_NUM_ARGS(), "bSda", &tls, &host, &timeout, &group) == FAILURE) { \
+			RETURN_THROWS(); \
+		} \
+		fn(tls, host, timeout, group, return_value); \
+	}
+DIAL(own_t_dial, dial)
+DIAL(own_t_dial_hand, dial_hand)
+
+#define SUM(name, fn) \
+	PHP_FUNCTION(name) \
+	{ \
+		zend_long n; \
+		if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) { \
+			RETURN_THROWS(); \
+		} \
+		RETURN_LONG(fn(n)); \
+	}
+SUM(own_t_sum, sum)
+SUM(own_t_sum_hand, sum_hand)
+SUM(own_t_push, push)
+SUM(own_t_push_hand, push_hand)
+
+// peer_fingerprint of tls_options.c: a value that may be a literal of the
+// script, which has no count, goes into an array.
+PHP_FUNCTION(own_t_pin)
+{
+	zend_string *key;
+	zval *val;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Sz", &key, &val) == FAILURE) {
+		RETURN_THROWS();
+	}
+	array_init(return_value);
+	arr_put_shared_key(return_value, ZSTR_VAL(key), ZSTR_LEN(key), val);
+}
+
+// Every verb once: a value is shared into an owner, swapped, moved into an
+// array and the array moved out; what is left behind is empty.
+PHP_FUNCTION(own_t_verbs)
+{
+	zval *a, *b;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "zz", &a, &b) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_VAL(first);
+	OWN_VAL(second);
+	val_share(&first, a);
+	val_share(&second, b);
+	val_swap(&first, &second);
+	val_share(&first, &first);
+	val_move(&second, &second);
+	OWN_VAL(list);
+	array_init(val_of(&list));
+	arr_put(val_of(&list), "first", &first);
+	arr_put(val_of(&list), "second", &second);
+	add_assoc_bool(val_of(&list), "emptied", Z_ISUNDEF_P(val_of(&first)) && Z_ISUNDEF_P(val_of(&second)));
+	val_share(&first, a);
+	val_drop(&first);
+	add_assoc_bool(val_of(&list), "dropped", Z_ISUNDEF_P(val_of(&first)));
+	val_move(return_value, &list);
+}
+
+// The host of "tcp://host:port", as crypto_peer_host() of socket_hook.c.
+PHP_FUNCTION(own_t_host)
+{
+	zend_string *url;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "S", &url) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_STR(host);
+	const char *p = ZSTR_VAL(url);
+	const char *scheme = strstr(p, "://");
+	if (scheme != NULL) {
+		p = scheme + 3;
+	}
+	const char *colon = strrchr(p, ':');
+	if (colon == NULL) {
+		str_share(&host, url);
+	} else {
+		str_set(&host, p, (size_t)(colon - p));
+	}
+	OWN_STR(other);
+	str_set_lit(&other, "replaced twice");
+	str_set_lit(&other, "and dropped with the block");
+	str_move(&other, &host);
+	if (str_of(&host) != NULL) {
+		RETURN_FALSE;
+	}
+	val_set_str(return_value, &other);
+}
+
+// A request as JSON with what Go answered, as cairo_tls_connect_sync().
+PHP_FUNCTION(own_t_json)
+{
+	zval *opts;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "a", &opts) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_VAL(req);
+	array_init(val_of(&req));
+	add_assoc_double(val_of(&req), "timeout", 1.5);
+	arr_put_shared(val_of(&req), "tls", opts);
+	OWN_STR(host);
+	str_set_lit(&host, "db.internal");
+	arr_put_str(val_of(&req), "host", &host);
+	OWN_TEXT(json);
+	php_json_encode(text_of(&json), val_of(&req), 0);
+	smart_str_0(text_of(&json));
+	OWN_LIBC(char, message);
+	libc_new(message, libc_text, "returned, and dropped for the next: ");
+	libc_message(libc_out(message, libc_message), "from libc: ");
+	libc_message(libc_out(message, libc_message), "said twice, freed once: ");
+	OWN_STR(out);
+	str_new(&out, zend_string_concat2, libc_of(message), strlen(libc_of(message)), text_span(&json));
+	val_set_str(return_value, &out);
+}
+
+// Memory that knows its size: every element is reached by an index that is
+// checked, a range is copied in against the count, and it grows with its
+// count. `past` reaches one element too far in the way it names.
+PHP_FUNCTION(own_t_memory)
+{
+	zend_long n;
+	zend_string *past;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "lS", &n, &past) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_MEM(zend_long, numbers);
+	mem_new_zeroed(numbers, n);
+	zend_long first[2] = {7, 9};
+	mem_write(numbers, 0, first, 2);
+	mem_grow(numbers, 2 * n);
+	for (size_t i = n; i < mem_count(numbers); i++) {
+		mem_at(numbers, i) = (zend_long)i;
+	}
+	if (zend_string_equals_literal(past, "index")) {
+		mem_at(numbers, 2 * n) = 1;
+	} else if (zend_string_equals_literal(past, "negative")) {
+		mem_at(numbers, -n) = 1;
+	} else if (zend_string_equals_literal(past, "range")) {
+		mem_write(numbers, 2 * n - 1, first, 2);
+	}
+	zend_long total = 0;
+	for (size_t i = 0; i < mem_count(numbers); i++) {
+		total += mem_of(numbers)[i];
+	}
+	OWN_MEM(char, text);
+	mem_new(text, 32);
+	snprintf(mem_span(text), "%d of %d", (int)total, (int)mem_count(numbers));
+	RETURN_STRING(mem_of(text));
+}
+
+// A list that grows: pushed, read by index, an element taken from the
+// middle, the last popped, cut, and its memory dropped.
+PHP_FUNCTION(own_t_list)
+{
+	zend_long n;
+	zend_string *past;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "lS", &n, &past) == FAILURE) {
+		RETURN_THROWS();
+	}
+	LIST(zend_long) local = {0};
+	for (zend_long i = 0; i < n; i++) {
+		list_push(&local, i);
+		list_push(&numbers_kept, i * 2);
+	}
+	if (zend_string_equals_literal(past, "index")) {
+		list_at(&local, n) = 1;
+	} else if (zend_string_equals_literal(past, "pop")) {
+		list_cut(&local, 0);
+		(void)list_pop(&local);
+	} else if (zend_string_equals_literal(past, "cut")) {
+		list_cut(&local, n + 1);
+	}
+	zend_long total = 0;
+	for (uint32_t i = 0; i < list_count(&local); i++) {
+		total += list_at(&local, i);
+	}
+	list_take(&local, 0);                      // the last element is the first now
+	total += 1000 * list_at(&local, 0);
+	total += 1000000 * list_pop(&local);
+	list_cut(&local, 1);
+	array_init(return_value);
+	add_next_index_long(return_value, total);
+	add_next_index_long(return_value, list_count(&local));
+	add_next_index_long(return_value, list_count(&numbers_kept));
+	list_drop(&local);
+	add_next_index_long(return_value, list_count(&local));
+}
+
+PHP_FUNCTION(own_t_list_forget)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	list_drop(&numbers_kept);
+}
+
+// A buffer of PHP's with its size beside it, as a stream's read buffer:
+// grown, written and moved inside against the size.
+PHP_FUNCTION(own_t_buffer)
+{
+	zend_string *bytes;
+	zend_long at;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Sl", &bytes, &at) == FAILURE) {
+		RETURN_THROWS();
+	}
+	char *buffer = NULL;
+	size_t size = 0;
+	buf_grow(buffer, size, 8, false);
+	buf_grow(buffer, size, 2 * ZSTR_LEN(bytes) + 8, false);
+	buf_grow(buffer, size, 4, false);          // never shrinks
+	buf_write(buffer, size, 0, ZSTR_VAL(bytes), ZSTR_LEN(bytes));
+	buf_move(buffer, size, ZSTR_LEN(bytes), 0, ZSTR_LEN(bytes));
+	buf_write(buffer, size, at, "!", 1);
+	RETVAL_STRINGL(buffer, 2 * ZSTR_LEN(bytes));
+	mem_drop(buffer);
+}
+
+// An object and an array held by their pointer: counted in, moved between
+// places and into a value.
+PHP_FUNCTION(own_t_object)
+{
+	zval *given;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "o", &given) == FAILURE) {
+		RETURN_THROWS();
+	}
+	zend_object *object = Z_OBJ_P(given);
+	OWN_OBJ(held);
+	OWN_OBJ(other);
+	obj_share(&held, object);
+	obj_share(&other, object);
+	obj_share(&other, obj_of(&held));          // the count it had is given back
+	obj_move(&other, &held);
+	obj_move(&other, &other);
+	zend_object *field = NULL;
+	obj_move(&field, &other);
+	if (obj_of(&held) != NULL || obj_of(&other) != NULL) {
+		obj_drop(&field);
+		RETURN_FALSE;
+	}
+	val_set_obj(return_value, &field);
+}
+
+PHP_FUNCTION(own_t_array)
+{
+	zval *from;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "a", &from) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_ARR(copy);
+	arr_new(&copy);
+	arr_copy(&copy, Z_ARRVAL_P(from));
+	zval added;
+	ZVAL_LONG(&added, zend_hash_num_elements(arr_of(&copy)));
+	zend_hash_next_index_insert(arr_of(&copy), &added);
+	OWN_ARR(dropped);
+	arr_copy(&dropped, arr_of(&copy));
+	val_set_arr(return_value, &copy);
+}
+
+// Tables that are no PHP value: one that is allocated and one in place,
+// each ended once whatever is asked of it.
+PHP_FUNCTION(own_t_tables)
+{
+	zval *value;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "z", &value) == FAILURE) {
+		RETURN_THROWS();
+	}
+	HashTable *made = NULL;
+	table_new(&made, 8, ZVAL_PTR_DTOR);
+	table_new(&made, 8, ZVAL_PTR_DTOR);
+	HashTable in_place;
+	zend_hash_init(&in_place, 8, NULL, ZVAL_PTR_DTOR, 0);
+	for (int i = 0; i < 3; i++) {
+		zval shared;
+		ZVAL_UNDEF(&shared);
+		val_share(&shared, value);
+		zend_hash_next_index_insert(made, &shared);
+		ZVAL_UNDEF(&shared);
+		val_share(&shared, value);
+		zend_hash_next_index_insert(&in_place, &shared);
+	}
+	zend_long count = zend_hash_num_elements(made) + zend_hash_num_elements(&in_place);
+	table_end(&in_place);
+	table_end(&in_place);
+	table_drop(&made);
+	table_drop(&made);
+	RETURN_LONG(count + (made == NULL ? 100 : 0) + zend_hash_num_elements(&in_place));
+}
+
+// A string from a function that was said to make one, in a field that owns.
+struct named {
+	str_slot name;
+};
+
+static void name_it(str_slot *out, zend_long n)
+{
+	str_new(out, zend_strpprintf, 0, "number %d", (int)n);
+}
+
+PHP_FUNCTION(own_t_named)
+{
+	zend_long n;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) {
+		RETURN_THROWS();
+	}
+	struct named thing = {0};
+	OWN_STR(local);
+	name_it(str_out(&local), n);
+	name_it(str_out(&thing.name), n + 1);
+	name_it(str_out(&thing.name), n + 2);
+	str_move(&local, &thing.name);
+	if (str_of(&thing.name) != NULL) {
+		RETURN_FALSE;
+	}
+	val_set_str(return_value, &local);
+}
+
+PHP_FUNCTION(own_t_seen)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	seen_at_destruct = Z_ISUNDEF(kept) ? 1 : 0;
+}
+
+// A slot holds the last reference to an object whose destructor runs PHP
+// code: the slot is empty by the time that code runs (own_t_drop_kept()
+// returns what the destructor found).
+PHP_FUNCTION(own_t_drop_runs_code)
+{
+	zval *object;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "o", &object) == FAILURE) {
+		RETURN_THROWS();
+	}
+	seen_at_destruct = -1;
+	val_share(&kept, object);
+}
+
+PHP_FUNCTION(own_t_drop_kept)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	val_drop(&kept);
+	RETURN_LONG(seen_at_destruct);
+}
+
+// A function found once a request, in a pointer that the request's end
+// forgets.
+PHP_FUNCTION(own_t_known)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (connect_fn != NULL) {
+		RETURN_TRUE;
+	}
+	connect_fn = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("own_t_connect"));
+	RETURN_FALSE;
+}
+
+PHP_FUNCTION(own_t_call_known)
+{
+	zend_long n;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE || connect_fn == NULL) {
+		RETURN_THROWS();
+	}
+	OWN_ARGS(args, 4);
+	ZVAL_STRING(arg(args, 0), "known");
+	ZVAL_STRING(arg(args, 1), "host");
+	ZVAL_DOUBLE(arg(args, 2), (double)n);
+	array_init(arg(args, 3));
+	OWN_VAL(result);
+	own_call_known(connect_fn, NULL, args, &result);
+	own_call_known(connect_fn, NULL, args, &result);   // the first answer is dropped
+	val_move(return_value, &result);
+}
+
+PHP_FUNCTION(own_t_request_ended)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	own_request_ended();
+}
+
+static const zend_function_entry functions[] = {
+	PHP_FE(own_t_dial, dial_args)
+	PHP_FE(own_t_dial_hand, dial_args)
+	PHP_FE(own_t_sum, one_arg)
+	PHP_FE(own_t_sum_hand, one_arg)
+	PHP_FE(own_t_push, one_arg)
+	PHP_FE(own_t_push_hand, one_arg)
+	PHP_FE(own_t_pin, two_args)
+	PHP_FE(own_t_verbs, two_args)
+	PHP_FE(own_t_host, one_arg)
+	PHP_FE(own_t_json, one_arg)
+	PHP_FE(own_t_memory, two_args)
+	PHP_FE(own_t_list, two_args)
+	PHP_FE(own_t_list_forget, no_args)
+	PHP_FE(own_t_buffer, two_args)
+	PHP_FE(own_t_object, one_arg)
+	PHP_FE(own_t_array, one_arg)
+	PHP_FE(own_t_tables, one_arg)
+	PHP_FE(own_t_named, one_arg)
+	PHP_FE(own_t_seen, no_args)
+	PHP_FE(own_t_drop_runs_code, one_arg)
+	PHP_FE(own_t_drop_kept, no_args)
+	PHP_FE(own_t_known, no_args)
+	PHP_FE(own_t_call_known, one_arg)
+	PHP_FE(own_t_request_ended, no_args)
+	PHP_FE_END
+};
+
+zend_module_entry own_module_entry = {
+	STANDARD_MODULE_HEADER, "own", functions, NULL, NULL, NULL, NULL, NULL, "1", STANDARD_MODULE_PROPERTIES
+};
+ZEND_GET_MODULE(own)

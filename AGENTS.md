@@ -511,6 +511,18 @@ Cairo is a server: per-request code runs millions of times.
   reports each block as a leak, and a real leak hides among them. The state
   is reset there as in `cairo_request_ended()`, because PHP code still runs
   afterwards (a session's save handler) and starts from empty lists.
+- **A list notes its room once it has the memory.** An allocation of PHP's
+  can end in a fatal error (the hard memory limit), which jumps out of the
+  function, and code still runs on the thread afterwards (a shutdown
+  function, a stream's close, the module's own request shutdown): a list
+  whose room was noted first says that it has room it never got. So the new
+  room is a local until the call is back (`uint32_t room = cap == 0 ? 16 :
+  cap * 2; list = safe_erealloc(list, room, sizeof(*list), 0); cap =
+  room;`), and arrays that grow together note it after the last of them
+  (`add_slot()` in `worlds.c`). `test/grown_lists_test.go` reads every
+  allocation in Cairo's C and fails where its size names a variable that
+  outlives the call, or a field, which the function wrote before it. A
+  `LIST` of the layer (`own_mem.h`) grows that way by itself.
 - **Per-thread state that points into a fiber's stack is forgotten as the
   stacks are freed.** A wait keeps a struct on the stack of its fiber, and a
   list or a table of the thread leads to it (a parked wait, the wait of a

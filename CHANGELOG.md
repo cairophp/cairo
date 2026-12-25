@@ -60,6 +60,15 @@ change the PHP API; patch versions do not.
   thread's tables only once nothing of it can fail any more, so a shutdown
   function that writes to the same persistent stream, closes a socket or
   makes a persistent connection does so to its end.
+- **A list of a PHP thread says that it has room once it has the memory.**
+  The lists that a thread keeps for its fibers and for the worlds of its
+  apps (the fiber contexts it lets go of, the static properties and the
+  classes that the worlds know, the objects they keep) grow as they fill,
+  and each notes its new room once the allocation has returned. A fatal
+  error at such an allocation (the hard memory limit) leaves the list as
+  large as it says, so what still runs until the PHP request has ended (a
+  shutdown function that loads a class, the end of the request's fibers)
+  adds to it as before.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

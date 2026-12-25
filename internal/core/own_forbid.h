@@ -179,9 +179,9 @@
 #define realloc(...) OWN_FORBID_("realloc", "memory grows through its owner: mem_grow(), list_push(), buf_grow()")
 
 #undef smart_str_free
-#define smart_str_free(...) OWN_FORBID_("smart_str_free", "built text is freed by its owner: OWN_TEXT")
+#define smart_str_free(...) OWN_FORBID_("smart_str_free", "built text is freed by its owner (OWN_TEXT), a field of it with text_drop()")
 #undef smart_str_free_ex
-#define smart_str_free_ex(...) OWN_FORBID_("smart_str_free_ex", "built text is freed by its owner: OWN_TEXT")
+#define smart_str_free_ex(...) OWN_FORBID_("smart_str_free_ex", "built text is freed by its owner (OWN_TEXT), a field of it with text_drop()")
 #undef FREE_HASHTABLE
 #define FREE_HASHTABLE(...) OWN_FORBID_("FREE_HASHTABLE", "a table is ended by its owner: table_drop() of a HashTable *, table_end() of one in place")
 #undef zend_hash_destroy
@@ -492,7 +492,7 @@
 #pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_
 #pragma GCC poison own_fault_past_ own_never_past_ own_index_ own_index32_ own_index_signed_ own_range_ own_mem_end_ own_mem_alloc_ own_mem_again_ own_mem_write_
 #pragma GCC poison own_mem_free_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
-#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_call_ own_call_known_
+#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_drop_ own_call_ own_call_known_
 #pragma GCC poison own_walk own_w_ own_wa_ own_wz_ own_wc_ own_wi_ own_ws_ own_walk_held_ own_walk_end_ own_walk_on_ own_walk_empty_
 #pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_
 // A copy of an owner needs its type, which has no name here: the words that

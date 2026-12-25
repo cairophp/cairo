@@ -105,6 +105,41 @@ $same('a known call', own_t_call_known(3), ['known', 'host', 3.0, 0]);
 own_t_request_ended();
 $same('forgotten with the request', own_t_known(), false);
 
+$piece = str_repeat('p', 10);
+$same(
+    'text in a field, taken out',
+    own_t_gather($piece, 3, true),
+    ['before' => '', 'len' => 30, 'taken' => str_repeat('p', 30), 'left' => 0],
+);
+$same(
+    'text in a field, none built',
+    own_t_gather($piece, 0, true),
+    ['before' => '', 'len' => 0, 'taken' => '', 'left' => 0],
+);
+$same(
+    'text in a field, dropped and built in again',
+    own_t_gather($piece, 3, false),
+    ['before' => '', 'len' => 30, 'dropped' => 0, 'again' => 1],
+);
+
+$noneThrows = false;
+function own_t_none(): mixed
+{
+    if ($GLOBALS['noneThrows']) {
+        throw new RuntimeException('none');
+    }
+    return ['none', func_num_args(), str_repeat('r', 30)];
+}
+$same('a call with no argument', own_t_call_none(), ['none', 0, str_repeat('r', 30)]);
+$noneThrows = true;
+try {
+    $threw = own_t_call_none();
+} catch (RuntimeException $e) {
+    $threw = 'threw ' . $e->getMessage();
+}
+$same('a call with no argument that throws', $threw, 'threw none');
+$noneThrows = false;
+
 // Nothing is left behind: the same calls many times over leave the
 // request's memory where it was.
 $before = memory_get_usage();
@@ -129,6 +164,8 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_array($a);
     own_t_tables($made);
     own_t_named($i);
+    own_t_gather($piece, 3, ($i & 1) === 0);
+    own_t_call_none();
 }
 $same('memory after 20,000 rounds', memory_get_usage() - $before <= 4096, true);
 

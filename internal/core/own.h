@@ -476,22 +476,26 @@ OWN_FN_ void own_stream_to_zval_(php_stream *stream, zval *z) { php_stream_to_zv
 // ---- text that is built (smart_str) -----------------------------------------
 
 typedef struct { smart_str own_t_; OWN_NO_COPY_; } own_text;
+// text_slot: built text that is a field of a struct. What owns the struct
+// lets go of it with text_drop() before the struct goes.
+typedef struct { smart_str own_t_; } text_slot;
 
 OWN_FN_ void own_text_end_(own_text *t) { smart_str_free(&t->own_t_); }
 #define OWN_TEXT(name) own_text name OWN_AT_END_(own_text_end_) = {0}
-// For PHP's smart_str_*, which grow it as they write.
+// For PHP's smart_str_*, which grow it as they write. Of an OWN_TEXT or of
+// a text_slot: the one member name is all that the two share.
 #define text_of(t) (&(*(t)).own_t_)
 
-OWN_FN_ char *own_text_bytes_(own_text *t)
+OWN_FN_ char *own_text_bytes_(smart_str *t)
 {
 	static char none[1];
-	return t->own_t_.s != NULL ? t->own_t_.s->val : none;
+	return t->s != NULL ? t->s->val : none;
 }
-OWN_FN_ __attribute__((warn_unused_result)) size_t own_text_len_(own_text *t)
+OWN_FN_ __attribute__((warn_unused_result)) size_t own_text_len_(smart_str *t)
 {
-	return t->own_t_.s != NULL ? ZSTR_LEN(t->own_t_.s) : 0;
+	return t->s != NULL ? ZSTR_LEN(t->s) : 0;
 }
-OWN_FN_ __attribute__((warn_unused_result)) int own_text_int_len_(own_text *t)
+OWN_FN_ __attribute__((warn_unused_result)) int own_text_int_len_(smart_str *t)
 {
 	size_t len = own_text_len_(t);
 	if (UNEXPECTED(len > INT_MAX)) {
@@ -502,8 +506,14 @@ OWN_FN_ __attribute__((warn_unused_result)) int own_text_int_len_(own_text *t)
 // What was built, as the two arguments of a function that takes bytes and
 // their length. Text that is still empty is "" and 0. text_span_int() is for
 // a function whose length is an int (Go's): longer text is refused, not cut.
-#define text_span(t) own_text_bytes_(t), own_text_len_(t)
-#define text_span_int(t) own_text_bytes_(t), own_text_int_len_(t)
+#define text_span(t) own_text_bytes_(text_of(t)), own_text_len_(text_of(t))
+#define text_span_int(t) own_text_bytes_(text_of(t)), own_text_int_len_(text_of(t))
+// How many bytes were built so far.
+#define text_len(t) own_text_len_(text_of(t))
+
+OWN_FN_ void own_text_drop_(smart_str *t) { smart_str_free(t); }
+// Lets go of what was built: the place is empty and can be built in again.
+#define text_drop(t) own_text_drop_(text_of(t))
 
 // ---- a call into PHP --------------------------------------------------------
 // OWN_ARGS(args, n): the n arguments of a call, each empty until it is set
@@ -539,6 +549,9 @@ OWN_FN_ bool own_call_(const char *function, size_t len, uint32_t n, zval *args,
 // Calls a PHP function by its name. true: it returned, and threw nothing.
 #define own_call(function, args, result) \
 	own_call_("" function, sizeof(function) - 1, OWN_ARGS_COUNT_(args), (args).own_v_, OWN_VAL_PLACE_(result))
+// The same for a function that takes no argument.
+#define own_call_no_args(function, result) \
+	own_call_("" function, sizeof(function) - 1, 0, NULL, OWN_VAL_PLACE_(result))
 
 OWN_FN_ bool own_call_known_(zend_function *fn, zend_object *object, uint32_t n, zval *args, zval *result)
 {

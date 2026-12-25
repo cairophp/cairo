@@ -183,6 +183,11 @@ ZEND_BEGIN_ARG_INFO_EX(two_args, 0, 0, 2)
 	ZEND_ARG_INFO(0, first)
 	ZEND_ARG_INFO(0, second)
 ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(three_args, 0, 0, 3)
+	ZEND_ARG_INFO(0, first)
+	ZEND_ARG_INFO(0, second)
+	ZEND_ARG_INFO(0, third)
+ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(dial_args, 0, 0, 4)
 	ZEND_ARG_INFO(0, tls)
 	ZEND_ARG_INFO(0, host)
@@ -568,6 +573,72 @@ PHP_FUNCTION(own_t_call_known)
 	val_move(return_value, &result);
 }
 
+// Built text that is a field of a struct, as the output that a fiber's
+// capture holds is (internal/sapi/http_stream.c). The struct is a table's,
+// which lets go of the text and then of the struct.
+typedef struct {
+	text_slot held;
+	zend_long pieces;
+} gathered;
+
+static void gathered_end(zval *slot)
+{
+	gathered *g = Z_PTR_P(slot);
+	text_drop(&g->held);
+	mem_drop(g);
+}
+
+// What is built is taken out as a string, or dropped and built in again;
+// what is still held at the end goes with the table.
+PHP_FUNCTION(own_t_gather)
+{
+	zend_string *piece;
+	zend_long times;
+	bool take;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Slb", &piece, &times, &take) == FAILURE) {
+		RETURN_THROWS();
+	}
+	HashTable *all = NULL;
+	table_new(&all, 8, gathered_end);
+	OWN_MEM(gathered, made);
+	mem_new_zeroed(made, 1);
+	gathered *g = zend_hash_index_add_new_ptr(all, 7, mem_give(made));
+	array_init(return_value);
+	OWN_STR(before);
+	str_new(&before, zend_string_init, text_span(&g->held), 0);
+	arr_put_str(return_value, "before", &before);
+	for (zend_long i = 0; i < times; i++) {
+		smart_str_append(text_of(&g->held), piece);
+		g->pieces++;
+	}
+	add_assoc_long(return_value, "len", (zend_long)text_len(&g->held));
+	if (take) {
+		OWN_STR(taken);
+		str_new(&taken, smart_str_extract, text_of(&g->held));
+		arr_put_str(return_value, "taken", &taken);
+		add_assoc_long(return_value, "left", (zend_long)text_len(&g->held));
+	} else {
+		text_drop(&g->held);
+		add_assoc_long(return_value, "dropped", (zend_long)text_len(&g->held));
+		smart_str_appendc(text_of(&g->held), '!');
+		add_assoc_long(return_value, "again", (zend_long)text_len(&g->held));
+	}
+	table_drop(&all);
+}
+
+// A call with no argument: what the function returned, or -1 with its
+// exception on the way.
+PHP_FUNCTION(own_t_call_none)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	OWN_VAL(result);
+	if (!own_call_no_args("own_t_none", &result)) {
+		RETURN_LONG(-1);
+	}
+	own_call_no_args("own_t_none", &result);   // the first answer is dropped
+	val_move(return_value, &result);
+}
+
 PHP_FUNCTION(own_t_request_ended)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -598,6 +669,8 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_drop_kept, no_args)
 	PHP_FE(own_t_known, no_args)
 	PHP_FE(own_t_call_known, one_arg)
+	PHP_FE(own_t_gather, three_args)
+	PHP_FE(own_t_call_none, no_args)
 	PHP_FE(own_t_request_ended, no_args)
 	PHP_FE_END
 };

@@ -112,20 +112,15 @@ namespace Cairo\Internal {
             return (self::$uploads[$path] ?? null) === \Cairo\Context::current()->requestId;
         }
 
-        public static function move(string $from, string $to): bool
+        /**
+         * What follows a move by move_uploaded_file() (upload_move.c, which
+         * moves an upload as PHP's own function does): the file has the
+         * mode of a file the app made, and $from is no upload any more.
+         */
+        public static function moved(string $from, string $to): void
         {
-            if (!self::isUpload($from)) {
-                return false;
-            }
-            if (!@rename($from, $to)) {
-                if (!@copy($from, $to)) {
-                    return false;
-                }
-                @unlink($from);
-            }
             @chmod($to, 0666 & ~umask());
             unset(self::$uploads[$from]);
-            return true;
         }
     }
 }

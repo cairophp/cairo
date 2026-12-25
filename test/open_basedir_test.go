@@ -1,6 +1,7 @@
 package test
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,4 +111,85 @@ func TestAScriptConfinedToItsFolderRunsOnTheCommandLine(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	whatConfinedCodeFinds(t, string(out), setting)
+}
+
+// movedUpload posts an upload to the app's /move, which tries how with it,
+// and returns the answer and the file the upload was to be moved to.
+func movedUpload(t *testing.T, s nonblockingServer, dir, how string) (map[string]any, string) {
+	t.Helper()
+	status, body := upload(t, "http://"+s.addr+"/move?how="+how+"&name="+how, 8)
+	if status != http.StatusOK {
+		t.Fatalf("%s: status %d: %s\n%s", how, status, body, s.logs.String())
+	}
+	var got map[string]any
+	decode(t, body, &got)
+	return got, filepath.Join(dir, how)
+}
+
+// The app moves an upload from where the server keeps its uploads, which
+// the setting need not list, as PHP's own move_uploaded_file() moves one
+// from upload_tmp_dir: the place the file goes to is what the setting is
+// asked about. PHP's function and UploadedFile::moveTo() do it, and the
+// file then has the mode of a file that the app made. A place outside the
+// setting and a place that is not there are refused with PHP's own
+// warnings, and the upload is still the request's to move.
+func TestAConfinedAppMovesAnUpload(t *testing.T) {
+	dir := t.TempDir()
+	app, ini, _ := confined(t, []string{dir})
+	made := filepath.Join(dir, "made")
+	if err := os.WriteFile(made, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	mode, err := os.Stat(made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, concurrency := range []string{"fibers", "isolated", "classic"} {
+		t.Run(concurrency, func(t *testing.T) {
+			s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini},
+				"CAIRO_CONCURRENCY="+concurrency, "CAIRO_TEST_MOVED="+dir, outsidePHP(t))
+			for how, said := range map[string]string{
+				"function": "",
+				"method":   "",
+				"outside":  "move_uploaded_file(): open_basedir restriction in effect.",
+				"nowhere":  "move_uploaded_file(): Unable to move ",
+			} {
+				got, file := movedUpload(t, s, dir, how)
+				if got["reads it where it is kept"] != false || got["moved"] != true || got["content"] != "xxxxxxxx" {
+					t.Errorf("%s: %v", how, got)
+				}
+				if info, err := os.Stat(file); err != nil || info.Mode() != mode.Mode() {
+					t.Errorf("%s: the moved file is %v (%v), want the mode %v", how, info, err, mode.Mode())
+				}
+				if said == "" {
+					continue
+				}
+				refused, _ := got["refused"].(map[string]any)
+				heard, _ := refused["heard"].([]any)
+				if refused["result"] != false || len(heard) == 0 || !strings.HasPrefix(heard[len(heard)-1].(string), said) {
+					t.Errorf("%s: %v, want false and PHP's %q", how, got["refused"], said)
+				}
+			}
+		})
+	}
+}
+
+// What is moved from outside the setting is a file that the server wrote
+// for an upload, which is Go's to say: a file that code of the app put in
+// the runtime's own list of the request's uploads is not moved.
+func TestAFileThatIsNoUploadIsNotMoved(t *testing.T) {
+	dir := t.TempDir()
+	app, ini, _ := confined(t, []string{dir})
+	outside := outsidePHP(t)
+	s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini}, "CAIRO_TEST_MOVED="+dir, outside)
+	got, file := movedUpload(t, s, dir, "forged")
+	if got["listed"] != true || got["moved"] != false || got["content"] != false {
+		t.Errorf("%v", got)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("a file was moved to %s (%v)", file, err)
+	}
+	if _, err := os.Stat(strings.TrimPrefix(outside, "CAIRO_TEST_OUTSIDE=")); err != nil {
+		t.Errorf("the file outside the setting: %v", err)
+	}
 }

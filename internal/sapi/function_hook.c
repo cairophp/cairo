@@ -11,6 +11,7 @@
 #include <php.h>
 #include <php_network.h>
 #include "hooks.h"
+#include "upload_move.h"
 
 enum {
 	HOOK_SLEEP, HOOK_USLEEP, HOOK_NANOSLEEP, HOOK_GETHOSTBYNAME, HOOK_GETHOSTBYNAMEL,
@@ -202,10 +203,11 @@ static ZEND_NAMED_FUNCTION(cairo_hook_gethostbynamel)
 }
 
 // Uploads are parsed by Go, so PHP's own list of uploaded files is empty:
-// the two functions ask the runtime about Cairo's uploads first. Those are a
-// request's wherever it runs, on its thread's own stack too (classic mode).
-// Where Cairo parsed none (Cairo\Internal\Form is not loaded), the uploads
-// are PHP's own.
+// the two functions ask about Cairo's uploads first, is_uploaded_file() the
+// runtime and move_uploaded_file() upload_move.c, which moves one. Those
+// are a request's wherever it runs, on its thread's own stack too (classic
+// mode). Where Cairo parsed none (Cairo\Internal\Form is not loaded), the
+// uploads are PHP's own.
 static bool cairo_parsed_uploads(void)
 {
 	return zend_hash_str_exists(EG(class_table), "cairo\\internal\\form", sizeof("cairo\\internal\\form") - 1);
@@ -241,7 +243,7 @@ static ZEND_NAMED_FUNCTION(cairo_hook_move_uploaded_file)
 			Z_PARAM_UPLOADED_STR(from)
 			Z_PARAM_PATH_STR(to)
 		ZEND_PARSE_PARAMETERS_END();
-		if (forward("moveUploadedFile", execute_data, return_value)) {
+		if (cairo_upload_move(from, to, return_value)) {
 			return;
 		}
 	}

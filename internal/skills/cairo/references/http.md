@@ -69,6 +69,9 @@ $http->fallback($handler);                                           // anything
 `type`, `size`, `path`, `error` (`UPLOAD_ERR_*`); `ok()`, `contents()`,
 `moveTo($target)`. Temporary files are deleted after the request unless
 moved. `move_uploaded_file()` works during the request that uploaded it.
+Both move an upload from wherever the server keeps it, whatever
+`open_basedir` says of that folder (the target must be inside the setting);
+`contents()` reads under the setting, so move the file first there.
 
 ## Response
 

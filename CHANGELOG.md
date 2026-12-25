@@ -133,6 +133,17 @@ change the PHP API; patch versions do not.
   holds the app's code as before: PHP's file functions refuse it a file
   outside the setting, one of Cairo's own included. The system's
   temporary directory need not be listed for the server.
+- **An app moves an upload that the server keeps outside `open_basedir`.**
+  `move_uploaded_file()` and `UploadedFile::moveTo()` move an upload that
+  Go read by the steps of PHP's own function: the place the file goes to
+  is checked against the setting and the upload is not, so the setting
+  need not list `upload_tmp_dir` or the system's temporary directory. What
+  is moved is a file that the server wrote for an upload of the request
+  that asks. A move that cannot be made says why with PHP's own warning
+  (`Unable to move`), where `move_uploaded_file()` only returned false.
+  `$file->contents()` reads the upload with PHP's file functions, under
+  the setting, as before: move the upload first, or keep the uploads in a
+  folder that the setting lists.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

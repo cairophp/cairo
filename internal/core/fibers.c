@@ -173,8 +173,9 @@ void cairo_fiber_context_destroyed(cairo_fiber_data *d)
 	}
 	d->context = NULL;
 	if (norphans == orphans_cap) {
-		orphans_cap = orphans_cap == 0 ? 16 : orphans_cap * 2;
-		orphans = safe_erealloc(orphans, orphans_cap, sizeof(*orphans), 0);
+		uint32_t cap = orphans_cap == 0 ? 16 : orphans_cap * 2;
+		orphans = safe_erealloc(orphans, cap, sizeof(*orphans), 0);
+		orphans_cap = cap;
 	}
 	orphans[norphans++] = context;
 }

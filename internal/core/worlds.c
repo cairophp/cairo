@@ -96,10 +96,11 @@ static void add_slot(zval *slot, zend_property_info *info, const zval *declarati
 		return;  // a value per request already
 	}
 	if (nslots == slots_cap) {
-		slots_cap = slots_cap == 0 ? 256 : slots_cap * 2;
-		slots = safe_erealloc(slots, slots_cap, sizeof(*slots), 0);
-		infos = safe_erealloc(infos, slots_cap, sizeof(*infos), 0);
-		declared = safe_erealloc(declared, slots_cap, sizeof(*declared), 0);
+		uint32_t room = slots_cap == 0 ? 256 : slots_cap * 2;
+		slots = safe_erealloc(slots, room, sizeof(*slots), 0);
+		infos = safe_erealloc(infos, room, sizeof(*infos), 0);
+		declared = safe_erealloc(declared, room, sizeof(*declared), 0);
+		slots_cap = room;
 	}
 	slots[nslots] = slot;
 	infos[nslots] = info;
@@ -113,8 +114,9 @@ static void add_slot(zval *slot, zend_property_info *info, const zval *declarati
 	Z_EXTRA(declared[nslots]) = Z_EXTRA_P(slot);
 	if (Z_TYPE(declared[nslots]) == IS_CONSTANT_AST) {
 		if (nunevaluated == unevaluated_cap) {
-			unevaluated_cap = unevaluated_cap == 0 ? 32 : unevaluated_cap * 2;
-			unevaluated = safe_erealloc(unevaluated, unevaluated_cap, sizeof(*unevaluated), 0);
+			uint32_t room = unevaluated_cap == 0 ? 32 : unevaluated_cap * 2;
+			unevaluated = safe_erealloc(unevaluated, room, sizeof(*unevaluated), 0);
+			unevaluated_cap = room;
 		}
 		unevaluated[nunevaluated++] = nslots;
 	}
@@ -151,8 +153,9 @@ static void class_linked(zend_class_entry *ce, zend_string *name)
 		return;
 	}
 	if (nlinked == linked_cap) {
-		linked_cap = linked_cap == 0 ? 64 : linked_cap * 2;
-		linked = safe_erealloc(linked, linked_cap, sizeof(*linked), 0);
+		uint32_t room = linked_cap == 0 ? 64 : linked_cap * 2;
+		linked = safe_erealloc(linked, room, sizeof(*linked), 0);
+		linked_cap = room;
 	}
 	linked[nlinked++] = zend_string_copy(name);
 }
@@ -517,8 +520,9 @@ static void keep(zend_object *obj)
 		return;
 	}
 	if (nkept == kept_cap) {
-		kept_cap = kept_cap == 0 ? 256 : kept_cap * 2;
-		kept = safe_erealloc(kept, kept_cap, sizeof(*kept), 0);
+		uint32_t room = kept_cap == 0 ? 256 : kept_cap * 2;
+		kept = safe_erealloc(kept, room, sizeof(*kept), 0);
+		kept_cap = room;
 	}
 	GC_ADDREF(obj);
 	kept[nkept++] = obj;

@@ -39,7 +39,6 @@ internal/sapi/filter_input.c
 internal/sapi/function_hook.c
 internal/sapi/http_cookies.c
 internal/sapi/http_input.c
-internal/sapi/http_stream.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
 internal/sapi/last_errors.c

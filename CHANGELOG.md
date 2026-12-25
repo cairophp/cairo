@@ -129,6 +129,13 @@ change the PHP API; patch versions do not.
   PHP 8.4 on: there the sleep and the `select()` waited until their
   context ended, and the derived context's deadline was `NAN`. A pool took
   it for no limit.
+- **A thread that a library started by itself gets curl's own functions.**
+  The binary defines `curl_easy_perform()` and `curl_multi_wait()`, so that
+  a transfer inside a request suspends only its fiber. A call of either
+  from a thread that is no PHP thread, one that an extension or a library
+  started to send in the background (a tracer's sender, a reporter of
+  errors or metrics), is libcurl's own function, as a call outside a fiber
+  is; a PHP thread's calls are as they were.
 
 ## [0.20.0] - 2026-12-24
 

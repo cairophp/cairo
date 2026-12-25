@@ -391,9 +391,16 @@ static int wait_multi(CURLM *multi, long timeout_ms)
 	return wait_fds(&read, &write, any ? timeout_ms : between_sockets(timeout_ms));
 }
 
+// Whether the call comes from a fiber. A thread that a library started by
+// itself is no PHP thread and has no PHP state to ask: its calls are curl's own.
+static int in_fiber(void)
+{
+	return tsrm_get_ls_cache() != NULL && EG(active_fiber) != NULL;
+}
+
 CURLcode CAIRO_HOOK(curl_easy_perform)(CURL *easy)
 {
-	if (EG(active_fiber) == NULL) {
+	if (!in_fiber()) {
 		return real_easy_perform(easy);
 	}
 	struct easy_multi *m = easy_multi_get(easy);
@@ -444,7 +451,7 @@ CURLcode CAIRO_HOOK(curl_easy_perform)(CURL *easy)
 CURLMcode CAIRO_HOOK(curl_multi_wait)(CURLM *multi, struct curl_waitfd extra[], unsigned int extra_nfds, int timeout_ms, int *numfds)
 {
 	// Extra descriptors are not something PHP passes; leave those to curl.
-	if (EG(active_fiber) == NULL || extra_nfds != 0) {
+	if (!in_fiber() || extra_nfds != 0) {
 		return real_multi_wait(multi, extra, extra_nfds, timeout_ms, numfds);
 	}
 	// Like curl, never wait past curl's own next timeout.

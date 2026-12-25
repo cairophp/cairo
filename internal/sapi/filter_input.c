@@ -8,6 +8,7 @@
 #include <zend_smart_str.h>
 
 #include "filter_input.h"
+#include "own.h"
 
 enum { KINDS = 4 };
 static const int parse_arg[KINDS] = {PARSE_GET, PARSE_POST, PARSE_COOKIE, PARSE_SERVER};
@@ -17,8 +18,8 @@ static const int track_vars[KINDS] = {TRACK_VARS_GET, TRACK_VARS_POST, TRACK_VAR
 static zend_module_entry *filter;   // PHP's filter extension, where PHP has it
 static zif_handler originals[3];
 
-static __thread zval kept[KINDS];   // the request's arrays, in the order above
-static __thread bool fed;           // the filter extension has this request's input
+REQUEST_VALS(kept, KINDS);   // the request's arrays, in the order above
+REQUEST_FLAG(fed);           // the filter extension has this request's input
 
 // Hands the values of an array to PHP's input filter under the names a
 // query string has for them ("a[b][c]"), which is how it took them when PHP
@@ -26,11 +27,11 @@ static __thread bool fed;           // the filter extension has this request's i
 // its thread started) is no input.
 static void hand_over(int arg, zval *array, smart_str *name)
 {
-	size_t len = name->s != NULL ? ZSTR_LEN(name->s) : 0;
+	size_t len = smart_str_get_len(name);
 	zend_ulong index;
 	zend_string *key;
 	zval *value;
-	ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(array), index, key, value) {
+	EACH_KEY_VAL(Z_ARRVAL_P(array), index, key, value) {
 		ZVAL_DEREF(value);
 		bool unnamed = key != NULL && ZSTR_LEN(key) == 0 && len == 0;
 		if (unnamed || (Z_TYPE_P(value) > IS_STRING && Z_TYPE_P(value) != IS_ARRAY)) {
@@ -51,16 +52,12 @@ static void hand_over(int arg, zval *array, smart_str *name)
 			hand_over(arg, value, name);
 		} else {
 			smart_str_0(name);
-			zend_string *text = zval_get_string(value);
-			// The filter may put another value in the place of this one.
-			char *val = estrndup(ZSTR_VAL(text), ZSTR_LEN(text));
-			size_t new_len;
-			sapi_module.input_filter(arg, ZSTR_VAL(name->s), &val, ZSTR_LEN(text), &new_len);
-			efree(val);
-			zend_string_release(text);
+			OWN_STR(text);
+			str_new(&text, zval_get_string, value);
+			sapi_input_filter(arg, ZSTR_VAL(name->s), ZSTR_VAL(str_of(&text)), ZSTR_LEN(str_of(&text)));
 		}
 		ZSTR_LEN(name->s) = len;
-	} ZEND_HASH_FOREACH_END();
+	}
 }
 
 // One kind of input, from the array the request named or, with none, from
@@ -68,19 +65,18 @@ static void hand_over(int arg, zval *array, smart_str *name)
 // for that kind of the PHP request, so an empty one stands in for it.
 static void feed(int kind, zval *from)
 {
-	zval *own = &PG(http_globals)[track_vars[kind]], held;
-	ZVAL_COPY_VALUE(&held, own);
+	zval *own = &PG(http_globals)[track_vars[kind]];
+	OWN_VAL(held);   // PHP's own, until it is back in its place
+	val_move(&held, own);
 	if (from == NULL) {
-		from = &held;
+		from = val_of(&held);
 	}
 	if (Z_TYPE_P(from) == IS_ARRAY) {
 		array_init(own);
-		smart_str name = {0};
-		hand_over(parse_arg[kind], from, &name);
-		smart_str_free(&name);
-		zval_ptr_dtor(own);
+		OWN_TEXT(name);
+		hand_over(parse_arg[kind], from, text_of(&name));
 	}
-	ZVAL_COPY_VALUE(own, &held);
+	val_move(own, &held);   // and the one that stood in is dropped
 }
 
 static void feed_once(void)
@@ -112,8 +108,7 @@ FEEDS(filter_has_var_fed, 2)
 void cairo_filter_input_end(void)
 {
 	for (int i = 0; i < KINDS; i++) {
-		zval_ptr_dtor(&kept[i]);
-		ZVAL_UNDEF(&kept[i]);
+		val_drop(&kept[i]);
 	}
 	if (fed && filter != NULL && filter->request_shutdown_func != NULL) {
 		filter->request_shutdown_func(filter->type, filter->module_number);
@@ -144,7 +139,7 @@ static PHP_FUNCTION(cairo_input_for_filter)
 	}
 	cairo_filter_input_end();
 	for (int i = 0; i < KINDS; i++) {
-		ZVAL_COPY(&kept[i], in[i]);
+		val_share(&kept[i], in[i]);
 	}
 }
 
@@ -176,18 +171,8 @@ static void filter_input_startup(void)
 	}
 }
 
-// The PHP request's memory is gone, and what pointed into it with it.
-static void filter_input_request_end(void)
-{
-	for (int i = 0; i < KINDS; i++) {
-		ZVAL_UNDEF(&kept[i]);
-	}
-	fed = false;
-}
-
 const cairo_extension cairo_filter_input = {
 	.startup = filter_input_startup,
 	.request_shutdown = cairo_filter_input_end,
-	.request_end = filter_input_request_end,
 	.functions = filter_input_functions,
 };

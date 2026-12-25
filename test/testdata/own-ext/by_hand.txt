@@ -35,7 +35,6 @@ internal/sapi/blocking.c
 internal/sapi/curl_hook.c
 internal/sapi/deepbind.c
 internal/sapi/env_hook.c
-internal/sapi/filter_input.c
 internal/sapi/function_hook.c
 internal/sapi/http_cookies.c
 internal/sapi/http_input.c

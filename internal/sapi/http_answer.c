@@ -65,8 +65,9 @@ int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *ou
 			put_u32(out, (uint32_t)ZSTR_LEN(key));
 			smart_str_appendl(out, ZSTR_VAL(key), ZSTR_LEN(key));
 		} else {
+			// The name is the number as PHP shows the key, with its sign.
 			char num[MAX_LENGTH_OF_LONG + 1];
-			int n = snprintf(num, sizeof(num), ZEND_ULONG_FMT, idx);
+			int n = snprintf(num, sizeof(num), ZEND_LONG_FMT, (zend_long)idx);
 			put_u32(out, (uint32_t)n);
 			smart_str_appendl(out, num, (size_t)n);
 		}

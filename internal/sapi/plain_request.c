@@ -177,12 +177,22 @@ static void put_headers(zval *arr)
 	if (hs == NULL || Z_TYPE_P(hs) != IS_ARRAY) {
 		return;
 	}
+	zend_ulong idx;
 	zend_string *name;
 	zval *values;
-	ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(hs), name, values) {
-		if (name != NULL && Z_TYPE_P(values) == IS_ARRAY) {
-			put_header(arr, name, Z_ARRVAL_P(values));
+	ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(hs), idx, name, values) {
+		if (Z_TYPE_P(values) != IS_ARRAY) {
+			continue;
 		}
+		if (name != NULL) {
+			put_header(arr, name, Z_ARRVAL_P(values));
+			continue;
+		}
+		// PHP keeps a name that is a whole number as an integer key: the
+		// header is named by the number, with its sign.
+		zend_string *number = zend_long_to_str((zend_long)idx);
+		put_header(arr, number, Z_ARRVAL_P(values));
+		zend_string_release(number);
 	} ZEND_HASH_FOREACH_END();
 }
 

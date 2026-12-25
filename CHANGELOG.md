@@ -82,6 +82,16 @@ change the PHP API; patch versions do not.
   still bound to it waits for its release on a list that takes no memory,
   so that step cannot fail. A switch that moves no world and changes no
   setting does not enter the try.
+- **An interrupt stops a server that started with it ignored.** A shell
+  starts a background job with SIGINT ignored, and the server takes the
+  signal back when it begins to listen for the signals that stop it. The
+  handler stays the one that listens, however many PHP requests have
+  started since (a thread that was replaced, every request in classic
+  mode), and every signal handler of a server asks for the signal stack: a
+  server's PHP threads install no handler of PHP's signal layer, as opcache
+  has it around its preloading, and PHP looks for none as a request ends
+  (`zend.signal_check`). `cairo php` keeps that layer, for a script's own
+  handlers (`pcntl_signal()`).
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

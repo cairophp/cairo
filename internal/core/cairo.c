@@ -57,6 +57,7 @@
 #include "interrupt_throw.h"
 #include "parked.h"
 #include "opcache_times.h"
+#include "sighandlers.h"
 #include "startgate.h"
 #include "switch_guard.h"
 #include "_cgo_export.h"
@@ -1009,6 +1010,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	SG(options) |= SAPI_OPTION_NO_CHDIR;
 	SG(request_info).argc = 1;
 	SG(request_info).argv = argv;
+	cairo_signals_leave();
 	if (php_request_startup() == FAILURE) {
 		php_module_shutdown();
 		return -1;
@@ -1020,33 +1022,6 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 
 	cairo_tid = -1;
 	return run_file(runtime_file);
-}
-
-// PHP's signal layer (zend_signal) installs handlers without SA_ONSTACK
-// and passes signals it does not use on to the handler it replaced, which is
-// Go's. Go's handlers must run on the alternate signal stack and abort
-// otherwise; Go's CPU profiler (SIGPROF) hit that. Handlers keep their
-// function and only gain SA_ONSTACK. Signals are process-wide, and
-// zend_signal installs its handlers once (it leaves a handler that is already
-// its own), so after the first PHP request startup there is nothing to change:
-// the other startups, one per request in classic mode, skip the 8 reads.
-void cairo_signals_onstack(void)
-{
-	static atomic_bool done;
-	if (atomic_load_explicit(&done, memory_order_acquire)) {
-		return;
-	}
-	static const int sigs[] = {SIGPROF, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGALRM};
-	for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
-		struct sigaction sa;
-		if (sigaction(sigs[i], NULL, &sa) != 0 || (sa.sa_flags & SA_ONSTACK)
-			|| sa.sa_handler == SIG_DFL || sa.sa_handler == SIG_IGN) {
-			continue;
-		}
-		sa.sa_flags |= SA_ONSTACK;
-		sigaction(sigs[i], &sa, NULL);
-	}
-	atomic_store_explicit(&done, true, memory_order_release);
 }
 
 void cairo_shutdown(void)
@@ -1081,6 +1056,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 {
 	cairo_tid = tid;
 	(void)ts_resource(0);
+	cairo_signals_leave();
 	// PHP sets what it knows of the locale (whether it is ASCII's, whether a
 	// character has one byte) for the thread that starts it. A new thread
 	// has whatever was in the memory, so basename() and the case functions
@@ -1098,7 +1074,6 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			cairo_cserve_done();
 			break;
 		}
-		cairo_signals_onstack();
 		cairo_interrupt_register();
 		if (in_c) {
 			cairo_serve_in_c(cairo_cserving());

@@ -34,6 +34,7 @@
 #include "extra_modules.h"
 #include "fixedmap.h"
 #include "module.h"
+#include "sighandlers.h"
 #include "_cgo_export.h"
 
 #define CLI_STDIN_NAME "Standard input code"

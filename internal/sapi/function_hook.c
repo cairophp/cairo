@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <php.h>
+#include <php_network.h>
 #include "hooks.h"
 
 enum {
@@ -63,46 +64,67 @@ static int cairo_hooked_sleep(double seconds)
 	return handled;
 }
 
+// The original function reads its arguments again. One that PHP converted (a
+// float, a numeric string, a bool, null) is the integer from here on, so a
+// notice that PHP gave with the conversion is given once.
+static void read_as(zval *arg, zend_long value)
+{
+	if (Z_TYPE_P(arg) == IS_LONG) {
+		return;
+	}
+	zval was;
+	ZVAL_COPY_VALUE(&was, arg);
+	ZVAL_LONG(arg, value);
+	zval_ptr_dtor(&was);
+}
+
+// Each hook reads its arguments as PHP's function does (the same macros), so
+// by the mode of the calling file and with PHP's own errors: a time that PHP
+// converts suspends the fiber as an integer does.
 static ZEND_NAMED_FUNCTION(cairo_hook_sleep)
 {
 	zend_long seconds;
-	if (ZEND_NUM_ARGS() == 1 && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG) {
-		seconds = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		if (seconds >= 0 && cairo_hooked_sleep((double)seconds)) {
-			if (EG(exception) == NULL) {
-				RETVAL_LONG(0);
-			}
-			return;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(seconds)
+	ZEND_PARSE_PARAMETERS_END();
+	if (seconds >= 0 && cairo_hooked_sleep((double)seconds)) {
+		if (EG(exception) == NULL) {
+			RETVAL_LONG(0);
 		}
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), seconds);
 	hook_originals[HOOK_SLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_usleep)
 {
-	if (ZEND_NUM_ARGS() == 1 && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG) {
-		zend_long us = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		if (us >= 0 && cairo_hooked_sleep((double)us / 1e6)) {
-			return;
-		}
+	zend_long us;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(us)
+	ZEND_PARSE_PARAMETERS_END();
+	if (us >= 0 && cairo_hooked_sleep((double)us / 1e6)) {
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), us);
 	hook_originals[HOOK_USLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_nanosleep)
 {
-	if (ZEND_NUM_ARGS() == 2
-		&& Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG
-		&& Z_TYPE_P(ZEND_CALL_ARG(execute_data, 2)) == IS_LONG) {
-		zend_long s = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		zend_long ns = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 2));
-		if (s >= 0 && ns >= 0 && ns <= 999999999 && cairo_hooked_sleep((double)s + (double)ns / 1e9)) {
-			if (EG(exception) == NULL) {
-				RETVAL_TRUE;
-			}
-			return;
+	zend_long s, ns;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(s)
+		Z_PARAM_LONG(ns)
+	ZEND_PARSE_PARAMETERS_END();
+	if (s >= 0 && ns >= 0 && ns <= 999999999 && cairo_hooked_sleep((double)s + (double)ns / 1e9)) {
+		if (EG(exception) == NULL) {
+			RETVAL_TRUE;
 		}
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), s);
+	read_as(ZEND_CALL_ARG(execute_data, 2), ns);
 	hook_originals[HOOK_NANOSLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
@@ -123,8 +145,11 @@ static void alone(zval *z)
 	}
 }
 
-// Forwards a call to Cairo\Internal\Hooks::<name>(...$args). A null result
-// means the runtime declined, and the original function runs instead.
+// Forwards a call to Cairo\Internal\Hooks::<name>(...$args), with the
+// arguments as the call's frame has them: a hook reads them first, as PHP's
+// function does, and what PHP converted to a string is that string in the
+// frame from then on. A null result means the runtime declined, and the
+// original function runs instead.
 static int forward(const char *method, zend_execute_data *execute_data, zval *return_value)
 {
 	char name[96];
@@ -148,49 +173,79 @@ static int forward(const char *method, zend_execute_data *execute_data, zval *re
 	return 1;
 }
 
-// What waits is the runtime's only inside a fiber.
-static int cairo_forward(const char *method, zend_execute_data *execute_data, zval *return_value)
+// A lookup inside a fiber is the runtime's, which waits for it in Go. The
+// name is read as PHP's two functions read it: a path, so PHP converts what
+// it converts for a string and refuses a NUL byte. A name longer than a
+// host's can be is PHP's to refuse, with its warning.
+static void lookup(const char *method, int original, INTERNAL_FUNCTION_PARAMETERS)
 {
-	return EG(active_fiber) != NULL && forward(method, execute_data, return_value);
-}
-
-// Cairo's uploads are a request's wherever it runs, on its thread's own stack
-// too (classic mode). Where Cairo parsed none (Cairo\Internal\Form is not
-// loaded), the uploads are PHP's own.
-static int cairo_forward_upload(const char *method, zend_execute_data *execute_data, zval *return_value)
-{
-	return zend_hash_str_exists(EG(class_table), "cairo\\internal\\form", sizeof("cairo\\internal\\form") - 1)
-		&& forward(method, execute_data, return_value);
+	if (EG(active_fiber) != NULL) {
+		zend_string *host;
+		ZEND_PARSE_PARAMETERS_START(1, 1)
+			Z_PARAM_PATH_STR(host)
+		ZEND_PARSE_PARAMETERS_END();
+		if (ZSTR_LEN(host) <= MAXFQDNLEN && forward(method, execute_data, return_value)) {
+			return;
+		}
+	}
+	hook_originals[original](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_gethostbyname)
 {
-	if (!cairo_forward("gethostbyname", execute_data, return_value)) {
-		hook_originals[HOOK_GETHOSTBYNAME](INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	}
+	lookup("gethostbyname", HOOK_GETHOSTBYNAME, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_gethostbynamel)
 {
-	if (!cairo_forward("gethostbynamel", execute_data, return_value)) {
-		hook_originals[HOOK_GETHOSTBYNAMEL](INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	}
+	lookup("gethostbynamel", HOOK_GETHOSTBYNAMEL, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
-// Uploads are parsed by Go, so PHP's own list of uploaded files is empty;
-// these ask the runtime about Cairo's uploads first.
+// Uploads are parsed by Go, so PHP's own list of uploaded files is empty:
+// the two functions ask the runtime about Cairo's uploads first. Those are a
+// request's wherever it runs, on its thread's own stack too (classic mode).
+// Where Cairo parsed none (Cairo\Internal\Form is not loaded), the uploads
+// are PHP's own.
+static bool cairo_parsed_uploads(void)
+{
+	return zend_hash_str_exists(EG(class_table), "cairo\\internal\\form", sizeof("cairo\\internal\\form") - 1);
+}
+
+// The name of the uploaded file as move_uploaded_file() reads it: a path from
+// PHP 8.5 on, any string before.
+#if PHP_VERSION_ID >= 80500
+#define Z_PARAM_UPLOADED_STR(dest) Z_PARAM_PATH_STR(dest)
+#else
+#define Z_PARAM_UPLOADED_STR(dest) Z_PARAM_STR(dest)
+#endif
+
 static ZEND_NAMED_FUNCTION(cairo_hook_is_uploaded_file)
 {
-	if (!cairo_forward_upload("isUploadedFile", execute_data, return_value)) {
-		hook_originals[HOOK_IS_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	if (cairo_parsed_uploads()) {
+		zend_string *path;
+		ZEND_PARSE_PARAMETERS_START(1, 1)
+			Z_PARAM_PATH_STR(path)
+		ZEND_PARSE_PARAMETERS_END();
+		if (forward("isUploadedFile", execute_data, return_value)) {
+			return;
+		}
 	}
+	hook_originals[HOOK_IS_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_move_uploaded_file)
 {
-	if (!cairo_forward_upload("moveUploadedFile", execute_data, return_value)) {
-		hook_originals[HOOK_MOVE_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	if (cairo_parsed_uploads()) {
+		zend_string *from, *to;
+		ZEND_PARSE_PARAMETERS_START(2, 2)
+			Z_PARAM_UPLOADED_STR(from)
+			Z_PARAM_PATH_STR(to)
+		ZEND_PARSE_PARAMETERS_END();
+		if (forward("moveUploadedFile", execute_data, return_value)) {
+			return;
+		}
 	}
+	hook_originals[HOOK_MOVE_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static const zif_handler hook_handlers[HOOK_COUNT] = {

@@ -98,6 +98,13 @@ final class MiniKernel
         if ($request->getPathInfo() === '/sf/file') {
             return new BinaryFileResponse(__DIR__ . '/composer.json', 200, ['Content-Type' => 'application/json']);
         }
+        if ($request->getPathInfo() === '/sf/move') {
+            // Symfony's own move of an upload, as a controller makes it.
+            $moved = $request->files->get('doc')->move(sys_get_temp_dir(), 'cairo-frameworks-' . bin2hex(random_bytes(6)));
+            $content = file_get_contents($moved->getPathname());
+            unlink($moved->getPathname());
+            return new JsonResponse(['moved' => $content]);
+        }
         if ($request->getPathInfo() === '/sf/once') {
             // In isolated mode the request and the superglobals come from one build.
             return new JsonResponse(['same' => $request->server->get('REQUEST_TIME_FLOAT') === ($_SERVER['REQUEST_TIME_FLOAT'] ?? null)]);

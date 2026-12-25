@@ -206,18 +206,21 @@ namespace Cairo\Internal {
             return isset($result['fd']) ? (int) $result['fd'] : (string) ($result['err'] ?? 'TLS shutdown failed');
         }
 
-        public static function gethostbyname(mixed $hostname = null): ?string
+        // The four below get the arguments of PHP's function once the hook
+        // has read them as that function does (function_hook.c): strings.
+
+        public static function gethostbyname(string $hostname): ?string
         {
-            if (!is_string($hostname) || !self::on(\Cairo\Hook::DNS)) {
+            if (!self::on(\Cairo\Hook::DNS)) {
                 return null;
             }
             $ips = self::lookup($hostname);
             return $ips[0] ?? $hostname;   // like PHP: the name itself on failure
         }
 
-        public static function gethostbynamel(mixed $hostname = null): array|false|null
+        public static function gethostbynamel(string $hostname): array|false|null
         {
-            if (!is_string($hostname) || !self::on(\Cairo\Hook::DNS)) {
+            if (!self::on(\Cairo\Hook::DNS)) {
                 return null;
             }
             $ips = self::lookup($hostname);
@@ -225,18 +228,15 @@ namespace Cairo\Internal {
         }
 
         /** is_uploaded_file(): true for this thread's Cairo uploads. */
-        public static function isUploadedFile(mixed $path = null): ?bool
+        public static function isUploadedFile(string $path): ?bool
         {
-            return is_string($path) && Form::isUpload($path) ? true : null;
+            return Form::isUpload($path) ? true : null;
         }
 
         /** move_uploaded_file() for Cairo uploads; null leaves others to PHP. */
-        public static function moveUploadedFile(mixed $from = null, mixed $to = null): ?bool
+        public static function moveUploadedFile(string $from, string $to): ?bool
         {
-            if (!is_string($from) || !is_string($to) || !Form::isUpload($from)) {
-                return null;
-            }
-            return Form::move($from, $to);
+            return Form::isUpload($from) ? Form::move($from, $to) : null;
         }
 
         /** @return list<string> */

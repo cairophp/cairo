@@ -136,6 +136,13 @@ change the PHP API; patch versions do not.
   started to send in the background (a tracer's sender, a reporter of
   errors or metrics), is libcurl's own function, as a call outside a fiber
   is; a PHP thread's calls are as they were.
+- **An answer's header that is named by a number has that number as its
+  name, with its sign.** PHP keeps a name that is a whole number as an
+  integer key of an array (`['-1' => 'x']` of a `Response`, and
+  `header('-1: x')` in isolated mode and in a classic app with a route
+  beside its scripts), and the answer has the header `-1`. A negative one
+  was written as an unsigned number: `-1` left as
+  `18446744073709551615`.
 
 ## [0.20.0] - 2026-12-24
 

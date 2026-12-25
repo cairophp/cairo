@@ -178,6 +178,24 @@ OWN_FN_ void own_mem_free_(void *memory)
 		own_mem_free_(own_given_); \
 	})
 
+// ---- a value for PHP's input filter -----------------------------------------
+// sapi_module.input_filter takes a value in memory of the request, which it
+// may free to leave another in its place, and its caller frees what is there
+// afterwards (php_sapi_filter() of ext/filter does so, and PHP's own callers
+// in main/php_variables.c are written for it). sapi_input_filter() makes the
+// copy and frees what is left, so no file holds memory whose owner changes
+// under it. It is for what the filter keeps of a value itself (ext/filter's
+// copies, which filter_input() reads): what the filter made of the value is
+// dropped.
+OWN_FN_ void own_input_filter_(int arg, const char *name, const char *bytes, size_t len)
+{
+	char *value = estrndup(bytes, len);
+	size_t made;
+	sapi_module.input_filter(arg, name, &value, len, &made);
+	efree(value);
+}
+#define sapi_input_filter(arg, name, bytes, len) own_input_filter_(arg, name, bytes, len)
+
 // ---- memory of libc (malloc), as Go hands it over ---------------------------
 // OWN_LIBC(type, m): a local that owns it. Its size is the other side's
 // secret, so it is read and never written.

@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <php.h>
+#include <SAPI.h>
 #include <zend_smart_str.h>
 
 #define OWN_FN_ static zend_always_inline
@@ -570,7 +571,11 @@ OWN_FN_ bool own_call_known_(zend_function *fn, zend_object *object, uint32_t n,
 // sets every such variable to zero then (own_request_ended(), which
 // cairo_request_ended() calls), so none is left to remember by hand.
 // REQUEST_LIST(type, name) is a list of the thread's (own_mem.h) in that
-// memory, forgotten the same way.
+// memory, forgotten the same way, REQUEST_VALS(name, count) are values of the
+// thread's that hold what is in that memory (each is a place for the verbs,
+// and empty again then: not dropped, the memory is gone), and
+// REQUEST_FLAG(name) is a bool that says something of that request, false
+// again then.
 
 typedef void (*own_forget_fn)(void);
 #define OWN_FORGOTTEN_(name) \
@@ -584,6 +589,11 @@ typedef void (*own_forget_fn)(void);
 	static __thread LIST(type) name; \
 	static void name##_forget_(void) { memset(&name, 0, sizeof(name)); } \
 	OWN_FORGOTTEN_(name)
+#define REQUEST_VALS(name, count) \
+	static __thread zval name[count]; \
+	static void name##_forget_(void) { memset(name, 0, sizeof(name)); } \
+	OWN_FORGOTTEN_(name)
+#define REQUEST_FLAG(name) REQUEST_PTR(bool, name)
 
 extern const own_forget_fn __start_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));
 extern const own_forget_fn __stop_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));

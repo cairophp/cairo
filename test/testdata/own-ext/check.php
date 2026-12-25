@@ -102,8 +102,11 @@ $same('the slot is empty when the destructor runs', own_t_drop_kept(), 1);
 $same('not known yet', own_t_known(), false);
 $same('known for the request', own_t_known(), true);
 $same('a known call', own_t_call_known(3), ['known', 'host', 3.0, 0]);
+own_t_keep(42);
+$same('values and a flag of the thread for the request', own_t_keep(), [42, 42, true]);
 own_t_request_ended();
 $same('forgotten with the request', own_t_known(), false);
+$same('and so are the values and the flag', own_t_keep(), [null, null, false]);
 
 $piece = str_repeat('p', 10);
 $same(
@@ -140,6 +143,16 @@ try {
 $same('a call with no argument that throws', $threw, 'threw none');
 $noneThrows = false;
 
+// A value for PHP's input filter: the filter extension has its own copy,
+// which filter_input() reads.
+$seen = str_repeat('s', 30) . $piece;
+own_t_filter('own_seen', $seen);
+own_t_filter('own_empty', '');
+if (function_exists('filter_input')) {
+    $same('a value that the input filter took', filter_input(INPUT_GET, 'own_seen'), $seen);
+    $same('an empty value that the input filter took', filter_input(INPUT_GET, 'own_empty'), '');
+}
+
 // Nothing is left behind: the same calls many times over leave the
 // request's memory where it was.
 $before = memory_get_usage();
@@ -166,6 +179,7 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_named($i);
     own_t_gather($piece, 3, ($i & 1) === 0);
     own_t_call_none();
+    own_t_filter('own_seen', $seen);
 }
 $same('memory after 20,000 rounds', memory_get_usage() - $before <= 4096, true);
 

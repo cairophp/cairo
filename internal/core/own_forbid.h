@@ -489,7 +489,7 @@
 #pragma GCC poison own_arr_set_ own_arr_end_ own_arr_place_ own_arrp_place_ own_val_set_arr_
 #pragma GCC poison own_table_drop_ own_table_new_ own_table_end_
 #pragma GCC poison own_val_new_bytes_ own_val_new_text_ own_val_new_bytes_fast_ own_val_new_object_ own_val_new_empty_string_
-#pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_
+#pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_ own_input_filter_
 #pragma GCC poison own_fault_past_ own_never_past_ own_index_ own_index32_ own_index_signed_ own_range_ own_mem_end_ own_mem_alloc_ own_mem_again_ own_mem_write_
 #pragma GCC poison own_mem_free_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
 #pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_drop_ own_call_ own_call_known_

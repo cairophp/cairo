@@ -68,7 +68,10 @@ PHP_FUNCTION(cairo_wake);
 PHP_FUNCTION(cairo_parked);
 PHP_FUNCTION(cairo_parked_under);
 
-// At request shutdown, once no fiber is left: frees the tables and the timers.
+// At request shutdown, once the stacks of the fibers are freed: forgets the
+// waits, which were on them, and frees the tables and the timers. A wait
+// after that makes new ones, which the module's shutdown ends by calling
+// this again.
 void cairo_parked_shutdown(void);
 
 // After request shutdown: the waits and timers were the request's memory.

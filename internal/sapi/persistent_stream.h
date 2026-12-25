@@ -53,6 +53,10 @@ bool cairo_persistent_busy(const php_stream *stream);
 // that is refused.
 bool cairo_persistent_refused(const php_stream *stream);
 
+// As a PHP request shuts down, once the stacks of its fibers are freed: the
+// waits were on them (the stacks_freed of a cairo_extension).
+void cairo_persistent_stacks_freed(void);
+
 // After request shutdown: what is kept here was the PHP request's.
 void cairo_persistent_request_end(void);
 

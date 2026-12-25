@@ -4,6 +4,7 @@
 #include <php.h>
 
 #include "extension.h"
+#include "fiber_local.h"
 
 #define CAIRO_MAX_EXTENSIONS 32
 
@@ -48,6 +49,20 @@ void cairo_extensions_request_shutdown(void)
 	for (int i = 0; i < extension_count; i++) {
 		if (extensions[i]->request_shutdown != NULL) {
 			extensions[i]->request_shutdown();
+		}
+		if (extensions[i]->request_keeps != NULL) {
+			// It has freed the states it handed out: no request leads to one
+			// while the extensions after it shut down, which can run PHP code.
+			cairo_local_states_freed();
+		}
+	}
+}
+
+void cairo_extensions_stacks_freed(void)
+{
+	for (int i = 0; i < extension_count; i++) {
+		if (extensions[i]->stacks_freed != NULL) {
+			extensions[i]->stacks_freed();
 		}
 	}
 }

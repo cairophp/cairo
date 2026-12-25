@@ -39,6 +39,27 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **Code that runs while a PHP request shuts down after a fatal error finds
+  its thread in order.** A fatal error ends the PHP request of its thread,
+  and code still runs until that request has ended: the close of a stream
+  that the app kept open, an object's free handler (a connection's
+  rollback), a session's save handler. The fibers that waited are gone by
+  then, and the thread forgets what it kept of them as their stacks are
+  freed, before any of that code runs: the fibers that were parked and
+  their timers, the waits on persistent streams, the persistent connections
+  that were being made, the objects of a listed extension that waited as
+  they were freed and the waits of its library, and what the requests kept
+  of the thread's last errors. Such code does what it does to its end: a
+  write to a persistent stream is one that nobody else is in, a context
+  that is canceled and a channel that is sent to wake nobody, and a task
+  begins with no last error of a request that is gone.
+  A fatal error can end a wait itself too (the hard memory limit, where the
+  wait asks for memory): PHP frees that fiber's stack at once and runs the
+  app's shutdown functions next. The wait takes what it noted on the thread
+  off before the error goes on, and a parked wait is written into the
+  thread's tables only once nothing of it can fail any more, so a shutdown
+  function that writes to the same persistent stream, closes a socket or
+  makes a persistent connection does so to its end.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

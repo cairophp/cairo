@@ -21,10 +21,23 @@ void cairo_fiber_resume(zend_fiber *fiber, zval *value, zval *ret);
 // may not, as in a signal handler of pcntl's.
 bool cairo_fiber_may_switch(void);
 
+// Whether the code that runs is a fiber that may suspend; throws FiberError
+// when it is not: outside of a fiber, in one that is being destroyed, or
+// where no fiber may switch.
+bool cairo_fiber_may_suspend(void);
+
 // Suspends the running fiber, as Fiber::suspend() does, and returns when
 // it is resumed, with *ret what it is resumed with. FAILURE with an
-// exception: there is no fiber to suspend, or it is being destroyed.
+// exception: what it is resumed with, or that it may not suspend
+// (cairo_fiber_may_suspend(), which is all that fails before the switch).
 zend_result cairo_fiber_suspend(zval *ret);
+
+// The switch alone, for a caller that asked cairo_fiber_may_suspend() and
+// has run no PHP code since: a wait asks before it notes anything on the
+// thread, and asking again here was a tenth of what a wait on a channel
+// costs. An exception that the fiber is resumed with is left in
+// EG(exception).
+void cairo_fiber_suspend_asked(zval *ret);
 
 // The Cairo\Context of the code that runs, as Context::current() has it:
 // the one its fiber is bound to, or the one that Context::run() has named

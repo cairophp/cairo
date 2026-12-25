@@ -154,6 +154,11 @@ bool cairo_persistent_refused(const php_stream *stream)
 	return true;
 }
 
+void cairo_persistent_stacks_freed(void)
+{
+	waits = NULL;
+}
+
 void cairo_persistent_request_end(void)
 {
 	failed.stream = NULL;

@@ -167,9 +167,9 @@ void nb_free_startup(void)
 	pthread_mutexattr_destroy(&attr);
 }
 
-// The stacks of the request's fibers go with it, and a collection that a
-// fatal error ended never came back.
-void nb_free_request_end(void)
+// The fibers that still waited in a handler never run again and their stacks
+// are freed, and a collection that a fatal error ended never came back.
+void nb_free_stacks_freed(void)
 {
 	frees = NULL;
 	collecting = 0;
@@ -216,7 +216,14 @@ static void nb_free(zend_object *obj)
 	if (turn || !gated) {
 		frees = &me;
 	}
-	w->orig.free(obj);
+	// me is on this fiber's stack, and a fatal error on the way has PHP free
+	// the stack while code of the app still runs: it is taken off first.
+	zend_try {
+		w->orig.free(obj);
+	} zend_catch {
+		freed(&me);
+		zend_bailout();
+	} zend_end_try();
 	nb_root_forget(obj);
 	freed(&me);
 	if (turn && conn != NULL) {

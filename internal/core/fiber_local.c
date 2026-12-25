@@ -72,7 +72,7 @@ static __thread cairo_local_store *cairo_ini_live;  // whose settings PHP has no
 // Entries are libc's memory: a switch reads them, and the binding of a fiber
 // makes them. What an entry's states point to is the extension's, which
 // frees it as the PHP request shuts down, so the thread forgets the entries
-// then (cairo_local_request_end()) and frees nothing of theirs.
+// then (cairo_local_states_freed()) and frees nothing of theirs.
 #define CAIRO_REQUEST_STATES_MAX 4
 #define CAIRO_REQUEST_BUCKETS 256
 static const cairo_request_keeps *cairo_states[CAIRO_REQUEST_STATES_MAX];
@@ -645,6 +645,26 @@ PHP_FUNCTION(cairo_local_end)
 	cairo_free_dead();
 }
 
+// An extension has freed the states it handed out, and what the tests'
+// binary held of them for the main context (its request_shutdown, as the
+// PHP request shuts down): no entry leads to one from then on. Code runs
+// until the request has ended, and a fiber that it binds to one of these
+// requests begins with no state. Whose state PHP's globals hold stays as it
+// is, which PHP still has.
+void cairo_local_states_freed(void)
+{
+	cairo_main_checked = false;
+	memset(cairo_main_held, 0, sizeof(cairo_main_held));
+	for (int b = 0; b < CAIRO_REQUEST_BUCKETS; b++) {
+		while (cairo_entries[b] != NULL) {
+			cairo_request_entry *e = cairo_entries[b];
+			cairo_entries[b] = e->next;
+			free(e);
+		}
+	}
+	cairo_entry_count = cairo_held_count = 0;
+}
+
 // The stores and the lists of slots are the request's memory, which PHP
 // frees with the request: freed here first, they are not what a debug build
 // reports as lost, and a value that waited in a store is released as any
@@ -685,16 +705,7 @@ void cairo_local_shutdown(void)
 
 void cairo_local_request_end(void)
 {
-	cairo_main_checked = false;  // what it held, the extensions freed as the PHP request shut down
-	memset(cairo_main_held, 0, sizeof(cairo_main_held));
-	for (int b = 0; b < CAIRO_REQUEST_BUCKETS; b++) {
-		while (cairo_entries[b] != NULL) {
-			cairo_request_entry *e = cairo_entries[b];
-			cairo_entries[b] = e->next;
-			free(e);  // what its states pointed to, the extensions freed as the PHP request shut down
-		}
-	}
-	cairo_entry_count = cairo_held_count = 0;
+	cairo_local_states_freed();  // the entries of the fibers that were bound since the shutdown
 	cairo_state_request = 0;
 	cairo_slots = NULL;
 	cairo_slot_infos = NULL;

@@ -89,6 +89,10 @@ void nb_watch_end(int64_t began, const char *call);
 // little of why.
 void nb_report_shared(void);
 
+// As a PHP request shuts down, once the stacks of its fibers are freed: the
+// waits of libraries that were on them.
+void nb_wait_stacks_freed(void);
+
 // After a PHP request: what nonblock_wait.c kept of it.
 void nb_wait_request_end(void);
 

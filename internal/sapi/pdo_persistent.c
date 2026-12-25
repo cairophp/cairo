@@ -140,6 +140,17 @@ static void own_connection(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 	ZVAL_COPY_VALUE(options, &kept);
 }
 
+// The connect that mine notes is over.
+static void connected(const connecting *mine)
+{
+	for (connecting **at = &under_way; *at != NULL; at = &(*at)->next) {
+		if (*at == mine) {
+			*at = mine->next;
+			return;
+		}
+	}
+}
+
 void cairo_pdo_open(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 {
 	zval *options = ZEND_NUM_ARGS() >= 4 ? ZEND_CALL_ARG(execute_data, 4) : NULL;
@@ -161,19 +172,24 @@ void cairo_pdo_open(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 	}
 	connecting mine = {key, under_way};
 	under_way = &mine;
-	make(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	for (connecting **at = &under_way; *at != NULL; at = &(*at)->next) {
-		if (*at == &mine) {
-			*at = mine.next;
-			break;
-		}
-	}
+	// mine is on this fiber's stack, and a fatal error on the way has PHP
+	// free the stack while code of the app still runs: it is taken off first.
+	zend_try {
+		make(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	} zend_catch {
+		connected(&mine);
+		zend_bailout();
+	} zend_end_try();
+	connected(&mine);
 	zend_string_release(key);
 }
 
-static void pdo_persistent_request_end(void)
+// The connects under way were on the stacks of the request's fibers, their
+// keys in its memory: forgotten as those stacks are freed, and once the
+// request has ended.
+static void forget_connects(void)
 {
-	under_way = NULL;   // on the stacks of the request's fibers, its keys in its memory
+	under_way = NULL;
 }
 
-const cairo_extension cairo_pdo_persistent = {.request_end = pdo_persistent_request_end};
+const cairo_extension cairo_pdo_persistent = {.request_end = forget_connects, .stacks_freed = forget_connects};

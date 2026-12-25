@@ -121,21 +121,24 @@ void cairo_fiber_resume(zend_fiber *fiber, zval *value, zval *ret)
 #endif
 }
 
-zend_result cairo_fiber_suspend(zval *ret)
+bool cairo_fiber_may_suspend(void)
 {
-	zend_fiber *fiber = EG(active_fiber);
-	ZVAL_NULL(ret);
+	const zend_fiber *fiber = EG(active_fiber);
 	if (UNEXPECTED(fiber == NULL)) {
 		fiber_error("Cannot suspend outside of a fiber");
-		return FAILURE;
+		return false;
 	}
 	if (UNEXPECTED(fiber->flags & ZEND_FIBER_FLAG_DESTROYED)) {
 		fiber_error("Cannot suspend in a force-closed fiber");
-		return FAILURE;
+		return false;
 	}
-	if (!cairo_fiber_may_switch()) {
-		return FAILURE;
-	}
+	return cairo_fiber_may_switch();
+}
+
+void cairo_fiber_suspend_asked(zval *ret)
+{
+	ZVAL_NULL(ret);
+	zend_fiber *fiber = EG(active_fiber);
 #if PHP_VERSION_ID >= 80400
 	zend_fiber_suspend(fiber, NULL, ret);
 #else
@@ -147,6 +150,15 @@ zend_result cairo_fiber_suspend(zval *ret)
 	zend_fiber_transfer transfer = transfer_to(caller, NULL);
 	transferred(&transfer, ret);
 #endif
+}
+
+zend_result cairo_fiber_suspend(zval *ret)
+{
+	if (!cairo_fiber_may_suspend()) {
+		ZVAL_NULL(ret);
+		return FAILURE;
+	}
+	cairo_fiber_suspend_asked(ret);
 	return EG(exception) == NULL ? SUCCESS : FAILURE;
 }
 

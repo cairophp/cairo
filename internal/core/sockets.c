@@ -159,10 +159,11 @@ int cairo_sockets_wait(int64_t ns)
 // A wait on sockets, on the stack of its fiber from before it parks until it
 // has come back: what closes one of the sockets meanwhile finds it here
 // (cairo_wake_socket()), whether the fiber is still parked or was woken and
-// has not run yet. Either fd, or the sockets that are the keys of fds.
+// has not run yet. Either fd, or the sockets that are the keys of fds, which
+// is not const because PHP 8.3 walks a table through a pointer that is not.
 typedef struct waiting {
 	zend_long id, fd;
-	const HashTable *fds;
+	HashTable *fds;
 	bool closed;
 	uint32_t list;
 	struct waiting *prev, *next;
@@ -228,7 +229,11 @@ static const char *arm(zend_long fd, zend_long events, zend_long id)
 	if (epfd < 0 && open_epoll() != 0) {
 		return strerror(errno);
 	}
-	if (zend_hash_index_exists(&watched, (zend_ulong)fd)) {
+	// Noted before it is armed: the note is what can fail for lack of
+	// memory, and a socket armed with no note would be nobody's.
+	zval wait;
+	ZVAL_LONG(&wait, id);
+	if (zend_hash_index_add(&watched, (zend_ulong)fd, &wait) == NULL) {
 		return "socket is already in use by another fiber";
 	}
 	struct epoll_event ev = {.events = EPOLLONESHOT, .data.fd = (int)fd};
@@ -240,11 +245,10 @@ static const char *arm(zend_long fd, zend_long events, zend_long id)
 	}
 	if (epoll_ctl(epfd, EPOLL_CTL_MOD, (int)fd, &ev) != 0
 		&& (errno != ENOENT || epoll_ctl(epfd, EPOLL_CTL_ADD, (int)fd, &ev) != 0)) {
-		return strerror(errno);
+		int why = errno;
+		zend_hash_index_del(&watched, (zend_ulong)fd);
+		return strerror(why);
 	}
-	zval wait;
-	ZVAL_LONG(&wait, id);
-	zend_hash_index_add_new(&watched, (zend_ulong)fd, &wait);
 	armed++;
 	return NULL;
 }
@@ -271,6 +275,52 @@ static bool disarm(zend_long fd, zend_long id)
 	return true;
 }
 
+// Parks the running fiber as the wait me (cairo_park_fiber()), which is
+// listed meanwhile. me is on the fiber's stack, and a fatal error on the way
+// has PHP free that stack while code of the app still runs (its shutdown
+// functions), so the list lets go of me whichever way the wait ends. False
+// after a fatal error, which the caller raises again once it has let go of
+// the sockets.
+static bool park_listed(waiting *me, zend_object *context, zend_long request, int64_t at, int kind)
+{
+	bool whole = true;
+	wait_begins(me);
+	zend_try {
+		cairo_park_fiber(me->id, context, request, at, kind);
+	} zend_catch {
+		whole = false;
+	} zend_end_try();
+	wait_is_over(me);
+	return whole;
+}
+
+// park_listed() for the sockets of me (socket => events), each armed first.
+// *error is why one of them cannot be waited on, and then the fiber did not
+// park. A fatal error can come from arming too (a socket's note finds no
+// memory), with the sockets before it armed.
+static bool arm_and_park(waiting *me, zend_object *context, zend_long request, int64_t at, const char **error)
+{
+	bool whole = true;
+	wait_begins(me);
+	zend_try {
+		zend_ulong fd;
+		zval *events;
+		ZEND_HASH_FOREACH_NUM_KEY_VAL(me->fds, fd, events) {
+			*error = Z_TYPE_P(events) == IS_LONG ? arm((zend_long)fd, Z_LVAL_P(events), me->id) : "not a socket to wait on";
+			if (*error != NULL) {
+				break;
+			}
+		} ZEND_HASH_FOREACH_END();
+		if (*error == NULL) {
+			cairo_park_fiber(me->id, context, request, at, CAIRO_WAIT_SOCKETS);
+		}
+	} zend_catch {
+		whole = false;
+	} zend_end_try();
+	wait_is_over(me);
+	return whole;
+}
+
 // cairo_wait_socket(int $fd, int $events, int $id, object $context, int $request, int $at): bool
 // Parks the running fiber as wait $id (cairo_park() in parked.c) until
 // socket $fd is readable ($events 1), writable (2) or either (3), and says
@@ -295,10 +345,11 @@ PHP_FUNCTION(cairo_wait_socket)
 		RETURN_THROWS();
 	}
 	waiting me = {.id = id, .fd = fd};
-	wait_begins(&me);
-	cairo_park_fiber(id, context, request, at, CAIRO_WAIT_SOCKET);
-	wait_is_over(&me);
+	bool whole = park_listed(&me, context, request, at, CAIRO_WAIT_SOCKET);
 	bool ready = !disarm(fd, id);
+	if (UNEXPECTED(!whole)) {
+		zend_bailout();
+	}
 	if (me.closed) {
 		RETURN_NULL();
 	}
@@ -322,23 +373,15 @@ PHP_FUNCTION(cairo_wait_sockets)
 	ZEND_PARSE_PARAMETERS_END();
 	const char *error = NULL;
 	zend_ulong fd;
-	zval *events;
-	ZEND_HASH_FOREACH_NUM_KEY_VAL(sockets, fd, events) {
-		error = Z_TYPE_P(events) == IS_LONG ? arm((zend_long)fd, Z_LVAL_P(events), id) : "not a socket to wait on";
-		if (error != NULL) {
-			break;
-		}
-	} ZEND_HASH_FOREACH_END();
 	waiting me = {.id = id, .fd = -1, .fds = sockets};
-	if (error == NULL) {
-		wait_begins(&me);
-		cairo_park_fiber(id, context, request, at, CAIRO_WAIT_SOCKETS);
-		wait_is_over(&me);
-	}
+	bool whole = arm_and_park(&me, context, request, at, &error);
 	bool ready = false;
 	ZEND_HASH_FOREACH_NUM_KEY(sockets, fd) {
 		ready = !disarm((zend_long)fd, id) || ready;
 	} ZEND_HASH_FOREACH_END();
+	if (UNEXPECTED(!whole)) {
+		zend_bailout();
+	}
 	if (error != NULL) {
 		zend_throw_exception(spl_ce_RuntimeException, error, 0);
 		RETURN_THROWS();

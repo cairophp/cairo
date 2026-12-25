@@ -19,8 +19,9 @@ namespace Cairo\Internal {
             if (isset($event['form'])) {
                 $fields = self::tree($event['form']);
             } else {
+                // PHP keeps a name that is a whole number as an integer key.
                 foreach ($event['headers'] ?? [] as $name => $values) {
-                    if (strcasecmp($name, 'Content-Type') === 0
+                    if (strcasecmp((string) $name, 'Content-Type') === 0
                         && str_starts_with(strtolower((string) ($values[0] ?? '')), 'application/x-www-form-urlencoded')) {
                         parse_str((string) ($event['body'] ?? ''), $fields);
                     }

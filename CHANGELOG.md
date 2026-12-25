@@ -112,6 +112,18 @@ change the PHP API; patch versions do not.
   refuses gets PHP's own error: an argument too many, a NUL byte in a path,
   an object in a file that declares strict types, and PHP's warning for a
   host name of more than 255 characters.
+- **The code of a declared app works in the directory its server was
+  started in.** `getcwd()` is that directory on every thread and in every
+  mode: where `server.php` runs, in a request, in a task of it and in an
+  offload job. A relative name is the app's there: a file is read and
+  written in that directory, and a relative `require` finds the app's
+  file, whatever its name. PHP makes the directory of a script it runs
+  the working directory, and the file that each PHP thread runs first is
+  one of Cairo's own: it is run as no script, so the directory stays the
+  process's. A script of classic mode (`scripts()`, or a folder that is
+  served with no declaration) works in its own directory, as under
+  PHP-FPM. Its shutdown functions run in that directory too, also after
+  the script went elsewhere.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

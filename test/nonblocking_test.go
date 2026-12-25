@@ -34,8 +34,17 @@ func startNonblocking(t *testing.T, level string, env ...string) nonblockingServ
 // serveOnOneThread serves file on one PHP thread.
 func serveOnOneThread(t *testing.T, file string, env ...string) nonblockingServer {
 	t.Helper()
-	s := nonblockingServer{addr: freeAddr(), logs: &syncBuffer{}}
-	cmd := exec.Command(cairoBin, "serve", file, "--threads", "1", "--offload-threads", "1")
+	return serveIn(t, "", freeAddr(), []string{file}, env...)
+}
+
+// serveIn serves what args name on one PHP thread, with dir as the server's
+// working directory ("": the tests' own). A declared app reads addr from
+// CAIRO_HTTP; a folder has it in args.
+func serveIn(t *testing.T, dir, addr string, args []string, env ...string) nonblockingServer {
+	t.Helper()
+	s := nonblockingServer{addr: addr, logs: &syncBuffer{}}
+	cmd := exec.Command(cairoBin, append(append([]string{"serve"}, args...), "--threads", "1", "--offload-threads", "1")...)
+	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, s.logs
 	if err := cmd.Start(); err != nil {

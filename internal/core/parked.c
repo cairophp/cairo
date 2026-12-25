@@ -86,15 +86,22 @@ static void drop_stale_timers(void)
 	}
 }
 
-static void add_timer(int64_t at, zend_long id)
+// Room for one more timer, which is where a timer can fail for lack of
+// memory: add_timer() then only writes.
+static void room_for_timer(void)
 {
-	if (ntimers > 2 * timed + 64) {
+	if (ntimers > 2 * (timed + 1) + 64) {
 		drop_stale_timers();
 	}
 	if (ntimers == timers_cap) {
-		timers_cap = timers_cap == 0 ? 64 : timers_cap * 2;
-		timers = safe_erealloc(timers, timers_cap, sizeof(*timers), 0);
+		uint32_t cap = timers_cap == 0 ? 64 : timers_cap * 2;
+		timers = safe_erealloc(timers, cap, sizeof(*timers), 0);
+		timers_cap = cap;
 	}
+}
+
+static void add_timer(int64_t at, zend_long id)
+{
 	timer t = {.at = at, .id = id};
 	uint32_t i = ntimers++;
 	for (uint32_t up; i > 0 && sooner(t, timers[up = (i - 1) / 2]); i = up) {
@@ -103,14 +110,29 @@ static void add_timer(int64_t at, zend_long id)
 	timers[i] = t;
 }
 
-static void list(parked *p)
+// The place of a request's first wait, made when the request has none: the
+// other thing that can fail for lack of memory, and empty until list()
+// writes it.
+static zval *place_of(zend_long request)
 {
-	parked *first = zend_hash_index_find_ptr(&requests, (zend_ulong)p->request);
+	zval *place = zend_hash_index_find(&requests, (zend_ulong)request);
+	if (place == NULL) {
+		zval none;
+		ZVAL_PTR(&none, NULL);
+		place = zend_hash_index_add_new(&requests, (zend_ulong)request, &none);
+	}
+	return place;
+}
+
+// Writes p into the lists, with room made for it: nothing here can fail.
+static void list(parked *p, zval *place)
+{
+	parked *first = Z_PTR_P(place);
 	p->next = first;
 	if (first != NULL) {
 		first->prev = p;
 	}
-	zend_hash_index_update_ptr(&requests, (zend_ulong)p->request, p);
+	ZVAL_PTR(place, p);
 	p->listed = true;
 	if (p->at != INT64_MAX) {
 		timed++;
@@ -152,15 +174,16 @@ static void unlist(parked *p)
 
 void cairo_parked_shutdown(void)
 {
-	if (CG(unclean_shutdown)) {
-		return;
-	}
-	if (tables) {
-		zend_hash_destroy(&waits);
-		zend_hash_destroy(&requests);
-	}
-	if (timers != NULL) {
-		efree(timers);
+	// After a fatal error PHP drops the request's memory as it is. The
+	// waits are forgotten all the same: they were on stacks that are freed.
+	if (!CG(unclean_shutdown)) {
+		if (tables) {
+			zend_hash_destroy(&waits);
+			zend_hash_destroy(&requests);
+		}
+		if (timers != NULL) {
+			efree(timers);
+		}
 	}
 	cairo_parked_request_end();
 }
@@ -199,27 +222,48 @@ int64_t cairo_parked_tick(void)
 	return ntimers == 0 ? -1 : timers[0].at - now;
 }
 
+// The tests' binary defines it (test/probe/park_fault.go) to raise a fatal
+// error where a wait begins, as the lack of memory for the wait's place in
+// the tables does, at a moment of the test's choosing; no other binary has
+// it.
+extern void cairo_park_test_fault(void) __attribute__((weak));
+
 // Lists p, a wait of the running fiber, which the caller then suspends.
-// False with an exception thrown: there is no fiber to park, or the id is
-// taken.
+// False with an exception thrown: there is no fiber to park, it may not
+// suspend, or the id is taken.
+//
+// p is on the fiber's stack, and a fatal error jumps out of the fiber, whose
+// stack PHP then frees while code of the app still runs (its shutdown
+// functions). So nothing may fail from the moment a table points to p until
+// end() has taken it out again: what throws comes first, then what needs
+// memory, and p is written last. The caller suspends at once and calls
+// end() before anything else.
 static bool begin(parked *p)
 {
-	p->fiber = EG(active_fiber);
-	if (p->fiber == NULL) {
-		zval ret;
-		cairo_fiber_suspend(&ret);  // throws: there is no fiber to park
+	if (UNEXPECTED(!cairo_fiber_may_suspend())) {
 		return false;
+	}
+	p->fiber = EG(active_fiber);
+	if (cairo_park_test_fault != NULL) {
+		cairo_park_test_fault();
 	}
 	if (!tables) {
 		zend_hash_init(&waits, 64, NULL, NULL, 0);
 		zend_hash_init(&requests, 64, NULL, NULL, 0);
 		tables = true;
 	}
+	if (p->at != INT64_MAX) {
+		room_for_timer();
+	}
+	zval *place = place_of(p->request);
 	if (zend_hash_index_add_ptr(&waits, (zend_ulong)p->id, p) == NULL) {
+		if (Z_PTR_P(place) == NULL) {
+			zend_hash_index_del(&requests, (zend_ulong)p->request);
+		}
 		zend_throw_error(NULL, "cairo_park(): wait " ZEND_LONG_FMT " is taken", p->id);
 		return false;
 	}
-	list(p);
+	list(p, place);
 	GC_ADDREF(&p->fiber->std);
 	return true;
 }
@@ -228,7 +272,7 @@ static bool begin(parked *p)
 static void end(parked *p)
 {
 	if (p->listed) {
-		unlist(p);  // not woken: the fiber could not suspend, is being destroyed, or was resumed by other code
+		unlist(p);  // not woken: the fiber is being destroyed, or was resumed by other code
 	}
 	OBJ_RELEASE(&p->fiber->std);
 }
@@ -241,12 +285,12 @@ void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int
 		return;
 	}
 	int64_t began = cairo_wait_began(request);
-	cairo_fiber_suspend(&ret);
+	cairo_fiber_suspend_asked(&ret);
+	end(&p);
 	zval_ptr_dtor(&ret);
 	if (began != 0) {
 		cairo_wait_ended(request, kind, began);
 	}
-	end(&p);
 }
 
 bool cairo_parked_behind(void)
@@ -301,10 +345,10 @@ PHP_FUNCTION(cairo_give_way)
 	parked p = {.id = id, .request = request, .context = context, .at = at, .behind = true};
 	if (begin(&p)) {
 		cairo_stretch stretch = cairo_loop_gave_way();
-		cairo_fiber_suspend(&ret);
+		cairo_fiber_suspend_asked(&ret);
+		end(&p);
 		zval_ptr_dtor(&ret);
 		cairo_loop_went_on(request, stretch);
-		end(&p);
 	}
 }
 

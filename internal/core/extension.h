@@ -40,7 +40,8 @@ typedef struct cairo_cserver {
 // last error of a call): fiber_local.c moves it at a switch between fibers
 // of two requests, as it moves a registered static, and a request starts
 // with none. The extension owns each state it hands out until it gets it
-// back (give, drop) or frees it as the PHP request shuts down.
+// back (give, drop) or frees it as the PHP request shuts down: in its
+// request_shutdown, after which the requests are left with none.
 typedef struct cairo_request_keeps {
 	bool (*empty)(void);          // the thread holds nothing of it
 	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
@@ -56,6 +57,7 @@ typedef struct cairo_extension {
 	void (*startup)(void);      // module startup: once, before any PHP thread exists
 	void (*request_end)(void);  // on a PHP thread, once one of its PHP requests has ended: its last one, or in classic mode each
 	void (*request_shutdown)(void);   // on a PHP thread, as one of its PHP requests shuts down, while its memory is still there
+	void (*stacks_freed)(void); // on a PHP thread, as one of its PHP requests shuts down, before the above: see below
 	void (*interrupt)(int tid); // on PHP thread tid, once the engine interrupted it: see below
 	bool (*output)(const char *str, size_t len);   // what a server's PHP wrote and no buffer holds: true when taken
 	void (*flush)(void);        // a server's PHP called flush()
@@ -63,6 +65,18 @@ typedef struct cairo_extension {
 	const cairo_cserver *cserver;   // at most one extension has one
 	const cairo_request_keeps *request_keeps;   // what each request keeps of the thread's, see above
 } cairo_extension;
+
+// What an extension keeps on the stack of a fiber for the length of a wait
+// (a struct that a list of the thread leads to) is gone with that stack. A
+// fiber that leaves its wait takes its struct off the list, but one that
+// still waits as the PHP request shuts down never runs again, and after a
+// fatal error that is every fiber that waited: the module frees their stacks
+// and calls stacks_freed, where the extension forgets what was on them.
+// Before anything else of the shutdown, because code runs until the request
+// has ended (an object's free handler, a stream's close, a session's save
+// handler) and would follow such a list into a stack that is freed:
+// request_end comes after all of it, and request_shutdown after that of the
+// extensions added before, which may free an object.
 
 // Adds an extension; returns -1 when the table is full. Extensions start in
 // the order they were added and must not rely on one another. Only before
@@ -207,6 +221,7 @@ int cairo_socket_armed(int fd);
 int cairo_extensions_startup(void);   // SUCCESS or FAILURE
 void cairo_extensions_request_end(void);
 void cairo_extensions_request_shutdown(void);
+void cairo_extensions_stacks_freed(void);
 void cairo_extensions_interrupt(int tid);
 bool cairo_extensions_output(const char *str, size_t len);   // false: no extension took it
 void cairo_extensions_flush(void);

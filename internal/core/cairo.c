@@ -647,13 +647,17 @@ static PHP_MINIT_FUNCTION(cairo)
 static PHP_RSHUTDOWN_FUNCTION(cairo)
 {
 	cairo_fibers_shutdown();
+	// The stacks of the fibers that still waited are freed: what the thread
+	// kept on them is forgotten before anything else runs (extension.h).
 	cairo_sockets_forget_waits();
+	cairo_parked_shutdown();
+	cairo_extensions_stacks_freed();
 	cairo_extensions_request_shutdown();
 	// No fiber is left: what the thread kept for them in the request's
 	// memory is freed, not left for PHP to find when it frees the rest.
 	cairo_local_shutdown();
 	cairo_worlds_shutdown();
-	cairo_parked_shutdown();
+	cairo_parked_shutdown();   // the tables of a wait since then: a destructor can wait
 	cairo_sockets_shutdown();
 	return SUCCESS;
 }

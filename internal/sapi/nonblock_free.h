@@ -25,7 +25,7 @@ void nb_free_copy(zend_class_entry *ce);
 int nb_freeing(void);
 
 void nb_free_startup(void);   // once, before any PHP thread exists
-void nb_free_request_end(void);
+void nb_free_stacks_freed(void);   // as a PHP request shuts down, and once it has ended
 
 // From nonblock.c: the entry of the driver of a PDO object's connection on
 // this thread (-1: not listed here, or no PDO object), and the gate of an

@@ -50,6 +50,11 @@ void cairo_local_fiber_destroyed(cairo_fiber_data *d);
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_local_startup(void);
 
+// At request shutdown, once an extension has freed the states that the
+// requests kept of the thread's (a cairo_request_keeps): forgets the
+// requests' entries, which led to them.
+void cairo_local_states_freed(void);
+
 // At request shutdown, once no fiber is left: frees the stores and the lists
 // of slots.
 void cairo_local_shutdown(void);

@@ -103,7 +103,14 @@ int nb_park(const struct pollfd *fds, nfds_t n, int ms, int flags)
 	if (!(flags & NB_RAW)) {
 		libraries = &me;
 	}
-	zend_call_known_function(fn, NULL, fn->common.scope, &retval, 2, args, NULL);
+	// me is on this fiber's stack, and a fatal error on the way has PHP free
+	// the stack while code of the app still runs: it is taken off first.
+	zend_try {
+		zend_call_known_function(fn, NULL, fn->common.scope, &retval, 2, args, NULL);
+	} zend_catch {
+		left(&me);
+		zend_bailout();
+	} zend_end_try();
 	left(&me);
 	zval_ptr_dtor(&args[0]);
 	int out = EG(exception) != NULL ? NB_ENDED : Z_TYPE(retval) == IS_LONG ? (int)Z_LVAL(retval) : NB_DECLINED;
@@ -188,8 +195,13 @@ int nb_handoff(int call, int fd, int arg)
 	return err == 0 ? 0 : -1;
 }
 
+void nb_wait_stacks_freed(void)
+{
+	libraries = NULL;
+}
+
 void nb_wait_request_end(void)
 {
 	wait_fds_fn = hand_off_fn = closing_fn = closed_fn = NULL;
-	libraries = NULL;   // the stacks of the request's fibers go with it
+	nb_wait_stacks_freed();   // of the fibers that waited since
 }

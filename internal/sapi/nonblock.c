@@ -801,6 +801,14 @@ static void nb_startup(void)
 	nb_free_startup();
 }
 
+// The fibers that still waited never run again and their stacks are freed
+// (the stacks_freed of a cairo_extension): what was on them is forgotten.
+static void nb_stacks_freed(void)
+{
+	nb_free_stacks_freed();
+	nb_wait_stacks_freed();
+}
+
 // The request shuts down and no fiber is left to take turns: the gates'
 // places are freed, and a listed call from here on passes none.
 static void nb_request_shutdown(void)
@@ -825,7 +833,7 @@ static void nb_request_end(void)
 	memset(nb_gates, 0, sizeof(nb_gates));
 	nb_pdo_count = 0;
 	turn_wait_fn = turn_next_fn = NULL;
-	nb_free_request_end();
+	nb_free_stacks_freed();   // of the fibers that waited since the shutdown
 	nb_wait_request_end();
 	nb_each_request_end();
 	nb_roots_request_end();
@@ -835,5 +843,6 @@ const cairo_extension cairo_nonblock = {
 	.startup = nb_startup,
 	.request_end = nb_request_end,
 	.request_shutdown = nb_request_shutdown,
+	.stacks_freed = nb_stacks_freed,
 	.functions = nb_functions,
 };

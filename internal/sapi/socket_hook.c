@@ -577,6 +577,28 @@ static int cairo_not_ready(void)
 	return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
+// cairo_wait_fd() on a persistent stream, which is busy meanwhile. What says
+// so is on this fiber's stack, and a fatal error on the way has PHP free the
+// stack while code of the app still runs: the stream is let go of first.
+static int wait_busy(php_stream *stream, php_netstream_data_t *sock, int write)
+{
+	cairo_persistent_wait busy;
+	int r = 0;
+	cairo_persistent_enter(&busy, stream);
+	zend_try {
+		r = cairo_wait_fd(sock, write);
+	} zend_catch {
+		cairo_persistent_leave(&busy);
+		zend_bailout();
+	} zend_end_try();
+	cairo_persistent_leave(&busy);
+	// The fiber came back in a new turn, in the middle of what it does on
+	// the stream (an answer read in pieces): it keeps that turn until it
+	// waits again, so no slice ends before its next read or write.
+	cairo_fiber_keeps_turn();
+	return r;
+}
+
 // Whether a read or a write goes on to try again after its wait (1), or
 // is over: the stream's time is up (-1), the request's is, with its
 // exception thrown (-2), another fiber closes the stream (-3), which
@@ -592,19 +614,7 @@ static int cairo_not_ready(void)
 // stream's own timeout (stream_set_timeout()).
 static int cairo_sock_waited(php_stream *stream, php_netstream_data_t *sock, int write)
 {
-	cairo_persistent_wait busy;
-	bool persistent = stream->is_persistent;
-	if (persistent) {
-		cairo_persistent_enter(&busy, stream);
-	}
-	int r = cairo_wait_fd(sock, write);
-	if (persistent) {
-		cairo_persistent_leave(&busy);
-		// The fiber came back in a new turn, in the middle of what it does
-		// on the stream (an answer read in pieces): it keeps that turn until
-		// it waits again, so no slice ends before its next read or write.
-		cairo_fiber_keeps_turn();
-	}
+	int r = stream->is_persistent ? wait_busy(stream, sock, write) : cairo_wait_fd(sock, write);
 	if (r == -1) {
 		sock->timeout_event = 1;
 	} else if (r == -2) {
@@ -815,4 +825,8 @@ static void cairo_hook_sockets(void)
 	}
 }
 
-const cairo_extension cairo_socket_hooks = {.startup = cairo_hook_sockets, .request_end = cairo_persistent_request_end};
+const cairo_extension cairo_socket_hooks = {
+	.startup = cairo_hook_sockets,
+	.request_end = cairo_persistent_request_end,
+	.stacks_freed = cairo_persistent_stacks_freed,
+};

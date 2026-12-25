@@ -6,7 +6,8 @@
 // them, the runtime file, which loads the others.
 
 // Runs the runtime file in the PHP request that the calling thread has
-// started. Returns 0 when it ended well, and another number otherwise.
+// started, without making the file's directory the thread's working
+// directory. Returns 0 when it ended well, and another number otherwise.
 int cairo_runtime_run(const char *file);
 
 #endif

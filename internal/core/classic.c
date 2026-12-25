@@ -3,6 +3,7 @@
 
 #include <php.h>
 #include <php_main.h>
+#include <SAPI.h>
 #include <zend_exceptions.h>
 #include <ext/standard/basic_functions.h>
 
@@ -93,7 +94,15 @@ static void at_bottom(void (*fn)(void *), void *arg)
 
 static void execute(void *fh)
 {
+	// PHP makes the script's directory the working directory while the
+	// script runs, as for a request's script, and puts back the one before,
+	// which php/scripts.php set to the same: the script's shutdown functions
+	// run there after a script that went elsewhere. The thread's runtime
+	// file, which is under way, runs with that off (runtime_files.c).
+	int options = SG(options);
+	SG(options) &= ~SAPI_OPTION_NO_CHDIR;
 	php_execute_script(fh);   // false for exit() too: CG(unclean_shutdown) tells a fatal error
+	SG(options) = options;
 }
 
 static void shutdown_functions(void *arg)

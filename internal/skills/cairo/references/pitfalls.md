@@ -34,6 +34,7 @@
 | Rust function call refuses `null` | Non-`Option` fields reject null | `Option<T>` or `#[serde(default)]` |
 | `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
 | Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |
+| A relative path (`fopen('data/x.json')`, `require 'config.php'`) finds no file, or a file is written somewhere else | The working directory is the one `cairo serve` was started in, on every thread; a script of classic mode works in its own folder | `__DIR__ . '/data/x.json'` or the framework's base path; never rely on where the server is started |
 | `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` | Test for `cli` only where a terminal is meant |
 | `Request` has no host | No host accessor up to 0.19; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
 | amphp/Revolt script hangs or exits 255 under `cairo php` | Its own event loop expects to resume fibers | `CAIRO_SCHEDULER=off cairo php worker.php` |

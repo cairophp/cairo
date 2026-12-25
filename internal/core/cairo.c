@@ -992,7 +992,6 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 		return -1;
 	}
 	cairo_opcache_thread();   // the declare phase compiles the app's files first
-	SG(options) |= SAPI_OPTION_NO_CHDIR;
 	SG(request_info).argc = 1;
 	SG(request_info).argv = argv;
 	cairo_signals_leave();

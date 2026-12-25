@@ -1610,7 +1610,7 @@ namespace Cairo\Http {
         {
         }
 
-        /** Moves the file to $target; throws when it cannot. */
+        /** Moves the file to $target, as move_uploaded_file() does; throws when it cannot. */
         public function moveTo(string $target): void
         {
         }

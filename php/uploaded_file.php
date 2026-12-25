@@ -43,10 +43,10 @@ namespace Cairo\Http {
             return $this->ok() ? (string) file_get_contents($this->path) : '';
         }
 
-        /** Moves the file to $target; throws when it cannot. */
+        /** Moves the file to $target, as move_uploaded_file() does; throws when it cannot. */
         public function moveTo(string $target): void
         {
-            if (!$this->ok() || !\Cairo\Internal\Form::move($this->path, $target)) {
+            if (!$this->ok() || !@\move_uploaded_file($this->path, $target)) {
                 throw new \RuntimeException("cannot move upload {$this->name} to {$target}");
             }
         }

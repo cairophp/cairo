@@ -30,11 +30,6 @@ namespace Cairo\Internal {
         {
             /** @var array{path: string, listen: string, timeout: float, compress: bool} $args */
             $args = $info['args'];
-            if ($info['mode'] !== 'serve') {
-                // The threads that send the declaration build it alike. A
-                // request thread sends none, and reads no file for it.
-                $args['timeout'] = $args['timeout'] ?: self::iniTimeout();
-            }
             if ($info['mode'] === 'declare') {
                 if (is_file($args['path']) && Declares::app($args['path'])) {
                     return (static fn (string $file): mixed => require $file)($args['path']);
@@ -76,36 +71,17 @@ namespace Cairo\Internal {
             // replaced its address then), or one of its own.
             $inFile = $args['listen'] === '' && Runtime::$config !== null && Runtime::$config['http'] !== [];
             $http = ($inFile ? $app->http() : $app->http($args['listen'] ?: ':8080'))->scripts($root, $front);
-            if ($args['timeout'] > 0) {
-                $http->use(Middleware::timeout($args['timeout']));
+            // --timeout, or php.ini's max_execution_time, the deadline a
+            // script has under PHP-FPM. Wall time here, where PHP-FPM counts
+            // CPU time on Linux.
+            $timeout = $args['timeout'] ?: (float) \cairo_plain_time_limit();
+            if ($timeout > 0) {
+                $http->use(Middleware::timeout($timeout));
             }
             if ($args['compress'] && !$http->configured('compress')) {
                 $http->compress();
             }
             return $app;
-        }
-
-        /**
-         * php.ini's max_execution_time, the deadline a script has under
-         * PHP-FPM: Cairo sets it to 0 for its threads, which are PHP requests
-         * that last, so it is read from the files PHP loaded, in PHP's order.
-         * Wall time here, where PHP-FPM counts CPU time on Linux.
-         */
-        private static function iniTimeout(): float
-        {
-            $files = php_ini_loaded_file() === false ? [] : [php_ini_loaded_file()];
-            $scanned = php_ini_scanned_files();
-            if ($scanned !== false && $scanned !== '') {
-                array_push($files, ...array_map('trim', explode(',', $scanned)));
-            }
-            $seconds = 0;
-            foreach ($files as $file) {
-                $ini = parse_ini_file($file);
-                if ($ini !== false && isset($ini['max_execution_time'])) {
-                    $seconds = (int) $ini['max_execution_time'];
-                }
-            }
-            return (float) max(0, $seconds);
         }
     }
 }

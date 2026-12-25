@@ -124,6 +124,43 @@ change the PHP API; patch versions do not.
   served with no declaration) works in its own directory, as under
   PHP-FPM. Its shutdown functions run in that directory too, also after
   the script went elsewhere.
+- **A server runs an app whose `open_basedir` lists the app's folders
+  alone.** Cairo's own PHP files are in a directory that the engine makes
+  as it starts, and PHP loads them from there whatever the setting says:
+  as the server and `cairo php` start, and a class of Cairo's that is
+  loaded on its first use, also after the app tightened the setting
+  itself with `ini_set()`. The setting is as the admin wrote it, and it
+  holds the app's code as before: PHP's file functions refuse it a file
+  outside the setting, one of Cairo's own included. The system's
+  temporary directory need not be listed for the server.
+- **An app moves an upload that the server keeps outside `open_basedir`.**
+  `move_uploaded_file()` and `UploadedFile::moveTo()` move an upload that
+  Go read by the steps of PHP's own function: the place the file goes to
+  is checked against the setting and the upload is not, so the setting
+  need not list `upload_tmp_dir` or the system's temporary directory. What
+  is moved is a file that the server wrote for an upload of the request
+  that asks. A move that cannot be made says why with PHP's own warning
+  (`Unable to move`), where `move_uploaded_file()` only returned false.
+  `$file->contents()` reads the upload with PHP's file functions, under
+  the setting, as before: move the upload first, or keep the uploads in a
+  folder that the setting lists.
+- **A folder's scripts have the time `php.ini` gives them under
+  `open_basedir` too.** A folder or a file that is served with no
+  declaration ends a script at php.ini's `max_execution_time`. The server
+  has that value from PHP's own reading of php.ini and of the directory it
+  scans, kept under a name of the server's own before the setting is
+  turned off for its threads: no file is read for it afterwards, so an
+  `open_basedir` that does not list php.ini's folder changes nothing, and
+  the server logs no warning about the file as it starts. A value that
+  php.ini gives inside a `[PATH=]` or `[HOST=]` section alone is no
+  deadline: PHP applies such a section under CGI and FastCGI, and no other
+  setting of one counts here.
+- **A server starts whatever `disable_functions` says of the functions
+  that read an ini file.** Cairo's PHP code calls no `parse_ini_file()`,
+  `php_ini_loaded_file()` or `php_ini_scanned_files()` as a server starts,
+  and asks C for php.ini's time limit: a php.ini that disables them, as
+  the lists for a hardened php.ini do, serves a declared app and a folder
+  of scripts, whose scripts keep php.ini's `max_execution_time`.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

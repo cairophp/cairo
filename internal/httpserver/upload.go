@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"os"
 	"strings"
+	"sync"
 )
 
 // PHP's upload error codes (UPLOAD_ERR_*).
@@ -46,9 +47,24 @@ type multipartForm struct {
 func (f *multipartForm) cleanup() {
 	for _, u := range f.files {
 		if u.TmpName != "" {
+			written.Delete(u.TmpName)
 			_ = os.Remove(u.TmpName)
 		}
 	}
+}
+
+// written has the temporary file of each upload of a request in flight, by
+// the name that PHP is told.
+var written sync.Map
+
+// WroteUpload reports whether name is the temporary file of an upload that
+// this process wrote for a request that is still in flight. It is what
+// PHP's move_uploaded_file() moves from wherever the server keeps its
+// uploads, as PHP moves a file of its own list, and like that list no PHP
+// code can add to it.
+func WroteUpload(name string) bool {
+	_, ok := written.Load(name)
+	return ok
 }
 
 // parseMultipart reads a multipart/form-data body like PHP's rfc1867 handler,
@@ -133,6 +149,7 @@ func (t *intake) keep(part io.Reader) (name string, size int64, code int) {
 	case size > limit:
 		code = uploadIniSize
 	default:
+		written.Store(tmp.Name(), struct{}{})
 		return tmp.Name(), size, uploadOK
 	}
 	_ = os.Remove(tmp.Name())

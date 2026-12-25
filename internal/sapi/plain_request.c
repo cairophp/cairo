@@ -466,6 +466,22 @@ static PHP_FUNCTION(cairo_plain_call)
 	}
 }
 
+// cairo_plain_time_limit(): int
+// The seconds php.ini gives a script (max_execution_time), 0 for no limit.
+// PHP's own setting is 0 on every thread here, so the core keeps what
+// php.ini asked for under a name of its own (the forced settings of the
+// core's forced_ini.c): nothing reads a file for it, which open_basedir
+// would refuse, and no function is called that php.ini can disable.
+static PHP_FUNCTION(cairo_plain_time_limit)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	zend_long seconds = 0;
+	if (cfg_get_long("cairo.max_execution_time", &seconds) == FAILURE || seconds < 0) {
+		seconds = 0;
+	}
+	RETURN_LONG(seconds);
+}
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_plain_runtime, 0, 0, 1)
 	ZEND_ARG_INFO(0, dir)
 	ZEND_ARG_INFO(0, reloaded)
@@ -477,6 +493,7 @@ ZEND_END_ARG_INFO()
 static const zend_function_entry functions[] = {
 	PHP_FE(cairo_plain_runtime, arginfo_cairo_plain_runtime)
 	PHP_FE(cairo_plain_call, arginfo_cairo_plain_call)
+	PHP_FE(cairo_plain_time_limit, arginfo_cairo_plain_call)
 	PHP_FE_END
 };
 

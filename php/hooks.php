@@ -233,12 +233,6 @@ namespace Cairo\Internal {
             return Form::isUpload($path) ? true : null;
         }
 
-        /** move_uploaded_file() for Cairo uploads; null leaves others to PHP. */
-        public static function moveUploadedFile(string $from, string $to): ?bool
-        {
-            return Form::isUpload($from) ? Form::move($from, $to) : null;
-        }
-
         /** @return list<string> */
         private static function lookup(string $host): array
         {

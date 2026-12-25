@@ -103,6 +103,10 @@ set `opcache.jit = tracing` or `on` in an app's `php.ini`, PHP 8.4 to 8.6 can
 then hand a `catch` a stale local after a built-in function throws
 (php-src#24445).
 
+`open_basedir` can list the app's folders alone: the server needs no entry
+for its own PHP files, for the uploads it keeps or for `php.ini`
+(`$file->contents()` reads under the setting, so move the upload first).
+
 ## Threads and memory
 
 - `$app->threads(n)` / `--threads`: request threads (default one per CPU

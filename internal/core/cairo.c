@@ -42,6 +42,7 @@
 #include "extension.h"
 #include "extra_modules.h"
 #include "fixedmap.h"
+#include "forced_ini.h"
 #include "outbox.h"
 #include "wire.h"
 #include "sockets.h"
@@ -638,6 +639,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
 	cairo_channel_startup();
+	cairo_runtime_files_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
@@ -708,6 +710,7 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 		{"register_argc_argv", "0"},   // PHP 8.5 deprecates argv from the query string
 		{"display_errors", "0"},   // errors go to the log (below), once
 		{"log_errors", "1"},
+		{"max_execution_time", ""},   // for ${max_execution_time} of forced_ini.c to find where php.ini has none
 		// mysqlnd counts every packet under one lock of the process, which the
 		// PHP threads of a server then queue for (a page of three queries on
 		// four threads: 594 to 445 us of CPU).
@@ -735,16 +738,6 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 		zend_hash_str_update(configuration_hash, defaults[i][0], strlen(defaults[i][0]), &v);
 	}
 }
-
-// Settings no php.ini may change: each worker thread is one PHP request that
-// lasts as long as the server, so PHP's own time limits would end it. Request
-// deadlines are Cairo's (Middleware::timeout()). opcache's huge code pages
-// would remap the binary's code, Go's runtime with it, while Go's threads
-// run: Cairo moves its code itself (hugecode.c, --huge-pages).
-static const char cairo_forced_ini[] =
-	"max_execution_time=0\n"
-	"max_input_time=-1\n"
-	"opcache.huge_code_pages=0\n";
 
 static size_t cairo_ub_write(const char *str, size_t len)
 {
@@ -945,20 +938,6 @@ static sapi_module_struct cairo_sapi_module = {
 	STANDARD_SAPI_MODULE_PROPERTIES
 };
 
-// cairo_entries is the INI entries of the server: ini (a cairo.yml's ini
-// settings), then the forced ones, which come last so that no setting
-// changes them. NULL when the memory is not there.
-static char *cairo_entries(const char *ini)
-{
-	size_t n = strlen(ini), m = sizeof(cairo_forced_ini);
-	char *entries = malloc(n + m);
-	if (entries != NULL) {
-		memcpy(entries, ini, n);
-		memcpy(entries + n, cairo_forced_ini, m);
-	}
-	return entries;
-}
-
 // cairo_boot starts PHP (module startup, then a request on this thread for
 // the declare phase) and runs the runtime script. php_ini is a php.ini path
 // (file or directory), or NULL to search the usual places, unless no_ini
@@ -976,8 +955,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
 
 	cairo_sapi_module.ini_defaults = cairo_ini_defaults;
-	// PHP reads the entries for as long as it runs: they are never freed.
-	cairo_sapi_module.ini_entries = cairo_entries(ini);
+	cairo_sapi_module.ini_entries = cairo_forced_entries(ini);
 	if (cairo_sapi_module.ini_entries == NULL) {
 		return -1;
 	}

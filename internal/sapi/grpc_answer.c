@@ -8,6 +8,7 @@
 #include "extension.h"
 #include "grpc_answer.h"
 #include "wire.h"
+#include "own.h"
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_respond_grpc, 0, 0, 4)
 	ZEND_ARG_INFO(0, id)
@@ -34,28 +35,24 @@ static PHP_FUNCTION(cairo_respond_grpc)
 	ZEND_PARSE_PARAMETERS_END();
 	uint32_t c = (uint32_t)code;
 	char meta[5] = {(char)ok, (char)(c & 0xff), (char)(c >> 8 & 0xff), (char)(c >> 16 & 0xff), (char)(c >> 24 & 0xff)};
-	smart_str body = {0};
+	OWN_TEXT(body);
 	if (ok) {
-		if (cairo_wire_encode_value(message, &body) == FAILURE) {
-			smart_str_free(&body);
+		if (cairo_wire_encode_value(message, text_of(&body)) == FAILURE) {
 			RETURN_THROWS();
 		}
 	} else {
-		zend_string *text = zval_try_get_string(message);
-		if (text == NULL) {
+		OWN_STR(text);
+		str_new(&text, zval_try_get_string, message);
+		if (str_of(&text) == NULL) {
 			RETURN_THROWS();
 		}
-		smart_str_append(&body, text);
-		zend_string_release(text);
+		smart_str_append(text_of(&body), str_of(&text));
 	}
-	size_t len = body.s != NULL ? ZSTR_LEN(body.s) : 0;
-	if (len > INT_MAX) {
-		smart_str_free(&body);
+	if (text_len(&body) > INT_MAX) {
 		zend_value_error("cairo_respond_grpc(): the answer is larger than 2 GB");
 		RETURN_THROWS();
 	}
-	int queued = cairo_answer(id, meta, sizeof(meta), body.s != NULL ? ZSTR_VAL(body.s) : "", len);
-	smart_str_free(&body);
+	int queued = cairo_answer(id, meta, sizeof(meta), text_span(&body));
 	if (queued != 0) {
 		zend_throw_error(NULL, "cairo_respond_grpc(): no memory for the answer");
 		RETURN_THROWS();

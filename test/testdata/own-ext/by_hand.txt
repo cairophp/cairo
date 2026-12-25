@@ -39,7 +39,6 @@ internal/sapi/filter_input.c
 internal/sapi/function_hook.c
 internal/sapi/grpc_answer.c
 internal/sapi/grpc_stream.c
-internal/sapi/http_answer.c
 internal/sapi/http_cookies.c
 internal/sapi/http_input.c
 internal/sapi/http_stream.c

@@ -9,6 +9,7 @@
 #include "http_answer.h"
 #include "wire.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 static void put_u32(smart_str *out, uint32_t v)
 {
@@ -23,29 +24,35 @@ static void put_string(smart_str *out, const char *s, size_t len)
 	smart_str_appendl(out, s, len);
 }
 
-// One header's values. The list is held while it is walked: a value that is
-// an object becomes a string through code of the app (__toString()), which
-// can reach the list through a reference, and what it writes there then
-// goes to a copy of its own. The answer has the values that the list had
-// when the walk began.
+// One value as a string: its own, or the one made of it, which for an object
+// is code of the app (__toString()). FAILURE: it has none, and an exception
+// is pending.
+static int put_value(smart_str *out, zval *value)
+{
+	OWN_STR(s);
+	str_new(&s, zval_try_get_string, value);
+	if (str_of(&s) == NULL) {
+		return FAILURE;
+	}
+	put_string(out, ZSTR_VAL(str_of(&s)), ZSTR_LEN(str_of(&s)));
+	return SUCCESS;
+}
+
+// One header's values. The list is held while it is walked (EACH_VAL): the
+// code that makes a value a string can reach the list through a reference,
+// and what it writes there then goes to a copy of its own. The answer has
+// the values that the list had when the walk began.
 static int put_list(smart_str *out, HashTable *list)
 {
-	int done = SUCCESS;
 	zval *item;
-	GC_TRY_ADDREF(list);
 	smart_str_appendc(out, TAG_LIST);
 	put_u32(out, zend_hash_num_elements(list));
-	ZEND_HASH_FOREACH_VAL(list, item) {
-		zend_string *s = zval_try_get_string(item);
-		if (s == NULL) {
-			done = FAILURE;
-			break;
+	EACH_VAL(list, item) {
+		if (put_value(out, item) == FAILURE) {
+			return FAILURE;
 		}
-		put_string(out, ZSTR_VAL(s), ZSTR_LEN(s));
-		zend_string_release(s);
-	} ZEND_HASH_FOREACH_END();
-	zend_array_release(list);
-	return done;
+	}
+	return SUCCESS;
 }
 
 int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *out)
@@ -60,7 +67,7 @@ int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *ou
 	zend_string *key;
 	zend_ulong idx;
 	zval *val;
-	ZEND_HASH_FOREACH_KEY_VAL(headers, idx, key, val) {
+	EACH_KEY_VAL(headers, idx, key, val) {
 		if (key != NULL) {
 			put_u32(out, (uint32_t)ZSTR_LEN(key));
 			smart_str_appendl(out, ZSTR_VAL(key), ZSTR_LEN(key));
@@ -76,18 +83,15 @@ int cairo_encode_http_answer(zend_long status, HashTable *headers, smart_str *ou
 			// A single value: header('X: y') style.
 			smart_str_appendc(out, TAG_LIST);
 			put_u32(out, 1);
-			zend_string *s = zval_try_get_string(val);
-			if (s == NULL) {
+			if (put_value(out, val) == FAILURE) {
 				return FAILURE;
 			}
-			put_string(out, ZSTR_VAL(s), ZSTR_LEN(s));
-			zend_string_release(s);
 			continue;
 		}
 		if (put_list(out, Z_ARRVAL_P(val)) == FAILURE) {
 			return FAILURE;
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	return SUCCESS;
 }
 
@@ -117,16 +121,14 @@ static PHP_FUNCTION(cairo_respond_http)
 		zend_value_error("cairo_respond_http(): the body is larger than 2 GB");
 		RETURN_THROWS();
 	}
-	smart_str meta = {0};
-	if (cairo_encode_http_answer(status, headers, &meta) == FAILURE || ZSTR_LEN(meta.s) > INT_MAX) {
-		smart_str_free(&meta);
+	OWN_TEXT(meta);
+	if (cairo_encode_http_answer(status, headers, text_of(&meta)) == FAILURE || text_len(&meta) > INT_MAX) {
 		if (EG(exception) == NULL) {
 			zend_value_error("cairo_respond_http(): the headers are larger than 2 GB");
 		}
 		RETURN_THROWS();
 	}
-	int queued = cairo_answer(id, ZSTR_VAL(meta.s), ZSTR_LEN(meta.s), body, blen);
-	smart_str_free(&meta);
+	int queued = cairo_answer(id, text_span(&meta), body, blen);
 	if (queued != 0) {
 		zend_throw_error(NULL, "cairo_respond_http(): no memory for the answer");
 		RETURN_THROWS();

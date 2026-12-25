@@ -57,6 +57,7 @@
 #include "interrupt_throw.h"
 #include "parked.h"
 #include "opcache_times.h"
+#include "runtime_files.h"
 #include "sighandlers.h"
 #include "startgate.h"
 #include "switch_guard.h"
@@ -944,22 +945,6 @@ static sapi_module_struct cairo_sapi_module = {
 	STANDARD_SAPI_MODULE_PROPERTIES
 };
 
-static int run_file(const char *file)
-{
-	zend_file_handle fh;
-	zend_stream_init_filename(&fh, file);
-	bool ok = php_execute_script(&fh);
-	zend_destroy_file_handle(&fh);
-	// PHP reports a script that exit() ended as one that failed, and a fatal
-	// error or an uncaught exception sets the status to 255: a failure with
-	// status 0 is exit(0), with which Symfony's front controller ends once
-	// its runner returns.
-	if (!ok && EG(exit_status) != 0) {
-		return -1;
-	}
-	return EG(exit_status);
-}
-
 // cairo_entries is the INI entries of the server: ini (a cairo.yml's ini
 // settings), then the forced ones, which come last so that no setting
 // changes them. NULL when the memory is not there.
@@ -1021,7 +1006,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	php_register_variable("PHP_SELF", "-", NULL);
 
 	cairo_tid = -1;
-	return run_file(runtime_file);
+	return cairo_runtime_run(runtime_file);
 }
 
 void cairo_shutdown(void)
@@ -1078,7 +1063,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 		if (in_c) {
 			cairo_serve_in_c(cairo_cserving());
 		} else {
-			status = run_file(runtime_file);
+			status = cairo_runtime_run(runtime_file);
 		}
 		cairo_interrupt_unregister();
 		php_request_shutdown(NULL);

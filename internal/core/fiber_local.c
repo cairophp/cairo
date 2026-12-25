@@ -287,25 +287,47 @@ static zend_string *cairo_ini_now(const zend_ini_entry *e)
 	return e->modified && e->value != NULL ? zend_string_copy(e->value) : NULL;
 }
 
-// Gives the setting the value a request left it with. No PHP code runs for
-// it: an ini setting's handler is C, so this is safe inside a fiber switch.
-static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
+// Whether the setting has the value already (NULL: the one PHP started with).
+static bool cairo_ini_has(const zend_ini_entry *e, const zend_string *want)
 {
 	if (want == NULL) {
-		if (e->modified) {
-			zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
-		}
-		return;
+		return !e->modified;
 	}
-	if (e->modified && e->value != NULL && (e->value == want || zend_string_equals(e->value, want))) {
+	return e->modified && e->value != NULL && (e->value == want || zend_string_equals(e->value, want));
+}
+
+typedef struct {
+	zend_ini_entry *entry;
+	zend_string *value;  // NULL: the one PHP started with
+} cairo_ini_change;
+
+static void cairo_ini_change_to(void *change)
+{
+	const cairo_ini_change *c = change;
+	zend_ini_entry *e = c->entry;
+	if (c->value == NULL) {
+		zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
 		return;
 	}
 	// A value that the setting took before: its handler takes it again. Where
 	// it does not now (no memory), the setting is PHP's own value rather than
 	// what the request that ran before left.
-	if (zend_alter_ini_entry_ex(e->name, want, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true) != SUCCESS && e->modified) {
+	if (zend_alter_ini_entry_ex(e->name, c->value, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME, true) != SUCCESS && e->modified) {
 		zend_restore_ini_entry(e->name, ZEND_INI_STAGE_RUNTIME);
 	}
+}
+
+// Gives the setting the value a request left it with. No PHP code runs for
+// it: an ini setting's handler is C, so this is safe inside a fiber switch.
+// The handler can allocate, so a value that differs is set under the guard
+// (switch_guard.h); most switches find the value there and set nothing.
+static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
+{
+	if (cairo_ini_has(e, want)) {
+		return;
+	}
+	cairo_ini_change change = {.entry = e, .value = want};
+	cairo_switch_guarded(cairo_ini_change_to, &change);
 }
 
 // A fiber of the request of in runs next: PHP gets its ini settings, and
@@ -398,17 +420,23 @@ static cairo_local_store *cairo_new_store(void)
 	return s;
 }
 
-// Moves the values of the store that runs out of the slots, and those of
-// next (NULL: the boot store) in.
 // The tests' binary defines it (test/probe/switch_fault.go) to fail at a
 // fiber switch on purpose, which nothing else can make happen at a moment
 // of the test's choosing; no other binary has it.
 extern void cairo_switch_test_fault(void) __attribute__((weak));
 
+static void test_fault(void *unused)
+{
+	(void)unused;
+	cairo_switch_test_fault();
+}
+
+// Moves the values of the store that runs out of the slots, and those of
+// next (NULL: the boot store) in.
 static void cairo_local_move(cairo_local_store *next)
 {
 	if (cairo_switch_test_fault != NULL) {
-		cairo_switch_test_fault();
+		cairo_switch_guarded(test_fault, NULL);
 	}
 	if (next == cairo_live) {
 		return;
@@ -427,11 +455,6 @@ static void cairo_local_move(cairo_local_store *next)
 	if (out != &cairo_boot && out->refs == 0) {
 		cairo_queue_dead(out);
 	}
-}
-
-static void local_move_to(void *next)
-{
-	cairo_local_move(next);
 }
 
 static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
@@ -459,7 +482,7 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (next == NULL && to != EG(main_fiber_context)) {
 		return;
 	}
-	cairo_switch_guarded(local_move_to, next);   // a setting's value can pass memory_limit
+	cairo_local_move(next);  // a setting that gets another value does so under the guard
 }
 
 void cairo_local_fiber_destroyed(cairo_fiber_data *d)

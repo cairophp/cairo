@@ -22,12 +22,13 @@ typedef struct {
 	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
 } cairo_fiber_state;
 
-typedef struct {
+typedef struct cairo_fiber_data {
 	zend_object *context;     // fibers.c: the Cairo\Context it is bound to (a reference), or NULL
 	void *local;              // fiber_local.c: its request's store, or NULL
 	void *output;             // fiber_output.c: the output buffers it left open, or NULL
 	zend_long request;        // fiber_local.c: the request it runs for, 0 for none
 	cairo_fiber_state state;  // cairo.c
+	struct cairo_fiber_data *orphan;  // fibers.c: the next whose fiber was destroyed while bound
 } cairo_fiber_data;
 
 // The index Cairo has among PHP's reserved pointers, set at module startup.
@@ -43,9 +44,14 @@ static zend_always_inline cairo_fiber_data *cairo_fiber_data_of(const zend_fiber
 
 // Makes it: zeroes, which is nothing kept and PHP's normal error handling.
 // NULL when there is no memory for it. A fiber's is freed when PHP destroys
-// its context. PHP's main context is not destroyed as a fiber's is, so its
-// data is the thread's own and is never freed.
+// its context, or by fibers.c where the fiber was still bound to a context
+// then (cairo_fiber_context_destroyed()). PHP's main context is not
+// destroyed as a fiber's is, so its data is the thread's own and is never
+// freed.
 cairo_fiber_data *cairo_fiber_data_make(zend_fiber_context *ctx);
+
+// Frees what was kept for a fiber that PHP has destroyed.
+void cairo_fiber_data_free(cairo_fiber_data *d);
 
 // What Cairo keeps for the fiber, made when missing.
 static zend_always_inline cairo_fiber_data *cairo_fiber_data_for(zend_fiber_context *ctx)

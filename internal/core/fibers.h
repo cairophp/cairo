@@ -69,7 +69,9 @@ int64_t cairo_fibers_trim(int64_t now);
 
 // PHP destroys the fiber that d is of: the context it was bound to
 // (d->context) is released at the next call of a PHP function of this file.
-void cairo_fiber_context_destroyed(cairo_fiber_data *d);
+// True when it was bound to one: d is this file's then, which frees it with
+// cairo_fiber_data_free() once the context is released.
+bool cairo_fiber_context_destroyed(cairo_fiber_data *d);
 
 // At module startup.
 void cairo_fibers_startup(void);

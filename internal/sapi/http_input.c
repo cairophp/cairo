@@ -6,6 +6,7 @@
 #include <SAPI.h>
 
 #include "http_input.h"
+#include "own.h"
 
 // cairo_http_input(string $body): void
 // The body that php://input reads in this PHP request, which has not read

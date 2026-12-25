@@ -36,8 +36,6 @@ internal/sapi/curl_hook.c
 internal/sapi/deepbind.c
 internal/sapi/env_hook.c
 internal/sapi/function_hook.c
-internal/sapi/http_cookies.c
-internal/sapi/http_input.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
 internal/sapi/last_errors.c
@@ -67,4 +65,3 @@ internal/sapi/request_state.c
 internal/sapi/sched_batch.c
 internal/sapi/signals.c
 internal/sapi/timeslice.c
-internal/sapi/websocket.c

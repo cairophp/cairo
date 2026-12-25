@@ -1010,6 +1010,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	SG(options) |= SAPI_OPTION_NO_CHDIR;
 	SG(request_info).argc = 1;
 	SG(request_info).argv = argv;
+	cairo_signals_leave();
 	if (php_request_startup() == FAILURE) {
 		php_module_shutdown();
 		return -1;
@@ -1055,6 +1056,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 {
 	cairo_tid = tid;
 	(void)ts_resource(0);
+	cairo_signals_leave();
 	// PHP sets what it knows of the locale (whether it is ASCII's, whether a
 	// character has one byte) for the thread that starts it. A new thread
 	// has whatever was in the memory, so basename() and the case functions
@@ -1072,7 +1074,6 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			cairo_cserve_done();
 			break;
 		}
-		cairo_signals_onstack();
 		cairo_interrupt_register();
 		if (in_c) {
 			cairo_serve_in_c(cairo_cserving());

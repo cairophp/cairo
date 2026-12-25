@@ -1,10 +1,18 @@
 package core
 
+/*
+#include <stdlib.h>
+#include "runtime_files.h"
+*/
+import "C"
+
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+	"unsafe"
 
 	"github.com/cairophp/cairo/internal/core/php"
 )
@@ -52,9 +60,33 @@ func RegisterPHP(files fs.FS, name string, classes ...string) {
 // in one directory of their own, since PHP runs files, and returns the path
 // of the one every PHP thread runs.
 func writeRuntime() (string, error) {
-	dir, err := os.MkdirTemp("", "cairo-runtime-")
+	made, err := os.MkdirTemp("", "cairo-runtime-")
 	if err != nil {
 		return "", err
+	}
+	file, err := fillRuntime(made)
+	if err != nil {
+		os.RemoveAll(made)
+		return "", err
+	}
+	return file, nil
+}
+
+// fillRuntime writes the files into dir and tells PHP's side where they are
+// (runtime_files.c), under the directory's real path: the one PHP has for a
+// file it loaded from there (__DIR__), which the files name each other by.
+func fillRuntime(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	cdir := C.CString(dir)
+	defer C.free(unsafe.Pointer(cdir))
+	if !C.cairo_runtime_dir(cdir) {
+		return "", fmt.Errorf("the path of the runtime's directory is too long: %s", dir)
 	}
 	// Opcache leaves out a file that changed in the last seconds
 	// (opcache.file_update_protection), and these are read right away: with

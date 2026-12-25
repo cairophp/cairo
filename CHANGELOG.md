@@ -124,6 +124,15 @@ change the PHP API; patch versions do not.
   served with no declaration) works in its own directory, as under
   PHP-FPM. Its shutdown functions run in that directory too, also after
   the script went elsewhere.
+- **A server runs an app whose `open_basedir` lists the app's folders
+  alone.** Cairo's own PHP files are in a directory that the engine makes
+  as it starts, and PHP loads them from there whatever the setting says:
+  as the server and `cairo php` start, and a class of Cairo's that is
+  loaded on its first use, also after the app tightened the setting
+  itself with `ini_set()`. The setting is as the admin wrote it, and it
+  holds the app's code as before: PHP's file functions refuse it a file
+  outside the setting, one of Cairo's own included. The system's
+  temporary directory need not be listed for the server.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

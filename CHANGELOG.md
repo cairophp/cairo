@@ -101,6 +101,17 @@ change the PHP API; patch versions do not.
   calling file, so a file that declares strict types gets PHP's `TypeError`,
   and what PHP says of a conversion (a fraction that is lost, a null) is
   said once.
+- **`move_uploaded_file()`, `is_uploaded_file()`, `gethostbyname()` and
+  `gethostbynamel()` take what PHP converts to a string.** In a file that
+  declares no strict types PHP converts a number and an object with
+  `__toString()` to the string these functions take: such a path names the
+  request's upload or the place to move it to (Symfony's and Laravel's
+  `UploadedFile::move()` name that place with an object), and such a host
+  name is looked up while only its fiber waits. The arguments are read by
+  PHP's own rules, in the mode of the calling file, so a call that PHP
+  refuses gets PHP's own error: an argument too many, a NUL byte in a path,
+  an object in a file that declares strict types, and PHP's warning for a
+  host name of more than 255 characters.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

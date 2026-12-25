@@ -11,7 +11,14 @@
 // deadlines are Cairo's (Middleware::timeout()). opcache's huge code pages
 // would remap the binary's code, Go's runtime with it, while Go's threads
 // run: Cairo moves its code itself (hugecode.c, --huge-pages).
+//
+// The first line keeps what php.ini asked for as its time limit, under a
+// name of its own, for whoever gives it to requests (cfg_get_long()): PHP
+// puts a setting's value where an ini line names it as ${name}, so no file
+// is read for it later. cairo.c gives the setting an empty default, or PHP
+// would look for a name that no php.ini has set in the environment.
 static const char cairo_forced_ini[] =
+	"cairo.max_execution_time=${max_execution_time}\n"
 	"max_execution_time=0\n"
 	"max_input_time=-1\n"
 	"opcache.huge_code_pages=0\n";

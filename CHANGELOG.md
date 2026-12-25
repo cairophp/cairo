@@ -144,6 +144,23 @@ change the PHP API; patch versions do not.
   `$file->contents()` reads the upload with PHP's file functions, under
   the setting, as before: move the upload first, or keep the uploads in a
   folder that the setting lists.
+- **A folder's scripts have the time `php.ini` gives them under
+  `open_basedir` too.** A folder or a file that is served with no
+  declaration ends a script at php.ini's `max_execution_time`. The server
+  has that value from PHP's own reading of php.ini and of the directory it
+  scans, kept under a name of the server's own before the setting is
+  turned off for its threads: no file is read for it afterwards, so an
+  `open_basedir` that does not list php.ini's folder changes nothing, and
+  the server logs no warning about the file as it starts. A value that
+  php.ini gives inside a `[PATH=]` or `[HOST=]` section alone is no
+  deadline: PHP applies such a section under CGI and FastCGI, and no other
+  setting of one counts here.
+- **A server starts whatever `disable_functions` says of the functions
+  that read an ini file.** Cairo's PHP code calls no `parse_ini_file()`,
+  `php_ini_loaded_file()` or `php_ini_scanned_files()` as a server starts,
+  and asks C for php.ini's time limit: a php.ini that disables them, as
+  the lists for a hardened php.ini do, serves a declared app and a folder
+  of scripts, whose scripts keep php.ini's `max_execution_time`.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

@@ -710,6 +710,7 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 		{"register_argc_argv", "0"},   // PHP 8.5 deprecates argv from the query string
 		{"display_errors", "0"},   // errors go to the log (below), once
 		{"log_errors", "1"},
+		{"max_execution_time", ""},   // for ${max_execution_time} of forced_ini.c to find where php.ini has none
 		// mysqlnd counts every packet under one lock of the process, which the
 		// PHP threads of a server then queue for (a page of three queries on
 		// four threads: 594 to 445 us of CPU).

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // confined is the app of these tests under an open_basedir of its own
@@ -97,8 +98,38 @@ func TestAnAppConfinedToItsFoldersIsServed(t *testing.T) {
 				t.Fatal(err)
 			}
 			whatConfinedCodeFinds(t, body, setting)
+			metNoRestriction(t, s)
 		})
 	}
+}
+
+// metNoRestriction fails when the server's log names the setting: nothing
+// that Cairo's own code does is refused under it, and what the tests' code
+// tries outside it is tried quietly.
+func metNoRestriction(t *testing.T, s nonblockingServer) {
+	t.Helper()
+	if logs := s.logs.String(); strings.Contains(logs, "open_basedir restriction") {
+		t.Errorf("the setting refused something of the server's own:\n%s", logs)
+	}
+}
+
+// A folder's scripts have the deadline that php.ini gives them
+// (max_execution_time) under such a setting too: the server has what php.ini
+// asked for from PHP's own reading of it, and reads no file for it.
+func TestAConfinedScriptHasPHPInisTime(t *testing.T) {
+	app, ini, _ := confined(t, nil, "max_execution_time = 1")
+	addr := freeAddr()
+	s := serveIn(t, "", addr, []string{filepath.Join(app, "site"), "--listen", addr, "--php-ini", ini})
+	begin := time.Now()
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + s.addr + "/slow.php")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, s.logs.String())
+	}
+	resp.Body.Close()
+	if took := time.Since(begin); resp.StatusCode != http.StatusGatewayTimeout || took > 2*time.Second {
+		t.Errorf("a script past php.ini's time: status %d after %v, want 504 after a second\n%s", resp.StatusCode, took, s.logs.String())
+	}
+	metNoRestriction(t, s)
 }
 
 // And `cairo php` runs a script under such a setting.

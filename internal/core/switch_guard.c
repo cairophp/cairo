@@ -9,10 +9,7 @@ static __thread bool caught;   // a switch caught a fatal error, to raise again
 
 void cairo_switch_guarded(void (*fn)(void *), void *arg)
 {
-	if (EG(bailout) != NULL) {
-		fn(arg);
-		return;
-	}
+	zend_execute_data *running = EG(current_execute_data);
 	bool failed = false;
 	zend_try {
 		fn(arg);
@@ -20,6 +17,9 @@ void cairo_switch_guarded(void (*fn)(void *), void *arg)
 		failed = true;
 	} zend_end_try();
 	if (failed) {
+		// The bailout forgot which code runs, and PHP notes that for the
+		// context it leaves once its observers are back.
+		EG(current_execute_data) = running;
 		caught = true;
 		// This thread's own flag, which cairo_switch_fatal() answers at the next
 		// safe point: also on the thread that runs server.php before any

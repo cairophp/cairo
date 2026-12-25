@@ -46,11 +46,15 @@ static void fiber_destroyed(zend_fiber_context *ctx)
 	}
 	cairo_local_fiber_destroyed(d);
 	cairo_fiber_output_destroyed(d);
-	cairo_fiber_context_destroyed(d);
 	ctx->reserved[cairo_reserved] = NULL;
-	if (d != &main_data) {
+	if (d != &main_data && !cairo_fiber_context_destroyed(d)) {
 		free(d);
 	}
+}
+
+void cairo_fiber_data_free(cairo_fiber_data *d)
+{
+	free(d);
 }
 
 int cairo_reserved_pointer(void)

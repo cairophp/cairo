@@ -45,9 +45,10 @@ static __thread uint32_t idle_low;  // the fewest that were idle since trim_at w
 static __thread int64_t trim_at;    // when cairo_fibers_trim() frees next; 0: nothing to free
 static __thread zend_fiber **ready;  // a ring: the next to resume is at head
 static __thread uint32_t ready_head, ready_len, ready_cap;
-static __thread zend_object **orphans;  // contexts of destroyed fibers, until release_orphans()
-static __thread uint32_t norphans, orphans_cap;
 static __thread int64_t stack_deadline;  // cairo_stack_deadline()
+// In libc's memory: what was kept for each fiber that was destroyed while
+// bound, with its context, until release_orphans().
+static __thread cairo_fiber_data *orphans;
 
 static void fiber_error(const char *message)
 {
@@ -164,27 +165,40 @@ zend_result cairo_fiber_suspend(zval *ret)
 
 // A fiber's context is released only from PHP functions, never while a
 // fiber is destroyed: what the context holds may have destructors, and PHP
-// code must not run inside a fiber switch.
-void cairo_fiber_context_destroyed(cairo_fiber_data *d)
+// code must not run inside a fiber switch. PHP destroys a fiber that has
+// ended inside the switch back from it, where nothing may fail, so the list
+// takes no memory: the context waits in what was kept for its fiber (d),
+// which is listed as it is and freed once the context is released.
+bool cairo_fiber_context_destroyed(cairo_fiber_data *d)
 {
-	zend_object *context = d->context;
-	if (context == NULL) {
-		return;
+	if (d->context == NULL) {
+		return false;
 	}
-	d->context = NULL;
-	if (norphans == orphans_cap) {
-		uint32_t cap = orphans_cap == 0 ? 16 : orphans_cap * 2;
-		orphans = safe_erealloc(orphans, cap, sizeof(*orphans), 0);
-		orphans_cap = cap;
-	}
-	orphans[norphans++] = context;
+	d->orphan = orphans;
+	orphans = d;
+	return true;
 }
 
 static void release_orphans(void)
 {
 	cairo_fiber_output_release();
-	while (norphans > 0) {
-		OBJ_RELEASE(orphans[--norphans]);
+	while (orphans != NULL) {
+		cairo_fiber_data *d = orphans;
+		orphans = d->orphan;
+		zend_object *context = d->context;
+		cairo_fiber_data_free(d);
+		OBJ_RELEASE(context);  // can run PHP code, which finds the list in order
+	}
+}
+
+// Frees the list and leaves the contexts, which PHP frees with the request's
+// other objects.
+static void drop_orphans(void)
+{
+	while (orphans != NULL) {
+		cairo_fiber_data *d = orphans;
+		orphans = d->orphan;
+		cairo_fiber_data_free(d);
 	}
 }
 
@@ -572,6 +586,7 @@ void cairo_fibers_shutdown(void)
 		}
 	}
 	if (CG(unclean_shutdown)) {
+		drop_orphans();
 		return;  // PHP drops the request's memory as it is
 	}
 	// What the lists hold goes before PHP counts what the request left: no
@@ -590,9 +605,6 @@ void cairo_fibers_shutdown(void)
 	if (ready != NULL) {
 		efree(ready);
 	}
-	if (orphans != NULL) {
-		efree(orphans);
-	}
 	cairo_fibers_request_end();
 }
 
@@ -603,8 +615,7 @@ void cairo_fibers_request_end(void)
 	trim_at = 0;
 	ready = NULL;
 	ready_head = ready_len = ready_cap = 0;
-	orphans = NULL;
-	norphans = orphans_cap = 0;
+	drop_orphans();
 	stack_deadline = 0;
 }
 

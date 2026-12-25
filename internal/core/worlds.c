@@ -442,8 +442,10 @@ static void world_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (next == NULL && !cairo_fiber_bound(to)) {
 		return;
 	}
-	// Its allocations can pass memory_limit, also on the way out of a fiber
-	// that has ended.
+	if (next == live) {
+		return;  // its values are in the slots
+	}
+	// Its allocations can fail, and no fatal error may leave a fiber switch.
 	cairo_switch_guarded(world_move_to, next);
 }
 

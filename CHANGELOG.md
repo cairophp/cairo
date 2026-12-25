@@ -69,6 +69,19 @@ change the PHP API; patch versions do not.
   large as it says, so what still runs until the PHP request has ended (a
   shutdown function that loads a class, the end of the request's fibers)
   adds to it as before.
+- **A fatal error at a fiber switch is raised in the code that the switch
+  goes to.** What a thread does as it switches between two fibers can fail
+  where it takes memory at the hard memory limit: a world's values that
+  move, a registered ini setting that gets a request's own value. Each such
+  step runs in a try of its own, at whichever switch, and the error is
+  raised at the next safe point of the code switched to, when PHP has
+  finished the switch and its notes of the fiber that runs are true. A
+  shutdown function of the app then runs outside every fiber, as after any
+  other fatal error, also where it closes a socket that another request
+  waits on. The context of a fiber that PHP destroys while the fiber is
+  still bound to it waits for its release on a list that takes no memory,
+  so that step cannot fail. A switch that moves no world and changes no
+  setting does not enter the try.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

@@ -43,18 +43,22 @@ func testExtension(t *testing.T, name string) []string {
 	return env
 }
 
-// phpIncludes returns the C compiler and the flags that name the headers of
-// the PHP under test (php-config beside PHP_BIN, or of /opt/php-zts), and
-// skips the test where there is none.
-func phpIncludes(t *testing.T) (cc string, includes []string) {
-	t.Helper()
-	config := ""
+// phpConfig is the php-config of the PHP under test (beside PHP_BIN, or of
+// /opt/php-zts), or "" where there is none.
+func phpConfig() string {
 	for _, dir := range []string{filepath.Dir(os.Getenv("PHP_BIN")), "/opt/php-zts/bin"} {
 		if _, err := os.Stat(filepath.Join(dir, "php-config")); err == nil {
-			config = filepath.Join(dir, "php-config")
-			break
+			return filepath.Join(dir, "php-config")
 		}
 	}
+	return ""
+}
+
+// phpIncludes returns the C compiler and the flags that name the headers of
+// the PHP under test, and skips the test where there is none.
+func phpIncludes(t *testing.T) (cc string, includes []string) {
+	t.Helper()
+	config := phpConfig()
 	cc, err := exec.LookPath("cc")
 	if config == "" || err != nil {
 		t.Skip("no php-config (beside PHP_BIN) or no C compiler to build the test extension")

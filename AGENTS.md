@@ -569,6 +569,18 @@ Cairo is a server: per-request code runs millions of times.
   compiled with `-DZEND_VERIFY_FUNC_INFO=1` checks the result of every
   internal function against that table as the interpreter calls it: run
   the suite on one after replacing a function of PHP's.
+- **A function that stands in for one of PHP's own reads its arguments as
+  that function does.** PHP converts an argument to its parameter's type by
+  the mode of the calling file: a whole float, a numeric string, a bool and
+  null are an integer's where no strict types are declared. So a replacement
+  does not ask an argument for its type: it reads its arguments with the
+  parameter macros that PHP's function has (`Z_PARAM_LONG`), which give
+  PHP's own errors and notices, and takes the call for every value that PHP
+  would. Where it then hands the call to PHP's function, which reads the
+  arguments again, each argument is what was read (`read_as()` in
+  `function_hook.c`), so a notice is given once.
+  `test/sleep_hooks_test.go` holds `sleep()`, `usleep()` and
+  `time_nanosleep()` to it.
 - **A function that the binary defines over a library's runs on every
   thread of the process.** Each library's call of that name is the binary's
   (the dynamic linker binds it so; in the static binary the link does,

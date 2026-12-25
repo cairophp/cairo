@@ -92,6 +92,15 @@ change the PHP API; patch versions do not.
   has it around its preloading, and PHP looks for none as a request ends
   (`zend.signal_check`). `cairo php` keeps that layer, for a script's own
   handlers (`pcntl_signal()`).
+- **`sleep()`, `usleep()` and `time_nanosleep()` suspend the fiber whatever
+  type their time has.** In a file that declares no strict types PHP
+  converts a whole float, a numeric string, a bool and null to the integer
+  these functions take: such a call suspends its fiber for the sleep, and in
+  classic mode ends at the request's deadline, as a call with an integer
+  does. The arguments are read by PHP's own rules, in the mode of the
+  calling file, so a file that declares strict types gets PHP's `TypeError`,
+  and what PHP says of a conversion (a fraction that is lost, a null) is
+  said once.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

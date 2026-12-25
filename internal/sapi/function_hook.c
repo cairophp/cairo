@@ -63,46 +63,67 @@ static int cairo_hooked_sleep(double seconds)
 	return handled;
 }
 
+// The original function reads its arguments again. One that PHP converted (a
+// float, a numeric string, a bool, null) is the integer from here on, so a
+// notice that PHP gave with the conversion is given once.
+static void read_as(zval *arg, zend_long value)
+{
+	if (Z_TYPE_P(arg) == IS_LONG) {
+		return;
+	}
+	zval was;
+	ZVAL_COPY_VALUE(&was, arg);
+	ZVAL_LONG(arg, value);
+	zval_ptr_dtor(&was);
+}
+
+// Each hook reads its arguments as PHP's function does (the same macros), so
+// by the mode of the calling file and with PHP's own errors: a time that PHP
+// converts suspends the fiber as an integer does.
 static ZEND_NAMED_FUNCTION(cairo_hook_sleep)
 {
 	zend_long seconds;
-	if (ZEND_NUM_ARGS() == 1 && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG) {
-		seconds = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		if (seconds >= 0 && cairo_hooked_sleep((double)seconds)) {
-			if (EG(exception) == NULL) {
-				RETVAL_LONG(0);
-			}
-			return;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(seconds)
+	ZEND_PARSE_PARAMETERS_END();
+	if (seconds >= 0 && cairo_hooked_sleep((double)seconds)) {
+		if (EG(exception) == NULL) {
+			RETVAL_LONG(0);
 		}
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), seconds);
 	hook_originals[HOOK_SLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_usleep)
 {
-	if (ZEND_NUM_ARGS() == 1 && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG) {
-		zend_long us = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		if (us >= 0 && cairo_hooked_sleep((double)us / 1e6)) {
-			return;
-		}
+	zend_long us;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(us)
+	ZEND_PARSE_PARAMETERS_END();
+	if (us >= 0 && cairo_hooked_sleep((double)us / 1e6)) {
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), us);
 	hook_originals[HOOK_USLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(cairo_hook_nanosleep)
 {
-	if (ZEND_NUM_ARGS() == 2
-		&& Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_LONG
-		&& Z_TYPE_P(ZEND_CALL_ARG(execute_data, 2)) == IS_LONG) {
-		zend_long s = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 1));
-		zend_long ns = Z_LVAL_P(ZEND_CALL_ARG(execute_data, 2));
-		if (s >= 0 && ns >= 0 && ns <= 999999999 && cairo_hooked_sleep((double)s + (double)ns / 1e9)) {
-			if (EG(exception) == NULL) {
-				RETVAL_TRUE;
-			}
-			return;
+	zend_long s, ns;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(s)
+		Z_PARAM_LONG(ns)
+	ZEND_PARSE_PARAMETERS_END();
+	if (s >= 0 && ns >= 0 && ns <= 999999999 && cairo_hooked_sleep((double)s + (double)ns / 1e9)) {
+		if (EG(exception) == NULL) {
+			RETVAL_TRUE;
 		}
+		return;
 	}
+	read_as(ZEND_CALL_ARG(execute_data, 1), s);
+	read_as(ZEND_CALL_ARG(execute_data, 2), ns);
 	hook_originals[HOOK_NANOSLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 

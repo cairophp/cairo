@@ -42,6 +42,7 @@
 #include "extension.h"
 #include "extra_modules.h"
 #include "fixedmap.h"
+#include "forced_ini.h"
 #include "outbox.h"
 #include "wire.h"
 #include "sockets.h"
@@ -737,16 +738,6 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 	}
 }
 
-// Settings no php.ini may change: each worker thread is one PHP request that
-// lasts as long as the server, so PHP's own time limits would end it. Request
-// deadlines are Cairo's (Middleware::timeout()). opcache's huge code pages
-// would remap the binary's code, Go's runtime with it, while Go's threads
-// run: Cairo moves its code itself (hugecode.c, --huge-pages).
-static const char cairo_forced_ini[] =
-	"max_execution_time=0\n"
-	"max_input_time=-1\n"
-	"opcache.huge_code_pages=0\n";
-
 static size_t cairo_ub_write(const char *str, size_t len)
 {
 	const cairo_cserver *cs = cairo_cserving();
@@ -946,20 +937,6 @@ static sapi_module_struct cairo_sapi_module = {
 	STANDARD_SAPI_MODULE_PROPERTIES
 };
 
-// cairo_entries is the INI entries of the server: ini (a cairo.yml's ini
-// settings), then the forced ones, which come last so that no setting
-// changes them. NULL when the memory is not there.
-static char *cairo_entries(const char *ini)
-{
-	size_t n = strlen(ini), m = sizeof(cairo_forced_ini);
-	char *entries = malloc(n + m);
-	if (entries != NULL) {
-		memcpy(entries, ini, n);
-		memcpy(entries + n, cairo_forced_ini, m);
-	}
-	return entries;
-}
-
 // cairo_boot starts PHP (module startup, then a request on this thread for
 // the declare phase) and runs the runtime script. php_ini is a php.ini path
 // (file or directory), or NULL to search the usual places, unless no_ini
@@ -977,8 +954,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
 
 	cairo_sapi_module.ini_defaults = cairo_ini_defaults;
-	// PHP reads the entries for as long as it runs: they are never freed.
-	cairo_sapi_module.ini_entries = cairo_entries(ini);
+	cairo_sapi_module.ini_entries = cairo_forced_entries(ini);
 	if (cairo_sapi_module.ini_entries == NULL) {
 		return -1;
 	}

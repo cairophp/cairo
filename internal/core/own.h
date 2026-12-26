@@ -492,6 +492,9 @@ OWN_FN_ void own_array_init_(zval *z) { array_init(z); }
 OWN_FN_ void own_array_init_size_(zval *z, uint32_t size) { array_init_size(z, size); }
 // A stream that PHP code is to have: the value takes it over, as PHP has it.
 OWN_FN_ void own_stream_to_zval_(php_stream *stream, zval *z) { php_stream_to_zval(stream, z); }
+// The table that zend_get_properties_for() answered, let go of as PHP says
+// to (a macro up to PHP 8.5, with a count by hand up to 8.4).
+OWN_FN_ void own_release_properties_(HashTable *props) { zend_release_properties(props); }
 
 #include "own_mem.h"
 #include "own_walk.h"
@@ -549,6 +552,19 @@ OWN_FN_ char *own_text_piece_(smart_str *t, size_t at, size_t len)
 // length is a variable, because it is read for the check and for the
 // argument: an expression that counts is no variable and does not compile.
 #define text_piece_int(t, at, len) own_text_piece_(text_of(t), (at), *&(len)), (int)*&(len)
+
+OWN_FN_ void own_text_overwrite_(smart_str *t, size_t at, const void *from, size_t n)
+{
+	size_t built = own_text_len_(t);
+	if (UNEXPECTED(at > built || n > built - at)) {
+		own_fault_past_(at + n, built);
+	}
+	memcpy(own_text_bytes_(t) + at, from, n);
+}
+// Bytes written over what a field of PHP's has built, from byte `at` on (a
+// count that is known once what it counts is written): checked against what
+// was built.
+#define text_overwrite_at(field, at, from, n) own_text_overwrite_(field, at, from, n)
 
 OWN_FN_ void own_text_drop_(smart_str *t) { smart_str_free(t); }
 // Lets go of what was built: the place is empty and can be built in again.
@@ -616,6 +632,19 @@ OWN_FN_ bool own_call_known_(zend_function *fn, zend_object *object, uint32_t n,
 // Calls a function that was looked up before, on an object or on none.
 #define own_call_known(fn, object, args, result) \
 	own_call_known_(fn, object, OWN_ARGS_COUNT_(args), (args).own_v_, OWN_VAL_PLACE_(result))
+
+// An argument of an internal function's call that is only read, counted
+// from 1 and checked against how many the call has. PHP's ZEND_CALL_ARG() is
+// for a call that its code may write, and takes the const off one that it
+// may not.
+OWN_FN_ const zval *own_call_arg_(const zend_execute_data *call, uint32_t n)
+{
+	if (UNEXPECTED(n - 1 >= ZEND_CALL_NUM_ARGS(call))) {
+		own_fault_past_(n, ZEND_CALL_NUM_ARGS(call));
+	}
+	return ZEND_CALL_ARG((zend_execute_data *)(uintptr_t)call, n);
+}
+#define call_arg(call, n) own_call_arg_(call, n)
 
 // ---- a thread's pointer into the PHP request --------------------------------
 // REQUEST_PTR(type, name): a variable of the thread that points into the

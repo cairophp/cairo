@@ -163,8 +163,47 @@ OWN_FN_ bool own_walk_table_next_(own_table_walk *w)
 #define EACH_STR_KEY_VAL(array, key, item) \
 	OWN_WALK_EACH_(array, ((item) = own_w_.own_wz_, (key) = own_walk_str_key_(&own_w_)))
 
+// Whether a table of properties has no value at this step: an element that
+// points to the object's own slot is that slot, which may hold none.
+OWN_FN_ bool own_walk_no_property_(zval **item)
+{
+	if (EXPECTED(Z_TYPE_P(*item) != IS_INDIRECT)) {
+		return false;
+	}
+	*item = Z_INDIRECT_P(*item);
+	return Z_TYPE_P(*item) == IS_UNDEF;
+}
+
+// The walk of EACH_KEY_VAL() for a table that may be an object's properties.
+// The walk holds the table and not the object, whose slots such an element
+// points into: whoever walks an object's own table holds the object as long.
+#define EACH_KEY_VAL_IND(array, h, key, item) \
+	for (OWN_WALK_HELD_(array); own_w_.own_wc_ > 0; own_walk_on_(&own_w_)) \
+		if (UNEXPECTED(own_walk_empty_(&own_w_)) || \
+		    ((item) = own_w_.own_wz_, (key) = own_walk_key_(&own_w_, &(h)), own_walk_no_property_(&(item)))) { \
+		} else
+
 #define EACH_PTR(table, item) \
 	for (own_table_walk own_w_ = own_walk_table_(table); \
 	     own_walk_table_next_(&own_w_) && ((item) = Z_PTR_P(own_w_.own_tz_), true);)
+
+// The number that the element of this step is under, in a table whose keys
+// are numbers.
+OWN_FN_ zend_ulong own_walk_table_num_(const own_table_walk *w)
+{
+#if PHP_VERSION_ID >= 80200
+	if (HT_IS_PACKED(w->own_ta_)) {
+		return (zend_ulong)(w->own_tz_ - w->own_ta_->arPacked);
+	}
+#endif
+	return ((const Bucket *)w->own_tz_)->h;
+}
+
+// The same walk with each element's number, for a body that takes elements
+// out of the table by it.
+#define EACH_NUM_PTR(table, h, item) \
+	for (own_table_walk own_w_ = own_walk_table_(table); \
+	     own_walk_table_next_(&own_w_) && \
+	     ((item) = Z_PTR_P(own_w_.own_tz_), (h) = own_walk_table_num_(&own_w_), true);)
 
 #endif

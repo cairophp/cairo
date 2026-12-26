@@ -55,11 +55,9 @@ internal/sapi/nonblock_wait.c
 internal/sapi/pdo_persistent.c
 internal/sapi/pdo_pgsql_defaults.c
 internal/sapi/pdo_transactions.c
-internal/sapi/persistent_stream.c
 internal/sapi/pgsql_kept.c
 internal/sapi/plain_answer.c
 internal/sapi/plain_request.c
 internal/sapi/request_state.c
 internal/sapi/sched_batch.c
-internal/sapi/signals.c
 internal/sapi/timeslice.c

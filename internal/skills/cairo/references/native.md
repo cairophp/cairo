@@ -311,8 +311,7 @@ COPY --chown=cairo:cairo . /app
 - Your module is compiled against the builder's Cairo, whatever its
   `go.mod` says; the Rust crate's tag must match the builder's release or
   the binary refuses to start.
-- `--strict` fails on known vulnerabilities (`govulncheck`, `cargo audit`);
-  `--mercure` links the AGPL Mercure hub (left out otherwise).
+- `--strict` fails on known vulnerabilities (`govulncheck`, `cargo audit`).
 - Private modules/crates: credentials as Docker build secrets, never
   `ARG`/`ENV`. C libraries your Go code needs: `apk add`/`apt-get install`
   in the build stage first.

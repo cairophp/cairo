@@ -119,7 +119,7 @@ func nativeServerHolding(t *testing.T, php Dispatcher, postMax, maxBodies int64)
 	}
 	decls[0].Inputs.PostMaxSize = postMax
 	in := newIntake(decls[0].Inputs, maxBodies, 0)
-	h, _, err := decls[0].handler(php, slog.New(slog.DiscardHandler), nil, in)
+	h, err := decls[0].handler(php, slog.New(slog.DiscardHandler), nil, in)
 	if err != nil {
 		t.Fatal(err)
 	}

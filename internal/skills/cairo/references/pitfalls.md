@@ -30,7 +30,6 @@
 | `two servers listen on :8080` at start | `$app->http(':8080')` called twice | Call `http()` once per address and keep the `Http\Server` in a variable |
 | Published port answers nothing in Docker | Listening on `127.0.0.1` | `$app->http(':8080')` |
 | Extension missing (`redis`, `imagick`) in the image | Static binary cannot load extensions | Compile it in (`cairo-build --extensions`), or the native image `-trixie` or glibc binary |
-| `$http->mercure()` fails at start on a builder binary | The AGPL hub is left out by default | `cairo-build --mercure` (read the license) |
 | Rust function call refuses `null` | Non-`Option` fields reject null | `Option<T>` or `#[serde(default)]` |
 | `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
 | Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |

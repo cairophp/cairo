@@ -21,7 +21,6 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Move CPU work off the request](offload-work.md)
 - [Stream an export and push live updates](live-updates.md)
 - [A chat room with WebSockets](chat-room.md)
-- [Private notifications with the Mercure hub](mercure-notifications.md)
 - [Commands and queue workers](workers.md)
 - [Go and PHP in one app](go-and-php.md)
 - [Rust and PHP in one app](rust-and-php.md)
@@ -68,7 +67,6 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Compression: zstd, Brotli and gzip](compression.md)
 - [Streamed answers, Server-Sent Events and files](streaming.md)
 - [WebSockets and topics](websockets.md)
-- [The Mercure hub](mercure.md)
 - [TLS for outgoing connections](tls.md)
 
 ## Reference: Concurrency

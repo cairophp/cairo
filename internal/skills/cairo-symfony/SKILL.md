@@ -71,8 +71,8 @@ What that means for code:
 - **Services are per kernel, not per request.** A service that keeps the
   current request, user or tenant in a property must implement
   `Symfony\Contracts\Service\ResetInterface` (or be tagged `kernel.reset`)
-  so the next request on that kernel does not see it. This is the same
-  rule as under FrankenPHP's worker mode; take `RequestStack`,
+  so the next request on that kernel does not see it. This is the
+  rule of every server that keeps a kernel; take `RequestStack`,
   `Security`/`TokenStorage` and the like from the container per call.
 - **Statics and globals are the thread's**, shared by every kernel on it:
   never keep request data in a `static` property, a function `static` or a
@@ -116,8 +116,8 @@ Cairo\Symfony\CairoSymfonyBundle::class => ['all' => true],
 ## Isolated mode
 
 `"concurrency":"isolated"`: each thread boots the kernel once and runs one
-request at a time, as FrankenPHP's worker mode or RoadRunner. Use it for an
-app whose services are not yet reset-safe, then move to fibers once
+request at a time, as a worker of RoadRunner does. Use it for an app
+whose services are not yet reset-safe, then move to fibers once
 `ResetInterface` covers them.
 
 ## Deadlines and clients that leave

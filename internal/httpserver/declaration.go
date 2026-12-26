@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/cairophp/cairo/internal/funcs"
-	"github.com/cairophp/cairo/internal/mercurehub"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
 	"github.com/cairophp/cairo/internal/spec"
@@ -54,9 +53,6 @@ type Declaration struct {
 	MetricsPath string `json:"metrics"`
 	LivePath    string `json:"live"`
 	ReadyPath   string `json:"ready"`
-	// Mercure is $http->mercure(): the Mercure hub, which answers at
-	// mercurehub.Path before any route. Nil: no hub.
-	Mercure *mercurehub.Declaration `json:"mercure"`
 	// Compress is $http->compress(): answers leave compressed for the
 	// clients that accept it. Nil: as they are.
 	Compress *Compression `json:"compress"`
@@ -160,11 +156,6 @@ func (d *Declaration) validate(claims *spec.Claims) error {
 			return fmt.Errorf("route %s: %w", key, err)
 		}
 	}
-	if d.Mercure != nil {
-		if err := d.validateMercure(); err != nil {
-			return err
-		}
-	}
 	if err := d.Compress.validate(); err != nil {
 		return fmt.Errorf("http %s: %w", d.Listen, err)
 	}
@@ -185,20 +176,6 @@ func (d *Declaration) holdsTwice(r *funcs.Route) error {
 		return nil
 	}
 	return fmt.Errorf("maxBodies() is %d bytes and post_max_size %d: a Rust route's function gets a copy of the body, so maxBodies() must be twice post_max_size at least", budget, d.Inputs.PostMaxSize)
-}
-
-// validateMercure refuses the routes and endpoints that the hub would hide.
-func (d *Declaration) validateMercure() error {
-	paths := []string{d.MetricsPath, d.LivePath, d.ReadyPath}
-	for _, r := range d.Routes {
-		paths = append(paths, r.Path)
-	}
-	for _, p := range paths {
-		if mercurehub.Serves(p) {
-			return fmt.Errorf("%s on %s is the Mercure hub's: mercure() answers there", p, d.Listen)
-		}
-	}
-	return d.Mercure.Validate()
 }
 
 func (d *Declaration) validateTLS(claims *spec.Claims) error {

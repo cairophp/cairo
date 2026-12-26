@@ -1,11 +1,10 @@
 # A Symfony app on Cairo
 
 A Symfony app runs on Cairo through its own front controller, with
-Symfony's Runtime component, the way it runs on FrankenPHP: no
-`server.php`, and `public/index.php` unchanged. You will serve a new
-Symfony app, see its requests wait side by side on one thread, keep a
-session, and add what only a `server.php` can give it: metrics, a gRPC server beside
-it, middleware.
+Symfony's Runtime component: no `server.php`, and `public/index.php`
+unchanged. You will serve a new Symfony app, see its requests wait side by
+side on one thread, keep a session, and add what only a `server.php` can
+give it: metrics, a gRPC server beside it, middleware.
 
 **You need:** Cairo ([Your first app](first-app.md) installs it) and
 Composer. The binary runs Composer too, so no other PHP is needed.
@@ -52,7 +51,7 @@ level=INFO msg="http server listening" addr=0.0.0.0:8080 routes=1 tls=false
 runtime, and Cairo's runtime declared an HTTP server for the kernel, with
 `public/` as the document root: files there are sent by Go, every other
 path goes to the kernel. A PHP thread boots the kernel once and keeps it,
-as under FrankenPHP's worker mode, and Symfony resets the services that
+and Symfony resets the services that
 hold a request's state (`kernel.reset`) before each request. The runtime
 serves in **fiber mode**: a thread runs several requests at once, each with
 a kernel of its own, and while one waits on the database or an HTTP call
@@ -204,7 +203,7 @@ that has sessions is served in isolated mode, and the log says so.
 APP_RUNTIME_OPTIONS='{"concurrency":"isolated","threads":16}' cairo serve public/index.php
 ```
 
-A thread then serves one request at a time, as a worker of FrankenPHP or
+A thread then serves one request at a time, as a worker of
 RoadRunner does, and `threads` is how many requests run at once. It is for
 an app whose code is not safe side by side (request state in statics, a
 library that keeps it there); sessions are PHP's own there.

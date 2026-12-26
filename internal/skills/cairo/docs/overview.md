@@ -50,7 +50,6 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [Compression: zstd, Brotli and gzip](compression.md)
 - [Streamed answers, Server-Sent Events and files](streaming.md)
 - [WebSockets and topics](websockets.md)
-- [The Mercure hub](mercure.md)
 - [TLS for outgoing connections](tls.md)
 
 ## Concurrency

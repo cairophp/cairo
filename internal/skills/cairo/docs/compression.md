@@ -53,9 +53,9 @@ request, as the answer of any route is.
   compressing costs CPU whatever the size.
 - A body whose `Content-Type` is not text-like: an image, a video, an
   archive, a PDF. They are compressed already.
-- **Server-Sent Events** (`text/event-stream`), from `Response::events()`,
-  `Response::eventsFrom()` and the Mercure hub. Such an answer stays open
-  for hours, and an open encoder holds memory for each client (below).
+- **Server-Sent Events** (`text/event-stream`), from `Response::events()` and
+  `Response::eventsFrom()`. Such an answer stays open for hours, and an
+  open encoder holds memory for each client (below).
 - A request with `Range`, and an answer that is a part of a body (206): the
   ranges are those of the bytes as they are.
 - An answer that has a `Content-Encoding` of its own, or

@@ -677,10 +677,10 @@ zend_module_entry cairo_module_entry = {
 
 // --- The cairo SAPI ---------------------------------------------------------
 //
-// Cairo is its own SAPI (PHP_SAPI is "cairo"), adapted from PHP's embed SAPI
-// and FrankenPHP: the boot thread starts PHP and runs the declare phase, and
-// each worker thread runs one long PHP request (cairo_thread_run). Requests
-// never reach PHP through the SAPI; Go hands them to the runtime script.
+// Cairo is its own SAPI (PHP_SAPI is "cairo"), adapted from PHP's embed SAPI:
+// the boot thread starts PHP and runs the declare phase, and each worker
+// thread runs one long PHP request (cairo_thread_run). Requests never reach
+// PHP through the SAPI; Go hands them to the runtime script.
 
 void cairo_shared_ini_defaults(HashTable *configuration_hash)
 {

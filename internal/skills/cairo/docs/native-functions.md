@@ -486,7 +486,6 @@ COPY --chown=cairo:cairo . /app
 | `-o FILE` | Where the binary is written |
 | `--with-rust /a/directory` | Adds your library in Rust, in the images with Rust: see [Native functions in Rust](native-functions-rust.md#building-a-binary-with-your-library) |
 | `--strict` | Builds nothing when a Go module that the build reaches has a known vulnerability |
-| `--mercure` | Links the [Mercure hub](mercure.md) in (see below) |
 
 The package at the root of each module is what the binary imports: its
 `init()` registers the functions, and it imports the module's other
@@ -518,12 +517,6 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
     github.com/acme/geo v1.4.0 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=
     example.com/billing => /app/go/billing
   ```
-- **No Mercure hub unless you ask.** The hub is the one part of Cairo
-  under the AGPL-3.0, and your code would be linked into one program with
-  it. A binary of the builder leaves it out, and `$http->mercure()` then
-  fails at start with a message that says so; `--mercure` links it in.
-  Read the hub's license before you give such a binary, or a service that
-  it runs, to others.
 - **A private module** needs `GOPRIVATE` and your credentials for its host
   in the build. In a Dockerfile, pass them as a
   [build secret](https://docs.docker.com/build/building/secrets/)

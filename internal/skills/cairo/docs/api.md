@@ -251,13 +251,6 @@ Functions:
   Run $fn in this world and return what it returns. The code that called run() is back in its own world afterwards.
 - `__serialize(): array`
 
-## Global functions
-
-Functions:
-
-- `function mercure_publish(string|array $topics, string $data = '', bool $private = false, ?string $id = null, ?string $type = null, ?int $retry = null): string`  
-  Publish an update to the Mercure hub of this process ($http->mercure()), without HTTP and without a token. Only the calling fiber waits, for as long as the hub takes to hand the update to its subscribers' queues; it does not wait for the clients.
-
 ## Cairo\Channel
 
 ### Cairo\Channel\Closed
@@ -414,8 +407,6 @@ Functions:
   Add Go-side middleware; see Cairo\Middleware.
 - `metrics(string $path = '/metrics'): static`  
   Serve the process's metrics at $path in Prometheus' text format, and collect them: every HTTP request by method, route and status with how long it took (cairo_http_request_duration_seconds), the gRPC calls served (cairo_grpc_call_duration_seconds), the PHP threads (cairo_php_*), the Go runtime and the process. Go answers; no PHP runs. Without this call nothing is measured.
-- `mercure(): Mercure`  
-  Serve a Mercure hub at /.well-known/mercure and return its settings: see Mercure. A process has one hub.
 - `health(string $live = '/healthz', string $ready = '/readyz'): static`  
   Answer health probes without PHP. GET $live is 200 for as long as the process serves: a liveness probe. GET $ready is 200 once the PHP threads take requests and 503 from the moment the process is told to stop: a readiness probe. `cairo serve --drain 5s` keeps serving for that long after the signal, so a load balancer sees the 503 and stops sending before connections close.
 - `timeouts(float $read = 0, float $write = 0, float $header = 10, float $idle = 120): static`  
@@ -569,38 +560,6 @@ Functions:
 
 - `__construct(public readonly string $name)`
 
-### Cairo\Http\Mercure
-
-`class Mercure`: The Mercure hub of an HTTP server, at /.well-known/mercure: browsers subscribe to topics with an EventSource, and what is published to a topic goes to all of its subscribers. PHP publishes with mercure_publish(); other programs publish with a POST and a token. Go serves every subscriber: no PHP thread and no fiber is held.
-
-- `issuer(string $identifier, string $publisher = '', string $subscriber = '', string $algorithm = 'HS256'): static`  
-  Trust the tokens of one issuer: $identifier is their `iss` claim. $publisher verifies the token of a program that publishes with a POST, $subscriber the token of a client that subscribes to private updates; leave one empty and the hub takes no token of that role. A key is a secret for the HS algorithms, or a public key in PEM for the others (RS256, ES256, EdDSA and their kin). Read keys from the environment, never from the code.
-- `anonymous(): static`  
-  Let clients without a token subscribe. They get the updates that are not private.
-- `cors(array $origins): static`  
-  The sites whose pages may subscribe from a browser (CORS), as origins: 'https://app.example.com', or '*' for any. Pages of the hub's own origin need none.
-- `publishOrigins(array $origins): static`  
-  The sites whose pages may publish with the token cookie. A program that sends its token in the Authorization header needs none.
-- `history(string $file, int $size = 0): static`  
-  Keep the updates in $file, so that a client which comes back with its last event id gets what it missed, also after a restart. $size is how many updates are kept, 0 for all of them. Without this call nothing is kept: a client gets what is published while it listens.
-- `subscriptions(): static`  
-  Turn on the subscription API and the events that tell who subscribes to what.
-- `compatibility(int $version = 8): static`  
-  Also take the clients and tokens of the protocol before Mercure 1.0 (`?topic=`, the `mercure` claim), for the time it takes to move them: $version is 8, or 7 for the oldest. It relaxes how tokens are checked, so turn it off again when the clients moved.
-- `resource(string $identifier): static`  
-  The audience (`aud`) that tokens must name, as an absolute URL. Without it, it is the hub's URL as the client asked for it, which is not the public one behind a proxy that ends TLS: say it there ('https://example.com/.well-known/mercure').
-- `publicUrls(array $urls): static`  
-  Answer only for these public URLs of the server (scheme and host); a request for another host gets 421.
-- `timeouts(float $heartbeat = 40.0, float $write = 600.0, float $dispatch = 5.0): static`  
-  Seconds. $heartbeat: a comment goes to a quiet subscriber that often, so that no proxy closes its connection. $write: a subscriber is closed after that long, and connects again. $dispatch: how long one update may take to reach a subscriber before the subscriber is dropped. 0 turns the first two off.
-- `const SUBSCRIPTIONS = 10000`  
-  How many subscriptions a hub holds at once unless limits() says otherwise.
-- `limits(int $total = self::SUBSCRIPTIONS, int $perToken = 0, int $perClient = 0): static`  
-  How many subscriptions may be open at once: in all, with one token, and from one client address. 0 is no limit. A hub has a limit in all from the start, because a subscription costs its client nothing and the server memory. It has none for a client's address: behind a proxy every client has the proxy's.
-- `cookie(string $name): static`  
-  The name of the cookie a browser sends its token in. The default, `__Secure-mercure_access_token`, only travels over HTTPS: give a name without that prefix for development over plain HTTP.
-- `debugger(): static`  
-  Serve the hub's debugging page at /.well-known/mercure/debug/. Not for production.
 
 ## Cairo\Net
 

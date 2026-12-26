@@ -60,7 +60,7 @@ minors. Check before you write.
   `[Controller::class, 'method']` handler's class is instantiated **once per
   thread** with no arguments, so it must hold no request state.
 - Go answers what needs no PHP: 404s, static files, cached responses,
-  health and metrics, compression, TLS, Mercure subscribers, topics.
+  health and metrics, compression, TLS, topics.
 - `PHP_SAPI` is `cairo` in the server and `cli` under `cairo php`.
 - Nothing about a request outlives it in PHP unless you put it in a static,
   a global or a long-lived object, and in fiber mode those are shared by
@@ -184,7 +184,7 @@ Read the one that matches the task; each is self-contained.
 | File | Read it for |
 |---|---|
 | [references/modes.md](references/modes.md) | Fibers, isolated, classic, no declaration, `cairo php`: what each gives and costs, fiber safety |
-| [references/http.md](references/http.md) | Routes, `Request`/`Response`, middleware, limits, uploads, static files, sendfile, cache, compression, streams, SSE, WebSockets, topics, Mercure, HTTPS |
+| [references/http.md](references/http.md) | Routes, `Request`/`Response`, middleware, limits, uploads, static files, sendfile, cache, compression, streams, SSE, WebSockets, topics, HTTPS |
 | [references/grpc.md](references/grpc.md) | `.proto`, `cairo gen`, services, streams, status codes, the gRPC client |
 | [references/concurrency.md](references/concurrency.md) | `async`/`await`/`all`, channels, `select`, `Context` and deadlines, `offload()`, `Pool`, request state, `RequestLocal`, worlds |
 | [references/nonblocking.md](references/nonblocking.md) | Which waits are hooked, C extensions and their levels, `nonBlocking()`/`blocking()`, transactions, persistent connections, finding blocking code |

@@ -273,7 +273,7 @@ of the release:
 git clone --branch v0.15.0 https://github.com/cairophp/cairo ~/cairo-src
 cd ~/cairo-src
 scripts/rust-lib.sh "$OLDPWD/rust" "$PWD/rust-out"   # builds the library into rust-out
-make build TAGS=deprecated_topic,deprecated_claim,rust \
+make build TAGS=rust \
   CGO_LDFLAGS="-L/opt/php-zts/lib -Wl,-rpath,/opt/php-zts/lib -L$PWD/rust-out"
 cd - && export PATH="$HOME/cairo-src/bin:$PATH"
 ```

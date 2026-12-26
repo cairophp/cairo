@@ -65,12 +65,10 @@ func run(m *testing.M) (int, error) {
 			return 0, err
 		}
 	} else {
-		// The tags are the Makefile's: the Mercure hub with what it needs
-		// for clients of the protocol before 1.0. And examplefuncs, for the
-		// native functions of the tests (native_test.go). CAIRO_TEST_RUST
-		// adds those written in Rust (native_rust_test.go), whose library
-		// cargo builds first.
-		tags, env := "deprecated_topic,deprecated_claim,examplefuncs", os.Environ()
+		// examplefuncs is for the native functions of the tests
+		// (native_test.go). CAIRO_TEST_RUST adds those written in Rust
+		// (native_rust_test.go), whose library cargo builds first.
+		tags, env := "examplefuncs", os.Environ()
 		if os.Getenv("CAIRO_TEST_RUST") != "" {
 			target, err := filepath.Abs("testdata/rustfuncs/target")
 			if err != nil {

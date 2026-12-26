@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cairophp/cairo/internal/mercurehub"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
 	"github.com/cairophp/cairo/internal/telemetry"
@@ -45,17 +44,12 @@ type Server struct {
 
 // New builds one declared HTTP server and opens its listener. With tel, its
 // requests are traced and measured, as declared.
-func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (_ *Server, err error) {
+func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (*Server, error) {
 	in := newIntake(decl.Inputs, decl.MaxBodies, decl.ReadTimeout)
-	handler, hub, err := decl.handler(php, log, tel, in)
+	handler, err := decl.handler(php, log, tel, in)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			hub.Stop() // the process has one hub: a server that does not start gives it back
-		}
-	}()
 	srv := &http.Server{
 		Handler:      handler,
 		ReadTimeout:  wire.Seconds(decl.ReadTimeout),
@@ -69,7 +63,6 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	srv.RegisterOnShutdown(stopStreams)
 	srv.RegisterOnShutdown(stopSockets)
 	srv.RegisterOnShutdown(stopTopics)
-	srv.RegisterOnShutdown(hub.Stop)
 	var secure *servertls.TLS
 	if decl.TLS != nil {
 		if secure, err = servertls.New(*decl.TLS, log); err != nil {
@@ -97,18 +90,17 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 }
 
 // handler builds the server's router with what is around it: the files Go
-// serves, the measuring, the Mercure hub (returned for the server to stop)
-// and the declared middleware.
-func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry, in *intake) (http.Handler, *mercurehub.Hub, error) {
+// serves, the measuring and the declared middleware.
+func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry, in *intake) (http.Handler, error) {
 	mux := http.NewServeMux()
 	if err := decl.handleOps(mux, tel); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	cache := newResponseCache(cacheMaxBytes)
 	srv := served{stall: stallOf(decl.WriteTimeout), paced: decl.WriteTimeout <= 0, intake: in}
 	comp, err := newCompressor(decl.Compress, srv.pace())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	srv.comp = comp
 	var untimed func(*http.Request) bool
@@ -127,7 +119,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		if r.Scripts {
 			s, err := openScripts(decl.Scripts, decl.ScriptsFront)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			h = s.handler(h)
 		}
@@ -136,12 +128,9 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 			noTimeout[pattern] = true
 		}
 	}
-	if len(noTimeout) > 0 || decl.Mercure != nil {
+	if len(noTimeout) > 0 {
 		// The timeout runs before the route is known, so it asks.
 		untimed = func(req *http.Request) bool {
-			if decl.isMercure(req) {
-				return true
-			}
 			_, pattern := mux.Handler(req)
 			return noTimeout[pattern]
 		}
@@ -150,7 +139,7 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 		prefix := "/" + strings.Trim(s.Prefix, "/") + "/"
 		files, err := staticFiles(prefix, s.Dir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		mux.Handle("GET "+prefix, files)
 	}
@@ -158,31 +147,22 @@ func (decl *Declaration) handler(php Dispatcher, log *slog.Logger, tel *telemetr
 	if len(decl.Sendfile) > 0 {
 		files, err := openSentFiles(decl.Sendfile, log)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		routes = files.handler(mux)
 	}
 	if decl.PublicDir != "" {
 		var err error
 		if routes, err = publicFiles(decl.PublicDir, routes); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	routes = tel.HTTP(comp.handler(routes), decl.isOps)
-	var hub *mercurehub.Hub
-	if decl.Mercure != nil {
-		var err error
-		if hub, err = mercurehub.Start(*decl.Mercure, log, tel.Registry()); err != nil {
-			return nil, nil, err
-		}
-		routes = hub.Routes(routes)
-	}
 	handler, err := middleware.HTTP(routes, decl.Middleware, log, untimed)
 	if err != nil {
-		hub.Stop()
-		return nil, nil, err
+		return nil, err
 	}
-	return refuseControls(handler), hub, nil
+	return refuseControls(handler), nil
 }
 
 // Addr is the address the server listens on.

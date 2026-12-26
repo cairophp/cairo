@@ -26,10 +26,10 @@ static const char cairo_forced_ini[] =
 char *cairo_forced_entries(const char *ini)
 {
 	size_t n = strlen(ini), m = sizeof(cairo_forced_ini);
-	char *entries = malloc(n + m);
-	if (entries != NULL) {
-		memcpy(entries, ini, n);
-		memcpy(entries + n, cairo_forced_ini, m);
+	OWN_LIBC_MEM(char, entries);
+	if (libc_mem_new(entries, n + m)) {
+		libc_mem_write(entries, 0, ini, n);
+		libc_mem_write(entries, n, cairo_forced_ini, m);
 	}
-	return entries;
+	return libc_mem_give(entries);   // the SAPI module's ini_entries, for the life of the process
 }

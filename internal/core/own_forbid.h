@@ -162,7 +162,29 @@
 #undef pefree_size
 #define pefree_size(...) OWN_FORBID_("pefree_size", "memory is freed by its owner: OWN_MEM, OWN_LIBC, mem_drop() of a field of the request's, or mem_drop_persistent() of one of the process's")
 #undef free
-#define free(...) OWN_FORBID_("free", "memory is freed by its owner: OWN_MEM, OWN_LIBC, or mem_drop() of a field")
+#define free(...) OWN_FORBID_("free", "memory is freed by its owner: OWN_MEM, OWN_LIBC, mem_drop() of a field, or libc_drop() of a slot of libc's")
+#undef malloc
+#define malloc(...) OWN_FORBID_("malloc", "libc's memory is asked for by its owner: libc_one(), libc_mem_new(), libc_list_push()")
+#undef calloc
+#define calloc(...) OWN_FORBID_("calloc", "libc's memory is asked for by its owner: libc_one(), libc_mem_new(), libc_list_push()")
+#undef strdup
+#define strdup(...) OWN_FORBID_("strdup", "libc's memory is asked for by its owner: libc_one(), libc_mem_new(), libc_list_push()")
+#undef strndup
+#define strndup(...) OWN_FORBID_("strndup", "libc's memory is asked for by its owner: libc_one(), libc_mem_new(), libc_list_push()")
+#undef pemalloc
+#define pemalloc(...) OWN_FORBID_("pemalloc", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#undef safe_pemalloc
+#define safe_pemalloc(...) OWN_FORBID_("safe_pemalloc", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#undef pecalloc
+#define pecalloc(...) OWN_FORBID_("pecalloc", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#undef pestrdup
+#define pestrdup(...) OWN_FORBID_("pestrdup", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#undef pestrndup
+#define pestrndup(...) OWN_FORBID_("pestrndup", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#define __zend_malloc(...) OWN_FORBID_("__zend_malloc", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#define __zend_calloc(...) OWN_FORBID_("__zend_calloc", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#define zend_strndup(...) OWN_FORBID_("zend_strndup", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
+#define __zend_strdup(...) OWN_FORBID_("__zend_strdup", "memory is asked for by its owner: mem_new() for the request's, libc_one() or libc_mem_new() for the process's")
 #undef erealloc
 #define erealloc(...) OWN_FORBID_("erealloc", "memory grows through its owner: mem_grow(), list_push(), buf_grow()")
 #undef erealloc2
@@ -176,7 +198,7 @@
 #undef safe_perealloc
 #define safe_perealloc(...) OWN_FORBID_("safe_perealloc", "memory grows through its owner: mem_grow(), list_push(), buf_grow()")
 #undef realloc
-#define realloc(...) OWN_FORBID_("realloc", "memory grows through its owner: mem_grow(), list_push(), buf_grow()")
+#define realloc(...) OWN_FORBID_("realloc", "memory grows through its owner: mem_grow(), list_push(), buf_grow(), libc_list_push()")
 
 #undef smart_str_free
 #define smart_str_free(...) OWN_FORBID_("smart_str_free", "built text is freed by its owner (OWN_TEXT), a field of it with text_drop()")
@@ -458,10 +480,12 @@
 
 // From here on, in the file's own code: a pointer loses its const by no
 // conversion and no cast (a borrowed pointer is const, so nothing is written
-// through one), an owner's inside is not returned, and the two arguments of
+// through one), a pointer to one type is not taken for a pointer to another
+// (an element of one size in a slot of another's), an owner's inside is not returned, and the two arguments of
 // a span are not taken apart.
 #if defined(__clang__)
 #pragma clang diagnostic error "-Wincompatible-pointer-types-discards-qualifiers"
+#pragma clang diagnostic error "-Wincompatible-pointer-types"
 #pragma clang diagnostic error "-Wcast-qual"
 #pragma clang diagnostic error "-Wreturn-stack-address"
 #pragma clang diagnostic error "-Wint-conversion"
@@ -469,6 +493,7 @@
 #pragma clang diagnostic error "-Wunused-value"
 #else
 #pragma GCC diagnostic error "-Wdiscarded-qualifiers"
+#pragma GCC diagnostic error "-Wincompatible-pointer-types"
 #pragma GCC diagnostic error "-Wcast-qual"
 #pragma GCC diagnostic error "-Wreturn-local-addr"
 #pragma GCC diagnostic error "-Wint-conversion"
@@ -492,7 +517,8 @@
 #pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_ own_input_filter_
 #pragma GCC poison own_fault_past_ own_never_past_ own_index_ own_index32_ own_index_signed_ own_range_ own_mem_end_ own_mem_alloc_ own_mem_again_ own_mem_write_
 #pragma GCC poison own_mem_free_ own_mem_free_persistent_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
-#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_call_ own_call_known_
+#pragma GCC poison own_libc_zeroed_ own_libc_free_ own_libc_again_ own_libc_list_room_ own_c1_ own_cm_ own_cl_
+#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_text_move_ own_call_ own_call_known_
 #pragma GCC poison own_walk own_w_ own_wa_ own_wz_ own_wc_ own_wi_ own_ws_ own_walk_held_ own_walk_end_ own_walk_on_ own_walk_empty_
 #pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_
 // A copy of an owner needs its type, which has no name here: the words that

@@ -24,15 +24,16 @@
 #include <ext/pdo/php_pdo_driver.h>
 
 #include "pdo_persistent.h"
+#include "own.h"
 
 // A connect of a persistent key under way, on the stack of the fiber that
-// makes it.
+// makes it. The key is borrowed from the call that connects.
 typedef struct connecting {
 	zend_string *key;
 	struct connecting *next;
 } connecting;
 
-static __thread connecting *under_way;
+REQUEST_PTR(connecting *, under_way);
 
 // PDO's type of the entries in the persistent list; PHP does not export it.
 static int list_type(void)
@@ -80,7 +81,7 @@ typedef enum { NOT_PERSISTENT, PERSISTENT, UNKNOWN_KEY } persistence;
 
 // Whether the PDO being made asks for a persistent connection, and under
 // which key (*key), by PDO's own rules.
-static persistence asked(zend_execute_data *execute_data, zval *v, zend_string **key)
+static persistence asked(zend_execute_data *execute_data, zval *v, str_slot *key)
 {
 	zval *dsn = ZEND_CALL_ARG(execute_data, 1);
 	zval *user = ZEND_NUM_ARGS() >= 2 ? ZEND_CALL_ARG(execute_data, 2) : NULL;
@@ -104,9 +105,11 @@ static persistence asked(zend_execute_data *execute_data, zval *v, zend_string *
 	if (source == NULL) {
 		return unknown ? UNKNOWN_KEY : NOT_PERSISTENT;
 	}
-	*key = named
-		? zend_strpprintf(0, "PDO:DBH:DSN=%s:%s:%s:%s", source, string_or_empty(user), string_or_empty(password), Z_STRVAL_P(v))
-		: zend_strpprintf(0, "PDO:DBH:DSN=%s:%s:%s", source, string_or_empty(user), string_or_empty(password));
+	if (named) {
+		str_new(key, zend_strpprintf, 0, "PDO:DBH:DSN=%s:%s:%s:%s", source, string_or_empty(user), string_or_empty(password), Z_STRVAL_P(v));
+	} else {
+		str_new(key, zend_strpprintf, 0, "PDO:DBH:DSN=%s:%s:%s", source, string_or_empty(user), string_or_empty(password));
+	}
 	return PERSISTENT;
 }
 
@@ -126,18 +129,19 @@ static bool taken(zend_string *key)
 	return ((pdo_dbh_t *)le->ptr)->refcount > 1;   // the list's own count, and one per PDO
 }
 
-// Makes the PDO with options that do not ask for a persistent connection.
+// Makes the PDO with options that do not ask for a persistent connection:
+// the call has a copy of them for its length, and the app's back afterwards.
 static void own_connection(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 {
 	zval *options = ZEND_CALL_ARG(execute_data, 4);
-	zval kept;
-	ZVAL_COPY_VALUE(&kept, options);
-	zend_array *copy = zend_array_dup(Z_ARRVAL(kept));
-	zend_hash_index_del(copy, PDO_ATTR_PERSISTENT);
-	ZVAL_ARR(options, copy);
+	OWN_ARR(copy);
+	OWN_VAL(other);
+	arr_copy(&copy, Z_ARRVAL_P(options));
+	zend_hash_index_del(arr_of(&copy), PDO_ATTR_PERSISTENT);
+	val_set_arr(&other, &copy);
+	val_swap(options, &other);
 	make(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	zend_array_release(copy);
-	ZVAL_COPY_VALUE(options, &kept);
+	val_swap(options, &other);
 }
 
 // The connect that mine notes is over.
@@ -157,20 +161,18 @@ void cairo_pdo_open(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 	zval *v = options != NULL && Z_TYPE_P(options) == IS_ARRAY
 		? zend_hash_index_find_deref(Z_ARRVAL_P(options), PDO_ATTR_PERSISTENT)
 		: NULL;
-	zend_string *key = NULL;
-	persistence p = v != NULL ? asked(execute_data, v, &key) : NOT_PERSISTENT;
+	OWN_STR(key);
+	persistence p = v != NULL ? asked(execute_data, v, str_out(&key)) : NOT_PERSISTENT;
 	if (p == NOT_PERSISTENT) {
 		make(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
-	if (p == UNKNOWN_KEY || taken(key)) {
-		if (key != NULL) {
-			zend_string_release(key);
-		}
+	if (p == UNKNOWN_KEY || taken(str_of(&key))) {
+		str_drop(&key);
 		own_connection(make, INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
-	connecting mine = {key, under_way};
+	connecting mine = {str_of(&key), under_way};
 	under_way = &mine;
 	// mine is on this fiber's stack, and a fatal error on the way has PHP
 	// free the stack while code of the app still runs: it is taken off first.
@@ -181,15 +183,14 @@ void cairo_pdo_open(zif_handler make, INTERNAL_FUNCTION_PARAMETERS)
 		zend_bailout();
 	} zend_end_try();
 	connected(&mine);
-	zend_string_release(key);
 }
 
 // The connects under way were on the stacks of the request's fibers, their
 // keys in its memory: forgotten as those stacks are freed, and once the
-// request has ended.
+// request has ended (a REQUEST_PTR).
 static void forget_connects(void)
 {
 	under_way = NULL;
 }
 
-const cairo_extension cairo_pdo_persistent = {.request_end = forget_connects, .stacks_freed = forget_connects};
+const cairo_extension cairo_pdo_persistent = {.stacks_freed = forget_connects};

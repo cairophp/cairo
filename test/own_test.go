@@ -209,6 +209,8 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 	for _, call := range []string{
 		"own_t_memory(4, 'index')", "own_t_memory(4, 'negative')", "own_t_memory(4, 'range')",
 		"own_t_list(5, 'index')", "own_t_list(5, 'pop')", "own_t_list(5, 'cut')",
+		"own_t_libc(4, 'index')", "own_t_libc(4, 'negative')", "own_t_libc(4, 'range')",
+		"own_t_libc(4, 'list')", "own_t_libc(4, 'take')", "own_t_libc(4, 'empty')",
 		"own_t_buffer('abcd', 16)", "own_t_buffer('abcd', -1)",
 		"own_t_text('abcd', 3, 2)", "own_t_text('abcd', 5, 0)", "own_t_text('abcd', 0, -1)",
 	} {
@@ -221,6 +223,21 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 			!strings.Contains(got, "the process goes on") || strings.Contains(got, "the call returned") {
 			t.Errorf("%s: %v\n%s", call, err, got)
 		}
+	}
+}
+
+// Memory of libc's is also reached on threads that have no PHP, where no
+// request is there to end: the reach is stopped the same way, before a byte
+// is touched, and the process ends saying why.
+func TestAReachOnAThreadWithNoPHPEndsTheProcess(t *testing.T) {
+	env := testExtension(t, "own")
+	cmd := exec.Command(cairoBin, "php", "-r", "own_t_off_thread(); echo 'the call returned';")
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	got := string(out)
+	if err == nil || !strings.Contains(got, "cairo: C code reached for element 3 of memory that has 1") ||
+		strings.Contains(got, "the call returned") {
+		t.Errorf("%v\n%s", err, got)
 	}
 }
 

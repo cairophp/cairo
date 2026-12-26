@@ -51,7 +51,10 @@
 #include <ext/standard/php_random.h>
 #endif
 
+#include <dlfcn.h>
+
 #include "pgsql_kept.h"
+#include "own.h"
 
 #define KEPT_MAX 256           // statements of one connection
 #define KEPT_FROM 5            // the use from which a statement is prepared
@@ -130,7 +133,6 @@ static void find_pq(void)
 	pq.clear = PQclear;
 }
 #else
-#include <dlfcn.h>
 #define CAIRO_HOOK(name) name
 
 // Once, at the first call that comes here: its caller has libpq loaded.
@@ -179,24 +181,33 @@ static bool pq_whole(void)
 	return pq_ready;
 }
 
-// A statement that the server has prepared. One block: the struct, the
-// types of its parameters, its text.
+// A statement that the server has prepared. Its bucket's chain owns it,
+// and the list by its last use only points to it.
+LIBC_SLOT(struct kept_stmt, stmt_slot);
 typedef struct kept_stmt {
-	struct kept_stmt *next;            // in its bucket
+	stmt_slot next;                    // in its bucket
 	struct kept_stmt *older, *newer;   // by its last use
 	uint64_t hash;
 	size_t len;
 	int nparams;
 	uint32_t id;                       // its name's number
-	Oid *types;
-	char *query;
+	LIBC_MEM(Oid) types;
+	LIBC_MEM(char) query;              // with its zero
 } kept_stmt;
+
+// Lets go of what s owns. s itself goes with its owner.
+static void stmt_end(kept_stmt *s)
+{
+	libc_mem_drop(s->types);
+	libc_mem_drop(s->query);
+}
 
 // A connection that keeps its statements. It is its PHP thread's, as the
 // PDO that holds the connection is, and libc's memory: a persistent
 // connection outlives its PHP request.
+LIBC_SLOT(struct kept_conn, conn_slot);
 typedef struct kept_conn {
-	struct kept_conn *next;
+	conn_slot next;
 	PGconn *conn;
 	uint64_t tag;          // the random part of its names
 	uint32_t ids;          // names given out
@@ -212,21 +223,24 @@ typedef struct kept_conn {
 	bool busy;
 	bool gone;
 	kept_stmt *oldest, *newest;
-	kept_stmt *buckets[KEPT_BUCKETS];
+	stmt_slot buckets[KEPT_BUCKETS];
 	// The statements seen and not prepared: the hash and its uses, one for
 	// each place (seen_at()).
 	uint64_t seen[KEPT_BUCKETS];
 	uint8_t uses[KEPT_BUCKETS];
 } kept_conn;
 
-static __thread kept_conn *conns[CONN_BUCKETS];
+static __thread conn_slot conns[CONN_BUCKETS];
 static __thread int conns_kept;   // 0: no connection of this thread keeps anything
+// Those whose connection went under a call of this file's, which frees
+// them when it is back (leave()).
+static __thread conn_slot conns_gone;
 
-static kept_conn **conn_place(const PGconn *conn)
+static conn_slot *conn_place(const PGconn *conn)
 {
-	kept_conn **at = &conns[((uintptr_t)conn >> 6) % CONN_BUCKETS];
-	while (*at != NULL && (*at)->conn != conn) {
-		at = &(*at)->next;
+	conn_slot *at = &conns[((uintptr_t)conn >> 6) % CONN_BUCKETS];
+	while (libc_in(*at) != NULL && libc_in(*at)->conn != conn) {
+		at = &libc_in(*at)->next;
 	}
 	return at;
 }
@@ -236,17 +250,21 @@ static void name_of(const kept_conn *k, const kept_stmt *s, char name[KEPT_NAME]
 	snprintf(name, KEPT_NAME, "cairo_%016" PRIx64 "_%" PRIx32, k->tag, s->id);
 }
 
-static void unlink_stmt(kept_conn *k, kept_stmt *s)
+// Takes s out of the table and frees it.
+static void let_go(kept_conn *k, kept_stmt *s)
 {
-	kept_stmt **at = &k->buckets[s->hash % KEPT_BUCKETS];
-	while (*at != s) {
-		at = &(*at)->next;
+	stmt_slot *at = &k->buckets[s->hash % KEPT_BUCKETS];
+	while (libc_in(*at) != s) {
+		at = &libc_in(*at)->next;
 	}
-	*at = s->next;
 	*(s->older != NULL ? &s->older->newer : &k->oldest) = s->newer;
 	*(s->newer != NULL ? &s->newer->older : &k->newest) = s->older;
 	k->count--;
 	k->bytes -= s->len;
+	OWN_LIBC_ONE(kept_stmt, out);
+	libc_take(out, *at);
+	libc_move(*at, libc_at(out).next);
+	stmt_end(&libc_at(out));
 }
 
 static void newest(kept_conn *k, kept_stmt *s)
@@ -266,8 +284,7 @@ static void forget(kept_conn *k, kept_stmt *s, bool on_server)
 {
 	char sql[KEPT_NAME + 16], name[KEPT_NAME];
 	name_of(k, s, name);
-	unlink_stmt(k, s);
-	free(s);
+	let_go(k, s);
 	if (!on_server || k->gone) {
 		return;
 	}
@@ -327,11 +344,11 @@ static bool hash_of(kept_call *c)
 
 static bool same(const kept_stmt *s, const kept_call *c)
 {
-	if (s->len != c->len || s->nparams != c->nparams || memcmp(s->query, c->command, c->len) != 0) {
+	if (s->len != c->len || s->nparams != c->nparams || memcmp(libc_mem_of(s->query), c->command, c->len) != 0) {
 		return false;
 	}
 	for (int i = 0; i < c->nparams; i++) {
-		if (s->types[i] != type_of(c, i)) {
+		if (libc_mem_at(s->types, i) != type_of(c, i)) {
 			return false;
 		}
 	}
@@ -343,20 +360,23 @@ static bool same(const kept_stmt *s, const kept_call *c)
 // is no memory.
 static kept_stmt *prepare(kept_conn *k, const kept_call *c)
 {
-	kept_stmt *s = malloc(sizeof(*s) + sizeof(Oid) * (size_t)c->nparams + c->len + 1);
-	if (s == NULL) {
+	OWN_LIBC_ONE(kept_stmt, made);
+	if (!libc_one(made)) {
+		return NULL;
+	}
+	kept_stmt *s = &libc_at(made);
+	if (!libc_mem_new(s->types, (size_t)c->nparams) || !libc_mem_new(s->query, c->len + 1)) {
+		stmt_end(s);
 		return NULL;
 	}
 	s->hash = c->hash;
 	s->len = c->len;
 	s->nparams = c->nparams;
 	s->id = k->ids++;
-	s->types = (Oid *)(s + 1);
-	s->query = (char *)(s->types + c->nparams);
 	for (int i = 0; i < c->nparams; i++) {
-		s->types[i] = type_of(c, i);
+		libc_mem_at(s->types, i) = type_of(c, i);
 	}
-	memcpy(s->query, c->command, c->len + 1);
+	libc_mem_write(s->query, 0, c->command, c->len + 1);
 	char name[KEPT_NAME];
 	name_of(k, s, name);
 	PGresult *res = pq.prepare(k->conn, name, c->command, c->nparams, c->types);
@@ -368,11 +388,12 @@ static kept_stmt *prepare(kept_conn *k, const kept_call *c)
 		forget(k, k->oldest, true);
 	}
 	if (!ok || k->gone) {
-		free(s);
+		stmt_end(s);
 		return NULL;
 	}
-	s->next = k->buckets[s->hash % KEPT_BUCKETS];
-	k->buckets[s->hash % KEPT_BUCKETS] = s;
+	stmt_slot *head = &k->buckets[s->hash % KEPT_BUCKETS];
+	libc_move(s->next, *head);
+	libc_keep(*head, made);
 	newest(k, s);
 	k->count++;
 	k->bytes += s->len;
@@ -407,7 +428,7 @@ static kept_stmt *kept_for(kept_conn *k, kept_call *c)
 		|| pq.transaction_status(k->conn) != PQ_IDLE || !hash_of(c)) {
 		return NULL;
 	}
-	for (kept_stmt *s = k->buckets[c->hash % KEPT_BUCKETS]; s != NULL; s = s->next) {
+	for (kept_stmt *s = libc_in(k->buckets[c->hash % KEPT_BUCKETS]); s != NULL; s = libc_in(s->next)) {
 		if (s->hash == c->hash && same(s, c)) {
 			if (s != k->newest) {
 				*(s->older != NULL ? &s->older->newer : &k->oldest) = s->newer;
@@ -455,20 +476,25 @@ static int refused(const PGresult *res, const char *name)
 	return KEPT_RAN;
 }
 
-static void free_conn(kept_conn *k)
-{
-	forget_all(k, false);
-	free(k);
-}
-
 // The end of a call that asked the server. Frees k when its connection
-// went meanwhile.
+// went meanwhile (drop() left it with those that are gone).
 static void leave(kept_conn *k)
 {
 	k->busy = false;
-	if (k->gone) {
-		free_conn(k);
+	if (!k->gone) {
+		return;
 	}
+	conn_slot *at = &conns_gone;
+	while (libc_in(*at) != NULL && libc_in(*at) != k) {
+		at = &libc_in(*at)->next;
+	}
+	if (libc_in(*at) == NULL) {
+		return;
+	}
+	OWN_LIBC_ONE(kept_conn, out);
+	libc_take(out, *at);
+	libc_move(*at, libc_at(out).next);
+	forget_all(&libc_at(out), false);
 }
 
 // The statement by its kept name, where it has one and the server still
@@ -503,7 +529,7 @@ PGresult *CAIRO_HOOK(PQexecParams)(PGconn *conn, const char *command, int nparam
 	if (pq.exec_params == NULL) {
 		return NULL;   // no libpq behind the binary's: nobody that calls this has one
 	}
-	kept_conn *k = conns_kept > 0 ? *conn_place(conn) : NULL;
+	kept_conn *k = conns_kept > 0 ? libc_in(*conn_place(conn)) : NULL;
 	if (k != NULL && !k->off && !k->busy) {
 		kept_call call = {command, nparams, types, values, lengths, formats, result_format, 0, 0};
 		PGresult *res = NULL;
@@ -522,22 +548,26 @@ PGresult *CAIRO_HOOK(PQexecParams)(PGconn *conn, const char *command, int nparam
 // transaction, which a DEALLOCATE that failed would end.
 static void drop(PGconn *conn, bool on_server)
 {
-	kept_conn **at = conns_kept > 0 ? conn_place(conn) : NULL;
-	if (at == NULL || *at == NULL) {
+	conn_slot *at = conns_kept > 0 ? conn_place(conn) : NULL;
+	if (at == NULL || libc_in(*at) == NULL) {
 		return;
 	}
-	kept_conn *k = *at;
-	*at = k->next;
+	OWN_LIBC_ONE(kept_conn, out);
+	libc_take(out, *at);
+	libc_move(*at, libc_at(out).next);
 	conns_kept--;
+	kept_conn *k = &libc_at(out);
 	if (k->busy) {
 		k->gone = true;   // the call that is under way frees it
+		libc_move(k->next, conns_gone);
+		libc_keep(conns_gone, out);
 		return;
 	}
 	if (on_server && pq.transaction_status(conn) == PQ_IDLE) {
 		k->busy = true;   // nobody finds it any more: for forget()'s sake
 		forget_all(k, true);
 	}
-	free_conn(k);
+	forget_all(k, false);
 }
 
 void CAIRO_HOOK(PQfinish)(PGconn *conn)
@@ -553,7 +583,7 @@ void CAIRO_HOOK(PQfinish)(PGconn *conn)
 void CAIRO_HOOK(PQreset)(PGconn *conn)
 {
 	pthread_once(&pq_once, find_pq);
-	kept_conn *k = conns_kept > 0 ? *conn_place(conn) : NULL;
+	kept_conn *k = conns_kept > 0 ? libc_in(*conn_place(conn)) : NULL;
 	if (k != NULL && k->busy) {
 		drop(conn, false);
 	} else if (k != NULL) {
@@ -569,8 +599,8 @@ void cairo_pgsql_keep(void *conn, bool on)
 	if (conn == NULL || !pq_whole()) {
 		return;
 	}
-	kept_conn **at = conn_place(conn);
-	if (*at != NULL) {
+	conn_slot *at = conn_place(conn);
+	if (libc_in(*at) != NULL) {
 		if (!on) {
 			drop(conn, true);
 		}
@@ -579,12 +609,11 @@ void cairo_pgsql_keep(void *conn, bool on)
 	if (!on) {
 		return;
 	}
-	kept_conn *k = calloc(1, sizeof(*k));
-	if (k == NULL || php_random_bytes_silent(&k->tag, sizeof(k->tag)) == FAILURE) {
-		free(k);
+	OWN_LIBC_ONE(kept_conn, made);
+	if (!libc_one(made) || php_random_bytes_silent(&libc_at(made).tag, sizeof(libc_at(made).tag)) == FAILURE) {
 		return;
 	}
-	k->conn = conn;
-	*at = k;
+	libc_at(made).conn = conn;
+	libc_keep(*at, made);   // the end of its chain, which held nothing
 	conns_kept++;
 }

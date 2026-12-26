@@ -554,6 +554,21 @@ OWN_FN_ void own_text_drop_(smart_str *t) { smart_str_free(t); }
 // Lets go of what was built: the place is empty and can be built in again.
 #define text_drop(t) own_text_drop_(text_of(t))
 
+// Built text in a field of PHP's own (a smart_str in an extension's
+// globals), by the field's address: dropped, and moved from one such field
+// to another, which lets go of what it had and leaves the first empty.
+#define text_drop_at(field) own_text_drop_(field)
+OWN_FN_ void own_text_move_(smart_str *to, smart_str *from)
+{
+	if (to != from) {
+		smart_str moved = *from;
+		*from = (smart_str){0};
+		smart_str_free(to);
+		*to = moved;
+	}
+}
+#define text_move_at(to, from) own_text_move_(to, from)
+
 // ---- a call into PHP --------------------------------------------------------
 // OWN_ARGS(args, n): the n arguments of a call, each empty until it is set
 // (through arg()) and all dropped with the block.

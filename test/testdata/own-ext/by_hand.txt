@@ -31,13 +31,9 @@ internal/core/waitops.c
 internal/core/wire.c
 internal/core/world_repeats.c
 internal/core/worlds.c
-internal/sapi/blocking.c
-internal/sapi/curl_hook.c
 internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
-internal/sapi/last_errors.c
-internal/sapi/libpq_wait.c
 internal/sapi/memmove.c
 internal/sapi/native_direct.c
 internal/sapi/native_quick.c
@@ -52,9 +48,4 @@ internal/sapi/nonblock_roots.c
 internal/sapi/nonblock_sockets.c
 internal/sapi/nonblock_sysv.c
 internal/sapi/nonblock_wait.c
-internal/sapi/pdo_persistent.c
-internal/sapi/pdo_pgsql_defaults.c
-internal/sapi/pdo_transactions.c
-internal/sapi/pgsql_kept.c
 internal/sapi/sched_batch.c
-internal/sapi/timeslice.c

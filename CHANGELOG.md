@@ -26,9 +26,11 @@ change the PHP API; patch versions do not.
   array until it is left (`own_walk.h`), and PHP's own loops do not compile
   there. The socket code of PHP's streams and their TLS options, the hooks
   of PHP's functions and of its environment, persistent streams, the
-  signals of `cairo php`, a script that is served with no declaration and
-  what a thread keeps of a request's session are on it; an app sees no
-  change.
+  signals of `cairo php`, a script that is served with no declaration,
+  what a thread keeps of a request's session, the curl hook, the
+  statements a pgsql connection keeps, PDO's persistent connections and
+  transactions, the last errors of a call and the time slices are on it;
+  an app sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

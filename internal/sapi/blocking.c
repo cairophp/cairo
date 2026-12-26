@@ -7,6 +7,7 @@
 #include <php.h>
 
 #include "blocking.h"
+#include "own.h"
 
 // By thread id; > 0: report that the running code blocked the thread this long.
 static atomic_int blocked_ms[CAIRO_MAX_THREADS];
@@ -26,13 +27,10 @@ static void cairo_blocking_interrupt(int tid)
 	if (ms <= 0) {
 		return;
 	}
-	zval fn, ret, arg;
-	ZVAL_STRING(&fn, "Cairo\\Internal\\reportBlocking");
-	ZVAL_LONG(&arg, ms);
-	ZVAL_UNDEF(&ret);
-	call_user_function(NULL, NULL, &fn, &ret, 1, &arg);
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&ret);
+	OWN_ARGS(args, 1);
+	OWN_VAL(ret);
+	ZVAL_LONG(arg(args, 0), ms);
+	own_call("Cairo\\Internal\\reportBlocking", args, &ret);
 }
 
 const cairo_extension cairo_blocking = {.interrupt = cairo_blocking_interrupt};

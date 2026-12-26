@@ -18,24 +18,26 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <dlfcn.h>
 #include <errno.h>
+#include <link.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <php.h>
 
 #include "hooks.h"
 #include "libpq_wait.h"
 #include "nonblock.h"
+#include "own.h"
 
 #if defined(CAIRO_STATIC_LIBPQ) && !defined(__GLIBC__)
-#include <signal.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-
 // The static musl binary has no other poll() than this file's.
 static int real_poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
@@ -52,8 +54,6 @@ static void find_real_poll(void)
 {
 }
 #else
-#include <dlfcn.h>
-
 static int (*real_poll)(struct pollfd *, nfds_t, int);
 
 static void find_real_poll(void)
@@ -74,8 +74,6 @@ void cairo_libpq_settle(void)
 {
 }
 #else
-#include <link.h>
-
 static uintptr_t libpq_lo, libpq_hi;   // libpq's executable segment, once loaded
 
 static int find_libpq(struct dl_phdr_info *info, size_t size, void *data)

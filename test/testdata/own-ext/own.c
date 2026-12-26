@@ -5,6 +5,8 @@
 #include <php.h>
 #include <ext/json/php_json.h>
 #include <main/php_variables.h>
+#include <malloc.h>
+#include <pthread.h>
 
 static void dial_sync(zval *opts, zval *return_value)
 {
@@ -96,6 +98,22 @@ static zend_long push_hand(zend_long n)
 ZEND_TLS zval kept;
 ZEND_TLS int seen_at_destruct = -1;
 
+// What Go does for a C caller: memory of libc's, written where it is told,
+// or returned. Before the layer, where libc's own calls are still there.
+static void libc_message(char **out, const char *text)
+{
+	*out = strdup(text);
+}
+static char *libc_text(const char *text)
+{
+	return strdup(text);
+}
+// What PHP does for a persistent stream: its path, in memory of the process.
+static char *php_path(const char *text)
+{
+	return pestrdup(text, 1);
+}
+
 #include "../../../internal/core/own.h"
 
 static void dial(bool is_tls, zend_string *host, double timeout, zval *group, zval *return_value)
@@ -156,16 +174,6 @@ static zend_long push(zend_long n)
 	return total;
 }
 
-// What Go does for a C caller: memory of libc's, written where it is told,
-// or returned.
-static void libc_message(char **out, const char *text)
-{
-	*out = strdup(text);
-}
-static char *libc_text(const char *text)
-{
-	return strdup(text);
-}
 // unsafe: both hand over what strdup() made, and keep nothing of it.
 FILLS_LIBC(libc_message);
 MAKES_LIBC(libc_text);
@@ -377,6 +385,237 @@ PHP_FUNCTION(own_t_memory)
 	mem_new(text, 32);
 	snprintf(mem_span(text), "%d of %d", (int)total, (int)mem_count(numbers));
 	RETURN_STRING(mem_of(text));
+}
+
+// Memory of libc that this code makes: an element with an owner, kept in a
+// slot and linked into a chain, memory with a count, and a list. Nothing
+// here raises PHP's error for want of memory: a word that asks libc says
+// whether it got any. `past` reaches one element too far in the way it names.
+LIBC_SLOT(struct chain_link, link_slot);
+typedef struct chain_link {
+	zend_long number;
+	LIBC_MEM(char) label;
+	link_slot next;
+} chain_link;
+static __thread link_slot chain;
+
+// A new first link. What an element owns besides is ended by its maker.
+static bool link_push(link_slot *head, zend_long number)
+{
+	OWN_LIBC_ONE(chain_link, made);
+	if (!libc_one(made) || !libc_mem_new(libc_at(made).label, 24)) {
+		return false;
+	}
+	char text[24];
+	int len = snprintf(text, sizeof(text), "link %d", (int)number);
+	libc_at(made).number = number;
+	libc_mem_write(libc_at(made).label, 0, text, (size_t)len + 1);
+	libc_move(libc_at(made).next, *head);
+	libc_keep(*head, made);
+	return true;
+}
+
+// The first link leaves, and the rest of the chain moves up.
+static void link_pop(link_slot *head)
+{
+	if (libc_in(*head) == NULL) {
+		return;
+	}
+	OWN_LIBC_ONE(chain_link, out);
+	libc_take(out, *head);
+	libc_move(*head, libc_at(out).next);
+	libc_mem_drop(libc_at(out).label);
+}
+
+PHP_FUNCTION(own_t_libc)
+{
+	zend_long n;
+	zend_string *past;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "lS", &n, &past) == FAILURE) {
+		RETURN_THROWS();
+	}
+	bool made = true;
+	for (zend_long i = 0; made && i < n; i++) {
+		made = link_push(&chain, i);
+	}
+	OWN_LIBC_MEM(zend_long, numbers);
+	made = made && libc_mem_new(numbers, n);
+	LIBC_LIST(zend_long) list = {0};
+	for (zend_long i = 0; made && i < n; i++) {
+		made = libc_list_push(&list, i * 3);
+	}
+	zend_long total = 0, links = 0;
+	if (made) {
+		zend_long two[2] = {7, 9};
+		for (size_t i = 0; i < libc_mem_count(numbers); i++) {
+			libc_mem_at(numbers, i) = (zend_long)i;
+		}
+		if (n >= 2) {
+			libc_mem_write(numbers, 0, two, 2);
+		}
+		if (zend_string_equals_literal(past, "index")) {
+			libc_mem_at(numbers, n) = 1;
+		} else if (zend_string_equals_literal(past, "negative")) {
+			libc_mem_at(numbers, -n) = 1;
+		} else if (zend_string_equals_literal(past, "range")) {
+			libc_mem_write(numbers, n - 1, two, 2);
+		} else if (zend_string_equals_literal(past, "list")) {
+			libc_list_at(&list, n) = 1;
+		} else if (zend_string_equals_literal(past, "take")) {
+			libc_list_take(&list, n);
+		} else if (zend_string_equals_literal(past, "empty")) {
+			OWN_LIBC_ONE(chain_link, none);
+			libc_at(none).number = n;
+		}
+		for (size_t i = 0; i < libc_mem_count(numbers); i++) {
+			total += libc_mem_of(numbers)[i];
+		}
+		for (const chain_link *l = libc_in(chain); l != NULL; l = libc_in(l->next)) {
+			total += 100 * (l->number + (zend_long)strlen(libc_mem_of(l->label)));
+			links++;
+		}
+		if (libc_list_count(&list) > 0) {
+			libc_list_take(&list, 0);              // the last element is the first now
+		}
+		for (uint32_t i = 0; i < libc_list_count(&list); i++) {
+			total += 10000 * libc_list_at(&list, i);
+		}
+	}
+	link_pop(&chain);                              // one by itself, then the rest
+	zend_long left = 0;
+	while (libc_in(chain) != NULL) {
+		link_pop(&chain);
+		left++;
+	}
+	uint32_t listed = libc_list_count(&list);
+	libc_list_drop(&list);
+	libc_mem_drop(numbers);
+	if (!made) {
+		RETURN_FALSE;
+	}
+	array_init(return_value);
+	add_next_index_long(return_value, total);
+	add_next_index_long(return_value, links);
+	add_next_index_long(return_value, left);
+	add_next_index_long(return_value, listed);
+	add_next_index_long(return_value, (zend_long)(libc_list_count(&list) + libc_mem_count(numbers)));
+}
+
+static unsigned int fill_ints(int *at, unsigned int count)
+{
+	for (unsigned int i = 0; i < count; i++) {
+		at[i] = (int)i;
+	}
+	return count;
+}
+
+// A place that is full when it is given another element, or other memory,
+// frees what it had, and a move to the place itself changes nothing.
+static zend_long onto_full(void)
+{
+	link_slot a = {0}, b = {0};
+	OWN_LIBC_ONE(chain_link, one);
+	OWN_LIBC_ONE(chain_link, other);
+	OWN_LIBC_MEM(int, room);
+	zend_long seen = -1;
+	if (libc_one(one) && libc_one(other)) {
+		libc_at(one).number = 1;
+		libc_at(other).number = 2;
+		libc_keep(a, one);
+		libc_keep(b, other);
+		if (libc_one(one)) {
+			libc_at(one).number = 3;
+			libc_keep(a, one);                     // the link 1 is freed
+			libc_move(a, b);                       // and the link 3
+			libc_move(a, a);
+			seen = libc_in(a)->number * 10 + (libc_in(b) == NULL);
+		}
+	}
+	if (seen == 21 && libc_one(one) && libc_one(one)) {   // the second frees the first
+		libc_take(one, a);                         // and this one the second
+		seen = seen * 10 + libc_at(one).number;
+		libc_keep(b, one);
+		libc_drop(b);
+		seen = seen * 10 + (libc_in(b) == NULL);
+	}
+	if (seen == 2121 && libc_mem_new(room, 4) && libc_mem_new(room, 8)) {
+		seen = seen * 10 + fill_ints(libc_mem_span(room));
+		seen = seen * 10 + libc_mem_at(room, 7);
+	}
+	libc_drop(a);
+	libc_drop(b);
+	return seen;
+}
+
+// Memory and built text in fields that PHP's own code would free: moved
+// from one field to another, which lets go of what it had, and dropped.
+PHP_FUNCTION(own_t_moves)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	struct { char *first, *second; smart_str built, other; } held = {0};
+	OWN_MEM(char, text);
+	mem_new(text, 8);
+	mem_write(text, 0, "first", 6);
+	held.first = mem_give(text);
+	mem_new(text, 8);
+	mem_write(text, 0, "second", 7);
+	held.second = mem_give(text);
+	mem_move(held.first, held.second);             // "first" is freed
+	mem_move(held.first, held.first);
+	smart_str_appends(&held.built, "built");
+	smart_str_appends(&held.other, "other");
+	text_move_at(&held.other, &held.built);        // "other" is let go of
+	text_move_at(&held.other, &held.other);
+	smart_str_0(&held.other);
+	array_init(return_value);
+	add_next_index_long(return_value, onto_full());
+	add_next_index_string(return_value, held.first);
+	add_next_index_bool(return_value, held.second == NULL && held.built.s == NULL);
+	add_next_index_string(return_value, ZSTR_VAL(held.other.s));
+	mem_drop(held.first);
+	text_drop_at(&held.other);
+	add_next_index_bool(return_value, held.first == NULL && held.other.s == NULL);
+}
+
+// How many bytes of libc's memory the process holds, where libc says
+// (glibc 2.33 and newer), or -1: PHP's own count is of the request's memory.
+PHP_FUNCTION(own_t_libc_held)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+#if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 33)
+#define OWN_T_LIBC_TELLS 1
+#endif
+#endif
+#ifdef OWN_T_LIBC_TELLS
+	RETURN_LONG((zend_long)mallinfo2().uordblks);
+#else
+	RETURN_LONG(-1);
+#endif
+}
+
+// A thread that has no PHP reaches past the end of its list: it has no
+// request to end, so the process ends, and says why.
+static void *off_thread(void *unused)
+{
+	(void)unused;
+	LIBC_LIST(int) list = {0};
+	volatile uint32_t at = 3;
+	if (libc_list_push(&list, 1)) {
+		libc_list_at(&list, at) = 2;
+	}
+	libc_list_drop(&list);
+	return NULL;
+}
+
+PHP_FUNCTION(own_t_off_thread)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, off_thread, NULL) == 0) {
+		pthread_join(thread, NULL);
+	}
+	RETURN_TRUE;
 }
 
 // A list that grows: pushed, read by index, an element taken from the
@@ -757,7 +996,7 @@ PHP_FUNCTION(own_t_made)
 PHP_FUNCTION(own_t_process_memory)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	struct { char *path; } stream = {pestrdup("tcp://db.internal:5432", 1)};
+	struct { char *path; } stream = {php_path("tcp://db.internal:5432")};
 	mem_drop_persistent(stream.path);
 	mem_drop_persistent(stream.path);          // nothing to free
 	RETURN_BOOL(stream.path == NULL);
@@ -809,6 +1048,10 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_host, one_arg)
 	PHP_FE(own_t_json, one_arg)
 	PHP_FE(own_t_memory, two_args)
+	PHP_FE(own_t_libc, two_args)
+	PHP_FE(own_t_moves, no_args)
+	PHP_FE(own_t_off_thread, no_args)
+	PHP_FE(own_t_libc_held, no_args)
 	PHP_FE(own_t_list, two_args)
 	PHP_FE(own_t_list_forget, no_args)
 	PHP_FE(own_t_buffer, two_args)

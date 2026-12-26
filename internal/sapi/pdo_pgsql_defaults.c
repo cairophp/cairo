@@ -37,6 +37,7 @@
 #include "pdo_persistent.h"
 #include "pdo_transactions.h"
 #include "pgsql_kept.h"
+#include "own.h"
 
 // pdo_pgsql's PDO_PGSQL_ATTR_DISABLE_PREPARES, the first attribute of a driver
 // since PHP 5.6; its header is not installed.
@@ -82,13 +83,13 @@ static ZEND_NAMED_FUNCTION(cairo_ext_get_notify)
 // fiber. Made from the first connection, the same for all.
 static struct pdo_dbh_methods pgsql_methods;
 static const struct pdo_dbh_methods *pgsql_orig_methods;
-static zend_function_entry *pgsql_ext_methods;
+static LIBC_MEM(zend_function_entry) pgsql_ext_methods;   // for the life of the process
 static pthread_mutex_t methods_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static const zend_function_entry *driver_methods(pdo_dbh_t *dbh, int kind)
 {
-	return kind == PDO_DBH_DRIVER_METHOD_KIND_DBH && pgsql_ext_methods != NULL
-		? pgsql_ext_methods
+	return kind == PDO_DBH_DRIVER_METHOD_KIND_DBH && libc_mem_count(pgsql_ext_methods) > 0
+		? libc_mem_of(pgsql_ext_methods)
 		: pgsql_orig_methods->get_driver_methods(dbh, kind);
 }
 
@@ -102,16 +103,16 @@ static void copy_driver_methods(pdo_dbh_t *dbh)
 	while (orig != NULL && orig[n].fname != NULL) {
 		n++;
 	}
-	if (n > 0) {
-		zend_function_entry *copy = pemalloc(sizeof(*copy) * (n + 1), 1);
-		memcpy(copy, orig, sizeof(*copy) * (n + 1));
+	// With no memory for the copy, the driver's own methods stay.
+	if (n > 0 && libc_mem_new(pgsql_ext_methods, n + 1)) {
+		libc_mem_write(pgsql_ext_methods, 0, orig, n + 1);
 		for (size_t i = 0; i < n; i++) {
-			if (strcmp(copy[i].fname, "pgsqlGetNotify") == 0) {
-				orig_ext_get_notify = copy[i].handler;
-				copy[i].handler = cairo_ext_get_notify;
+			zend_function_entry *method = &libc_mem_at(pgsql_ext_methods, i);
+			if (strcmp(method->fname, "pgsqlGetNotify") == 0) {
+				orig_ext_get_notify = method->handler;
+				method->handler = cairo_ext_get_notify;
 			}
 		}
-		pgsql_ext_methods = copy;
 	}
 	pgsql_methods = *dbh->methods;
 	pgsql_methods.get_driver_methods = driver_methods;
@@ -222,7 +223,7 @@ static zend_result wrap_pdo(void)
 	orig_commit = wrap(pdo, ZEND_STRL("commit"), NULL, cairo_pdo_commit_transaction);
 	orig_rollback = wrap(pdo, ZEND_STRL("rollback"), NULL, cairo_pdo_roll_back);
 	zend_class_entry *ce;
-	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
+	EACH_PTR(CG(class_table), ce) {
 		if (ce != pdo && ce->type == ZEND_INTERNAL_CLASS && instanceof_function(ce, pdo)) {
 			wrap(ce, ZEND_STRL("__construct"), orig_construct, cairo_pdo_construct);
 			wrap(ce, ZEND_STRL("connect"), orig_connect, cairo_pdo_connect);
@@ -230,7 +231,7 @@ static zend_result wrap_pdo(void)
 			wrap(ce, ZEND_STRL("commit"), orig_commit, cairo_pdo_commit_transaction);
 			wrap(ce, ZEND_STRL("rollback"), orig_rollback, cairo_pdo_roll_back);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	zend_class_entry *pg = zend_hash_str_find_ptr(CG(class_table), ZEND_STRL("pdo\\pgsql"));
 	if (pg != NULL) {
 		orig_get_notify = wrap(pg, ZEND_STRL("getnotify"), NULL, cairo_get_notify);

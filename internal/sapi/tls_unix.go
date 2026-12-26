@@ -40,11 +40,15 @@ type tlsOptions struct {
 	MaxProto        int    `json:"max_proto_version"`
 	ALPN            string `json:"alpn_protocols"` // comma-separated
 	Unsupported     string `json:"unsupported"`    // an option that Go cannot follow: no handshake
+	Refused         string `json:"refused"`        // a file name that PHP would not read, and why (go_paths.c): no handshake
 }
 
 func (o tlsOptions) config(host string) (*tls.Config, error) {
 	if o.Unsupported != "" {
 		return nil, fmt.Errorf("the ssl option %q is not supported by Cairo's TLS", o.Unsupported)
+	}
+	if o.Refused != "" {
+		return nil, errors.New(o.Refused)
 	}
 	name := o.PeerName
 	if name == "" {

@@ -4,9 +4,9 @@ PHP_VERSION ?= 8.6.1
 PHP_CONFIG ?= $(PHP_PREFIX)/bin/php-config
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-# The Mercure hub (AGPL-3.0) is linked in with what it needs to take clients
-# of the protocol before 1.0. `make build TAGS=nomercure` leaves the hub out.
-TAGS ?= deprecated_topic,deprecated_claim
+# Go build tags: `make build TAGS=rust` links a library of native functions
+# written in Rust (cmd/cairo/rust.go).
+TAGS ?=
 
 export CGO_ENABLED = 1
 # Go's build cache does not see PHP's headers change: the version in the
@@ -28,9 +28,7 @@ build:
 
 test:
 	go vet -tags "$(TAGS)" ./...
-	go vet -tags nomercure ./...
 	go test -tags "$(TAGS)" ./... -count=1 -v
-	go test -tags nomercure ./internal/mercurehub -count=1
 
 # The Go modules with a known vulnerability (vuln.go.dev) that Cairo's code
 # reaches. CI runs it; a finding there means a module needs its fixed version.
@@ -49,7 +47,7 @@ php:
 
 # One static binary (musl, PHP and its extensions linked in) in dist/cairo. Needs Docker.
 static:
-	docker build -f Dockerfile.static --build-arg CAIRO_VERSION=$(VERSION) --build-arg CAIRO_TAGS=$(TAGS) --output dist .
+	docker build -f Dockerfile.static --build-arg CAIRO_VERSION=$(VERSION) --output dist .
 
 # Regenerate stubs/cairo.php (Cairo's PHP API for IDEs) from the PHP files of the core and the extensions.
 stubs:

@@ -166,6 +166,6 @@ always did.
 ## Where to go next
 
 - The details of classic mode, what a script gets, and the numbers against
-  PHP-FPM and FrankenPHP: [Classic mode](classic.md).
+  other servers: [Classic mode](classic.md).
 - Laravel and Symfony apps run faster in [isolated mode](choose-a-mode.md)
   than in classic: [Laravel](laravel.md), [Symfony](symfony.md).

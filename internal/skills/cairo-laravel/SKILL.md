@@ -296,8 +296,8 @@ cairo php artisan octane:reload --server=cairo           # after a deploy
 | `--binary` | `cairo` on `PATH` | the binary |
 
 - **Isolated** (default): each thread boots the app and runs one request at
-  a time; Octane's listeners flush state between requests, as on Swoole,
-  RoadRunner and FrankenPHP. Everything Octane documents about state
+  a time; Octane's listeners flush state between requests, as on its
+  other servers. Everything Octane documents about state
   (singletons holding the request, static caches) applies.
 - **Fibers**: served by the runtime above (installed with the driver), so
   its world model, pools, `warm` (from `config/cairo.php` if present) and

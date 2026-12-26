@@ -262,8 +262,8 @@ rounds of 8 s):
 | a post | 54.8 req/s | 57.6 | 61.1 |
 
 PHP-FPM runs a PHP built without thread safety (NTS), which a threaded server
-such as Cairo or FrankenPHP cannot use; that is likely part of its lead, but
-it was not measured apart.
+such as Cairo cannot use; that is likely part of its lead, but it was not
+measured apart.
 
 ## Classic, isolated or fibers
 

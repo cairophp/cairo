@@ -355,7 +355,6 @@ COPY --chown=cairo:cairo . /app
 | `--with module@version` | Adds a Go module too: Go and Rust functions live in one binary |
 | `-o FILE` | Where the binary is written |
 | `--strict` | Builds nothing when a crate of your `Cargo.lock`, or a Go module, has a known vulnerability |
-| `--mercure` | Links the [Mercure hub](mercure.md) in. A binary of the builder has none otherwise, as for Go modules |
 
 There is an image with Rust for each PHP that a release ships, on musl
 (`0.19-php8.6-rust`) and on glibc (`0.19-php8.6-gnu-rust`), for amd64 and

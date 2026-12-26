@@ -7,10 +7,6 @@ the extensions are inside the binary
 that Cairo supports, 8.3, 8.4, 8.5 and 8.6, and the plain tags have the
 newest of them.
 
-The binary contains the [Mercure hub](mercure.md), which is licensed under
-the AGPL-3.0 and not, like Cairo, under Apache-2.0. The licenses are in the
-image, in `/usr/share/licenses/cairo`.
-
 | Tag | What it follows |
 |---|---|
 | `0.19.0` | That release with the newest PHP, never moved |

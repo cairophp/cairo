@@ -321,8 +321,7 @@ export CAIRO_PHP_CLI=/usr/bin/php     # a path, or a name on PATH
 cairo php artisan horizon             # runs /usr/bin/php artisan horizon
 ```
 
-This is how servers that keep PHP's command line apart from the server
-work, FrankenPHP's image among them. It applies to `cairo php`, to the
+It applies to `cairo php`, to the
 [name `php`](#the-name-php) and to the commands that PHP code starts through
 `PHP_BINARY`. The process becomes that PHP: the arguments, the signals and
 the exit status are its own. The server is not affected: `cairo serve`

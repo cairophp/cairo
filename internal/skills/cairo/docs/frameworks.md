@@ -53,8 +53,7 @@ installed. Which apps were tested, and how: [Compatibility](compatibility.md).
 
 ## Symfony, through its front controller
 
-A Symfony app needs no `server.php`. Install the runtime package, as for
-FrankenPHP's `runtime/frankenphp-symfony`:
+A Symfony app needs no `server.php`. Install the runtime package:
 
 ```sh
 composer require cairophp/symfony-runtime
@@ -120,7 +119,7 @@ Symfony resets the services that hold a request's state (`kernel.reset`)
 before its next request. Each kernel has its own container and its own
 database connection, so `in_flight` bounds what a thread holds; requests
 beyond it wait for a place. In isolated mode one kernel serves the requests
-of its thread one after another, as under FrankenPHP's worker mode.
+of its thread one after another.
 
 In both modes a request runs on when its client leaves, as under PHP-FPM,
 until its `timeout`: a wait that ended with the client would cut the

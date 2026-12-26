@@ -1,8 +1,8 @@
 # A Laravel app on Cairo, through Octane
 
 Laravel runs on Cairo through [Laravel Octane](https://laravel.com/docs/octane)
-and the `cairophp/laravel-octane` driver, like it runs on FrankenPHP, Swoole
-or RoadRunner: your app boots once per thread and serves many requests. You
+and the `cairophp/laravel-octane` driver, like it runs on Swoole or
+RoadRunner: your app boots once per thread and serves many requests. You
 will serve a new Laravel app, make a page call two services at once with
 `Octane::concurrently()`, try fiber mode, serve the app without Octane, and
 run the queue worker and the scheduler on the same binary.
@@ -84,7 +84,7 @@ cairo php artisan octane:start --server=cairo --workers=4
 curl 127.0.0.1:8000/dashboard        # "took_ms": about 300, not 600
 ```
 
-On FrankenPHP and RoadRunner `concurrently()` runs the closures one after
+On RoadRunner `concurrently()` runs the closures one after
 another; on Swoole each is serialized and sent to a task worker. On Cairo
 they run inside the request, as fibers of it, with the request's own app
 and container, so a closure may use anything the request can.

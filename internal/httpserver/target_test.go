@@ -26,7 +26,7 @@ func (p *seenPHP) DispatchLent(ctx context.Context, ev wire.Event) ([]byte, []by
 
 func declared(t *testing.T, decl Declaration, php Dispatcher) http.Handler {
 	t.Helper()
-	h, _, err := decl.handler(php, slog.New(slog.DiscardHandler), nil, newIntake(defaultInputs, 0, 0))
+	h, err := decl.handler(php, slog.New(slog.DiscardHandler), nil, newIntake(defaultInputs, 0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

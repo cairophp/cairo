@@ -233,19 +233,6 @@ $http->get('/feed', fn (): Response => Response::eventsFrom(['news']))->noTimeou
   stored. A listener whose queue (64) is full is dropped.
 - On server stop sockets close with 1001.
 
-## Mercure hub (`/.well-known/mercure`)
-
-```php
-$key = getenv('MERCURE_KEY');
-$http->mercure()->publicUrls(['https://example.com'])
-     ->issuer('https://example.com', publisher: $key, subscriber: $key)
-     ->anonymous();
-mercure_publish("https://example.com/books/{$id}", json_encode($book), private: false);
-```
-
-The hub is AGPL-3.0 (in the release binaries and image). Builder-made
-binaries leave it out unless `--mercure`.
-
 ## HTTPS and HTTP/2
 
 ```php

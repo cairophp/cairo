@@ -2,9 +2,7 @@ package test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -81,30 +79,5 @@ func TestWebSocketTextIsUTF8(t *testing.T) {
 	}
 	if resp == nil || resp.StatusCode != http.StatusInternalServerError {
 		t.Errorf("the handshake of a handler that asks for 2 GiB: %v", err)
-	}
-}
-
-// A hub takes a number of subscribers and no more, and one that the app
-// gave no limit takes 10,000.
-func TestMercureSubscriberLimit(t *testing.T) {
-	base, _ := runMercure(t, "MERCURE_LIMIT=2")
-	subscribe(t, base, match(newsTopic), "")
-	subscribe(t, base, match(newsTopic), "")
-	resp, err := http.Get(base + "/.well-known/mercure?" + match(newsTopic))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("the third subscriber of a hub that takes two: status %d, want 429", resp.StatusCode)
-	}
-
-	out, err := exec.Command(cairoBin, "php", "-r",
-		`echo json_encode((new Cairo\App())->http('127.0.0.1:0')->mercure()->anonymous()->spec());`).Output()
-	var spec struct {
-		Total int `json:"max_subscriptions"`
-	}
-	if err != nil || json.Unmarshal(out, &spec) != nil || spec.Total != 10000 {
-		t.Errorf("a hub without limits() declares %s (%v), want max_subscriptions 10000", out, err)
 	}
 }

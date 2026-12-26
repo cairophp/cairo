@@ -35,7 +35,6 @@
 #                   extensions has a known vulnerability (govulncheck, cargo
 #                   audit, Packagist's advisories), or when one could not be
 #                   looked for; without it they are reported
-#   --mercure       link the Mercure hub in, which is AGPL-3.0
 #
 # The image has the libraries, PHP and Cairo's source of its release, so the
 # build is scripts/build-static.sh on that source: Cairo is the main module,
@@ -43,7 +42,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: cairo-build [fetch] [--extensions cairo.lock] [--with module@version|directory]... [--with-rust directory] [--strict] [--mercure] -o FILE" >&2
+  echo "usage: cairo-build [fetch] [--extensions cairo.lock] [--with module@version|directory]... [--with-rust directory] [--strict] -o FILE" >&2
   exit 2
 }
 
@@ -58,7 +57,6 @@ rust=""
 lock=""
 out=""
 check=report
-tags=nomercure
 while [ $# -gt 0 ]; do
   case "$1" in
     --with | -o | --extensions)
@@ -79,7 +77,6 @@ while [ $# -gt 0 ]; do
       rust="$2"
       shift 2 ;;
     --strict) check=strict; shift ;;
-    --mercure) tags=deprecated_topic,deprecated_claim; shift ;;
     *) usage ;;
   esac
 done
@@ -196,8 +193,5 @@ if [ "$(id -u)" = 0 ]; then
   as_builder
 fi
 
-if [ "$tags" != nomercure ]; then
-  echo "cairo-build: the Mercure hub (AGPL-3.0) is linked in: read its license before you give this binary, or a service that it runs, to others (third_party/NOTICES)" >&2
-fi
-STAGE="$stage" PHP_EXT_LOCK="$lock" GO_MODULES="${modules[*]-}" RUST_MODULE="$rust" GO_VULNCHECK="$check" CAIRO_TAGS="$tags" \
+STAGE="$stage" PHP_EXT_LOCK="$lock" GO_MODULES="${modules[*]-}" RUST_MODULE="$rust" GO_VULNCHECK="$check" \
   exec "$(dirname "$(readlink -f "$0")")/build-static.sh" "$CAIRO_PHP_VERSION" ${out:+"$out"}

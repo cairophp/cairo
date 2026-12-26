@@ -110,9 +110,6 @@ another compiler or another PHP, or when a function of PHP is not the code
 that was counted, so a build that changes PHP (`PHP_VERSION`,
 `EXTRA_EXTENSIONS`) takes none. `cairo version` names the profile that a
 binary's PHP was compiled with.
-Both builds link in the [Mercure hub](mercure.md), which is AGPL-3.0;
-`make build TAGS=nomercure` and `--build-arg CAIRO_TAGS=nomercure`
-[leave it out](mercure.md#a-binary-without-the-hub).
 The first build takes about 15 minutes, nearly all of it ICU and PHP. Docker
 keeps those in their own layer, so later builds only compile Cairo, until
 `PHP_VERSION` or the script changes. Outside Docker, set `WORK` to a fixed

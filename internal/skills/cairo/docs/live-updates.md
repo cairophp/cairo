@@ -179,8 +179,10 @@ for.
 Topics live in the process: a message reaches the clients of this server
 only, and a client that was not connected when it was published does not
 get it. For history, so that a client that comes back gets what it missed,
-for updates only some users may see, and for other programs that publish,
-use the [Mercure hub](mercure-notifications.md).
+and for other programs that publish, keep the messages in a store that all
+of them reach (a table, a Redis stream) and send them with
+`Response::events()`. For updates only some users may see, check who asks
+before the handler names the topic.
 
 ## 4. Which one to use
 
@@ -190,7 +192,6 @@ use the [Mercure hub](mercure-notifications.md).
 | Events that differ per client (progress of its own job, its own prices) | `Response::events()` | a fiber, about 50 KB, no CPU while it waits |
 | The same events for many clients | `Response::eventsFrom()` and `Topic::publish()` | no fiber; Go writes the events |
 | Two-way messages (chat, games, collaboration) | [WebSockets](chat-room.md) | a fiber, or none for what topics deliver |
-| History for clients that come back, private updates, other programs that publish | [Mercure](mercure-notifications.md) | none in PHP |
 
 ## Where to go next
 

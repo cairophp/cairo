@@ -19,6 +19,7 @@
 #include <php.h>
 
 #include "hardlimit.h"
+#include "own.h"
 
 // What reporting the error may allocate: the heap is at its limit.
 #define ROOM (4 << 20)

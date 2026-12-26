@@ -670,7 +670,6 @@ void cairo_worlds_shutdown(void)
 
 void cairo_worlds_request_end(void)
 {
-	cairo_world_repeats_request_end();
 	enabled = false;
 	runtime_dir = NULL;
 	slots = NULL;

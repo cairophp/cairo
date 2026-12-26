@@ -19,12 +19,14 @@
 
 #include "world_repeats.h"
 #include "worlds.h"
+#include "own.h"
 
 static zif_handler orig_wrapper, orig_filter, orig_alias;
 
 // Per thread, in its PHP request's memory: the class each name was
 // registered for since the thread has worlds. NULL until the first one.
-static __thread HashTable *wrappers, *filters;
+REQUEST_PTR(HashTable *, wrappers);
+REQUEST_PTR(HashTable *, filters);
 
 static zend_class_entry *class_named(const zval *name)
 {
@@ -48,8 +50,7 @@ static void remember(HashTable **seen, const zval *name, const zval *class)
 		return;
 	}
 	if (*seen == NULL) {
-		ALLOC_HASHTABLE(*seen);
-		zend_hash_init(*seen, 8, NULL, NULL, 0);
+		table_new(seen, 8, NULL);
 	}
 	zend_hash_update_ptr(*seen, Z_STR_P(name), ce);
 }
@@ -127,22 +128,8 @@ void cairo_world_repeats_startup(void)
 	orig_alias = wrap(ZEND_STRL("class_alias"), cairo_class_alias);
 }
 
-static void forget(HashTable **seen)
-{
-	if (*seen != NULL) {
-		zend_hash_destroy(*seen);
-		FREE_HASHTABLE(*seen);
-		*seen = NULL;
-	}
-}
-
 void cairo_world_repeats_shutdown(void)
 {
-	forget(&wrappers);
-	forget(&filters);
-}
-
-void cairo_world_repeats_request_end(void)
-{
-	wrappers = filters = NULL;
+	table_drop(&wrappers);
+	table_drop(&filters);
 }

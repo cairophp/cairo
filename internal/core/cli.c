@@ -36,6 +36,7 @@
 #include "module.h"
 #include "sighandlers.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 #define CLI_STDIN_NAME "Standard input code"
 
@@ -102,6 +103,15 @@ static void cli_register_variables(zval *track_vars_array)
 	php_register_variable("DOCUMENT_ROOT", "", track_vars_array);
 }
 
+// A text for a field of PHP's that is not const: the ini lines before PHP
+// 8.3, the script's path, php.ini's path and the binary's in every version.
+static char *for_php(const char *text)
+{
+	// unsafe: PHP reads the texts it is given through here and never writes
+	// them.
+	return unsafe_not_const(text);
+}
+
 static void cli_log_message(const char *message, int syslog_type)
 {
 	fprintf(stderr, "%s\n", message);
@@ -110,8 +120,11 @@ static void cli_log_message(const char *message, int syslog_type)
 static void cli_ini_defaults(HashTable *configuration_hash)
 {
 	cairo_shared_ini_defaults(configuration_hash);
-	zval on;
-	ZVAL_NEW_STR(&on, zend_string_init("1", 1, 1));
+	OWN_STR(one);
+	str_new(&one, zend_string_init, "1", 1, 1);
+	zval on;   // the table's from here on
+	ZVAL_UNDEF(&on);
+	val_set_str(&on, &one);
 	zend_hash_str_update(configuration_hash, "display_errors", sizeof("display_errors") - 1, &on);
 }
 
@@ -296,7 +309,7 @@ static int cli_request(const cairo_cli_options *o, const char *script, int argc,
 	SG(options) |= SAPI_OPTION_NO_CHDIR;
 	SG(request_info).argc = argc;
 	SG(request_info).argv = argv;
-	SG(request_info).path_translated = script != NULL && VCWD_REALPATH(script, real) ? real : (char *)cli_self;
+	SG(request_info).path_translated = script != NULL && VCWD_REALPATH(script, real) ? real : for_php(cli_self);
 
 	if (php_request_startup() == FAILURE) {
 		fputs("Could not startup.\n", stderr);
@@ -333,8 +346,7 @@ static int cli_request(const cairo_cli_options *o, const char *script, int argc,
 		// or nothing could wake the script. PHP unwinds the script's fiber
 		// when it destroys it, and would hand what unwinds it, which is no
 		// Throwable, to the exception handler the script set.
-		zval_ptr_dtor(&EG(user_exception_handler));
-		ZVAL_UNDEF(&EG(user_exception_handler));
+		val_drop(&EG(user_exception_handler));
 	}
 	if (has_file) {
 		zend_destroy_file_handle(&fh);
@@ -355,12 +367,12 @@ static int cli_run(cairo_cli_options *o)
 	sapi_startup(&cli_module);   // clears ini_entries; set them after
 
 	cli_module.ini_defaults = cli_ini_defaults;
-	cli_module.ini_entries = (char *)o->ini;   // not const before PHP 8.3
+	cli_module.ini_entries = for_php(o->ini);
 	cli_module.php_ini_ignore_cwd = 1;
 	cli_module.php_ini_ignore = o->ini_ignore;
-	cli_module.php_ini_path_override = (char *)o->ini_path;
+	cli_module.php_ini_path_override = for_php(o->ini_path);
 	cli_module.phpinfo_as_text = 1;
-	cli_module.executable_location = (char *)o->binary;
+	cli_module.executable_location = for_php(o->binary);
 
 	if (cli_module.startup(&cli_module) == FAILURE) {
 		return 1;

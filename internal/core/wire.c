@@ -11,6 +11,7 @@
 #include <zend_smart_str.h>
 
 #include "wire.h"
+#include "own.h"
 
 #define WIRE_MAX_DEPTH 64
 
@@ -76,7 +77,7 @@ static int read_bytes(wire_reader *r, const char **s, uint32_t *len)
 // that throws.
 static int drop(zval *out)
 {
-	zval_ptr_dtor(out);
+	val_drop(out);
 	ZVAL_NULL(out);
 	return FAILURE;
 }
@@ -127,11 +128,11 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 		}
 		// PHP's JSON scanner stops at a NUL byte past the end, so it gets
 		// its own terminated copy rather than the middle of the buffer.
-		zend_string *json = zend_string_init(s, n, 0);
+		OWN_STR(json);
+		str_new(&json, zend_string_init, s, n, 0);
 		json_error apps = APPS_JSON_ERROR;
-		int rc = php_json_decode_ex(out, ZSTR_VAL(json), n, PHP_JSON_OBJECT_AS_ARRAY, PHP_JSON_PARSER_DEFAULT_DEPTH);
+		int rc = php_json_decode_ex(out, ZSTR_VAL(str_of(&json)), n, PHP_JSON_OBJECT_AS_ARRAY, PHP_JSON_PARSER_DEFAULT_DEPTH);
 		APPS_JSON_ERROR = apps;
-		zend_string_release(json);
 		return rc;
 	}
 	case TAG_LIST:
@@ -267,7 +268,10 @@ static int put_bytes(smart_str *out, const char *s, size_t len)
 static int encode_value(smart_str *out, zval *v, int depth);
 
 // An array or the properties of a plain object: a list when the keys are
-// 0, 1, 2, ... of an array, a map otherwise, with integer keys as text.
+// 0, 1, 2, ... of an array, a map otherwise, with integer keys as text. The
+// table is held while it is walked: PHP code that runs meanwhile (a
+// JsonSerializable inside) and writes the array through a reference, or adds
+// a property, writes a copy of its own, and the walk goes on over this one.
 static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 {
 	if (depth >= WIRE_MAX_DEPTH) {
@@ -282,7 +286,7 @@ static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 	zend_ulong index;
 	zend_string *key;
 	zval *v;
-	ZEND_HASH_FOREACH_KEY_VAL_IND(ht, index, key, v) {
+	EACH_KEY_VAL_IND(ht, index, key, v) {
 		int ok = SUCCESS;
 		if (key != NULL) {
 			ok = put_bytes(out, ZSTR_VAL(key), ZSTR_LEN(key));
@@ -294,12 +298,9 @@ static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 			return FAILURE;
 		}
 		n++;
-	} ZEND_HASH_FOREACH_END();
-	char *count = ZSTR_VAL(out->s) + count_at;
-	count[0] = (char)(n & 0xff);
-	count[1] = (char)(n >> 8 & 0xff);
-	count[2] = (char)(n >> 16 & 0xff);
-	count[3] = (char)(n >> 24 & 0xff);
+	}
+	const char count[4] = {(char)(n & 0xff), (char)(n >> 8 & 0xff), (char)(n >> 16 & 0xff), (char)(n >> 24 & 0xff)};
+	text_overwrite_at(out, count_at, count, sizeof(count));
 	return SUCCESS;
 }
 
@@ -308,18 +309,15 @@ static int encode_table(smart_str *out, HashTable *ht, bool list, int depth)
 // extension knows the rules, and Go reads its text.
 static int encode_object(smart_str *out, zval *v)
 {
-	smart_str json = {0};
+	OWN_TEXT(json);
 	json_error apps = APPS_JSON_ERROR;
-	int ok = php_json_encode(&json, v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
+	int ok = php_json_encode(text_of(&json), v, PHP_JSON_UNESCAPED_SLASHES | PHP_JSON_UNESCAPED_UNICODE);
 	APPS_JSON_ERROR = apps;
-	if (ok == SUCCESS && !EG(exception) && json.s != NULL) {
-		smart_str_appendc(out, TAG_JSON);
-		ok = put_bytes(out, ZSTR_VAL(json.s), ZSTR_LEN(json.s));
-	} else {
-		ok = FAILURE;
+	if (ok != SUCCESS || EG(exception) || text_of(&json)->s == NULL) {
+		return FAILURE;
 	}
-	smart_str_free(&json);
-	return ok;
+	smart_str_appendc(out, TAG_JSON);
+	return put_bytes(out, text_span(&json));
 }
 
 static int encode_value(smart_str *out, zval *v, int depth)
@@ -349,21 +347,11 @@ static int encode_value(smart_str *out, zval *v, int depth)
 	case IS_STRING:
 		smart_str_appendc(out, TAG_STRING);
 		return put_bytes(out, Z_STRVAL_P(v), Z_STRLEN_P(v));
-	case IS_ARRAY: {
-		// Held while it is walked: PHP code that runs meanwhile (a
-		// JsonSerializable inside) and writes the array through a reference
-		// separates a copy of its own, and the walk goes on over this one.
-		HashTable *ht = Z_ARRVAL_P(v);
-		GC_TRY_ADDREF(ht);
-		int ok = encode_table(out, ht, zend_array_is_list(ht), depth);
-		zend_array_release(ht);
-		return ok;
-	}
+	case IS_ARRAY:
+		return encode_table(out, Z_ARRVAL_P(v), zend_array_is_list(Z_ARRVAL_P(v)), depth);
 	case IS_OBJECT:
 		if (Z_OBJCE_P(v) == zend_standard_class_def) {
-			// As json_encode() takes them: the table is held while it is
-			// walked, so PHP code that runs meanwhile (a JsonSerializable
-			// inside) and adds a property writes a copy of its own.
+			// As json_encode() takes them.
 			HashTable *props = zend_get_properties_for(v, ZEND_PROP_PURPOSE_JSON);
 			int ok = encode_table(out, props, false, depth);
 			zend_release_properties(props);
@@ -384,10 +372,7 @@ static int encoded(int status)
 
 int cairo_wire_encode(HashTable *args, smart_str *out)
 {
-	GC_TRY_ADDREF(args);   // held while it is walked, as in encode_value()
-	int ok = encode_table(out, args, zend_array_is_list(args), 0);
-	zend_array_release(args);
-	return encoded(ok);
+	return encoded(encode_table(out, args, zend_array_is_list(args), 0));
 }
 
 int cairo_wire_encode_value(zval *value, smart_str *out)

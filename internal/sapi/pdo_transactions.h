@@ -13,8 +13,4 @@ void cairo_pdo_begin(zif_handler begin, INTERNAL_FUNCTION_PARAMETERS);
 void cairo_pdo_commit(zif_handler commit, INTERNAL_FUNCTION_PARAMETERS);
 void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS);
 
-// Forgets the thread's PHP functions when a PHP request ends.
-// pdo_transactions.go adds it to the SAPI module.
-extern const cairo_extension cairo_pdo_transactions;
-
 #endif

@@ -23,17 +23,21 @@
 #include "copied_layouts.h"
 #include "extension.h"
 #include "pdo_transactions.h"
+#include "own.h"
 
 // Cairo\Internal\Transactions::began(), ::ended() and ::rollBack() of the
-// thread's PHP request, looked up on first use.
-static __thread zend_function *began_fn, *ended_fn, *rollback_fn;
+// thread's PHP request, looked up on first use: functions of the request's
+// classes, forgotten with it.
+REQUEST_PTR(zend_function *, began_fn);
+REQUEST_PTR(zend_function *, ended_fn);
+REQUEST_PTR(zend_function *, rollback_fn);
 
 static zend_function *method(zend_function **cached, const char *name, size_t len)
 {
 	if (*cached == NULL) {
-		zend_string *class = zend_string_init(ZEND_STRL("Cairo\\Internal\\Transactions"), 0);
-		zend_class_entry *ce = zend_lookup_class(class);
-		zend_string_release(class);
+		OWN_STR(class);
+		str_set_lit(&class, "Cairo\\Internal\\Transactions");
+		zend_class_entry *ce = zend_lookup_class(str_of(&class));
 		if (ce != NULL) {
 			*cached = zend_hash_str_find_ptr(&ce->function_table, name, len);
 		}
@@ -54,10 +58,10 @@ static void tell(zend_function **cached, const char *name, size_t len, INTERNAL_
 	}
 	zend_function *fn = method(cached, name, len);
 	if (fn != NULL) {
-		zval ret;
-		ZVAL_UNDEF(&ret);
-		zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, ZEND_THIS, NULL);
-		zval_ptr_dtor(&ret);
+		OWN_ARGS(args, 1);
+		OWN_VAL(ret);
+		val_share(arg(args, 0), ZEND_THIS);
+		own_call_known(fn, NULL, args, &ret);
 	}
 }
 
@@ -124,23 +128,16 @@ void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS)
 		? NULL
 		: method(&rollback_fn, ZEND_STRL("rollback"));
 	if (fn != NULL) {
-		zval ret;
-		ZVAL_UNDEF(&ret);
-		zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, ZEND_THIS, NULL);
-		if (EG(exception) != NULL) {
-			zval_ptr_dtor(&ret);
+		OWN_ARGS(args, 1);
+		OWN_VAL(ret);
+		val_share(arg(args, 0), ZEND_THIS);
+		if (!own_call_known(fn, NULL, args, &ret)) {
 			RETURN_THROWS();
 		}
-		if (Z_TYPE(ret) != IS_NULL) {
-			RETURN_COPY_VALUE(&ret);
+		if (Z_TYPE_P(val_of(&ret)) != IS_NULL) {
+			val_move(return_value, &ret);
+			return;
 		}
 	}
 	rollback(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
-
-static void pdo_transactions_request_end(void)
-{
-	began_fn = ended_fn = rollback_fn = NULL;   // functions of the request's classes
-}
-
-const cairo_extension cairo_pdo_transactions = {.request_end = pdo_transactions_request_end};

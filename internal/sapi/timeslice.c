@@ -18,6 +18,7 @@
 #include "last_errors.h"
 #include "sched_batch.h"
 #include "timeslice.h"
+#include "own.h"
 
 // By thread id: ASKED by the watcher, taken by the thread, or left for the
 // watcher to ask again: REFUSED where the fiber cannot give way for a
@@ -459,15 +460,14 @@ void cairo_timeslice_stop(void)
 // Cairo's own: whether it did.
 static bool give_way(zend_string *file)
 {
-	zval fn, ret, args[2];
-	ZVAL_STRING(&fn, "Cairo\\Internal\\endSlice");
+	OWN_ARGS(args, 2);
+	OWN_VAL(ret);
 	if (file != NULL) {
-		ZVAL_STR_COPY(&args[0], file);
+		val_set_str_shared(arg(args, 0), file);
 	} else {
-		ZVAL_NULL(&args[0]);
+		ZVAL_NULL(arg(args, 0));
 	}
-	ZVAL_DOUBLE(&args[1], (double)slice_ns / 1e9);
-	ZVAL_UNDEF(&ret);
+	ZVAL_DOUBLE(arg(args, 1), (double)slice_ns / 1e9);
 	int tid = cairo_thread_id();
 	// The fiber can be anywhere, also between a call and the read of its
 	// error: the state of that error goes with it. With no memory to keep
@@ -476,7 +476,7 @@ static bool give_way(zend_string *file)
 	if (own != NULL) {
 		gave_way = EG(current_fiber_context);
 		atomic_fetch_add(&behind[tid], 1);
-		call_user_function(NULL, NULL, &fn, &ret, 2, args);
+		own_call("Cairo\\Internal\\endSlice", args, &ret);
 		atomic_fetch_sub(&behind[tid], 1);
 		// A fiber that PHP destroys while it waits comes back here to
 		// unwind, inside whatever code let go of it: the thread's state is
@@ -484,11 +484,7 @@ static bool give_way(zend_string *file)
 		zend_fiber *fiber = EG(active_fiber);
 		cairo_last_errors_end(own, fiber == NULL || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED) == 0);
 	}
-	bool gave = Z_TYPE(ret) == IS_TRUE;
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&args[0]);
-	zval_ptr_dtor(&ret);
-	return gave;
+	return Z_TYPE_P(val_of(&ret)) == IS_TRUE;
 }
 
 // What the thread says of a slice it did not end.

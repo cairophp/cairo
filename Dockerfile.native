@@ -24,7 +24,6 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG CAIRO_VERSION=dev
-ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 # The struct layouts that Cairo copied from PHP's extensions are those of
 # this image's PHP (internal/sapi/copied_layouts.h), by its own source.
 # pdo_pgsql is added to the image below, so this PHP's own configuration
@@ -32,7 +31,7 @@ ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 # are compared whatever this PHP has.
 RUN scripts/check-layouts.sh /usr/local/bin/php-config /usr/src/php.tar.xz -DHAVE_PDO_PGSQL
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" TAGS="$CAIRO_TAGS" \
+    make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" \
     && CGO_ENABLED=0 go build -trimpath -o bin/cairo-ext ./scripts/cairo-ext
 
 FROM ${PHP_IMAGE}
@@ -55,9 +54,8 @@ RUN ln -s cairo /usr/local/bin/cairo-runtime
 COPY --from=build /src/bin/cairo-ext /usr/local/bin/cairo-ext
 ENV CAIRO_PHP_VERSION=${PHP_VERSION}
 LABEL io.cairophp.cairo-ext="1"
-# The licenses of what the binary contains: Cairo's own (Apache-2.0) and the
-# Mercure hub's (AGPL-3.0), which asks that its text goes with it. PHP's own
-# is the base image's.
+# The licenses of what the binary contains: Cairo's own (Apache-2.0) and
+# those of the other code in it. PHP's own is the base image's.
 COPY LICENSE NOTICE /usr/share/licenses/cairo/
 COPY third_party /usr/share/licenses/cairo/third_party
 WORKDIR /app

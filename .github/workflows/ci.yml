@@ -319,9 +319,9 @@ jobs:
   # from Go's proxy, one from a directory, which brings the functions of
   # test/native_test.go, the Rust library of test/native_rust_test.go and
   # the PHP extensions of test/testdata/ext.
-  # The whole suite then runs against that binary, which has no Mercure hub
-  # (its tests skip). On arm64 the images are built and no more: the build
-  # of the one with Rust links the example's library and runs the binary.
+  # The whole suite then runs against that binary. On arm64 the images are
+  # built and no more: the build of the one with Rust links the example's
+  # library and runs the binary.
   builder:
     name: builder (${{ matrix.libc }}${{ matrix.arch == 'arm64' && ', arm64' || '' }})
     needs: versions
@@ -464,8 +464,6 @@ jobs:
           test "$(dist/cairo php -r 'echo Native\Rprobe\add(2, 3);')" = "5"
           # cargo built in the image, not in the app's directory.
           test ! -e test/testdata/rustfuncs/target
-          # No Mercure hub in a binary of the builder's unless --mercure asks.
-          test "$(dist/cairo php -r 'echo function_exists("mercure_publish") ? "hub" : "none";')" = "none"
           # Go, Rust and PHP extensions in one binary.
           test "$(dist/cairo version | grep -c '^  extension ')" = 4
           test "$(dist/cairo php -r 'echo hello_world();')" = "hello 1"

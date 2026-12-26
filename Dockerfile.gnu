@@ -57,7 +57,6 @@ ARG CAIRO_VERSION=dev
 ENV CAIRO_PHP_VERSION=$PHP_VERSION CAIRO_VERSION=$CAIRO_VERSION
 
 FROM source AS build
-ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 RUN --mount=type=cache,target=/root/.cache/go-build scripts/build-static.sh "$CAIRO_PHP_VERSION" /out/cairo
 
 # The builder, ghcr.io/cairophp/cairo-builder:0.19-php8.6-gnu: this build's
@@ -114,7 +113,6 @@ USER root
 # .github/workflows/pgo-profile.yml makes a release's. The training has no
 # network: what shapes the profile is in this build before it starts.
 FROM source AS pgo-train
-ARG CAIRO_TAGS=deprecated_topic,deprecated_claim
 ARG PHP_PGO=""
 RUN --mount=type=cache,target=/root/.cache/go-build \
     if [ "$PHP_PGO" != generate ]; then echo "the stage pgo-train needs --build-arg PHP_PGO=generate" >&2; exit 1; fi; \

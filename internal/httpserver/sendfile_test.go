@@ -106,7 +106,7 @@ func TestSentFilesBesideAPublicDir(t *testing.T) {
 		PublicDir: public,
 	}
 	php := &fakePHP{header: http.Header{"X-Sendfile": {filepath.Join(dir, "report.txt")}}}
-	h, _, err := decl.handler(php, slog.New(slog.DiscardHandler), nil, newIntake(defaultInputs, 0, 0))
+	h, err := decl.handler(php, slog.New(slog.DiscardHandler), nil, newIntake(defaultInputs, 0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

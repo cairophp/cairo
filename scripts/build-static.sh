@@ -62,9 +62,6 @@
 #                       extensions in WORK first, whose modules it lists
 #                       ($WORK/php-modules.txt)
 #   CAIRO_VERSION       what `cairo version` prints (default: dev)
-#   CAIRO_TAGS          Go build tags (default: deprecated_topic,deprecated_claim,
-#                       which the Mercure hub needs for clients of the protocol
-#                       before 1.0; nomercure leaves the hub out)
 #   GO_MODULES          Go modules compiled in, the code of an app that registers
 #                       native functions: each as module@version or the
 #                       absolute path of its directory, separated by spaces
@@ -569,7 +566,7 @@ fi
 layouts="$PHP_ARCHIVE"
 if [ -d "${PHP_SRC:-}" ]; then layouts="$PHP_SRC"; fi
 scripts/check-layouts.sh "$PHP_CONFIG" "$layouts" -I"$DEPS/include" -I"$DEPS/include/libxml2"
-TAGS="netgo,osusergo,${CAIRO_TAGS:-deprecated_topic,deprecated_claim}"
+TAGS="netgo,osusergo"
 # A PHP that counts needs gcc's counting library, and a binary that writes the
 # counts as it ends (cmd/cairo/pgo_generate.go): a process that Go ends runs
 # none of libc's exit handlers, which is where gcc has them written.
@@ -593,7 +590,7 @@ fi
 # in WORK, and the look for vulnerabilities was made.
 fetch_key() {
   printf '%s\n' "php $PHP_VERSION" "modules ${GO_MODULES:-}" "rust ${RUST_MODULE:-}" \
-    "check ${GO_VULNCHECK:-}" "tags ${CAIRO_TAGS:-}"
+    "check ${GO_VULNCHECK:-}"
   if [ -n "${PHP_EXT_LOCK:-}" ]; then sha256sum < "$PHP_EXT_LOCK"; fi
   if [ -n "${RUST_MODULE:-}" ]; then sha256sum < "$RUST_MODULE/Cargo.lock"; fi
 }

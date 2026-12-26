@@ -23,8 +23,8 @@ when `server.php` runs.
 the internet is safe without a proxy in front: without them, a client that
 sends its head one byte at a time, or that opens connections and leaves
 them, keeps them open for as long as it likes (slowloris). A connection that
-is streaming an answer, a WebSocket or a [Mercure](mercure.md) subscription is
-not idle, and neither limit ends it.
+is streaming an answer and a WebSocket are not idle, and neither limit ends
+them.
 
 Without a `write` timeout no answer has a time for the whole of it, so a
 large download to a slow client is not cut. A client that stops reading is

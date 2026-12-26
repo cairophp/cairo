@@ -37,6 +37,18 @@ change the PHP API; patch versions do not.
   what it got. Measured in a server under load: 2.5 µs of a Symfony page's
   request before and 1.2 now.
 
+### Removed
+
+- **The Mercure hub.** `$http->mercure()`, the class `Cairo\Http\Mercure`
+  and `mercure_publish()` are gone, with the build tag `nomercure`, the
+  build argument `CAIRO_TAGS` and the option `--mercure` of the builder. No
+  code under the AGPL-3.0 is in a binary of Cairo any more, and 15 Go
+  modules fewer are. A `server.php` that calls `$http->mercure()` fails at
+  start. Topics (`Topic::publish()`, `Response::eventsFrom()`,
+  `WebSocket::subscribe()`) are Cairo's own way to live updates that hold no
+  fiber; an app that needs the Mercure protocol runs a hub as a server of
+  its own.
+
 ### Fixed
 
 - **Code that runs while a PHP request shuts down after a fatal error finds
@@ -2734,7 +2746,7 @@ to `0.7`.
 
 ## [0.6.0] - 2026-11-26
 
-Cairo now does what PHP-FPM, FrankenPHP and RoadRunner do, in one binary.
+Cairo now does what other PHP servers do, in one binary.
 It serves a folder of scripts (WordPress) as PHP-FPM does, with no
 declaration and as fast: `cairo serve public/`. It streams answers and
 serves WebSockets, topics and a Mercure hub, speaks HTTPS and HTTP/2 with
@@ -2809,11 +2821,10 @@ Update the stubs package to `^0.6`, and the image tag to `0.6`.
 - The Mercure hub. `$http->mercure()` makes a server the hub of the
   [Mercure](https://mercure.rocks) protocol at `/.well-known/mercure`: Go
   serves every subscriber, so a subscriber holds no PHP thread, fiber or
-  memory, and `mercure_publish()` publishes from PHP with one call, with the
-  parameters it has in FrankenPHP. Tokens (`issuer()`), anonymous
-  subscribers, private updates, history in a file (`history()`), the
-  subscription API and clients from before Mercure 1.0 (`compatibility(8)`)
-  are there. **The hub is the Mercure.rocks hub, which is AGPL-3.0, not
+  memory, and `mercure_publish()` publishes from PHP with one call. Tokens
+  (`issuer()`), anonymous subscribers, private updates, history in a file
+  (`history()`), the subscription API and clients from before Mercure 1.0
+  (`compatibility(8)`) are there. **The hub is the Mercure.rocks hub, which is AGPL-3.0, not
   Apache-2.0**: the released binaries and the official image contain it, and
   the build tag `nomercure` gives a binary without it (`make build
   TAGS=nomercure`). See `third_party/NOTICES` and `examples/mercure`.

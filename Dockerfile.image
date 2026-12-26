@@ -20,8 +20,8 @@ COPY --chmod=755 dist/cairo-php${PHP}-linux-${TARGETARCH} /usr/local/bin/cairo
 # Under the name cairo-runtime it is what the cairo CLI (cairophp/cli) runs:
 # the same binary, so commands written for either work in the image.
 RUN ln -s cairo /usr/local/bin/php && ln -s cairo /usr/local/bin/cairo-runtime
-# The licenses of what the binary contains: Cairo's own (Apache-2.0), PHP's,
-# and the Mercure hub's (AGPL-3.0), which asks that its text goes with it.
+# The licenses of what the binary contains: Cairo's own (Apache-2.0),
+# PHP's and those of the other code in it.
 COPY LICENSE NOTICE /usr/share/licenses/cairo/
 COPY third_party /usr/share/licenses/cairo/third_party
 WORKDIR /app

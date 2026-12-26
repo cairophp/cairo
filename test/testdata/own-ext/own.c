@@ -96,6 +96,22 @@ static zend_long push_hand(zend_long n)
 ZEND_TLS zval kept;
 ZEND_TLS int seen_at_destruct = -1;
 
+// What Go does for a C caller: memory of libc's, written where it is told,
+// or returned. Before the layer, where libc's own calls are still there.
+static void libc_message(char **out, const char *text)
+{
+	*out = strdup(text);
+}
+static char *libc_text(const char *text)
+{
+	return strdup(text);
+}
+// What PHP does for a persistent stream: its path, in memory of the process.
+static char *php_path(const char *text)
+{
+	return pestrdup(text, 1);
+}
+
 #include "../../../internal/core/own.h"
 
 static void dial(bool is_tls, zend_string *host, double timeout, zval *group, zval *return_value)
@@ -156,16 +172,6 @@ static zend_long push(zend_long n)
 	return total;
 }
 
-// What Go does for a C caller: memory of libc's, written where it is told,
-// or returned.
-static void libc_message(char **out, const char *text)
-{
-	*out = strdup(text);
-}
-static char *libc_text(const char *text)
-{
-	return strdup(text);
-}
 // unsafe: both hand over what strdup() made, and keep nothing of it.
 FILLS_LIBC(libc_message);
 MAKES_LIBC(libc_text);
@@ -757,7 +763,7 @@ PHP_FUNCTION(own_t_made)
 PHP_FUNCTION(own_t_process_memory)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	struct { char *path; } stream = {pestrdup("tcp://db.internal:5432", 1)};
+	struct { char *path; } stream = {php_path("tcp://db.internal:5432")};
 	mem_drop_persistent(stream.path);
 	mem_drop_persistent(stream.path);          // nothing to free
 	RETURN_BOOL(stream.path == NULL);

@@ -14,6 +14,12 @@
 
 static ZEND_COLD ZEND_NORETURN __attribute__((noinline, unused)) void own_fault_past_(size_t at, size_t count)
 {
+	if (tsrm_get_ls_cache() == NULL) {
+		// A thread that has no PHP has no request to end: the process ends.
+		fprintf(stderr, "cairo: C code reached for element %zu of memory that has %zu:"
+			" stopped before it was touched (a bug in Cairo, please report it)\n", at, count);
+		abort();
+	}
 	zend_error_noreturn(E_ERROR, "cairo: C code reached for element %zu of memory that has %zu:"
 		" stopped before it was touched (a bug in Cairo, please report it)", at, count);
 }
@@ -208,6 +214,23 @@ OWN_FN_ void own_mem_free_persistent_(void *memory)
 		*own_f_ = NULL; \
 		own_mem_free_persistent_(own_given_); \
 	})
+// From one field that owns memory to another, which frees what it had; the
+// first is NULL then. Both are the request's, or both the process's.
+#define OWN_MEM_MOVE_(to, from, free_fn) \
+	({ \
+		__typeof__(&(to)) own_to_ = &(to); \
+		__typeof__(&(from)) own_f_ = &(from); \
+		if (own_to_ != own_f_) { \
+			void *own_given_ = *own_to_; \
+			*own_to_ = *own_f_; \
+			*own_f_ = NULL; \
+			if (own_given_ != (void *)*own_to_) { \
+				free_fn(own_given_); \
+			} \
+		} \
+	})
+#define mem_move(to, from) OWN_MEM_MOVE_(to, from, own_mem_free_)
+#define mem_move_persistent(to, from) OWN_MEM_MOVE_(to, from, own_mem_free_persistent_)
 
 // ---- a value for PHP's input filter -----------------------------------------
 // sapi_module.input_filter takes a value in memory of the request, which it
@@ -246,6 +269,202 @@ OWN_FN_ void own_libc_end_(void *owner) { free(*(void **)owner); }
 // and was said to (FILLS_LIBC).
 #define libc_out(name, filler) \
 	(OWN_SAID_(FILLS_LIBC, filler), own_libc_end_(&(name)), (name).own_c_ = NULL, &(name).own_c_)
+
+// ---- memory of libc that this code makes ------------------------------------
+// What outlives a PHP request (a connection's table, what a thread keeps for
+// a library) and what is made where PHP's error for want of memory would be
+// a jump across a library's code (its callback) is libc's. A word that asks
+// libc for memory is true when it got it and false when there is none:
+// nothing here raises PHP's error for it.
+
+OWN_FN_ void *own_libc_zeroed_(size_t count, size_t size) { return calloc(count, size); }
+OWN_FN_ void own_libc_free_(void *memory) { free(memory); }
+// NULL when there is no memory for `count` elements, and the old memory
+// stays. Never asked for none, which realloc() may answer by freeing.
+OWN_FN_ void *own_libc_again_(void *memory, size_t count, size_t size)
+{
+	size_t bytes;
+	if (count == 0 || __builtin_mul_overflow(count, size, &bytes)) {
+		return NULL;
+	}
+	return realloc(memory, bytes);
+}
+
+// OWN_LIBC_ONE(type, m): a local that owns one element this code made (a
+// node of a table, a record), or none. What the element owns besides is its
+// maker's to end before the owner goes. Under a name of its own: memory that
+// Go handed over is never taken for one element, and never written.
+#define OWN_LIBC_ONE(type, name) struct { type *own_c1_; OWN_NO_COPY_; } name OWN_AT_END_(own_libc_end_) = {0}
+// One zeroed element, what the owner had dropped.
+#define libc_one(name) \
+	({ \
+		own_libc_end_(&(name)); \
+		(name).own_c1_ = NULL; \
+		(name).own_c1_ = own_libc_zeroed_(1, sizeof(*(name).own_c1_)); \
+		(name).own_c1_ != NULL; \
+	})
+// The owner's element, to read and to write. An owner that has none (it
+// was kept by a slot, or never made) is a reach past the end.
+#define libc_at(name) \
+	(*({ \
+		__typeof__((name).own_c1_) own_e_ = (name).own_c1_; \
+		if (UNEXPECTED(own_e_ == NULL)) { \
+			own_fault_past_(0, 0); \
+		} \
+		own_e_; \
+	}))
+
+// LIBC_SLOT(type, name) declares `name`, the type of a place that owns one
+// such element or none: a field, an entry of a table, a variable of the
+// thread. Only the words here write it, and it is not assigned: an element
+// has one place at a time, and a pointer to it beside that (a list's way
+// back, a parameter) is borrowed. The element's own type may be declared
+// later, so a struct has a slot for the next of its kind.
+#define LIBC_SLOT(type, name) typedef struct name { type *own_c1_; OWN_NO_COPY_; } name
+// The element in a slot, borrowed, or NULL.
+#define libc_in(slot) ((slot).own_c1_ + 0)
+// The owner takes what the slot had, which is empty then.
+#define libc_take(name, slot) \
+	({ \
+		__typeof__(&(slot)) own_sl_ = &(slot); \
+		__typeof__((name).own_c1_) own_taken_ = own_sl_->own_c1_; \
+		own_sl_->own_c1_ = NULL; \
+		own_libc_end_(&(name)); \
+		(name).own_c1_ = own_taken_; \
+	})
+// The slot takes what the owner had. What the slot had is freed: a slot that
+// holds the rest of a chain is moved first.
+#define libc_keep(slot, name) \
+	({ \
+		__typeof__(&(slot)) own_sl_ = &(slot); \
+		void *own_gone_ = own_sl_->own_c1_; \
+		own_sl_->own_c1_ = (name).own_c1_; \
+		(name).own_c1_ = NULL; \
+		own_libc_free_(own_gone_); \
+	})
+// From one slot to another, which frees what it had.
+#define libc_move(to, from) \
+	({ \
+		__typeof__(&(to)) own_sl_ = &(to); \
+		__typeof__(&(from)) own_f_ = &(from); \
+		if (own_sl_ != own_f_) { \
+			void *own_gone_ = own_sl_->own_c1_; \
+			own_sl_->own_c1_ = own_f_->own_c1_; \
+			own_f_->own_c1_ = NULL; \
+			if (own_gone_ != (void *)own_sl_->own_c1_) { \
+				own_libc_free_(own_gone_); \
+			} \
+		} \
+	})
+// The slot is emptied, then its element is freed.
+#define libc_drop(slot) \
+	({ \
+		__typeof__(&(slot)) own_sl_ = &(slot); \
+		void *own_gone_ = own_sl_->own_c1_; \
+		own_sl_->own_c1_ = NULL; \
+		own_libc_free_(own_gone_); \
+	})
+
+// LIBC_MEM(type): the type of a field or a variable of the thread that owns
+// `count` elements of libc's memory, or none. OWN_LIBC_MEM(type, m): a local
+// that does, and frees them at every way out of its function.
+#define LIBC_MEM(type) struct { type *own_cm_; size_t own_n_; OWN_NO_COPY_; }
+#define OWN_LIBC_MEM(type, name) LIBC_MEM(type) name OWN_AT_END_(own_libc_end_) = {0}
+// `count` zeroed elements, the old memory dropped. False, and empty, when
+// there is no memory. None is asked of libc for a count of 0.
+#define libc_mem_new(m, count) \
+	({ \
+		__typeof__(&(m)) own_m_ = &(m); \
+		size_t own_c_new_ = (count); \
+		void *own_gone_ = own_m_->own_cm_; \
+		own_m_->own_cm_ = NULL; \
+		own_m_->own_n_ = 0; \
+		own_libc_free_(own_gone_); \
+		if (own_c_new_ > 0) { \
+			own_m_->own_cm_ = own_libc_zeroed_(own_c_new_, sizeof(*own_m_->own_cm_)); \
+		} \
+		own_m_->own_n_ = own_m_->own_cm_ != NULL ? own_c_new_ : 0; \
+		own_c_new_ == 0 || own_m_->own_cm_ != NULL; \
+	})
+#define libc_mem_count(m) ((m).own_n_ + (size_t)0)
+// Element i, to read or to write: checked against the count.
+#define libc_mem_at(m, i) ((m).own_cm_[own_at_((i), (m).own_n_)])
+// Borrowed for reading: good while its place holds it, and const.
+#define libc_mem_of(m) ((const __typeof__(*(m).own_cm_) *)(m).own_cm_)
+// The memory and its count, as the two arguments of a function that fills
+// elements.
+#define libc_mem_span(m) (m).own_cm_, own_count_((m).own_n_)
+// Copies `len` elements in, from element `at` on: checked against the count.
+#define libc_mem_write(m, at, from, len) \
+	own_mem_write_((m).own_cm_, sizeof(*(m).own_cm_), (m).own_n_, at, from, len)
+// The memory leaves, with its count gone, for a place that this code does
+// not own: one that frees it with libc's free(), or one that keeps it for
+// the life of the process (the SAPI module's settings).
+#define libc_mem_give(m) \
+	({ \
+		__typeof__(&(m)) own_m_ = &(m); \
+		__typeof__(own_m_->own_cm_) own_given_ = own_m_->own_cm_; \
+		own_m_->own_cm_ = NULL; \
+		own_m_->own_n_ = 0; \
+		own_given_; \
+	})
+#define libc_mem_drop(m) \
+	({ \
+		__typeof__(&(m)) own_m_ = &(m); \
+		void *own_gone_ = own_m_->own_cm_; \
+		own_m_->own_cm_ = NULL; \
+		own_m_->own_n_ = 0; \
+		own_libc_free_(own_gone_); \
+	})
+
+// LIBC_LIST(type): the type of a field or a variable that owns a list in
+// libc's memory, which grows. Its elements are reached by their index, which
+// is checked, as a list's of the request (below).
+#define LIBC_LIST(type) struct { type *own_cl_; uint32_t own_n_; uint32_t own_cap_; OWN_NO_COPY_; }
+OWN_FN_ uint32_t own_libc_list_room_(uint32_t cap)
+{
+	return cap == 0 ? 4 : cap > UINT32_MAX / 2 ? 0 : cap * 2;
+}
+// False when the list is full and there is no memory to grow: it is as it
+// was, and the value is not in it.
+#define libc_list_push(list, value) \
+	({ \
+		__typeof__(list) own_l_ = (list); \
+		__typeof__(*own_l_->own_cl_) own_pushed_ = (value); \
+		bool own_room_ = own_l_->own_n_ < own_l_->own_cap_; \
+		if (!own_room_) { \
+			uint32_t own_c_new_ = own_libc_list_room_(own_l_->own_cap_); \
+			void *own_more_ = own_libc_again_(own_l_->own_cl_, own_c_new_, sizeof(*own_l_->own_cl_)); \
+			if (own_more_ != NULL) { \
+				own_l_->own_cl_ = own_more_; \
+				own_l_->own_cap_ = own_c_new_; \
+				own_room_ = true; \
+			} \
+		} \
+		if (own_room_) { \
+			own_l_->own_cl_[own_l_->own_n_++] = own_pushed_; \
+		} \
+		own_room_; \
+	})
+#define libc_list_count(list) ((list)->own_n_ + (uint32_t)0)
+#define libc_list_at(list, i) ((list)->own_cl_[own_at_((i), (list)->own_n_)])
+// Element i leaves, and the last one takes its place.
+#define libc_list_take(list, i) \
+	({ \
+		__typeof__(list) own_l_ = (list); \
+		size_t own_i_ = own_at_((i), own_l_->own_n_); \
+		own_l_->own_cl_[own_i_] = own_l_->own_cl_[--own_l_->own_n_]; \
+	})
+// The list's memory is freed, and the list is empty.
+#define libc_list_drop(list) \
+	({ \
+		__typeof__(list) own_l_ = (list); \
+		void *own_gone_ = own_l_->own_cl_; \
+		own_l_->own_cl_ = NULL; \
+		own_l_->own_n_ = 0; \
+		own_l_->own_cap_ = 0; \
+		own_libc_free_(own_gone_); \
+	})
 
 // ---- a list that grows ------------------------------------------------------
 // LIST(type): the type of a variable of the thread or a field that owns a

@@ -144,6 +144,21 @@ func TestAScriptConfinedToItsFolderRunsOnTheCommandLine(t *testing.T) {
 	whatConfinedCodeFinds(t, string(out), setting)
 }
 
+// madeMode is the mode of a file that a program makes in dir with no mode
+// of its own in mind: what the umask leaves of 0666.
+func madeMode(t *testing.T, dir string) os.FileMode {
+	t.Helper()
+	made := filepath.Join(dir, "made")
+	if err := os.WriteFile(made, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode()
+}
+
 // movedUpload posts an upload to the app's /move, which tries how with it,
 // and returns the answer and the file the upload was to be moved to.
 func movedUpload(t *testing.T, s nonblockingServer, dir, how string) (map[string]any, string) {
@@ -167,14 +182,7 @@ func movedUpload(t *testing.T, s nonblockingServer, dir, how string) (map[string
 func TestAConfinedAppMovesAnUpload(t *testing.T) {
 	dir := t.TempDir()
 	app, ini, _ := confined(t, []string{dir})
-	made := filepath.Join(dir, "made")
-	if err := os.WriteFile(made, nil, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	mode, err := os.Stat(made)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mode := madeMode(t, dir)
 	for _, concurrency := range []string{"fibers", "isolated", "classic"} {
 		t.Run(concurrency, func(t *testing.T) {
 			s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini},
@@ -189,8 +197,8 @@ func TestAConfinedAppMovesAnUpload(t *testing.T) {
 				if got["reads it where it is kept"] != false || got["moved"] != true || got["content"] != "xxxxxxxx" {
 					t.Errorf("%s: %v", how, got)
 				}
-				if info, err := os.Stat(file); err != nil || info.Mode() != mode.Mode() {
-					t.Errorf("%s: the moved file is %v (%v), want the mode %v", how, info, err, mode.Mode())
+				if info, err := os.Stat(file); err != nil || info.Mode() != mode {
+					t.Errorf("%s: the moved file is %v (%v), want the mode %v", how, info, err, mode)
 				}
 				if said == "" {
 					continue

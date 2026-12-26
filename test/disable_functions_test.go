@@ -18,6 +18,14 @@ import (
 const hardened = "exec,passthru,shell_exec,system,proc_open,popen,curl_exec,curl_multi_exec,parse_ini_file,show_source," +
 	"chdir,chmod,umask,error_log,ini_set,ini_restore,ini_alter"
 
+// hardenedApp serves the declared app of these tests in mode, on one PHP
+// thread, under a php.ini that disables the functions of hardened.
+func hardenedApp(t *testing.T, mode string, env ...string) nonblockingServer {
+	t.Helper()
+	args := []string{"testdata/disable-functions/server.php", "--php-ini", hardenedINI(t, "")}
+	return serveIn(t, "", freeAddr(), args, append(env, "CAIRO_CONCURRENCY="+mode)...)
+}
+
 // hardenedINI is a php.ini that disables the functions of hardened, with
 // lines after it.
 func hardenedINI(t *testing.T, lines string) string {
@@ -83,4 +91,29 @@ func TestAScriptHasPHPInisTimeWithFunctionsDisabled(t *testing.T) {
 	if took := time.Since(begin); resp.StatusCode != http.StatusGatewayTimeout || took > 2*time.Second {
 		t.Errorf("a script past php.ini's time: status %d after %v, want 504 after a second\n%s", resp.StatusCode, took, s.logs.String())
 	}
+}
+
+// A moved upload has the mode of a file that the app made, which the server
+// gives it from the umask as it is then: with chmod() and umask() disabled,
+// and under an umask that the app set as it started.
+func TestAMovedUploadHasTheModeOfAFileTheAppMade(t *testing.T) {
+	dir := t.TempDir()
+	move := func(t *testing.T, s nonblockingServer, name string, want os.FileMode) {
+		t.Helper()
+		if status, body := upload(t, "http://"+s.addr+"/move?name="+name, 8); status != http.StatusOK || body != "true" {
+			t.Fatalf("status %d: %s\n%s", status, body, s.logs.String())
+		}
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Mode() != want {
+			t.Errorf("the moved file is %v (%v), want the mode %v", info, err, want)
+		}
+	}
+	for _, mode := range []string{"fibers", "isolated", "classic"} {
+		t.Run(mode, func(t *testing.T) {
+			move(t, hardenedApp(t, mode, "CAIRO_TEST_MOVED="+dir), mode, madeMode(t, dir))
+		})
+	}
+	t.Run("an umask of the app's", func(t *testing.T) {
+		s := serveIn(t, "", freeAddr(), []string{"testdata/disable-functions/server.php"}, "CAIRO_TEST_MOVED="+dir, "CAIRO_TEST_UMASK=027")
+		move(t, s, "masked", 0o640)
+	})
 }

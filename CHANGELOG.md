@@ -196,6 +196,18 @@ change the PHP API; patch versions do not.
   `move_uploaded_file()`, the app's own call, and needs that one
   enabled. `scripts/disabled-calls.php` has the names that such lists
   give, and a test fails when a PHP file of the runtime names one.
+- **The files that `Cairo\Net\listen()` and `Cairo\Grpc\Client` name are
+  read as PHP reads them**, as a TLS client's are. A relative name is one
+  from the working directory of the code, as it starts the listener or
+  makes the client (a classic script's own folder, wherever `chdir()`
+  went), not from the directory the server was started in. The `cert` and
+  `key` of both and the `.proto` files that a client names are read from
+  inside `open_basedir` alone; a `cafile` is not held to it, as in a
+  stream's options, and what a `.proto` file imports is read from its own
+  directory, as before. For a name outside it
+  `Cairo\Net\listen()` throws a `NetException`, and each call and stream of
+  the client the `ClientException` of a file that cannot be read (INTERNAL
+  for a `.proto` file, UNAVAILABLE for a TLS file).
 - **How a PHP thread serves its requests is settled before its first one.**
   Whether a classic thread's requests are PHP's own SAPI requests, that its
   declaration has been checked, that a reload started it (opcache then

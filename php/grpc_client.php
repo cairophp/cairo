@@ -22,13 +22,40 @@ namespace Cairo\Grpc {
      *
      * Options: protos (paths), descriptors (base64 FileDescriptorSet), tls
      * (true, or [cafile, cert, key, server_name, verify]), metadata
-     * (sent with every call), timeout (seconds, default 30).
+     * (sent with every call), timeout (seconds, default 30). A relative path
+     * is one from the directory that the code is in when it makes the client.
      */
     final class Client
     {
+        /** @var array{protos: list<string>, cafile: string, cert: string, key: string} as Go reads them */
+        private readonly array $files;
+        /** @var array{int, string}|null what every call fails with: a file that the code may not name to Go */
+        private readonly ?array $refused;
+
         /** @param array<string, mixed> $options */
         public function __construct(private readonly string $target, private readonly array $options = [])
         {
+            $files = ['protos' => [], 'cafile' => '', 'cert' => '', 'key' => ''];
+            $refused = null;
+            $code = Code::INTERNAL;
+            try {
+                foreach ((array) ($options['protos'] ?? []) as $proto) {
+                    $files['protos'][] = \cairo_go_file('protos', (string) $proto);
+                }
+                $code = Code::UNAVAILABLE;
+                $tls = $options['tls'] ?? null;
+                if (is_array($tls)) {
+                    $files['cafile'] = \cairo_go_file('cafile', (string) ($tls['cafile'] ?? ''), false);
+                    $files['cert'] = \cairo_go_file('cert', (string) ($tls['cert'] ?? ''));
+                    if ($files['cert'] !== '') {   // without one a key is not read
+                        $files['key'] = \cairo_go_file('key', (string) ($tls['key'] ?? ''));
+                    }
+                }
+            } catch (\ValueError $e) {
+                $refused = [$code, $e->getMessage()];
+            }
+            $this->files = $files;
+            $this->refused = $refused;
         }
 
         /**
@@ -66,6 +93,9 @@ namespace Cairo\Grpc {
          */
         private function payload(string $method, array|object|null $request, array $options, float $timeout): array
         {
+            if ($this->refused !== null) {
+                throw new ClientException(...$this->refused);
+            }
             $tls = $this->options['tls'] ?? false;
             $tlsOpts = is_array($tls) ? $tls : [];
             $metadata = [];
@@ -77,16 +107,16 @@ namespace Cairo\Grpc {
             return [
                 'target' => $this->target,
                 'method' => $method,
-                'protos' => array_values((array) ($this->options['protos'] ?? [])),
+                'protos' => $this->files['protos'],
                 'descriptors' => (string) ($this->options['descriptors'] ?? ''),
                 'message' => $request === null ? null : Stream::encode($request),
                 'metadata' => (object) $metadata,
                 'timeout' => (float) ($options['timeout'] ?? $this->options['timeout'] ?? $timeout),
                 'tls' => [
                     'enabled' => $tls !== false,
-                    'cafile' => (string) ($tlsOpts['cafile'] ?? ''),
-                    'cert' => (string) ($tlsOpts['cert'] ?? ''),
-                    'key' => (string) ($tlsOpts['key'] ?? ''),
+                    'cafile' => $this->files['cafile'],
+                    'cert' => $this->files['cert'],
+                    'key' => $this->files['key'],
                     'server_name' => (string) ($tlsOpts['server_name'] ?? ''),
                     'verify' => (bool) ($tlsOpts['verify'] ?? true),
                 ],

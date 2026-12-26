@@ -24,6 +24,9 @@ $http->post('/move', static fn (Request $req): Response => Response::json($move(
 // A TLS client with the file names of ?q=, a JSON object (tls.php).
 $tls = require __DIR__ . '/tls.php';
 $http->get('/tls', static fn (Request $req): Response => Response::json($tls(json_decode((string) $req->query('q'), true))));
+// A TLS listener or a gRPC client with the file names of ?q= (go_files.php).
+$files = require __DIR__ . '/go_files.php';
+$http->get('/files', static fn (Request $req): Response => Response::json($files(json_decode((string) $req->query('q'), true))));
 // What a handler gets of the function that runs a classic request's script
 // (site/run.php).
 $http->get('/run', static function (): Response {

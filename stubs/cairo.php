@@ -2216,7 +2216,8 @@ namespace Cairo\Grpc {
      *
      * Options: protos (paths), descriptors (base64 FileDescriptorSet), tls
      * (true, or [cafile, cert, key, server_name, verify]), metadata
-     * (sent with every call), timeout (seconds, default 30).
+     * (sent with every call), timeout (seconds, default 30). A relative path
+     * is one from the directory that the code is in when it makes the client.
      */
     final class Client
     {

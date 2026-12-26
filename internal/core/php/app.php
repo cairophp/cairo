@@ -308,7 +308,7 @@ namespace Cairo {
                         $thing();
                     }
                 } catch (\Throwable $e) {
-                    error_log('cairo: reset after request failed: ' . $e);
+                    \cairo_log('cairo: reset after request failed: ' . $e);
                 }
             }
         }

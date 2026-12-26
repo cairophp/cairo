@@ -278,7 +278,7 @@ namespace Cairo {
                     }
                 }
             } catch (\Throwable $e) {
-                error_log('cairo: pool: dropped a connection whose reset failed: ' . $e->getMessage());
+                \cairo_log('cairo: pool: dropped a connection whose reset failed: ' . $e->getMessage());
                 $this->drop($entry);
                 return;
             }

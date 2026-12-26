@@ -30,7 +30,7 @@ namespace Cairo\Internal {
             try {
                 \cairo_request_state_end();
             } catch (\Throwable $e) {
-                error_log('cairo: closing the session failed: ' . $e);
+                \cairo_log('cairo: closing the session failed: ' . $e);
             }
         };
         $end();   // a session that session.auto_start began with the thread is no visitor's

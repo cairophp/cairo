@@ -651,7 +651,7 @@ namespace Cairo\Internal {
             try {
                 $ctx->withoutCancel(5.0)->run(static fn (): int => gc_collect_cycles());
             } catch (\Throwable $e) {
-                error_log('cairo: freeing what a failed request left failed: ' . $e);
+                \cairo_log('cairo: freeing what a failed request left failed: ' . $e);
             }
         }
 

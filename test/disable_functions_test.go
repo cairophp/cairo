@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,4 +117,29 @@ func TestAMovedUploadHasTheModeOfAFileTheAppMade(t *testing.T) {
 		s := serveIn(t, "", freeAddr(), []string{"testdata/disable-functions/server.php"}, "CAIRO_TEST_MOVED="+dir, "CAIRO_TEST_UMASK=027")
 		move(t, s, "masked", 0o640)
 	})
+}
+
+// An exception that a handler does not catch is written to PHP's log with
+// error_log() disabled, and its request is answered by a thread that serves
+// on: in fiber and isolated mode the next request finds what the thread had
+// (the app counts a thread's requests in a static, and a PHP request of
+// classic mode begins at one).
+func TestAnUncaughtExceptionIsLoggedWithFunctionsDisabled(t *testing.T) {
+	for mode, counted := range map[string]string{"fibers": "2", "isolated": "2", "classic": "1"} {
+		t.Run(mode, func(t *testing.T) {
+			s := hardenedApp(t, mode)
+			if first, err := s.fetch("/count"); err != nil || first != "1" {
+				t.Fatalf("the first request: %q, %v", first, err)
+			}
+			if status := s.status("/throw", 10*time.Second); status != http.StatusInternalServerError {
+				t.Errorf("the request whose handler threw: status %d, want 500", status)
+			}
+			if next, err := s.fetch("/count"); err != nil || next != counted {
+				t.Errorf("the request after it is number %q of its thread (%v), want %s", next, err, counted)
+			}
+			if logs := s.logs.String(); !strings.Contains(logs, "thrown by the test") {
+				t.Errorf("the exception is not in the log:\n%s", logs)
+			}
+		})
+	}
 }

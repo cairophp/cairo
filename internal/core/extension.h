@@ -190,6 +190,15 @@ int64_t cairo_stack_deadline(void);
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
 
+// The code has changed since the server started, and the calling thread was
+// started after (Engine.Reload): for the PHP request that runs, opcache
+// compares each file it has with the one on disk, whatever php.ini says, or
+// the thread would run the old code. Before PHP 8.4, where nothing tells
+// that opcache is about to wipe its cache under the threads that run
+// (startgate.h), the request compiles for itself instead. In each PHP
+// request of such a thread: PHP puts the settings back as a request ends.
+void cairo_opcache_new_code(void);
+
 // The one index that Cairo has among PHP's reserved pointers, which PHP has
 // six of for the whole process and every tracer and profiler wants one of
 // (fiber_data.h). The core uses it on fiber contexts; an extension may use

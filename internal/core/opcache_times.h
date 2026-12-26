@@ -1,6 +1,8 @@
 #ifndef CAIRO_OPCACHE_TIMES_H
 #define CAIRO_OPCACHE_TIMES_H
 
+#include <php.h>
+
 // opcache and the time of a file, for a reload (Engine.Reload).
 //
 // With opcache.validate_timestamps=0 in php.ini, opcache records no time for
@@ -21,5 +23,14 @@
 // On a PHP thread (the declare phase's too), after ts_resource() and before
 // its first PHP request.
 void cairo_opcache_thread(void);
+
+// cairo_see_new_code(): void
+// cairo_opcache_new_code() (extension.h) for the runtime's PHP, which calls
+// it in each PHP request of a thread that a reload started (runtime.php).
+// Not ini_set(), which php.ini can disable: a server that could not reload
+// then could not be deployed to. It asks nothing of its caller, because it
+// only has opcache look at the disk (before PHP 8.4: leaves opcache out of
+// the request): an app that calls it makes its own request slower.
+PHP_FUNCTION(cairo_see_new_code);
 
 #endif

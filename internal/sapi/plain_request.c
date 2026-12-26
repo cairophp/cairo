@@ -301,23 +301,6 @@ static void run_runtime_file(const char *name)
 	efree(op);
 }
 
-// The code changed since the server started (Engine.Reload): as runtime.php
-// has it for a thread of the runtime, opcache compares its files with the
-// disk, or before PHP 8.4 the thread compiles for itself.
-static void see_new_code(void)
-{
-#if PHP_VERSION_ID >= 80400
-	static const char *const ini[][2] = {{"opcache.validate_timestamps", "1"}, {"opcache.revalidate_freq", "0"}};
-#else
-	static const char *const ini[][2] = {{"opcache.enable", "0"}};
-#endif
-	for (size_t i = 0; i < sizeof(ini) / sizeof(ini[0]); i++) {
-		zend_string *name = zend_string_init(ini[i][0], strlen(ini[i][0]), 0);
-		zend_alter_ini_entry_chars(name, ini[i][1], strlen(ini[i][1]), PHP_INI_USER, PHP_INI_STAGE_RUNTIME);
-		zend_string_release(name);
-	}
-}
-
 static void clear_exit(void)
 {
 	if (EG(exception) != NULL && zend_is_unwind_exit(EG(exception))) {
@@ -348,7 +331,7 @@ static void serve(void)
 	}
 	cairo_cgi_env_from(server_vars);   // getenv() and $_ENV have them, as under PHP-FPM
 	if (reloaded) {
-		see_new_code();
+		cairo_opcache_new_code();   // as runtime.php has it for a thread of the runtime
 	}
 	run_runtime_file("plain_request.php");   // Cairo's functions
 	zend_file_handle fh;

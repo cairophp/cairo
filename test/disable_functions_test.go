@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -141,5 +142,26 @@ func TestAnUncaughtExceptionIsLoggedWithFunctionsDisabled(t *testing.T) {
 				t.Errorf("the exception is not in the log:\n%s", logs)
 			}
 		})
+	}
+}
+
+// New code reaches a running server with ini_set() disabled: that a thread
+// which a reload started has opcache compare its files with the disk is the
+// server's own to set.
+func TestCodeIsReloadedWithFunctionsDisabled(t *testing.T) {
+	app := startReload(t, "--threads", "2", "--php-ini", hardenedINI(t, ""))
+	app.answers("/", "hello")
+	app.greet("changed")
+	if err := app.cmd.Process.Signal(syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	app.logged("php code reloaded", 1)
+	for i := 0; i < 20; i++ {
+		if code, body := app.get("/"); code != 200 || body != "changed" {
+			t.Fatalf("after the reload: %d %q", code, body)
+		}
+	}
+	if code, body := app.get("/offload"); code != 200 || body != "changed" {
+		t.Errorf("/offload after the reload: %d %q", code, body)
 	}
 }

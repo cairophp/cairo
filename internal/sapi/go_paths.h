@@ -22,8 +22,10 @@
 // name outside open_basedir, as a stream of PHP's gives it.
 void cairo_tls_paths(zval *options, bool warns);
 
-// go_paths.go adds it to the SAPI module: cairo_tls_paths() for Cairo's own
-// PHP code, which hands such options to Go itself (Cairo\Net\dial()).
+// go_paths.go adds it to the SAPI module, for Cairo's own PHP code, which
+// hands the names of its API to Go itself: cairo_tls_paths() for the options
+// above (Cairo\Net\dial()), and cairo_go_file() for one file
+// (Cairo\Net\listen(), Cairo\Grpc\Client).
 extern const cairo_extension cairo_go_paths;
 
 #endif

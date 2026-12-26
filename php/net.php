@@ -56,12 +56,17 @@ namespace Cairo\Net {
      */
     function listen(string $network, string $address, array $options = []): Listener
     {
-        $r = Net::call('net.listen', [
-            'network' => $network,
-            'address' => $address,
-            'cert' => (string) ($options['cert'] ?? ''),
-            'key' => (string) ($options['key'] ?? ''),
-        ]);
+        $files = ['cert' => '', 'key' => ''];
+        if ($network === 'tls') {
+            try {
+                foreach ($files as $option => $_) {
+                    $files[$option] = \cairo_go_file($option, (string) ($options[$option] ?? ''));
+                }
+            } catch (\ValueError $e) {
+                throw new NetException($e->getMessage(), 'tls');
+            }
+        }
+        $r = Net::call('net.listen', ['network' => $network, 'address' => $address] + $files);
         return new Listener((int) $r['id'], (string) $r['address']);
     }
 

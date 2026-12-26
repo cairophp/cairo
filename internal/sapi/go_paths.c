@@ -11,18 +11,30 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_tls_paths, 0, 1, IS_ARRAY,
 	ZEND_ARG_TYPE_INFO(0, options, IS_ARRAY, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_go_file, 0, 2, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, option, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, name, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, confined, _IS_BOOL, 0, "true")
+ZEND_END_ARG_INFO()
+
 // name as Go must be given it, in path (MAXPATHLEN bytes): absolute, by the
 // directory this thread's PHP code is in, and inside open_basedir where
 // confined says that PHP checks such a name. Returns what is wrong with one
 // that cannot go. The steps are those of PHP's own check of a
-// certificate's file (php_openssl_check_path_ex()): the name is not looked
-// up, so a link is followed by whoever opens it, as there.
+// certificate's file (php_openssl_check_path_ex()), but that the name is
+// not looked up: `.` and `..` are taken out of it as it is written, which is
+// how Go cleans a name before it opens one, so the name that is checked is
+// the name that is opened. A link in it is followed by whoever opens the
+// file, when it does, which for a name that is kept (a gRPC client's) is
+// later, and a link that was moved meanwhile (a release's, a rotated
+// secret's) then leads where it leads now. open_basedir looks the name up
+// for its own check.
 static const char *absolute(const zend_string *name, bool confined, bool warns, char *path)
 {
 	if (zend_str_has_nul_byte(name)) {
 		return "the path must not contain any null bytes";
 	}
-	if (expand_filepath(ZSTR_VAL(name), path) == NULL) {
+	if (expand_filepath_with_mode(ZSTR_VAL(name), path, NULL, 0, CWD_EXPAND) == NULL) {
 		return "the path must be a valid file path";
 	}
 	if (confined && php_check_open_basedir_ex(path, warns) != 0) {
@@ -104,8 +116,35 @@ static PHP_FUNCTION(cairo_tls_paths)
 	cairo_tls_paths(return_value, false);
 }
 
+// cairo_go_file(string $option, string $name, bool $confined = true): string
+// The file that an option of Cairo's own names, as Go must be given it; ''
+// names none. One that cannot go is a ValueError that says why, which its
+// caller throws on as the exception of its own API.
+static PHP_FUNCTION(cairo_go_file)
+{
+	zend_string *option, *name;
+	bool confined = true;
+	ZEND_PARSE_PARAMETERS_START(2, 3)
+		Z_PARAM_STR(option)
+		Z_PARAM_STR(name)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_BOOL(confined)
+	ZEND_PARSE_PARAMETERS_END();
+	if (ZSTR_LEN(name) == 0) {
+		RETURN_EMPTY_STRING();
+	}
+	char path[MAXPATHLEN];
+	const char *why = absolute(name, confined, false, path);
+	if (why != NULL) {
+		zend_value_error("%s: %s", ZSTR_VAL(option), why);
+		RETURN_THROWS();
+	}
+	RETURN_STRING(path);
+}
+
 static const zend_function_entry go_paths_functions[] = {
 	PHP_FE(cairo_tls_paths, arginfo_cairo_tls_paths)
+	PHP_FE(cairo_go_file, arginfo_cairo_go_file)
 	PHP_FE_END
 };
 

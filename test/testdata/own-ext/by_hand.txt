@@ -32,7 +32,6 @@ internal/core/wire.c
 internal/core/world_repeats.c
 internal/core/worlds.c
 internal/sapi/blocking.c
-internal/sapi/curl_hook.c
 internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c

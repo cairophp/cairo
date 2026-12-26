@@ -184,6 +184,20 @@ change the PHP API; patch versions do not.
   `move_uploaded_file()`, the app's own call, and needs that one
   enabled. `scripts/disabled-calls.php` has the names that such lists
   give, and a test fails when a PHP file of the runtime names one.
+- **A TLS client's file names are read as PHP reads them.** The `ssl`
+  options of a stream (`tls://` and its kin, and
+  `stream_socket_enable_crypto()`) and the options of
+  `Cairo\Net\dial('tls', ...)` name files that Go reads for the
+  handshake: `cafile`, `capath`, `local_cert` and `local_pk`. A relative
+  name is read from the working directory of the code that connects,
+  which is a classic script's own folder and wherever `chdir()` went, and
+  `local_cert` and `local_pk` are read from inside `open_basedir` alone,
+  by ext/openssl's own steps: a name outside it fails the connection, with
+  PHP's warning for a stream and a `NetException` from
+  `Cairo\Net\dial()`. The key is read only beside a certificate, as PHP
+  reads it, php.ini's `openssl.cafile` and `openssl.capath` are read by
+  the same rule, and an option of `Cairo\Net\dial()` that names a file
+  is a string. In every mode and in a script of `cairo php`.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

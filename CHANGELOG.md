@@ -184,6 +184,15 @@ change the PHP API; patch versions do not.
   `move_uploaded_file()`, the app's own call, and needs that one
   enabled. `scripts/disabled-calls.php` has the names that such lists
   give, and a test fails when a PHP file of the runtime names one.
+- **A classic script's directory is entered as `chdir()` enters it.** What
+  runs a script beside an app's routes makes the script's directory the
+  working directory where `open_basedir` allows it, and by no other way,
+  whoever asks for the script: under a setting of `.` a script that the
+  server chose runs in its own directory, and code that runs another one
+  does so under the setting as it is for that code. A script that the
+  setting allows in a directory that it does not allow runs in the
+  directory the code is in, as an included file does, and PHP says nothing
+  of the directory.
 - **A TLS client's file names are read as PHP reads them.** The `ssl`
   options of a stream (`tls://` and its kin, and
   `stream_socket_enable_crypto()`) and the options of

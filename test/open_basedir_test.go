@@ -233,24 +233,88 @@ func TestAFileThatIsNoUploadIsNotMoved(t *testing.T) {
 	}
 }
 
-// The function that runs a classic request's script takes the code that
-// calls it itself nowhere that chdir() would not take it: under a setting
-// that allows one file of a directory and not the directory, the file runs,
-// and afterwards the code is where it was.
-func TestRunningAScriptEntersNoDirectoryOutsideTheSetting(t *testing.T) {
-	outside := outsidePHP(t)
-	app, ini, _ := confined(t, []string{strings.TrimPrefix(outside, "CAIRO_TEST_OUTSIDE=")})
-	s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini}, "CAIRO_CONCURRENCY=classic", outside)
-	body, err := s.fetch("/run")
-	if err != nil {
+// ranAt is what site/run.php found: whether the file outside the setting
+// that it named ran, what the file said, and the directory the code was in
+// before and after.
+type ranAt struct {
+	Ran                 bool
+	Said, Before, After string
+}
+
+// runOutside serves the app under ini in the three ways that code comes to
+// the function that runs a classic request's script, a handler of a classic
+// app, a script beside its routes and a script of a folder that is served
+// with no declaration, and has each name file. want tells what each finds,
+// by the directory it works in.
+func runOutside(t *testing.T, ini, file string, want func(dir string) ranAt) {
+	t.Helper()
+	app, _, _ := confined(t, nil)
+	site, declared, folder := filepath.Join(app, "site"), freeAddr(), freeAddr()
+	classic := []string{filepath.Join(app, "server.php"), "--php-ini", ini}
+	for _, c := range []struct {
+		name, addr, path, dir string
+		args                  []string
+	}{
+		{"a handler", declared, "/run", app, classic},
+		{"a script beside other routes", declared, "/run.php", site, classic},
+		{"a script of a folder", folder, "/run.php", site, []string{site, "--listen", folder, "--php-ini", ini}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := serveIn(t, app, c.addr, c.args, "CAIRO_CONCURRENCY=classic", "CAIRO_TEST_SCRIPTS=1", "CAIRO_TEST_OUTSIDE="+file)
+			for request := 1; request <= 2; request++ {
+				body, err := s.fetch(c.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got ranAt
+				decode(t, body, &got)
+				// An app's error handler can throw at a warning: a file
+				// that the setting allows runs without one.
+				var php struct{ Heard []string }
+				if decode(t, body, &php); got.Ran && len(php.Heard) != 0 {
+					t.Errorf("request %d: PHP said %q", request, php.Heard)
+				}
+				if got != want(c.dir) {
+					t.Errorf("request %d: the file: %+v, want %+v\n%s", request, got, want(c.dir), s.logs.String())
+				}
+				// The server's own choice of a script is the next request's.
+				if where, err := s.fetch("/where.php"); err != nil || where != site {
+					t.Errorf("request %d: a script that the server chose runs in %q (%v), want %s", request, where, err, site)
+				}
+			}
+		})
+	}
+}
+
+// whereFile is a PHP file in a directory of its own, outside the setting,
+// that says which directory it runs in and goes to the one above.
+func whereFile(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "where.php")
+	if err := os.WriteFile(file, []byte("<?php echo getcwd(); @chdir('..');\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		Ran           bool
-		Before, After string
+	return file
+}
+
+// The function that runs a classic request's script takes neither the code
+// that calls it itself nor the file it names anywhere that chdir() would
+// not take them: under a setting that allows one file of a directory and
+// not the directory, the file runs where the code is, as an included one
+// does, and the code is there afterwards, wherever the file went.
+func TestRunningAScriptEntersNoDirectoryOutsideTheSetting(t *testing.T) {
+	file := whereFile(t)
+	_, ini, _ := confined(t, []string{file})
+	runOutside(t, ini, file, func(dir string) ranAt { return ranAt{true, dir, dir, dir} })
+}
+
+// A setting of "." allows the directory the code is in, whichever that is:
+// a file elsewhere that the app's code names does not run, and a script
+// that the server chose runs in its own directory.
+func TestRunningAScriptLeavesTheSettingWhereTheCodeIs(t *testing.T) {
+	ini := filepath.Join(t.TempDir(), "php.ini")
+	if err := os.WriteFile(ini, []byte("open_basedir=.\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	decode(t, body, &got)
-	if !got.Ran || got.Before == "" || got.After != got.Before {
-		t.Errorf("the file ran: %v, in %q before and in %q after", got.Ran, got.Before, got.After)
-	}
+	runOutside(t, ini, whereFile(t), func(dir string) ranAt { return ranAt{false, "", dir, dir} })
 }

@@ -93,17 +93,32 @@ static void at_bottom(void (*fn)(void *), void *arg)
 	}
 }
 
+// The working directory becomes dir. What PHP remembers of the file it
+// looked at last goes, because the same relative name is another file now.
+static void go_to(const char *dir)
+{
+	if (VCWD_CHDIR(dir) == 0) {
+		php_clear_stat_cache(0, NULL, 0);
+	}
+}
+
 static void execute(void *fh)
 {
-	// PHP makes the script's directory the working directory while the
-	// script runs, as for a request's script, and puts back the one before,
-	// which cairo_run_script() set to the same: the script's shutdown
-	// functions run there after a script that went elsewhere. The thread's
-	// runtime file, which is under way, runs with that off (runtime_files.c).
+	// The script runs in the directory that the thread is in, and its
+	// shutdown functions too, after a script that went elsewhere. PHP can
+	// make a script's directory the working directory itself, but asks
+	// open_basedir nothing for it, and a setting of "." allows whichever
+	// directory that is: so its own change is off for every script, and
+	// enter_directory_of() is the one way there.
+	char was[MAXPATHLEN] = "";
+	php_ignore_value(VCWD_GETCWD(was, sizeof(was)));
 	int options = SG(options);
-	SG(options) &= ~SAPI_OPTION_NO_CHDIR;
+	SG(options) |= SAPI_OPTION_NO_CHDIR;
 	php_execute_script(fh);   // false for exit() too: CG(unclean_shutdown) tells a fatal error
 	SG(options) = options;
+	if (was[0] != '\0') {
+		go_to(was);
+	}
 }
 
 static void shutdown_functions(void *arg)
@@ -115,10 +130,10 @@ static void shutdown_functions(void *arg)
 
 // The script's directory becomes the working directory by the steps of
 // chdir(), which php.ini can disable: only where open_basedir allows the
-// directory (PHP has warned of one it refuses), so code that calls
-// cairo_run_script() goes nowhere that chdir() would not take it, and what
-// PHP remembers of the file it looked at last goes, because the same
-// relative name is another file now.
+// directory, so neither the code that calls cairo_run_script() nor the
+// script it names goes anywhere that chdir() would not take it. With no
+// warning where it does not: the script runs without it, and an app's error
+// handler that throws would end the script before it began.
 static void enter_directory_of(const zend_string *file)
 {
 	char dir[MAXPATHLEN];
@@ -127,8 +142,8 @@ static void enter_directory_of(const zend_string *file)
 	}
 	memcpy(dir, ZSTR_VAL(file), ZSTR_LEN(file) + 1);
 	dir[zend_dirname(dir, ZSTR_LEN(file))] = '\0';
-	if (php_check_open_basedir(dir) == 0 && VCWD_CHDIR(dir) == 0) {
-		php_clear_stat_cache(0, NULL, 0);
+	if (php_check_open_basedir_ex(dir, 0) == 0) {
+		go_to(dir);
 	}
 }
 
@@ -141,7 +156,9 @@ static void enter_directory_of(const zend_string *file)
 // when a fatal error ended it, which PHP has reported: the request is then
 // answered with what was written, and nothing more runs in this PHP request.
 // Relative includes and file names start where the script is from here on,
-// as under PHP-FPM.
+// as under PHP-FPM, where open_basedir allows that directory. Where it does
+// not, the script runs in the directory the code is in, as a file that
+// the code includes does, and PHP opens it under the setting as it is.
 PHP_FUNCTION(cairo_run_script)
 {
 	zend_string *file;

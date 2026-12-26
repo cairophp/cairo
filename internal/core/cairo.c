@@ -245,6 +245,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_next_event, arginfo_cairo_next_event)
 	PHP_FE(cairo_stuck, arginfo_cairo_none)
 	PHP_FE(cairo_cli_script, arginfo_cairo_none)
+	PHP_FE(cairo_cli_script_stack, arginfo_cairo_cli_script_stack)
 	PHP_FE(cairo_thread_again, arginfo_cairo_none)
 	PHP_FE(cairo_cserve, arginfo_cairo_none)
 	PHP_FE(cairo_thread_checked, arginfo_cairo_none)

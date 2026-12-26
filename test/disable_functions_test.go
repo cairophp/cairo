@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,5 +164,23 @@ func TestCodeIsReloadedWithFunctionsDisabled(t *testing.T) {
 	}
 	if code, body := app.get("/offload"); code != 200 || body != "changed" {
 		t.Errorf("/offload after the reload: %d %q", code, body)
+	}
+}
+
+// A script of the command line runs with ini_set() and ini_restore()
+// disabled, on a stack as large as its thread's, and its tasks run: the
+// stack of the script's fiber is the server's own to size. PHP names the
+// stack's size in the error of a recursion that never ends, and the test
+// reads it there: how deep a recursion gets on a stack is the build's.
+func TestAScriptRunsOnTheCommandLineWithFunctionsDisabled(t *testing.T) {
+	got := runCLI(t, cliRun{args: []string{"php", "-c", hardenedINI(t, ""), "-r",
+		`function r() { return array_map("r", [0])[0]; } try { r(); } catch (Error $e) { echo $e->getMessage(); } echo Cairo\await(Cairo\async(fn () => "!"));`}})
+	var size int
+	_, err := fmt.Sscanf(got.stdout, "Maximum call stack size of %d bytes", &size)
+	if got.status != 0 || err != nil || !strings.HasSuffix(got.stdout, "!") {
+		t.Fatalf("status %d, stdout %q, stderr %q; want PHP's word on the size of the stack, then !", got.status, got.stdout, got.stderr)
+	}
+	if size < 15<<20 {
+		t.Errorf("the script's stack is %d bytes, want the thread's 16 MiB less what PHP keeps of it", size)
 	}
 }

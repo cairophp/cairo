@@ -67,8 +67,6 @@ namespace Cairo\Internal {
          * thread from Go's events, nor from telling Go that it is not stuck.
          */
         private const TURN = 64;
-        /** The stack of the fiber that script() runs: what cairo_cli() in cli.c gives the thread. */
-        private const SCRIPT_STACK = 16 << 20;
         /** @var \SplQueue<\Closure> work to start from this loop, outside any fiber */
         private \SplQueue $later;
         /** @var array<int, mixed> handler id => resolved handler */
@@ -421,7 +419,7 @@ namespace Cairo\Internal {
         {
             $this->script = $this->leaving = true;
             $this->answers['script'] = function () use ($script): void {
-                ini_restore('fiber.stack_size');   // the fibers that the script starts are fibers
+                \cairo_cli_script_stack(false);   // the fibers that the script starts are fibers
                 $this->main = \Fiber::getCurrent();
                 try {
                     $script();
@@ -432,7 +430,7 @@ namespace Cairo\Internal {
             $this->routes['script'] = static fn (): string => 'script';
             // The script gets a stack as large as its thread's, as it has
             // under PHP, and not the 2 MiB of a fiber.
-            ini_set('fiber.stack_size', (string) self::SCRIPT_STACK);
+            \cairo_cli_script_stack(true);
             $this->start(['type' => 'script', 'id' => $id]);
             $this->run();
             self::$instance = null;

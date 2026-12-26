@@ -34,8 +34,6 @@ internal/core/worlds.c
 internal/sapi/blocking.c
 internal/sapi/curl_hook.c
 internal/sapi/deepbind.c
-internal/sapi/env_hook.c
-internal/sapi/function_hook.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
 internal/sapi/last_errors.c

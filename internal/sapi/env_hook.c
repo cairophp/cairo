@@ -27,6 +27,7 @@
 #include <php.h>
 #include <php_variables.h>
 #include "env_hook.h"
+#include "own.h"
 
 static zif_handler original_getenv;
 static void (*original_import)(zval *array);
@@ -34,18 +35,19 @@ static void (*original_import)(zval *array);
 // The changes: name => string, or null for a name it unset. In own, the PHP
 // request's, or in local, the request-local static that cairo_env_local()
 // named, which PHP frees itself.
-static __thread zval own;
-static __thread zval *local;
+REQUEST_VALS(own, 1);
+REQUEST_PTR(zval *, local);
 // The classic script's CGI variables: its $_SERVER as it started, shared
-// with it (a write to $_SERVER separates it).
-static __thread HashTable *cgi;
+// with it (a write to $_SERVER separates it). No array while it has none.
+REQUEST_VALS(cgi, 1);
 // Or what makes them on first use, for a script served in C, whose
 // $_SERVER PHP makes only when the script names it.
-static __thread void (*cgi_fill)(zval *array);
+typedef void (*cgi_filler)(zval *array);
+REQUEST_PTR(cgi_filler, cgi_fill);
 
 static zval *changes_zval(void)
 {
-	return local != NULL ? local : &own;
+	return local != NULL ? local : own;
 }
 
 // The changes to read, or NULL when there are none.
@@ -55,16 +57,18 @@ static HashTable *changes(void)
 	return Z_TYPE_P(z) == IS_ARRAY ? Z_ARRVAL_P(z) : NULL;
 }
 
+// The CGI variables, or NULL when the script has none.
 static HashTable *cgi_vars(void)
 {
-	if (cgi == NULL && cgi_fill != NULL) {
-		zval array;
-		array_init(&array);
-		cgi_fill(&array);
+	if (Z_TYPE_P(cgi) != IS_ARRAY && cgi_fill != NULL) {
+		// Filled aside: a fatal error on the way leaves no half of them.
+		OWN_VAL(filled);
+		array_init(val_of(&filled));
+		cgi_fill(val_of(&filled));
 		cgi_fill = NULL;
-		cgi = Z_ARRVAL(array);
+		val_move(cgi, &filled);
 	}
-	return cgi;
+	return Z_TYPE_P(cgi) == IS_ARRAY ? Z_ARRVAL_P(cgi) : NULL;
 }
 
 // The CGI variable name, as PHP-FPM has it. $_SERVER holds what PHP adds
@@ -74,21 +78,21 @@ static zval *cgi_find(zend_string *name)
 	if (zend_string_equals_literal(name, "PHP_SELF") || cgi_vars() == NULL) {
 		return NULL;
 	}
-	zval *v = zend_hash_find(cgi, name);
+	zval *v = zend_hash_find(Z_ARRVAL_P(cgi), name);
 	return v != NULL && Z_TYPE_P(v) == IS_STRING ? v : NULL;
 }
 
-// Lays the CGI variables over array, as PHP-FPM does for $_ENV and getenv().
-static void cgi_over(HashTable *array)
+// Lays the CGI variables, which there are, over array, as PHP-FPM does for
+// $_ENV and getenv().
+static void cgi_over(zval *array)
 {
 	zend_string *key;
 	zval *v;
-	ZEND_HASH_FOREACH_STR_KEY(cgi, key) {
-		if (key != NULL && (v = cgi_find(key)) != NULL) {
-			Z_TRY_ADDREF_P(v);  // an interned string ("", "1") is every thread's, and has no count
-			zend_symtable_update(array, key, v);
+	EACH_STR_KEY_VAL(Z_ARRVAL_P(cgi), key, v) {
+		if (key != NULL && Z_TYPE_P(v) == IS_STRING && !zend_string_equals_literal(key, "PHP_SELF")) {
+			arr_put_shared_under(array, key, v);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 }
 
 static ZEND_NAMED_FUNCTION(cairo_putenv)
@@ -105,21 +109,20 @@ static ZEND_NAMED_FUNCTION(cairo_putenv)
 	}
 	zval *z = changes_zval();
 	if (Z_TYPE_P(z) != IS_ARRAY) {
-		zval_ptr_dtor(z);
+		val_drop(z);
 		array_init(z);
 	}
 	// What other requests started from stays theirs.
 	SEPARATE_ARRAY(z);
-	HashTable *table = Z_ARRVAL_P(z);
 	const char *eq = memchr(setting, '=', len);
-	zval value;
+	size_t name = eq == NULL ? len : (size_t)(eq - setting);
+	OWN_VAL(value);
 	if (eq == NULL) {
-		ZVAL_NULL(&value);   // no '=': unset it, as PHP's putenv() does
-		zend_hash_str_update(table, setting, len, &value);
+		ZVAL_NULL(val_of(&value));   // no '=': unset it, as PHP's putenv() does
 	} else {
-		ZVAL_STRINGL(&value, eq + 1, len - (size_t)(eq - setting) - 1);
-		zend_hash_str_update(table, setting, (size_t)(eq - setting), &value);
+		ZVAL_STRINGL(val_of(&value), eq + 1, len - name - 1);
 	}
+	arr_put_name(z, setting, name, &value);
 	RETURN_TRUE;
 }
 
@@ -135,20 +138,19 @@ static void getenv_all(zval *return_value)
 	}
 	SEPARATE_ARRAY(return_value);
 	if (table != NULL) {
-		ZEND_HASH_FOREACH_STR_KEY_VAL(table, key, v) {
+		EACH_STR_KEY_VAL(table, key, v) {
 			if (key == NULL) {
 				continue;
 			}
 			if (Z_TYPE_P(v) == IS_NULL) {
 				zend_symtable_del(Z_ARRVAL_P(return_value), key);
 			} else {
-				Z_TRY_ADDREF_P(v);
-				zend_symtable_update(Z_ARRVAL_P(return_value), key, v);
+				arr_put_shared_under(return_value, key, v);
 			}
-		} ZEND_HASH_FOREACH_END();
+		}
 	}
-	if (cgi != NULL) {
-		cgi_over(Z_ARRVAL_P(return_value));
+	if (Z_TYPE_P(cgi) == IS_ARRAY) {
+		cgi_over(return_value);
 	}
 }
 
@@ -194,7 +196,7 @@ static void cairo_import_env(zval *array)
 {
 	original_import(array);
 	if (cgi_vars() != NULL) {
-		cgi_over(Z_ARRVAL_P(array));
+		cgi_over(array);
 	}
 }
 
@@ -202,15 +204,11 @@ static void cairo_import_env(zval *array)
 // The CGI variables of the classic script about to run: its $_SERVER.
 PHP_FUNCTION(cairo_cgi_env)
 {
-	HashTable *server;
+	zval *server;
 	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_ARRAY_HT(server)
+		Z_PARAM_ARRAY(server)
 	ZEND_PARSE_PARAMETERS_END();
-	if (cgi != NULL) {
-		zend_array_release(cgi);
-	}
-	GC_TRY_ADDREF(server);
-	cgi = server;
+	val_share(cgi, server);
 	// $_ENV that this request already made has them too: the script reads
 	// the one in the global symbol table, which shares its array with
 	// PG(http_globals) until a write separates them.
@@ -219,7 +217,7 @@ PHP_FUNCTION(cairo_cgi_env)
 		ZVAL_DEREF(env);
 		if (Z_TYPE_P(env) == IS_ARRAY) {
 			SEPARATE_ARRAY(env);
-			cgi_over(Z_ARRVAL_P(env));
+			cgi_over(env);
 		}
 	}
 }
@@ -247,10 +245,8 @@ PHP_FUNCTION(cairo_env_local)
 	if (slot == NULL) {
 		RETURN_THROWS();
 	}
-	if (Z_TYPE(own) == IS_ARRAY) {
-		zval_ptr_dtor(slot);
-		ZVAL_COPY_VALUE(slot, &own);
-		ZVAL_UNDEF(&own);
+	if (Z_TYPE_P(own) == IS_ARRAY) {
+		val_move(slot, own);
 	}
 	local = slot;
 }
@@ -286,24 +282,14 @@ static void env_startup(void)
 	php_import_environment_variables = cairo_import_env;
 }
 
+// What a putenv() makes after this, if any, goes with the PHP request's
+// memory, and the layer forgets it then.
 static void env_request_shutdown(void)
 {
-	zval_ptr_dtor(&own);
-	ZVAL_UNDEF(&own);
+	val_drop(own);
 	local = NULL;
-	if (cgi != NULL) {
-		zend_array_release(cgi);
-		cgi = NULL;
-	}
+	val_drop(cgi);
 	cgi_fill = NULL;
-}
-
-// The PHP request has ended and its memory with it: what a putenv() made
-// after the shutdown above, if any, is gone too.
-static void env_request_end(void)
-{
-	ZVAL_UNDEF(&own);
-	local = NULL;
 }
 
 void cairo_cgi_env_from(void (*fill)(zval *array))
@@ -314,6 +300,5 @@ void cairo_cgi_env_from(void (*fill)(zval *array))
 const cairo_extension cairo_env_hook = {
 	.startup = env_startup,
 	.request_shutdown = env_request_shutdown,
-	.request_end = env_request_end,
 	.functions = env_functions,
 };

@@ -12,6 +12,11 @@
 #include "extension.h"
 #include "websocket.h"
 #include "_cgo_export.h"
+#include "own.h"
+
+// unsafe: writes a copy of the message (C.CBytes()) for its caller to free,
+// or leaves the place as it is (websocket.go).
+FILLS_LIBC(goWSTake);
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_ws_send, 0, 0, 3)
 	ZEND_ARG_INFO(0, socket)
@@ -60,15 +65,14 @@ static PHP_FUNCTION(cairo_ws_take)
 		Z_PARAM_LONG(socket)
 	ZEND_PARSE_PARAMETERS_END();
 	int len = 0, binary = 0;
-	char *data = NULL; // Go's copy of the message, ours to free
-	int state = goWSTake(socket, &data, &len, &binary);
+	OWN_LIBC(char, data);   // Go's copy of the message
+	int state = goWSTake(socket, libc_out(data, goWSTake), &len, &binary);
 	if (state <= 0) {
 		RETURN_BOOL(state < 0);
 	}
 	array_init_size(return_value, 2);
-	add_next_index_stringl(return_value, data == NULL ? "" : data, (size_t)len);
+	add_next_index_stringl(return_value, libc_of(data) == NULL ? "" : libc_of(data), (size_t)len);
 	add_next_index_bool(return_value, binary);
-	free(data);
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_topic_publish, 0, 0, 4)

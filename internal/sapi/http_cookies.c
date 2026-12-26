@@ -19,6 +19,8 @@
 #include <main/php_variables.h>
 #include <ext/standard/url.h>
 
+#include "own.h"
+
 // Registers the cookies of header in cookies and reports whether it left
 // some out: PHP reads max_input_vars of them and no more, so that a header
 // of very many names cannot keep the thread busy.
@@ -59,16 +61,23 @@ static PHP_FUNCTION(cairo_cookies)
 	ZEND_PARSE_PARAMETERS_END();
 
 	// PHP keeps the first of two cookies with one name only in the array
-	// that is its own of the request, so ours stands in for it meanwhile.
-	// No PHP code runs in between: the warning comes after.
-	zval held;
-	ZVAL_COPY_VALUE(&held, &PG(http_globals)[TRACK_VARS_COOKIE]);
-	array_init(&PG(http_globals)[TRACK_VARS_COOKIE]);
-	char *copy = estrndup(ZSTR_VAL(header), ZSTR_LEN(header));
-	bool more = register_cookies(copy, &PG(http_globals)[TRACK_VARS_COOKIE]);
-	efree(copy);
-	ZVAL_COPY_VALUE(return_value, &PG(http_globals)[TRACK_VARS_COOKIE]);
-	ZVAL_COPY_VALUE(&PG(http_globals)[TRACK_VARS_COOKIE], &held);
+	// that is its own of the request, so ours stands in for it meanwhile,
+	// and PHP's own is this function's until it is back in its place. The
+	// warning for too many comes after; one for a name that is nested too
+	// deep comes in between, and with it the app's error handler.
+	zval *phps = &PG(http_globals)[TRACK_VARS_COOKIE];
+	OWN_VAL(cookies);
+	array_init(val_out(&cookies));
+	val_swap(&cookies, phps);
+	// The header and its end, which the walk cuts into names and values.
+	size_t len = ZSTR_LEN(header);
+	OWN_MEM(char, copy);
+	mem_new(copy, len + 1);
+	mem_write(copy, 0, ZSTR_VAL(header), len);
+	mem_at(copy, len) = '\0';
+	bool more = register_cookies(&mem_at(copy, 0), phps);
+	val_swap(&cookies, phps);
+	val_move(return_value, &cookies);
 	if (more) {
 		php_error_docref(NULL, E_WARNING, "Input variables exceeded " ZEND_LONG_FMT ". To increase the limit change max_input_vars in php.ini.", PG(max_input_vars));
 	}

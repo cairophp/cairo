@@ -22,17 +22,26 @@
 #include "extension.h"
 #include "http_stream.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 typedef struct {
-	smart_str held;
+	text_slot held;
 	size_t drain_at;   // what it holds before it is sent
 	bool draining;
 } capture;
 
 // The captures of this thread, by fiber context: memory of the thread's PHP
-// request. PHP's main context is a classic request's, which runs on the
-// thread's own stack.
-static __thread HashTable *captures;
+// request, in a table that owns them, so a capture that leaves the table is
+// freed with what it held. PHP's main context is a classic request's, which
+// runs on the thread's own stack.
+REQUEST_PTR(HashTable *, captures);
+
+static void capture_end(zval *slot)
+{
+	capture *c = Z_PTR_P(slot);
+	text_drop(&c->held);
+	mem_drop(c);
+}
 
 static capture *capture_of_fiber(void)
 {
@@ -48,12 +57,8 @@ static void drain(capture *c)
 		return;
 	}
 	c->draining = true;
-	zval fn, ret;
-	ZVAL_STRING(&fn, "Cairo\\Internal\\HttpOutput::drain");
-	ZVAL_UNDEF(&ret);
-	call_user_function(NULL, NULL, &fn, &ret, 0, NULL);
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&ret);
+	OWN_VAL(ret);
+	own_call_no_args("Cairo\\Internal\\HttpOutput::drain", &ret);
 	// The fiber may have waited in there, but only it ends its capture.
 	c->draining = false;
 }
@@ -64,8 +69,8 @@ static bool cairo_http_output(const char *str, size_t len)
 	if (c == NULL) {
 		return false;
 	}
-	smart_str_appendl(&c->held, str, len);
-	if (ZSTR_LEN(c->held.s) >= c->drain_at) {
+	smart_str_appendl(text_of(&c->held), str, len);
+	if (text_len(&c->held) >= c->drain_at) {
 		drain(c);
 	}
 	return true;
@@ -81,10 +86,12 @@ static void cairo_http_flush(void)
 
 static void take(capture *c, zval *return_value)
 {
-	if (c == NULL || c->held.s == NULL) {
+	if (c == NULL) {
 		RETURN_EMPTY_STRING();
 	}
-	RETVAL_STR(smart_str_extract(&c->held));
+	OWN_STR(held);
+	str_new(&held, smart_str_extract, text_of(&c->held));
+	val_set_str(return_value, &held);
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_http_capture, 0, 0, 1)
@@ -118,17 +125,16 @@ static PHP_FUNCTION(cairo_http_capture)
 		take(c, return_value);
 		if (c != NULL) {
 			zend_hash_index_del(captures, key);
-			efree(c);
 		}
 		return;
 	}
 	if (c == NULL) {
 		if (captures == NULL) {
-			ALLOC_HASHTABLE(captures);
-			zend_hash_init(captures, 8, NULL, NULL, 0);
+			table_new(&captures, 8, capture_end);
 		}
-		c = ecalloc(1, sizeof(capture));
-		zend_hash_index_add_new_ptr(captures, key, c);
+		OWN_MEM(capture, made);
+		mem_new_zeroed(made, 1);
+		c = zend_hash_index_add_new_ptr(captures, key, mem_give(made));
 	}
 	c->drain_at = (size_t)drain_at;
 	RETURN_EMPTY_STRING();
@@ -184,27 +190,13 @@ static const zend_function_entry cairo_http_stream_functions[] = {
 // with what it held, and output from here on is PHP's.
 static void cairo_http_request_shutdown(void)
 {
-	if (captures == NULL || CG(unclean_shutdown)) {
+	if (CG(unclean_shutdown)) {
 		return;
 	}
-	capture *c;
-	ZEND_HASH_FOREACH_PTR(captures, c) {
-		smart_str_free(&c->held);
-		efree(c);
-	} ZEND_HASH_FOREACH_END();
-	zend_hash_destroy(captures);
-	FREE_HASHTABLE(captures);
-	captures = NULL;
-}
-
-// The captures were the memory of the PHP request that ended.
-static void cairo_http_request_end(void)
-{
-	captures = NULL;
+	table_drop(&captures);
 }
 
 const cairo_extension cairo_http_stream = {
-	.request_end = cairo_http_request_end,
 	.request_shutdown = cairo_http_request_shutdown,
 	.output = cairo_http_output,
 	.flush = cairo_http_flush,

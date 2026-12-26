@@ -4,6 +4,7 @@
 // *_hand do the same with PHP's own calls, for the cost of the layer.
 #include <php.h>
 #include <ext/json/php_json.h>
+#include <main/php_variables.h>
 
 static void dial_sync(zval *opts, zval *return_value)
 {
@@ -174,7 +175,15 @@ REQUEST_LIST(zend_long, numbers_kept);
 
 REQUEST_PTR(zend_function *, connect_fn);
 
+// Values of the thread's that hold what is in the request's memory, and what
+// the thread knows of that request.
+REQUEST_VALS(vals_kept, 2);
+REQUEST_FLAG(vals_given);
+
 ZEND_BEGIN_ARG_INFO_EX(no_args, 0, 0, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(one_or_none, 0, 0, 0)
+	ZEND_ARG_INFO(0, value)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(one_arg, 0, 0, 1)
 	ZEND_ARG_INFO(0, value)
@@ -182,6 +191,11 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(two_args, 0, 0, 2)
 	ZEND_ARG_INFO(0, first)
 	ZEND_ARG_INFO(0, second)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(three_args, 0, 0, 3)
+	ZEND_ARG_INFO(0, first)
+	ZEND_ARG_INFO(0, second)
+	ZEND_ARG_INFO(0, third)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(dial_args, 0, 0, 4)
 	ZEND_ARG_INFO(0, tls)
@@ -568,6 +582,118 @@ PHP_FUNCTION(own_t_call_known)
 	val_move(return_value, &result);
 }
 
+// Built text that is a field of a struct, as the output that a fiber's
+// capture holds is (internal/sapi/http_stream.c). The struct is a table's,
+// which lets go of the text and then of the struct.
+typedef struct {
+	text_slot held;
+	zend_long pieces;
+} gathered;
+
+static void gathered_end(zval *slot)
+{
+	gathered *g = Z_PTR_P(slot);
+	text_drop(&g->held);
+	mem_drop(g);
+}
+
+// What is built is taken out as a string, or dropped and built in again;
+// what is still held at the end goes with the table.
+PHP_FUNCTION(own_t_gather)
+{
+	zend_string *piece;
+	zend_long times;
+	bool take;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Slb", &piece, &times, &take) == FAILURE) {
+		RETURN_THROWS();
+	}
+	HashTable *all = NULL;
+	table_new(&all, 8, gathered_end);
+	OWN_MEM(gathered, made);
+	mem_new_zeroed(made, 1);
+	gathered *g = zend_hash_index_add_new_ptr(all, 7, mem_give(made));
+	array_init(return_value);
+	OWN_STR(before);
+	str_new(&before, zend_string_init, text_span(&g->held), 0);
+	arr_put_str(return_value, "before", &before);
+	for (zend_long i = 0; i < times; i++) {
+		smart_str_append(text_of(&g->held), piece);
+		g->pieces++;
+	}
+	add_assoc_long(return_value, "len", (zend_long)text_len(&g->held));
+	if (take) {
+		OWN_STR(taken);
+		str_new(&taken, smart_str_extract, text_of(&g->held));
+		arr_put_str(return_value, "taken", &taken);
+		add_assoc_long(return_value, "left", (zend_long)text_len(&g->held));
+	} else {
+		text_drop(&g->held);
+		add_assoc_long(return_value, "dropped", (zend_long)text_len(&g->held));
+		smart_str_appendc(text_of(&g->held), '!');
+		add_assoc_long(return_value, "again", (zend_long)text_len(&g->held));
+	}
+	table_drop(&all);
+}
+
+// A value goes to PHP's input filter in a copy that the layer makes and
+// frees: what the filter extension keeps of it is its own. The filter also
+// writes the value into the array PHP has for that kind of input, which the
+// script's $_GET shares by now, so an empty one stands in for it, as in
+// Cairo's own code.
+PHP_FUNCTION(own_t_filter)
+{
+	zend_string *name, *value;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "SS", &name, &value) == FAILURE) {
+		RETURN_THROWS();
+	}
+	zval *own = &PG(http_globals)[TRACK_VARS_GET];
+	OWN_VAL(held);
+	val_move(&held, own);
+	array_init(own);
+	sapi_input_filter(PARSE_GET, ZSTR_VAL(name), ZSTR_VAL(value), ZSTR_LEN(value));
+	val_move(own, &held);
+}
+
+// A call with no argument: what the function returned, or -1 with its
+// exception on the way.
+PHP_FUNCTION(own_t_call_none)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	OWN_VAL(result);
+	if (!own_call_no_args("own_t_none", &result)) {
+		RETURN_LONG(-1);
+	}
+	own_call_no_args("own_t_none", &result);   // the first answer is dropped
+	val_move(return_value, &result);
+}
+
+// Keeps a value for the request in each of the thread's two places, or says
+// what they hold: [the first, the second, whether any was given].
+PHP_FUNCTION(own_t_keep)
+{
+	zval *value = NULL;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "|z", &value) == FAILURE) {
+		RETURN_THROWS();
+	}
+	if (value != NULL) {
+		val_share(&vals_kept[0], value);
+		val_share(&vals_kept[1], value);
+		vals_given = true;
+		return;
+	}
+	array_init(return_value);
+	for (int i = 0; i < 2; i++) {
+		if (Z_ISUNDEF(vals_kept[i])) {
+			add_next_index_null(return_value);   // an empty place is no element
+			continue;
+		}
+		OWN_VAL(one);
+		val_share(&one, &vals_kept[i]);
+		arr_push(return_value, &one);
+	}
+	add_next_index_bool(return_value, vals_given);
+}
+
 PHP_FUNCTION(own_t_request_ended)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -598,6 +724,10 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_drop_kept, no_args)
 	PHP_FE(own_t_known, no_args)
 	PHP_FE(own_t_call_known, one_arg)
+	PHP_FE(own_t_gather, three_args)
+	PHP_FE(own_t_call_none, no_args)
+	PHP_FE(own_t_filter, two_args)
+	PHP_FE(own_t_keep, one_or_none)
 	PHP_FE(own_t_request_ended, no_args)
 	PHP_FE_END
 };

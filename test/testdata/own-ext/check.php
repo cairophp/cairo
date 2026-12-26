@@ -74,6 +74,12 @@ $same(
 // Memory that knows its size, and what reaches past it. (The calls that do
 // are a fatal error each, which test/own_test.go makes one at a time.)
 $same('memory', own_t_memory(4, ''), '38 of 8');
+// 7 + 9 + 2 + 3 + 4 in the counted memory, five links of 6 bytes of label each
+// and the numbers 0 to 4, and of the list 12, 3, 6, 9: its first was taken.
+$same('memory of libc', own_t_libc(5, ''), [25 + 100 * 40 + 10000 * 30, 5, 4, 4, 0]);
+$same('no memory of libc', own_t_libc(0, ''), [0, 0, 0, 0, 0]);
+// A full place frees what it had: the links 2, then 2 again, eight numbers and the last of them.
+$same('moves to a full place', own_t_moves(), [212187, 'second', true, 'built', true]);
 $same('a list', own_t_list(5, ''), [3004010, 1, 5, 0]);
 $same('a list of the thread grows on', own_t_list(3, '')[2], 8);
 own_t_request_ended();
@@ -169,8 +175,9 @@ if (function_exists('filter_input')) {
 }
 
 // Nothing is left behind: the same calls many times over leave the
-// request's memory where it was.
+// request's memory where it was, and libc's where libc tells.
 $before = memory_get_usage();
+$held = own_t_libc_held();
 for ($i = 0; $i < 20000; $i++) {
     foreach (['example.org', 'null', 'throws'] as $host) {
         try {
@@ -185,6 +192,8 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_sum(64);
     own_t_call_known($i);
     own_t_memory(16, '');
+    own_t_libc(6, '');
+    own_t_moves();
     own_t_list(12, '');
     own_t_list_forget();
     own_t_buffer('abcd', 0);
@@ -203,5 +212,6 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_text_drop();
 }
 $same('memory after 20,000 rounds', memory_get_usage() - $before <= 4096, true);
+$same("libc's memory after 20,000 rounds", $held < 0 || own_t_libc_held() - $held <= 65536, true);
 
 echo "ok $checks\n";

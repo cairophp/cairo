@@ -8,7 +8,9 @@
 // ext/openssl. method is the handshake's STREAM_CRYPTO_METHOD_*, or 0 for
 // the context's own (crypto_method, and any TLS without one). An option that
 // would be dropped without a word is named under "unsupported", and Go fails
-// the handshake for it.
+// the handshake for it. The file names among them are what Go must be given
+// (go_paths.h): absolute, and a certificate and its key from inside
+// open_basedir, or else named under "refused".
 void cairo_tls_options(php_stream *stream, int method, zval *out);
 
 // Gives the context the peer's certificates where it asked for them

@@ -106,6 +106,10 @@ then hand a `catch` a stale local after a built-in function throws
 `open_basedir` can list the app's folders alone: the server needs no entry
 for its own PHP files, for the uploads it keeps or for `php.ini`
 (`$file->contents()` reads under the setting, so move the upload first).
+A TLS client's `local_cert` and `local_pk` (a stream's `ssl` options,
+`Cairo\Net\dial()`) are read from inside the setting alone, as under PHP,
+and a relative file name among those options from the working directory of
+the code.
 `disable_functions` can list the names that guides for a hardened php.ini
 give (`exec`, `proc_open`, `chdir`, `chmod`, `ini_set`, `ini_restore`,
 `error_log`, `parse_ini_file` and the like): the server's own PHP code calls

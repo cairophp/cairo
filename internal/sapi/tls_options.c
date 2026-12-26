@@ -13,6 +13,7 @@
 #include <string.h>
 #include <php.h>
 #include "tls_options.h"
+#include "go_paths.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -130,7 +131,8 @@ static void add_pin(zval *out, const zend_string *name, zval *val)
 	arr_put_key(out, ZSTR_VAL(name), ZSTR_LEN(name), &pins);
 }
 
-void cairo_tls_options(php_stream *stream, int method, zval *out)
+// The options of the context itself, as Go has them.
+static void context_options(php_stream *stream, int method, zval *out)
 {
 	array_init(out);
 	add_assoc_bool(out, "verify_peer", 1);
@@ -143,7 +145,6 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 	}
 	if (group == NULL || Z_TYPE_P(group) != IS_ARRAY) {
 		add_assoc_long(out, "method", method != 0 ? method : STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT);
-		ini_roots(out);
 		return;
 	}
 	// Held while it is read: a value that becomes a number can warn, which
@@ -201,7 +202,15 @@ void cairo_tls_options(php_stream *stream, int method, zval *out)
 				refuse(out, name);
 		}
 	} ZEND_HASH_FOREACH_END();
+}
+
+void cairo_tls_options(php_stream *stream, int method, zval *out)
+{
+	context_options(stream, method, out);
 	ini_roots(out);
+	// Last, so php.ini's authorities are named as the context's are. It
+	// warns of a name outside open_basedir, as a stream of PHP's does.
+	cairo_tls_paths(out, true);
 }
 
 static bool wants(php_stream_context *ctx, const char *option)

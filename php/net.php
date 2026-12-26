@@ -19,7 +19,10 @@ namespace Cairo\Net {
      * verify_peer, verify_peer_name, allow_self_signed, verify_depth,
      * peer_name, peer_fingerprint, cafile, capath, local_cert, local_pk,
      * passphrase, SNI_enabled, SNI_server_name, min_proto_version,
-     * max_proto_version, alpn_protocols. Any other option throws.
+     * max_proto_version, alpn_protocols. Any other option throws. A file
+     * name among them is read as a stream's is: a relative one from the
+     * working directory, and local_cert and local_pk from inside
+     * open_basedir.
      *
      * @param array<string, mixed> $options
      */
@@ -35,11 +38,12 @@ namespace Cairo\Net {
         if ($network === 'tls' && ($unknown = array_diff(array_keys($tls), $known)) !== []) {
             throw new NetException('dial: tls has no option ' . implode(', ', $unknown), 'tls');
         }
+        $tls += ['verify_peer' => true, 'verify_peer_name' => true];
         $r = Net::call('net.dial', [
             'network' => $network,
             'address' => $address,
             'timeout' => (float) ($options['timeout'] ?? 30),
-            'tls' => $network === 'tls' ? $tls + ['verify_peer' => true, 'verify_peer_name' => true] : null,
+            'tls' => $network === 'tls' ? \cairo_tls_paths($tls) : null,
         ]);
         return new Conn((int) $r['id'], (string) $r['local'], (string) $r['remote']);
     }

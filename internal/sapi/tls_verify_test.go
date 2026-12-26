@@ -175,6 +175,8 @@ func TestTLSPeerPolicy(t *testing.T) {
 		{"a pin that is no text", pin(false), "peer_fingerprint"},
 		{"pinned, and the chain is checked too", tlsOptions{VerifyPeer: true, PeerFingerprint: digest(sha1sum[:])}, "unknown authority"},
 		{"an option that Go cannot follow", tlsOptions{Unsupported: "psk_client_cb"}, "psk_client_cb"},
+		{"a file name that PHP would not read", tlsOptions{Refused: "local_cert: open_basedir restriction in effect"}, "local_cert: open_basedir"},
+		{"a key beside no certificate, which is not read", tlsOptions{LocalPK: filepath.Join(t.TempDir(), "none.pem")}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -24,12 +24,15 @@ $http->post('/move', static fn (Request $req): Response => Response::json($move(
 // A TLS client with the file names of ?q=, a JSON object (tls.php).
 $tls = require __DIR__ . '/tls.php';
 $http->get('/tls', static fn (Request $req): Response => Response::json($tls(json_decode((string) $req->query('q'), true))));
-// What code gets of the function that runs a classic request's script when
-// it calls the function itself: the file, and where it is afterwards.
+// What a handler gets of the function that runs a classic request's script
+// (site/run.php).
 $http->get('/run', static function (): Response {
-    $before = getcwd();
-    $ran = \cairo_run_script((string) getenv('CAIRO_TEST_OUTSIDE'));
-    return Response::json(['ran' => $ran, 'before' => $before, 'after' => getcwd()]);
+    ob_start();
+    require __DIR__ . '/site/run.php';
+    return Response::text((string) ob_get_clean());
 });
+if (getenv('CAIRO_TEST_SCRIPTS') !== false) {
+    $http->scripts(__DIR__ . '/site');   // classic mode alone has them
+}
 
 return $app;

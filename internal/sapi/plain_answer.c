@@ -14,6 +14,7 @@
 #include "http_answer.h"
 #include "plain_answer.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 // What a page holds before it streams, once its code has closed the buffer
 // that stands for the SAPI's (WordPress closes every level at its end): a
@@ -21,8 +22,8 @@
 #define HOLD (1 << 20)
 
 static __thread int64_t call;      // 0: no script served in C runs
-static __thread smart_str out;     // the body that has not gone
-static __thread smart_str head;    // the status and headers, as decodeAnswer reads them
+REQUEST_TEXT(out);                 // the body that has not gone
+REQUEST_TEXT(head);                // the status and headers, as decodeAnswer reads them
 static __thread int64_t stream;    // the answer's body goes on this stream (goPlainOpen)
 static __thread bool answered;     // fastcgi_finish_request(): what comes now is dropped
 static __thread bool sent;         // the call has its answer
@@ -31,10 +32,9 @@ static __thread bool failed;       // the client or the call is gone
 // Cairo's PHP answers where no script runs in C: callable("Class::method").
 static void forward(const char *callable, uint32_t argc, zval *args, zval *return_value)
 {
-	zval fn;
-	ZVAL_STRING(&fn, callable);
-	call_user_function(NULL, NULL, &fn, return_value, argc, args);
-	zval_ptr_dtor(&fn);
+	OWN_VAL(fn);
+	ZVAL_STRING(val_of(&fn), callable);
+	call_user_function(NULL, NULL, val_of(&fn), return_value, argc, args);
 }
 
 void cairo_plain_runtime_call(const char *method)
@@ -43,10 +43,8 @@ void cairo_plain_runtime_call(const char *method)
 	if (zend_hash_str_exists(EG(class_table), "cairo\\internal\\scheduler", sizeof("cairo\\internal\\scheduler") - 1)) {
 		char name[64];
 		snprintf(name, sizeof(name), "Cairo\\Internal\\PlainRequest::%s", method);
-		zval rv;
-		ZVAL_UNDEF(&rv);
-		forward(name, 0, NULL, &rv);
-		zval_ptr_dtor(&rv);
+		OWN_VAL(rv);
+		forward(name, 0, NULL, val_of(&rv));
 	}
 }
 
@@ -59,22 +57,22 @@ void cairo_plain_answer_begin(int64_t id)
 static void send_out(void)
 {
 	if (failed) {
-		smart_str_free(&out);
+		text_drop(&out);
 		return;
 	}
 	if (stream == 0) {
 		if (!SG(headers_sent)) {
 			sapi_send_headers();
 		}
-		stream = head.s != NULL ? goPlainOpen(cairo_thread_id(), call, ZSTR_VAL(head.s), (int)ZSTR_LEN(head.s)) : -1;
+		stream = text_len(&head) > 0 ? goPlainOpen(cairo_thread_id(), call, text_span_int(&head)) : -1;
 		failed = stream < 0;
 	}
-	size_t len = out.s != NULL ? ZSTR_LEN(out.s) : 0;
+	size_t len = text_len(&out);
 	for (size_t at = 0; !failed && at < len; at += HOLD) {
 		size_t n = len - at < HOLD ? len - at : HOLD;
-		failed = goPlainSend(cairo_thread_id(), call, stream, ZSTR_VAL(out.s) + at, (int)n) != 0;
+		failed = goPlainSend(cairo_thread_id(), call, stream, text_piece_int(&out, at, n)) != 0;
 	}
-	smart_str_free(&out);
+	text_drop(&out);
 }
 
 size_t cairo_plain_write(const char *s, size_t len)
@@ -82,8 +80,8 @@ size_t cairo_plain_write(const char *s, size_t len)
 	if (answered) {
 		return len;
 	}
-	smart_str_appendl(&out, s, len);
-	if (stream != 0 || ZSTR_LEN(out.s) >= HOLD) {
+	smart_str_appendl(text_of(&out), s, len);
+	if (stream != 0 || text_len(&out) >= HOLD) {
 		send_out();
 	}
 	return len;
@@ -133,15 +131,15 @@ static int encode_head(int status, smart_str *to)
 	zend_hash_init(&groups, 8, NULL, ZVAL_PTR_DTOR, 0);
 	group_headers(&SG(sapi_headers), &groups);
 	int rc = cairo_encode_http_answer(status, &groups, to);
-	zend_hash_destroy(&groups);
+	table_end(&groups);
 	return rc;
 }
 
 int cairo_plain_send_headers(void *headers)
 {
 	sapi_headers_struct *h = headers;
-	smart_str_free(&head);
-	return encode_head(h->http_response_code ? h->http_response_code : 200, &head) == SUCCESS
+	text_drop(&head);
+	return encode_head(h->http_response_code ? h->http_response_code : 200, text_of(&head)) == SUCCESS
 		? SAPI_HEADER_SENT_SUCCESSFULLY : SAPI_HEADER_SEND_FAILED;
 }
 
@@ -161,16 +159,15 @@ static void answer_with(const char *meta, size_t n, const char *body, size_t bn)
 void cairo_plain_answer_text(int status, const char *text)
 {
 	answered = true;
-	zval list, headers;
-	array_init(&headers);
-	array_init(&list);
-	add_next_index_string(&list, "text/plain; charset=utf-8");
-	zend_hash_str_update(Z_ARRVAL(headers), "Content-Type", sizeof("Content-Type") - 1, &list);
-	smart_str meta = {0};
-	cairo_encode_http_answer(status, Z_ARRVAL(headers), &meta);
-	zval_ptr_dtor(&headers);
-	answer_with(ZSTR_VAL(meta.s), ZSTR_LEN(meta.s), text, strlen(text));
-	smart_str_free(&meta);
+	OWN_VAL(headers);
+	OWN_VAL(list);
+	array_init(val_of(&headers));
+	array_init(val_of(&list));
+	add_next_index_string(val_of(&list), "text/plain; charset=utf-8");
+	arr_put(val_of(&headers), "Content-Type", &list);
+	OWN_TEXT(meta);
+	cairo_encode_http_answer(status, Z_ARRVAL_P(val_of(&headers)), text_of(&meta));
+	answer_with(text_span(&meta), text, strlen(text));
 }
 
 // The answer as it stands: the head and what was written, or, once the
@@ -182,21 +179,20 @@ static void answer_now(int status)
 		send_out();
 		HashTable none;
 		zend_hash_init(&none, 0, NULL, NULL, 0);
-		smart_str meta = {0};
-		cairo_encode_http_answer(status, &none, &meta);
-		answer_with(ZSTR_VAL(meta.s), ZSTR_LEN(meta.s), "", 0);
-		smart_str_free(&meta);
+		OWN_TEXT(meta);
+		cairo_encode_http_answer(status, &none, text_of(&meta));
+		answer_with(text_span(&meta), "", 0);
 		return;
 	}
 	if (!SG(headers_sent)) {
 		sapi_send_headers();   // the script wrote nothing
 	}
-	if (head.s == NULL || (out.s != NULL && ZSTR_LEN(out.s) > INT_MAX)) {
+	if (text_len(&head) == 0 || text_len(&out) > INT_MAX) {
 		cairo_plain_answer_text(500, "Internal Server Error\n");
 		return;
 	}
-	answer_with(ZSTR_VAL(head.s), ZSTR_LEN(head.s), out.s ? ZSTR_VAL(out.s) : "", out.s ? ZSTR_LEN(out.s) : 0);
-	smart_str_free(&out);
+	answer_with(text_span(&head), text_span(&out));
+	text_drop(&out);
 }
 
 static bool past_deadline(void)
@@ -244,16 +240,16 @@ void cairo_plain_answer_closed(void)
 	if (call != 0) {
 		cairo_request_over(call);   // its PHP has ended: the thread's slot takes the next one
 	}
-	smart_str_free(&out);
-	smart_str_free(&head);
+	text_drop(&out);
+	text_drop(&head);
 }
 
+// What was built of the answer was dropped when the request closed, and the
+// layer forgets the two texts as the PHP request ends.
 void cairo_plain_answer_end(void)
 {
 	call = stream = 0;
 	answered = failed = sent = false;
-	out = (smart_str){0};
-	head = (smart_str){0};
 }
 
 // fastcgi_finish_request(): bool
@@ -294,11 +290,10 @@ static PHP_FUNCTION(headers_send)
 		return;
 	}
 	if (status >= 100 && status < 200) {
-		smart_str hint = {0};
-		if (!answered && stream == 0 && encode_head((int)status, &hint) == SUCCESS) {
-			goPlainHint(cairo_thread_id(), call, ZSTR_VAL(hint.s), (int)ZSTR_LEN(hint.s));
+		OWN_TEXT(hint);
+		if (!answered && stream == 0 && encode_head((int)status, text_of(&hint)) == SUCCESS) {
+			goPlainHint(cairo_thread_id(), call, text_span_int(&hint));
 		}
-		smart_str_free(&hint);
 		RETURN_LONG(status);
 	}
 	if (!SG(headers_sent)) {

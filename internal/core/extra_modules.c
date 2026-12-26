@@ -19,6 +19,7 @@
 #include <php_main.h>
 
 #include "extra_modules.h"
+#include "own.h"
 
 extern zend_module_entry *const cairo_extra_modules[] __attribute__((weak));
 

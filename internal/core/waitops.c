@@ -11,6 +11,16 @@
 #include "loop.h"
 #include "wire.h"
 #include "_cgo_export.h"
+#include "own.h"
+
+// The bytes of a string of PHP's for an argument of Go's, which cgo has no
+// const for.
+static char *for_go(const zend_string *s)
+{
+	// unsafe: Go reads an operation's name and copies its payload
+	// (goFiberCall in waitops.go), and writes neither.
+	return unsafe_not_const(ZSTR_VAL(s));
+}
 
 // cairo_fiber_call(int $request, float $scope, string $op, string|array $payload): int
 // An array is the arguments of a Go operation, which cross in internal/wire's
@@ -32,20 +42,18 @@ PHP_FUNCTION(cairo_fiber_call)
 	if (!cairo_fiber_may_switch()) {
 		RETURN_THROWS();
 	}
-	smart_str encoded = {0};
+	OWN_TEXT(encoded);
 	if (args != NULL) {
-		if (cairo_wire_encode(args, &encoded) == FAILURE) {
-			smart_str_free(&encoded);
+		if (cairo_wire_encode(args, text_of(&encoded)) == FAILURE) {
 			RETURN_THROWS();
 		}
-		payload = encoded.s;
+		payload = text_of(&encoded)->s;
 	}
 	zend_long id = -1;
 	if (ZSTR_LEN(name) <= INT_MAX && ZSTR_LEN(payload) <= INT_MAX) {
-		id = (zend_long)goFiberCall(cairo_thread_id(), (long long)request, scope, ZSTR_VAL(name), (int)ZSTR_LEN(name),
-			ZSTR_VAL(payload), (int)ZSTR_LEN(payload));
+		id = (zend_long)goFiberCall(cairo_thread_id(), (long long)request, scope, for_go(name), (int)ZSTR_LEN(name),
+			for_go(payload), (int)ZSTR_LEN(payload));
 	}
-	smart_str_free(&encoded);
 	RETURN_LONG(id);
 }
 

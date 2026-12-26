@@ -6,6 +6,7 @@
 #include <main/php_main.h>
 
 #include "startgate.h"
+#include "own.h"
 
 // Held by a thread through its request startup, and by the hook while it
 // notes the restart: opcache sets the restart pending after the hook has

@@ -22,6 +22,7 @@
 #include <php.h>
 
 #include "nonblock_roots.h"
+#include "own.h"
 
 typedef struct {
 	const void *root;
@@ -30,10 +31,10 @@ typedef struct {
 } nb_root;
 
 // Both are the request's memory.
-static __thread HashTable *roots;     // the address of a thing => its nb_root
-static __thread HashTable *names;     // "class:name" => that string, whose address is the root
-static __thread uint32_t sweep_at;    // how many roots the next sweep waits for
-static __thread bool closed;          // the request shuts down: nothing is remembered from here on
+REQUEST_PTR(HashTable *, roots);      // the address of a thing => its nb_root
+REQUEST_PTR(HashTable *, names);      // "class:name", a string that the table holds and whose address is the root
+REQUEST_PTR(uint32_t, sweep_at);      // how many roots the next sweep waits for
+REQUEST_FLAG(closed);                 // the request shuts down: nothing is remembered from here on
 
 #define NB_HOPS 8      // a root can come to belong to another connection later: that far up
 #define NB_NAMES 256   // the names a thread keeps; past them every name is one connection
@@ -53,7 +54,8 @@ static const struct {
 
 static void root_free(zval *v)
 {
-	efree(Z_PTR_P(v));
+	nb_root *r = Z_PTR_P(v);
+	mem_drop(r);
 }
 
 static zend_ulong at(const void *thing)
@@ -77,12 +79,12 @@ static bool alive(const void *thing, const nb_root *r)
 static void sweep(void)
 {
 	zend_ulong key;
-	nb_root *r;
-	ZEND_HASH_FOREACH_NUM_KEY_PTR(roots, key, r) {
+	const nb_root *r;
+	EACH_NUM_PTR(roots, key, r) {
 		if (!alive((const void *)(uintptr_t)key, r)) {
 			zend_hash_index_del(roots, key);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	sweep_at = zend_hash_num_elements(roots) * 2 + 1024;
 }
 
@@ -115,15 +117,15 @@ static void set(const void *thing, bool resource, const void *root)
 		return;
 	}
 	if (roots == NULL) {
-		ALLOC_HASHTABLE(roots);
-		zend_hash_init(roots, 64, NULL, root_free, 0);
+		table_new(&roots, 64, root_free);
 		sweep_at = 1024;
 	}
-	nb_root *r = emalloc(sizeof(*r));
-	r->root = root;
-	r->resource = resource;
-	r->handle = resource ? (uint32_t)((const zend_resource *)thing)->handle : ((const zend_object *)thing)->handle;
-	zend_hash_index_update_ptr(roots, at(thing), r);
+	OWN_MEM(nb_root, made);
+	mem_new(made, 1);
+	mem_at(made, 0).root = root;
+	mem_at(made, 0).resource = resource;
+	mem_at(made, 0).handle = resource ? (uint32_t)((const zend_resource *)thing)->handle : ((const zend_object *)thing)->handle;
+	zend_hash_index_update_ptr(roots, at(thing), mem_give(made));
 	if (zend_hash_num_elements(roots) >= sweep_at) {
 		sweep();
 	}
@@ -136,18 +138,17 @@ static const void *named(const zend_class_entry *ce, const char *name, size_t le
 		return &overflow;
 	}
 	if (names == NULL) {
-		ALLOC_HASHTABLE(names);
-		zend_hash_init(names, 8, NULL, ZVAL_PTR_DTOR, 0);
+		table_new(&names, 8, NULL);
 	}
-	zend_string *key = zend_string_concat3(ZSTR_VAL(ce->name), ZSTR_LEN(ce->name), ":", 1, name, len);
-	zval *known = zend_hash_find(names, key);
+	OWN_STR(key);
+	str_new(&key, zend_string_concat3, ZSTR_VAL(ce->name), ZSTR_LEN(ce->name), ":", 1, name, len);
+	// The table holds the string as the element's key, so the element only
+	// points to it.
+	const void *known = zend_hash_find_ptr(names, str_of(&key));
 	if (known == NULL && zend_hash_num_elements(names) < NB_NAMES) {
-		zval copy;
-		ZVAL_STR_COPY(&copy, key);
-		known = zend_hash_add_new(names, key, &copy);
+		known = zend_hash_add_new_ptr(names, str_of(&key), str_of(&key));
 	}
-	zend_string_release(key);
-	return known != NULL ? (const void *)Z_STR_P(known) : (const void *)&overflow;
+	return known != NULL ? known : (const void *)&overflow;
 }
 
 // Whether the constructor was told to share no connection.
@@ -156,9 +157,9 @@ static bool made_own(const zend_execute_data *ex, const char *option)
 	if (option == NULL || ZEND_CALL_NUM_ARGS(ex) < 3) {
 		return false;
 	}
-	zval *options = ZEND_CALL_ARG(ex, 3);
+	const zval *options = call_arg(ex, 3);
 	ZVAL_DEREF(options);
-	zval *own = Z_TYPE_P(options) == IS_ARRAY ? zend_hash_str_find(Z_ARRVAL_P(options), option, strlen(option)) : NULL;
+	const zval *own = Z_TYPE_P(options) == IS_ARRAY ? zend_hash_str_find(Z_ARRVAL_P(options), option, strlen(option)) : NULL;
 	return own != NULL && zend_is_true(own);
 }
 
@@ -198,7 +199,7 @@ void nb_root_born(const zend_execute_data *ex)
 		return;
 	}
 	zend_object *obj = Z_OBJ(ex->This);
-	const zval *arg = ZEND_CALL_NUM_ARGS(ex) >= 1 ? ZEND_CALL_ARG(ex, 1) : NULL;
+	const zval *arg = ZEND_CALL_NUM_ARGS(ex) >= 1 ? call_arg(ex, 1) : NULL;
 	if (arg != NULL) {
 		ZVAL_DEREF(arg);
 	}
@@ -236,21 +237,7 @@ void nb_root_made(const zend_execute_data *ex, const zval *made, const void *con
 
 void nb_roots_shutdown(void)
 {
-	if (roots != NULL) {
-		zend_hash_destroy(roots);
-		FREE_HASHTABLE(roots);
-	}
-	if (names != NULL) {
-		zend_hash_destroy(names);
-		FREE_HASHTABLE(names);
-	}
-	roots = names = NULL;
+	table_drop(&roots);
+	table_drop(&names);
 	closed = true;
-}
-
-void nb_roots_request_end(void)
-{
-	roots = names = NULL;
-	sweep_at = 0;
-	closed = false;
 }

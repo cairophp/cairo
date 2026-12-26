@@ -29,8 +29,10 @@ change the PHP API; patch versions do not.
   signals of `cairo php`, a script that is served with no declaration,
   what a thread keeps of a request's session, the curl hook, the
   statements a pgsql connection keeps, PDO's persistent connections and
-  transactions, the last errors of a call and the time slices are on it;
-  an app sees no change.
+  transactions, the last errors of a call, the time slices, the encoder
+  of what PHP hands to Go, a native function's call, the waits of listed
+  extensions and their gates, and PHP's command line are on it; an app
+  sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

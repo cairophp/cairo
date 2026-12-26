@@ -17,6 +17,7 @@
 
 #include "nonblock_each.h"
 #include "nonblock_roots.h"
+#include "own.h"
 
 // A connection that a fiber is inside a call on, or that fibers wait for.
 typedef struct {
@@ -27,12 +28,13 @@ typedef struct {
 } nb_hold;
 
 // The request's memory, as the connections and the fibers are.
-static __thread HashTable *holds;   // a connection's address => its nb_hold
-static __thread bool closed;        // the request shuts down: no gate from here on
+REQUEST_PTR(HashTable *, holds);    // a connection's address => its nb_hold
+REQUEST_FLAG(closed);               // the request shuts down: no gate from here on
 
 static void hold_free(zval *v)
 {
-	efree(Z_PTR_P(v));
+	nb_hold *h = Z_PTR_P(v);
+	mem_drop(h);
 }
 
 static zend_ulong at(const void *conn)
@@ -56,7 +58,7 @@ const void *nb_each_key(const zend_execute_data *ex, bool pdo)
 	if (ZEND_CALL_NUM_ARGS(ex) < 1) {
 		return NULL;
 	}
-	const zval *arg = ZEND_CALL_ARG(ex, 1);
+	const zval *arg = call_arg(ex, 1);
 	ZVAL_DEREF(arg);
 	if (Z_TYPE_P(arg) == IS_OBJECT) {
 		return nb_root_of(Z_OBJ_P(arg));
@@ -73,13 +75,13 @@ const void *nb_each_object(zend_object *obj)
 static nb_hold *hold_of(const void *conn)
 {
 	if (holds == NULL) {
-		ALLOC_HASHTABLE(holds);
-		zend_hash_init(holds, 16, NULL, hold_free, 0);
+		table_new(&holds, 16, hold_free);
 	}
 	nb_hold *h = zend_hash_index_find_ptr(holds, at(conn));
 	if (h == NULL) {
-		h = ecalloc(1, sizeof(*h));
-		zend_hash_index_add_new_ptr(holds, at(conn), h);
+		OWN_MEM(nb_hold, made);
+		mem_new_zeroed(made, 1);
+		h = zend_hash_index_add_new_ptr(holds, at(conn), mem_give(made));
 	}
 	return h;
 }
@@ -141,23 +143,8 @@ bool nb_each_inside(const void *conn)
 	return h != NULL && h->fiber == EG(active_fiber);
 }
 
-static void forget(void)
-{
-	if (holds != NULL) {
-		zend_hash_destroy(holds);
-		FREE_HASHTABLE(holds);
-		holds = NULL;
-	}
-}
-
 void nb_each_shutdown(void)
 {
-	forget();
+	table_drop(&holds);
 	closed = true;
-}
-
-void nb_each_request_end(void)
-{
-	holds = NULL;
-	closed = false;
 }

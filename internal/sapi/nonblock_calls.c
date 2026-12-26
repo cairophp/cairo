@@ -30,6 +30,7 @@
 #include "_cgo_export.h"
 #include "hooks.h"
 #include "nonblock_fd.h"
+#include "own.h"
 
 #ifndef RWF_NOWAIT
 #define RWF_NOWAIT 0x00000008
@@ -414,6 +415,14 @@ ssize_t read(int fd, void *buf, size_t len)
 	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_read(fd, buf, len);
 }
 
+// A message over a caller's list of buffers.
+static struct msghdr over(const struct iovec *iov, int n)
+{
+	// unsafe: a msghdr has no const for its list of buffers, which
+	// nb_recvmsg() and nb_sendmsg() read and never write.
+	return (struct msghdr){.msg_iov = unsafe_not_const(iov), .msg_iovlen = (size_t)n};
+}
+
 ssize_t readv(int fd, const struct iovec *iov, int n)
 {
 	int fl = nb_listed();
@@ -426,7 +435,7 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 		return real_readv(fd, iov, n);
 	}
 	if (kind == K_SOCKET) {
-		struct msghdr m = {.msg_iov = (struct iovec *)iov, .msg_iovlen = (size_t)n};
+		struct msghdr m = over(iov, n);
 		return nb_recvmsg(fd, &m, 0, fl);
 	}
 	return wait_first(fd, POLLIN, fl) < 0 ? -1 : real_readv(fd, iov, n);
@@ -441,7 +450,9 @@ static ssize_t pipe_write_some(int fd, const void *buf, size_t len)
 {
 	static int nowait = 1;   // 0 once the kernel refused it: the same for every thread
 	if (__atomic_load_n(&nowait, __ATOMIC_RELAXED)) {
-		struct iovec v = {.iov_base = (void *)buf, .iov_len = len};
+		// unsafe: an iovec has no const for the bytes of a write, which the
+		// kernel reads.
+		struct iovec v = {.iov_base = unsafe_not_const(buf), .iov_len = len};
 		ssize_t r = (ssize_t)syscall(SYS_pwritev2, fd, &v, 1, -1L, 0L, RWF_NOWAIT);
 		if (r >= 0 || (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL)) {
 			return r;
@@ -516,7 +527,7 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 		return real_writev(fd, iov, n);
 	}
 	if (kind == K_SOCKET) {
-		struct msghdr m = {.msg_iov = (struct iovec *)iov, .msg_iovlen = (size_t)n};
+		struct msghdr m = over(iov, n);
 		return nb_sendmsg(fd, &m, 0, fl);
 	}
 	// Several buffers to a pipe: the wait for room is the fiber's, the rest

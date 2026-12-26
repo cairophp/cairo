@@ -284,6 +284,8 @@
 #define array_init_size(z, size) own_array_init_size_(z, size)
 #undef php_stream_to_zval
 #define php_stream_to_zval(stream, z) own_stream_to_zval_(stream, z)
+#undef zend_release_properties
+#define zend_release_properties(props) own_release_properties_(props)
 
 // The bytes of a string of PHP's are borrowed, and read: a string may be
 // shared with code that counts on it as it is. Text is built in an OWN_TEXT.
@@ -514,13 +516,13 @@
 #pragma GCC poison own_arr_set_ own_arr_end_ own_arr_place_ own_arrp_place_ own_val_set_arr_
 #pragma GCC poison own_table_drop_ own_table_new_ own_table_end_
 #pragma GCC poison own_val_new_bytes_ own_val_new_text_ own_val_new_bytes_fast_ own_val_new_object_ own_val_new_empty_string_
-#pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_ own_input_filter_
+#pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_ own_release_properties_ own_input_filter_
 #pragma GCC poison own_fault_past_ own_never_past_ own_index_ own_index32_ own_index_signed_ own_range_ own_mem_end_ own_mem_alloc_ own_mem_again_ own_mem_write_
 #pragma GCC poison own_mem_free_ own_mem_free_persistent_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
 #pragma GCC poison own_libc_zeroed_ own_libc_free_ own_libc_again_ own_libc_list_room_ own_c1_ own_cm_ own_cl_
-#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_text_move_ own_call_ own_call_known_
+#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_text_move_ own_text_overwrite_ own_call_ own_call_known_ own_call_arg_
 #pragma GCC poison own_walk own_w_ own_wa_ own_wz_ own_wc_ own_wi_ own_ws_ own_walk_held_ own_walk_end_ own_walk_on_ own_walk_empty_
-#pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_
+#pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_ own_walk_table_num_ own_walk_no_property_
 // A copy of an owner needs its type, which has no name here: the words that
 // would take it from a variable are gone too.
 #pragma GCC poison typeof __typeof__ __typeof typeof_unqual __typeof_unqual__ __auto_type auto

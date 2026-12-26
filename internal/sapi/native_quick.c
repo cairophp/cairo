@@ -13,10 +13,16 @@
 #include "native_quick.h"
 #include "native_rust.h"
 #include "wire.h"
+#include "own.h"
 
 int goNativeName(int i, char *buf, int size);
 int goNativeRust(int id);
 char *goNativeQuick(int id, cairo_native_call *call);
+
+// unsafe: an answer that does not fit the caller's room is C memory, which
+// both return for their caller to free.
+MAKES_LIBC(goNativeQuick);
+MAKES_LIBC(cairo_rust_quick);
 
 // The longest name a function has (funcs.MaxName).
 #define MAX_NAME 64
@@ -30,41 +36,37 @@ static HashTable quick;
 // A quick function's number to its number among the functions of a
 // library in Rust, which are called from here, or -1 for one of Go's.
 // Made with the table above.
-static int *rust_of;
+static LIBC_LIST(int) rust_of;
 
 // The buffer this thread packed its last call's arguments into, kept for
 // the next: memory of the PHP request. A call takes it out of here while
 // it packs, because packing an object runs PHP code (JsonSerializable),
 // which can call a native function again, or suspend its fiber for
 // another that does: that call finds none and packs into its own.
-static __thread smart_str kept;
+REQUEST_TEXT(kept);
 
-smart_str cairo_native_take(void)
+void cairo_native_take(smart_str *buf)
 {
-	smart_str buf = kept;
-	kept.s = NULL;
-	kept.a = 0;
-	if (buf.s != NULL) {
-		ZSTR_LEN(buf.s) = 0;
+	text_move_at(buf, text_of(&kept));
+	if (buf->s != NULL) {
+		ZSTR_LEN(buf->s) = 0;
 	}
-	return buf;
 }
 
 void cairo_native_give(smart_str *buf)
 {
-	if (kept.s == NULL && buf->s != NULL && buf->a <= KEEP) {
-		kept = *buf;
+	if (text_of(&kept)->s == NULL && buf->s != NULL && buf->a <= KEEP) {
+		text_move_at(text_of(&kept), buf);
 	} else {
-		smart_str_free(buf);
+		text_drop_at(buf);
 	}
 }
 
 static zend_class_entry *class_named(const char *name, size_t len)
 {
-	zend_string *str = zend_string_init(name, len, 0);
-	zend_class_entry *ce = zend_lookup_class(str);
-	zend_string_release(str);
-	return ce;
+	OWN_STR(str);
+	str_new(&str, zend_string_init, name, len, 0);
+	return zend_lookup_class(str_of(&str));
 }
 
 // Throws the Cairo\NativeException of a failure: its kind, a zero byte and
@@ -80,24 +82,24 @@ void cairo_native_throw(const char *text, size_t len)
 		}
 		return;
 	}
-	zval ex, kind, message;
-	if (object_init_ex(&ex, ce) == FAILURE) {
+	OWN_VAL(ex);
+	if (object_init_ex(val_of(&ex), ce) == FAILURE) {
 		return;
 	}
-	ZVAL_STRINGL(&kind, text, kind_len);
+	OWN_ARGS(told, 2);   // its kind and its message
+	OWN_VAL(none);
+	ZVAL_STRINGL(arg(told, 0), text, kind_len);
 	if (end != NULL) {
-		ZVAL_STRINGL(&message, end + 1, len - kind_len - 1);
+		ZVAL_STRINGL(arg(told, 1), end + 1, len - kind_len - 1);
 	} else {
-		ZVAL_EMPTY_STRING(&message);
+		ZVAL_EMPTY_STRING(arg(told, 1));
 	}
-	zend_call_known_instance_method_with_2_params(ce->constructor, Z_OBJ(ex), NULL, &kind, &message);
-	zval_ptr_dtor(&kind);
-	zval_ptr_dtor(&message);
-	if (EG(exception)) {
-		zval_ptr_dtor(&ex);
-		return;
+	if (own_call_known(ce->constructor, Z_OBJ_P(val_of(&ex)), told, &none)) {
+		zval thrown;   // PHP takes the object with its count
+		ZVAL_UNDEF(&thrown);
+		val_move(&thrown, &ex);
+		zend_throw_exception_object(&thrown);
 	}
-	zend_throw_exception_object(&ex);
 }
 
 // The answer of a call as the PHP value it stands for, or its exception.
@@ -131,10 +133,11 @@ void cairo_native_later(zend_class_entry *native, zend_string *name, zval *args,
 		}
 		return;
 	}
-	zval params[2];
-	ZVAL_STR(&params[0], name);
-	ZVAL_COPY_VALUE(&params[1], args);
-	zend_call_known_function(later, NULL, native, return_value, 2, params, NULL);
+	OWN_ARGS(params, 2);
+	val_set_str_shared(arg(params, 0), name);
+	val_share(arg(params, 1), args);
+	// Under the class that call() was called on, as PHP calls a static method.
+	zend_call_known_function(later, NULL, native, return_value, 2, arg(params, 0), NULL);
 }
 
 // Runs quick function id with the arguments packed in buf, which stays the
@@ -147,20 +150,31 @@ void cairo_native_run(int id, smart_str *buf, zval *return_value)
 	}
 	char room[CAIRO_NATIVE_ROOM];
 	cairo_native_call call = {ZSTR_VAL(buf->s), (int)ZSTR_LEN(buf->s), room, (int)sizeof(room), 0, 0, NULL};
-	char *far = rust_of[id] >= 0 ? cairo_rust_quick(rust_of[id], &call) : goNativeQuick(id, &call);
-	if (far == NULL) {
-		answer(&call, room, return_value);
-		return;
+	int rust = libc_list_at(&rust_of, id);
+	bool fatal = false;
+	{
+		OWN_LIBC(char, far);
+		if (rust >= 0) {
+			libc_new(far, cairo_rust_quick, rust, &call);
+		} else {
+			libc_new(far, goNativeQuick, id, &call);
+		}
+		if (libc_of(far) == NULL) {
+			answer(&call, room, return_value);
+			return;
+		}
+		// A long answer is C memory, which a fatal error on the way (it does
+		// not fit in memory_limit) would leave behind: the error goes on
+		// once the answer's owner has let go of it.
+		zend_try {
+			answer(&call, libc_of(far), return_value);
+		} zend_catch {
+			fatal = true;
+		} zend_end_try();
 	}
-	// A long answer is C memory, which a fatal error on the way (it does
-	// not fit in memory_limit) would leave behind.
-	zend_try {
-		answer(&call, far, return_value);
-	} zend_catch {
-		free(far);
+	if (fatal) {
 		zend_bailout();
-	} zend_end_try();
-	free(far);
+	}
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_native_call, 0, 1, IS_MIXED, 0)
@@ -196,11 +210,12 @@ static ZEND_METHOD(Cairo_Internal_NativeCall, call)
 		cairo_native_later(zend_get_called_scope(execute_data), name, args, return_value);
 		return;
 	}
-	smart_str buf = cairo_native_take();
-	if (cairo_wire_encode(Z_ARRVAL_P(args), &buf) == SUCCESS) {
-		cairo_native_run((int)id - 1, &buf, return_value);
+	OWN_TEXT(buf);
+	cairo_native_take(text_of(&buf));
+	if (cairo_wire_encode(Z_ARRVAL_P(args), text_of(&buf)) == SUCCESS) {
+		cairo_native_run((int)id - 1, text_of(&buf), return_value);
 	}
-	cairo_native_give(&buf);
+	cairo_native_give(text_of(&buf));
 }
 
 static const zend_function_entry native_call_methods[] = {
@@ -223,27 +238,24 @@ static void native_startup(void)
 		if (len < 0) {
 			break;
 		}
+		// A number's place is its index, so a list with one missing would
+		// answer for another function: with no memory the server does not
+		// start.
+		if (!libc_list_push(&rust_of, goNativeRust(i))) {
+			zend_error_noreturn(E_CORE_ERROR, "cairo: no memory for the list of native functions");
+		}
 		zend_hash_str_add_ptr(&quick, name, (size_t)len, (void *)(uintptr_t)(i + 1));
-		rust_of = perealloc(rust_of, ((size_t)i + 1) * sizeof(*rust_of), 1);
-		rust_of[i] = goNativeRust(i);
 	}
 }
 
 // The kept buffer is the request's memory: freed with it, while it is
-// still there, and forgotten once it is gone.
+// still there. The layer forgets it once that memory is gone.
 static void native_request_shutdown(void)
 {
-	smart_str_free(&kept);
-}
-
-static void native_request_end(void)
-{
-	kept.s = NULL;
-	kept.a = 0;
+	text_drop(&kept);
 }
 
 const cairo_extension cairo_native_quick = {
 	.startup = native_startup,
 	.request_shutdown = native_request_shutdown,
-	.request_end = native_request_end,
 };

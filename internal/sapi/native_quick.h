@@ -30,7 +30,9 @@ typedef struct cairo_native_call {
 
 // The buffer this thread keeps for a call's arguments, taken out of the
 // thread's slot for the length of the call, and given back.
-smart_str cairo_native_take(void);
+// take() moves it into buf, which is empty, and give() takes it back from
+// there or frees it: buf is empty afterwards either way.
+void cairo_native_take(smart_str *buf);
 void cairo_native_give(smart_str *buf);
 
 // Runs quick function id with the arguments packed in buf and makes

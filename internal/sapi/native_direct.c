@@ -311,7 +311,8 @@ static ZEND_NAMED_FUNCTION(native_direct)
 			hold_result(f, return_value);
 			return;
 		}
-		smart_str buf = cairo_native_take();
+		smart_str buf = {0};
+		cairo_native_take(&buf);
 		if (cairo_wire_encode(Z_ARRVAL_P(array), &buf) == SUCCESS) {
 			cairo_native_run(f->quick, &buf, return_value);
 			hold_result(f, return_value);
@@ -337,7 +338,8 @@ static ZEND_NAMED_FUNCTION(native_direct)
 		call_scalars(f, args, argc, return_value); // the result is made of its declared kind
 		return;
 	}
-	smart_str buf = cairo_native_take();
+	smart_str buf = {0};
+	cairo_native_take(&buf);
 	if (pack(f, args, argc, &buf) == SUCCESS) {
 		cairo_native_run(f->quick, &buf, return_value);
 		hold_result(f, return_value);

@@ -4,6 +4,7 @@
 
 #include "extension.h"
 #include "opcache_times.h"
+#include "own.h"
 
 // A reload started the thread. This outlives its PHP requests.
 static __thread bool reloaded;
@@ -17,16 +18,13 @@ static void set_for_thread(const char *name, const char *value)
 	if (entry == NULL) {
 		return;
 	}
-	zend_string *v = zend_string_init(value, strlen(value), 1);
+	OWN_STR(v);
+	str_new(&v, zend_string_init, value, strlen(value), 1);
 	if (entry->on_modify != NULL
-		&& entry->on_modify(entry, v, entry->mh_arg1, entry->mh_arg2, entry->mh_arg3, ZEND_INI_STAGE_STARTUP) != SUCCESS) {
-		zend_string_release_ex(v, 1);
+		&& entry->on_modify(entry, str_of(&v), entry->mh_arg1, entry->mh_arg2, entry->mh_arg3, ZEND_INI_STAGE_STARTUP) != SUCCESS) {
 		return;
 	}
-	if (entry->value != NULL) {
-		zend_string_release(entry->value);
-	}
-	entry->value = v;
+	str_move(&entry->value, &v);
 }
 #endif
 
@@ -57,9 +55,9 @@ static void look_at_the_disk(void)
 	static const char *const ini[][2] = {{"opcache.enable", "0"}};
 #endif
 	for (size_t i = 0; i < sizeof(ini) / sizeof(ini[0]); i++) {
-		zend_string *name = zend_string_init(ini[i][0], strlen(ini[i][0]), 0);
-		zend_alter_ini_entry_chars(name, ini[i][1], strlen(ini[i][1]), PHP_INI_USER, PHP_INI_STAGE_RUNTIME);
-		zend_string_release(name);
+		OWN_STR(name);
+		str_new(&name, zend_string_init, ini[i][0], strlen(ini[i][0]), 0);
+		zend_alter_ini_entry_chars(str_of(&name), ini[i][1], strlen(ini[i][1]), PHP_INI_USER, PHP_INI_STAGE_RUNTIME);
 	}
 }
 

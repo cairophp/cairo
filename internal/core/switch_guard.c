@@ -4,6 +4,7 @@
 
 #include "extension.h"
 #include "switch_guard.h"
+#include "own.h"
 
 static __thread bool caught;   // a switch caught a fatal error, to raise again
 

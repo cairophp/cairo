@@ -23,6 +23,7 @@
 #include <zend_vm_opcodes.h>
 
 #include "interrupt_throw.h"
+#include "own.h"
 
 void cairo_thrown_at_interrupt(void)
 {

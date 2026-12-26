@@ -842,8 +842,6 @@ static void nb_request_end(void)
 	turn_wait_fn = turn_next_fn = NULL;
 	nb_free_stacks_freed();   // of the fibers that waited since the shutdown
 	nb_wait_request_end();
-	nb_each_request_end();
-	nb_roots_request_end();
 }
 
 const cairo_extension cairo_nonblock = {

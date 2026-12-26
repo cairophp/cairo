@@ -213,6 +213,8 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 		"own_t_libc(4, 'list')", "own_t_libc(4, 'take')", "own_t_libc(4, 'empty')",
 		"own_t_buffer('abcd', 16)", "own_t_buffer('abcd', -1)",
 		"own_t_text('abcd', 3, 2)", "own_t_text('abcd', 5, 0)", "own_t_text('abcd', 0, -1)",
+		"own_t_overwrite('abcd', 3, 'xy')", "own_t_overwrite('abcd', 5, '')", "own_t_overwrite('', 0, 'x')",
+		"own_t_call_arg('a', 0)", "own_t_call_arg('a', 3)",
 	} {
 		code := "register_shutdown_function(function () { echo 'the process goes on'; }); " + call + "; echo 'the call returned';"
 		cmd := exec.Command(cairoBin, "php", "-r", code)

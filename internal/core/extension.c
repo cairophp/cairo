@@ -5,6 +5,7 @@
 
 #include "extension.h"
 #include "fiber_local.h"
+#include "own.h"
 
 #define CAIRO_MAX_EXTENSIONS 32
 

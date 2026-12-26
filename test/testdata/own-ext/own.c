@@ -1030,6 +1030,49 @@ PHP_FUNCTION(own_t_text_drop)
 	text_drop(&text_kept);
 }
 
+// Bytes written over a piece of text that was built: the text afterwards.
+PHP_FUNCTION(own_t_overwrite)
+{
+	zend_string *built, *over;
+	zend_long at;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "SlS", &built, &at, &over) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_TEXT(text);
+	smart_str_append(text_of(&text), built);
+	text_overwrite_at(text_of(&text), (size_t)at, ZSTR_VAL(over), ZSTR_LEN(over));
+	piece_out(return_value, text_span_int(&text));
+}
+
+// An argument of a call that its reader may not write: the type of each.
+static void types_of(const zend_execute_data *call, zval *out)
+{
+	array_init(out);
+	for (uint32_t i = 1; i <= ZEND_CALL_NUM_ARGS(call); i++) {
+		add_next_index_long(out, Z_TYPE_P(call_arg(call, i)));
+	}
+}
+
+PHP_FUNCTION(own_t_call_args)
+{
+	zval *a, *b;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "zz", &a, &b) == FAILURE) {
+		RETURN_THROWS();
+	}
+	types_of(execute_data, return_value);
+}
+
+// The type of one argument of this call, by its number.
+PHP_FUNCTION(own_t_call_arg)
+{
+	zval *value;
+	zend_long n;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "zl", &value, &n) == FAILURE) {
+		RETURN_THROWS();
+	}
+	RETURN_LONG(Z_TYPE_P(call_arg(execute_data, (uint32_t)n)));
+}
+
 PHP_FUNCTION(own_t_request_ended)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -1073,6 +1116,9 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_process_memory, no_args)
 	PHP_FE(own_t_text, three_args)
 	PHP_FE(own_t_text_drop, no_args)
+	PHP_FE(own_t_overwrite, three_args)
+	PHP_FE(own_t_call_args, two_args)
+	PHP_FE(own_t_call_arg, two_args)
 	PHP_FE(own_t_request_ended, no_args)
 	PHP_FE_END
 };

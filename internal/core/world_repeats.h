@@ -12,7 +12,4 @@ void cairo_world_repeats_startup(void);
 // At request shutdown, with the worlds: frees the thread's tables.
 void cairo_world_repeats_shutdown(void);
 
-// After request shutdown: the tables were the request's memory.
-void cairo_world_repeats_request_end(void);
-
 #endif

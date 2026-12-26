@@ -220,7 +220,7 @@ OWN_FN_ void own_mem_free_persistent_(void *memory)
 	({ \
 		__typeof__(&(to)) own_to_ = &(to); \
 		__typeof__(&(from)) own_f_ = &(from); \
-		if (own_to_ != own_f_) { \
+		if ((void *)own_to_ != (void *)own_f_) { \
 			void *own_given_ = *own_to_; \
 			*own_to_ = *own_f_; \
 			*own_f_ = NULL; \

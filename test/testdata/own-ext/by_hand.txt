@@ -35,7 +35,6 @@ internal/sapi/blocking.c
 internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
-internal/sapi/last_errors.c
 internal/sapi/libpq_wait.c
 internal/sapi/memmove.c
 internal/sapi/native_direct.c

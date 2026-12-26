@@ -3,8 +3,46 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <php.h>
+#include <ext/date/php_date.h>
+#include <ext/json/php_json.h>
+#include <ext/pcre/php_pcre.h>
+#include <zend_llist.h>
+#include <zend_smart_str.h>
 #include "last_errors.h"
 #include "copied_layouts.h"
+#include "own.h"
+
+// A copy of libxml2's own last error of a thread, in libc's memory.
+LIBC_SLOT(cairo_xml_error, xml_copy);
+
+// What was taken from the thread. PHP's strings and built text are in
+// slots of the layer; the fields that are PHP's own shapes (openssl's and
+// timelib's memory, intl's error, mysqli's message) are moved and dropped
+// with the words for a field.
+struct cairo_last_errors {
+	int type;
+	uint32_t lineno;
+	str_slot message;
+	str_slot file;
+#if PHP_VERSION_ID >= 80600
+	php_json_error_details json;
+#else
+	php_json_error_code json;
+#endif
+	php_pcre_error_code pcre;
+	bool xml;                // libxml keeps a list (internal errors are on)
+	zend_llist xml_errors;   // its errors, moved out of the list
+	text_slot xml_message;   // the message libxml is putting together
+	void *ssl, *ssl_mark;    // openssl's errors and their mark (persistent)
+	xml_copy xml_last;       // a copy of libxml2's own, or none
+	cairo_intl_error intl;   // intl's last error (its message in request memory)
+	zend_long mysqli_errno;  // the error of mysqli's last connect
+	char *mysqli_message;    // (request memory)
+	int sockets_errno;       // socket_last_error()
+	int posix_errno;         // posix_get_last_error()
+	timelib_error_container *date;   // DateTime::getLastErrors() (request memory)
+};
 
 // The globals of the extension name on this thread, at least size bytes,
 // or NULL where PHP was built without it. libxml's are static to its file:
@@ -97,11 +135,9 @@ static void take_xml(cairo_last_errors *into)
 	cairo_libxml_errors *g = globals()->xml;
 	into->xml = g != NULL && g->error_list != NULL;
 	if (g == NULL) {
-		into->xml_message = (smart_str){0};   // drop() frees it
 		return;
 	}
-	into->xml_message = g->error_buffer;
-	memset(&g->error_buffer, 0, sizeof(g->error_buffer));
+	text_move_at(text_of(&into->xml_message), &g->error_buffer);
 	if (into->xml) {
 		into->xml_errors = *g->error_list;
 		zend_llist_init(g->error_list, into->xml_errors.size, into->xml_errors.dtor, into->xml_errors.persistent);
@@ -114,8 +150,7 @@ static void give_xml(cairo_last_errors *from)
 	if (g == NULL) {
 		return;
 	}
-	smart_str_free(&g->error_buffer);
-	g->error_buffer = from->xml_message;
+	text_move_at(&g->error_buffer, text_of(&from->xml_message));
 	if (!from->xml) {
 		return;
 	}
@@ -130,11 +165,9 @@ static void give_xml(cairo_last_errors *from)
 static void take_ssl(cairo_last_errors *into)
 {
 	cairo_openssl_errors *g = globals()->ssl;
-	into->ssl = g != NULL ? g->errors : NULL;
-	into->ssl_mark = g != NULL ? g->errors_mark : NULL;
 	if (g != NULL) {
-		g->errors = NULL;
-		g->errors_mark = NULL;
+		mem_move_persistent(into->ssl, g->errors);
+		mem_move_persistent(into->ssl_mark, g->errors_mark);
 	}
 }
 
@@ -144,79 +177,72 @@ static void give_ssl(cairo_last_errors *from)
 	if (g == NULL) {
 		return;
 	}
-	if (g->errors != NULL) {
-		pefree(g->errors, 1);
-	}
-	if (g->errors_mark != NULL) {
-		pefree(g->errors_mark, 1);
-	}
-	g->errors = from->ssl;
-	g->errors_mark = from->ssl_mark;
+	mem_move_persistent(g->errors, from->ssl);
+	mem_move_persistent(g->errors_mark, from->ssl_mark);
 }
 
 static void clear(void)
 {
-	if (PG(last_error_message) != NULL) {
-		zend_string_release(PG(last_error_message));
-		PG(last_error_message) = NULL;
-	}
-	if (PG(last_error_file) != NULL) {
-		zend_string_release(PG(last_error_file));
-		PG(last_error_file) = NULL;
-	}
+	str_drop(&PG(last_error_message));
+	str_drop(&PG(last_error_file));
 	PG(last_error_type) = 0;
 	PG(last_error_lineno) = 0;
 }
 
-// A state that was taken and is not back yet, in the thread's list of them.
+// A state that was taken and is not back yet, in the thread's list of them:
+// the list owns the first, and each the one after it.
+LIBC_SLOT(struct kept, kept_slot);
 typedef struct kept {
 	cairo_last_errors errors;   // first: a state's address is its entry's
-	struct kept *prev, *next;
+	struct kept *prev;          // borrowed: the way back
+	kept_slot next;
 } kept;
-static __thread kept *first;
+static __thread kept_slot first;
 
 // The tests' binary defines it (test/probe/main_errors.go) to have the
 // next take find no memory, which no test can make happen otherwise.
 extern bool cairo_last_errors_test_no_memory(void) __attribute__((weak));
 
-// The thread's own, as a copy that the thread no longer holds. NULL when
-// it holds none, or when there is no memory for the copy: then it is
-// cleared all the same, as a state that cannot be taken is.
-static void *take_xml2(void)
+// The thread's own, as a copy that the thread no longer holds, into a slot
+// that is empty. None when the thread holds none, or when there is no
+// memory for the copy: then it is cleared all the same, as a state that
+// cannot be taken is.
+static void take_xml2(xml_copy *into)
 {
 	globals();
 	cairo_xml_error *own = xml2_own != NULL ? (xml2_own->code != 0 ? xml2_own : NULL)
 		: xml2.get_last != NULL ? xml2.get_last() : NULL;
 	if (own == NULL) {
-		return NULL;
+		return;
 	}
 	xml2_own = own;
-	cairo_xml_error *copy = calloc(1, sizeof(*copy));
-	if (copy != NULL && xml2.copy(own, copy) != 0) {
-		xml2.reset(copy);
-		free(copy);
-		copy = NULL;
+	OWN_LIBC_ONE(cairo_xml_error, copy);
+	if (libc_one(copy)) {
+		if (xml2.copy(own, &libc_at(copy)) == 0) {
+			libc_keep(*into, copy);
+		} else {
+			xml2.reset(&libc_at(copy));   // the strings it got as far as copying
+		}
 	}
 	xml2.reset_last();
-	return copy;
 }
 
-static void drop_xml2(void *copy)
+static void drop_xml2(xml_copy *copy)
 {
-	if (copy != NULL) {
-		xml2.reset(copy);
-		free(copy);
+	if (libc_in(*copy) != NULL) {
+		xml2.reset(libc_in(*copy));   // its strings are libxml2's
+		libc_drop(*copy);
 	}
 }
 
-static void give_xml2(void *copy)
+static void give_xml2(xml_copy *copy)
 {
 	pthread_once(&xml2_once, find_xml2);
 	if (xml2.reset_last != NULL) {
 		xml2.reset_last();
 	}
-	if (copy != NULL && xml2_own != NULL) {
-		xml2.copy(copy, xml2_own);
+	if (libc_in(*copy) != NULL && xml2_own != NULL) {
+		xml2.copy(libc_in(*copy), xml2_own);
 	}
 	drop_xml2(copy);
 }
@@ -226,12 +252,10 @@ static void give_xml2(void *copy)
 static void free_intl(cairo_intl_error *e)
 {
 #if PHP_VERSION_ID >= 80500
-	if (e->custom_error_message != NULL) {
-		zend_string_release_ex(e->custom_error_message, false);
-	}
+	str_drop(&e->custom_error_message);
 #else
-	if (e->free_custom_error_message && e->custom_error_message != NULL) {
-		efree(e->custom_error_message);
+	if (e->free_custom_error_message) {
+		mem_drop(e->custom_error_message);
 	}
 #endif
 	memset(e, 0, sizeof(*e));
@@ -240,12 +264,10 @@ static void free_intl(cairo_intl_error *e)
 static void take_intl(cairo_last_errors *into)
 {
 	cairo_intl_errors *g = globals()->intl;
-	if (g == NULL) {
-		memset(&into->intl, 0, sizeof(into->intl));
-		return;
+	if (g != NULL) {
+		into->intl = g->g_error;
+		memset(&g->g_error, 0, sizeof(g->g_error));
 	}
-	into->intl = g->g_error;
-	memset(&g->g_error, 0, sizeof(g->g_error));
 }
 
 static void give_intl(cairo_last_errors *from)
@@ -263,11 +285,10 @@ static void give_intl(cairo_last_errors *from)
 static void take_mysqli(cairo_last_errors *into)
 {
 	cairo_mysqli_errors *g = globals()->mysqli;
-	into->mysqli_errno = g != NULL ? g->error_no : 0;
-	into->mysqli_message = g != NULL ? g->error_msg : NULL;
 	if (g != NULL) {
+		into->mysqli_errno = g->error_no;
 		g->error_no = 0;
-		g->error_msg = NULL;
+		mem_move(into->mysqli_message, g->error_msg);
 	}
 }
 
@@ -275,16 +296,11 @@ static void give_mysqli(cairo_last_errors *from)
 {
 	cairo_mysqli_errors *g = globals()->mysqli;
 	if (g == NULL) {
-		if (from->mysqli_message != NULL) {
-			efree(from->mysqli_message);
-		}
+		mem_drop(from->mysqli_message);
 		return;
 	}
-	if (g->error_msg != NULL) {
-		efree(g->error_msg);
-	}
 	g->error_no = from->mysqli_errno;
-	g->error_msg = from->mysqli_message;
+	mem_move(g->error_msg, from->mysqli_message);
 }
 
 // The sockets' and posix's errno of the thread's last call.
@@ -315,33 +331,30 @@ static void give_errnos(cairo_last_errors *from)
 // What the last parse of a date said (DateTime::getLastErrors(), which
 // Carbon reads after every date it makes from a format): timelib's list,
 // which PHP builds on its own allocator, so it is the request's memory.
-// timelib's own function for it is not one that libphp exports.
-static void free_date(timelib_error_container *e)
+// timelib's own function for it is not one that libphp exports. The place
+// holds the list until the last of what it holds is freed.
+static void free_date(timelib_error_container **place)
 {
+	timelib_error_container *e = *place;
 	if (e == NULL) {
 		return;
 	}
 	for (int i = 0; i < e->warning_count; i++) {
-		efree(e->warning_messages[i].message);
+		mem_drop(e->warning_messages[i].message);
 	}
 	for (int i = 0; i < e->error_count; i++) {
-		efree(e->error_messages[i].message);
+		mem_drop(e->error_messages[i].message);
 	}
-	if (e->warning_messages != NULL) {
-		efree(e->warning_messages);
-	}
-	if (e->error_messages != NULL) {
-		efree(e->error_messages);
-	}
-	efree(e);
+	mem_drop(e->warning_messages);
+	mem_drop(e->error_messages);
+	mem_drop(*place);
 }
 
 static void take_date(cairo_last_errors *into)
 {
 	zend_date_globals *g = globals()->date;
-	into->date = g != NULL ? g->last_errors : NULL;
 	if (g != NULL) {
-		g->last_errors = NULL;
+		mem_move(into->date, g->last_errors);
 	}
 }
 
@@ -349,11 +362,11 @@ static void give_date(cairo_last_errors *from)
 {
 	zend_date_globals *g = globals()->date;
 	if (g == NULL) {
-		free_date(from->date);
+		free_date(&from->date);
 		return;
 	}
-	free_date(g->last_errors);
-	g->last_errors = from->date;
+	free_date(&g->last_errors);
+	mem_move(g->last_errors, from->date);
 }
 
 // What a switch between requests could not take is cleared: the request
@@ -362,7 +375,7 @@ static void forget_xml(void)
 {
 	cairo_libxml_errors *xml = globals()->xml;
 	if (xml != NULL) {
-		smart_str_free(&xml->error_buffer);
+		text_drop_at(&xml->error_buffer);
 		if (xml->error_list != NULL) {
 			zend_llist_clean(xml->error_list);
 		}
@@ -373,14 +386,8 @@ static void forget_ssl(void)
 {
 	cairo_openssl_errors *ssl = globals()->ssl;
 	if (ssl != NULL) {
-		if (ssl->errors != NULL) {
-			pefree(ssl->errors, 1);
-			ssl->errors = NULL;
-		}
-		if (ssl->errors_mark != NULL) {
-			pefree(ssl->errors_mark, 1);
-			ssl->errors_mark = NULL;
-		}
+		mem_drop_persistent(ssl->errors);
+		mem_drop_persistent(ssl->errors_mark);
 	}
 }
 
@@ -408,23 +415,21 @@ static void forget(void)
 
 cairo_last_errors *cairo_last_errors_take(void)
 {
-	kept *k = cairo_last_errors_test_no_memory != NULL && cairo_last_errors_test_no_memory() ? NULL : malloc(sizeof(*k));
-	if (k == NULL) {
+	OWN_LIBC_ONE(kept, made);
+	if ((cairo_last_errors_test_no_memory != NULL && cairo_last_errors_test_no_memory()) || !libc_one(made)) {
 		return NULL;
 	}
-	k->prev = NULL;
-	k->next = first;
-	if (first != NULL) {
-		first->prev = k;
+	kept *k = &libc_at(made);
+	if (libc_in(first) != NULL) {
+		libc_in(first)->prev = k;
 	}
-	first = k;
+	libc_move(k->next, first);
+	libc_keep(first, made);
 	cairo_last_errors *into = &k->errors;
 	into->type = PG(last_error_type);
 	into->lineno = (uint32_t)PG(last_error_lineno);
-	into->message = PG(last_error_message);
-	into->file = PG(last_error_file);
-	PG(last_error_message) = NULL;
-	PG(last_error_file) = NULL;
+	str_move(&into->message, &PG(last_error_message));
+	str_move(&into->file, &PG(last_error_file));
 	clear();
 #if PHP_VERSION_ID >= 80600
 	into->json = JSON_G(error_details);
@@ -437,7 +442,7 @@ cairo_last_errors *cairo_last_errors_take(void)
 	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
 	take_xml(into);
 	take_ssl(into);
-	into->xml_last = take_xml2();
+	take_xml2(&into->xml_last);
 	take_intl(into);
 	take_mysqli(into);
 	take_errnos(into);
@@ -450,8 +455,8 @@ static void give(cairo_last_errors *from)
 	clear();
 	PG(last_error_type) = from->type;
 	PG(last_error_lineno) = from->lineno;
-	PG(last_error_message) = from->message;
-	PG(last_error_file) = from->file;
+	str_move(&PG(last_error_message), &from->message);
+	str_move(&PG(last_error_file), &from->file);
 #if PHP_VERSION_ID >= 80600
 	JSON_G(error_details) = from->json;
 #else
@@ -460,8 +465,7 @@ static void give(cairo_last_errors *from)
 	PCRE_G(error_code) = from->pcre;
 	give_xml(from);
 	give_ssl(from);
-	give_xml2(from->xml_last);
-	from->xml_last = NULL;
+	give_xml2(&from->xml_last);
 	give_intl(from);
 	give_mysqli(from);
 	give_errnos(from);
@@ -473,34 +477,23 @@ static void give(cairo_last_errors *from)
 static void drop(cairo_last_errors *e, bool request_memory)
 {
 	if (request_memory) {
-		if (e->message != NULL) {
-			zend_string_release(e->message);
-		}
-		if (e->file != NULL) {
-			zend_string_release(e->file);
-		}
-		smart_str_free(&e->xml_message);
+		str_drop(&e->message);
+		str_drop(&e->file);
+		text_drop(&e->xml_message);
 		if (e->xml) {
 			zend_llist_destroy(&e->xml_errors);
 		}
 		free_intl(&e->intl);
-		if (e->mysqli_message != NULL) {
-			efree(e->mysqli_message);
-		}
-		free_date(e->date);
+		mem_drop(e->mysqli_message);
+		free_date(&e->date);
 	} else if (e->xml && e->xml_errors.dtor != NULL) {
 		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
 			e->xml_errors.dtor(el->data);   // libxml's own strings
 		}
 	}
-	if (e->ssl != NULL) {
-		pefree(e->ssl, 1);
-	}
-	if (e->ssl_mark != NULL) {
-		pefree(e->ssl_mark, 1);
-	}
-	drop_xml2(e->xml_last);
-	e->xml_last = NULL;
+	mem_drop_persistent(e->ssl);
+	mem_drop_persistent(e->ssl_mark);
+	drop_xml2(&e->xml_last);
 }
 
 void cairo_last_errors_end(cairo_last_errors *own, bool back)
@@ -511,15 +504,13 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back)
 	} else {
 		drop(own, true);
 	}
-	if (k->prev != NULL) {
-		k->prev->next = k->next;
-	} else {
-		first = k->next;
+	kept_slot *at = k->prev != NULL ? &k->prev->next : &first;
+	OWN_LIBC_ONE(kept, out);
+	libc_take(out, *at);
+	libc_move(*at, k->next);
+	if (libc_in(*at) != NULL) {
+		libc_in(*at)->prev = k->prev;
 	}
-	if (k->next != NULL) {
-		k->next->prev = k->prev;
-	}
-	free(k);
 }
 
 // Whether the thread holds no last error: what a switch between two
@@ -607,10 +598,10 @@ const cairo_request_keeps cairo_last_errors_state = {
 void cairo_last_errors_shutdown(void)
 {
 	seen.looked = false;   // looked up again for the thread's next PHP request
-	while (first != NULL) {
-		kept *k = first;
-		first = k->next;
-		drop(&k->errors, !CG(unclean_shutdown));
-		free(k);
+	while (libc_in(first) != NULL) {
+		OWN_LIBC_ONE(kept, out);
+		libc_take(out, first);
+		libc_move(first, libc_at(out).next);
+		drop(&libc_at(out).errors, !CG(unclean_shutdown));
 	}
 }

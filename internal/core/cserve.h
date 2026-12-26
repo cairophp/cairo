@@ -29,6 +29,10 @@ bool cairo_cserve_take(int tid);
 // thread, from its start to the end of its shutdown; NULL otherwise.
 const cairo_cserver *cairo_cserving(void);
 
+// Serves the call taken with cairo_cserve_take(), in the PHP request that
+// the thread has started for it.
+void cairo_cserve_run(void);
+
 // The PHP request taken with cairo_cserve_take() has ended: the server
 // forgets it, and the call's event is freed.
 void cairo_cserve_done(void);

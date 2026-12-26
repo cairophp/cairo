@@ -5,6 +5,9 @@
 #include "extension.h"
 #include "opcache_times.h"
 
+// A reload started the thread. This outlives its PHP requests.
+static __thread bool reloaded;
+
 #if PHP_VERSION_ID >= 80400
 // The thread's own value of the setting (ZTS gives each thread a copy of the
 // table): what php.ini set, until the thread ends.
@@ -39,7 +42,14 @@ void cairo_opcache_thread(void)
 #endif
 }
 
-void cairo_opcache_new_code(void)
+// The code has changed since the server started, and the calling thread was
+// started after: for the PHP request that runs, opcache compares each file
+// it has with the one on disk, whatever php.ini says, or the thread would
+// run the old code. Before PHP 8.4, where nothing tells that opcache is
+// about to wipe its cache under the threads that run (startgate.h), the
+// request compiles for itself instead. PHP puts the settings back as the
+// request ends.
+static void look_at_the_disk(void)
 {
 #if PHP_VERSION_ID >= 80400
 	static const char *const ini[][2] = {{"opcache.validate_timestamps", "1"}, {"opcache.revalidate_freq", "0"}};
@@ -56,5 +66,15 @@ void cairo_opcache_new_code(void)
 PHP_FUNCTION(cairo_see_new_code)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	cairo_opcache_new_code();
+	if (!cairo_loop_reached()) {
+		reloaded = true;
+	}
+	cairo_opcache_request();
+}
+
+void cairo_opcache_request(void)
+{
+	if (reloaded) {
+		look_at_the_disk();
+	}
 }

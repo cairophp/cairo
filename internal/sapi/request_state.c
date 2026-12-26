@@ -75,11 +75,13 @@ ZEND_END_ARG_INFO()
 
 // cairo_session_refuse(): void
 // The requests of the calling thread run side by side: session_start()
-// throws there from now on.
+// throws there from now on. Nothing once the thread has come to its loop.
 static PHP_FUNCTION(cairo_session_refuse)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	shared = true;
+	if (!cairo_loop_reached()) {
+		shared = true;
+	}
 }
 
 // cairo_request_state_end(): void

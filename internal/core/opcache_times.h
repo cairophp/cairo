@@ -25,12 +25,18 @@
 void cairo_opcache_thread(void);
 
 // cairo_see_new_code(): void
-// cairo_opcache_new_code() (extension.h) for the runtime's PHP, which calls
-// it in each PHP request of a thread that a reload started (runtime.php).
+// The PHP request that runs sees the code that is on the disk now: the
+// runtime's PHP calls it in each PHP request that it runs on a thread that a
+// reload started (runtime.php), first before the thread comes to its loop.
 // Not ini_set(), which php.ini can disable: a server that could not reload
-// then could not be deployed to. It asks nothing of its caller, because it
-// only has opcache look at the disk (before PHP 8.4: leaves opcache out of
-// the request): an app that calls it makes its own request slower.
+// then could not be deployed to. On a thread that no reload started it does
+// nothing once the thread has come to its loop (cairo_loop_reached()), where
+// an app's code could call it: one PHP request can serve all of the thread's
+// requests, and each would pay for it.
 PHP_FUNCTION(cairo_see_new_code);
+
+// The same for a PHP request that an extension serves in C (cserve.h), which
+// runs no runtime: nothing on a thread that no reload started.
+void cairo_opcache_request(void);
 
 #endif

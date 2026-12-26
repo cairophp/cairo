@@ -41,7 +41,8 @@ void cairo_classic_forget(void);
 // cairo_thread_checked(): bool
 PHP_FUNCTION(cairo_thread_checked);
 
-// cairo_thread_check_passed(): void
+// cairo_thread_check_passed(): void. Nothing once the thread has come to its
+// loop: the check is over by then.
 PHP_FUNCTION(cairo_thread_check_passed);
 
 // cairo_run_script(string $file): bool

@@ -6,6 +6,7 @@
 #include <SAPI.h>
 #include <zend_stream.h>
 
+#include "extension.h"
 #include "runtime_files.h"
 #include "own.h"
 
@@ -26,6 +27,11 @@ bool cairo_runtime_dir(const char *dir)
 	memcpy(runtime_dir, dir, len + 1);
 	runtime_dir_len = len;
 	return true;
+}
+
+const char *cairo_runtime_files_dir(void)
+{
+	return runtime_dir;
 }
 
 // Whether name is one of the files: a name directly in their directory. A

@@ -16,8 +16,6 @@ namespace Cairo\Internal {
         if (!$app->classic() || !$app->scriptsOnly()) {
             return;
         }
-        $info = json_decode(\cairo_info(), true, 512, JSON_THROW_ON_ERROR);
-        \cairo_plain_runtime(__DIR__, (bool) $info['reloaded']);
         if (\cairo_cserve()) {
             \cairo_thread_again();
             $scheduler->leave();

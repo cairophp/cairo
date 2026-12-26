@@ -191,4 +191,10 @@ namespace Cairo\Internal {
             $app->blockingAfter(),
         );
     });
+
+    // An offload thread runs one job at a time and waits with it: nothing is
+    // listed there.
+    OffloadWorker::onStart(static function (): void {
+        \cairo_nonblocking([]);
+    });
 }

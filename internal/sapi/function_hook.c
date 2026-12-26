@@ -12,6 +12,7 @@
 #include <php_network.h>
 #include "hooks.h"
 #include "upload_move.h"
+#include "own.h"
 
 enum {
 	HOOK_SLEEP, HOOK_USLEEP, HOOK_NANOSLEEP, HOOK_GETHOSTBYNAME, HOOK_GETHOSTBYNAMEL,
@@ -47,22 +48,13 @@ static int cairo_hooked_sleep(double seconds)
 	if (!cairo_fiber_parks()) {
 		return sleep_on_stack(seconds);
 	}
-	zval fname, arg, retval;
-	ZVAL_STRING(&fname, "Cairo\\Internal\\Hooks::sleep");
-	ZVAL_DOUBLE(&arg, seconds);
-	ZVAL_UNDEF(&retval);
-	int rc = call_user_function(NULL, NULL, &fname, &retval, 1, &arg);
-	zval_ptr_dtor(&fname);
-	if (rc != SUCCESS) {
+	OWN_ARGS(args, 1);
+	ZVAL_DOUBLE(arg(args, 0), seconds);
+	OWN_VAL(retval);
+	if (!own_call("Cairo\\Internal\\Hooks::sleep", args, &retval)) {
 		return EG(exception) != NULL;
 	}
-	if (EG(exception) != NULL) {
-		zval_ptr_dtor(&retval);
-		return 1;
-	}
-	int handled = zend_is_true(&retval);
-	zval_ptr_dtor(&retval);
-	return handled;
+	return zend_is_true(val_of(&retval));
 }
 
 // The original function reads its arguments again. One that PHP converted (a
@@ -73,10 +65,9 @@ static void read_as(zval *arg, zend_long value)
 	if (Z_TYPE_P(arg) == IS_LONG) {
 		return;
 	}
-	zval was;
-	ZVAL_COPY_VALUE(&was, arg);
+	OWN_VAL(was);
+	val_move(&was, arg);
 	ZVAL_LONG(arg, value);
-	zval_ptr_dtor(&was);
 }
 
 // Each hook reads its arguments as PHP's function does (the same macros), so
@@ -140,9 +131,9 @@ static void alone(zval *z)
 	if (Z_TYPE_P(z) == IS_ARRAY) {
 		SEPARATE_ARRAY(z);
 	} else if (Z_TYPE_P(z) == IS_STRING && Z_REFCOUNTED_P(z) && Z_REFCOUNT_P(z) > 1) {
-		zend_string *held = Z_STR_P(z);
-		ZVAL_STRINGL(z, ZSTR_VAL(held), ZSTR_LEN(held));
-		GC_DELREF(held);
+		OWN_VAL(held);
+		val_move(&held, z);
+		ZVAL_STRINGL(z, Z_STRVAL_P(val_of(&held)), Z_STRLEN_P(val_of(&held)));
 	}
 }
 
@@ -155,22 +146,19 @@ static int forward(const char *method, zend_execute_data *execute_data, zval *re
 {
 	char name[96];
 	snprintf(name, sizeof(name), "Cairo\\Internal\\Hooks::%s", method);
-	zval fname, retval;
-	ZVAL_STRING(&fname, name);
-	ZVAL_UNDEF(&retval);
+	OWN_VAL(fname);
+	ZVAL_STRING(val_of(&fname), name);
+	OWN_VAL(retval);
 	uint32_t argc = ZEND_NUM_ARGS();
-	int rc = call_user_function(NULL, NULL, &fname, &retval, argc, argc ? ZEND_CALL_ARG(execute_data, 1) : NULL);
-	zval_ptr_dtor(&fname);
+	int rc = call_user_function(NULL, NULL, val_of(&fname), val_of(&retval), argc, argc ? ZEND_CALL_ARG(execute_data, 1) : NULL);
 	if (EG(exception) != NULL) {
-		zval_ptr_dtor(&retval);
 		return 1;
 	}
-	if (rc != SUCCESS || Z_TYPE(retval) == IS_NULL || Z_TYPE(retval) == IS_UNDEF) {
-		zval_ptr_dtor(&retval);
+	if (rc != SUCCESS || Z_TYPE_P(val_of(&retval)) == IS_NULL || Z_TYPE_P(val_of(&retval)) == IS_UNDEF) {
 		return 0;
 	}
-	alone(&retval);
-	ZVAL_COPY_VALUE(return_value, &retval);
+	alone(val_of(&retval));
+	val_move(return_value, &retval);
 	return 1;
 }
 

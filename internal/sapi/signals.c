@@ -36,6 +36,7 @@
 
 #include "signals.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 #define SIGNALS 64   // the signals of Linux: one bit each
 #define BIT(signo) (UINT64_C(1) << ((signo) - 1))
@@ -111,20 +112,14 @@ static void cairo_signals_raise_pending(void)
 static bool cairo_signals_interruptible(void)
 {
 	zend_string *file = zend_get_executed_filename_ex();
-	zval fn, ret, arg;
-	ZVAL_STRING(&fn, "Cairo\\Internal\\Signals::interruptible");
+	OWN_ARGS(args, 1);
 	if (file != NULL) {
-		ZVAL_STR_COPY(&arg, file);
+		val_set_str_shared(arg(args, 0), file);
 	} else {
-		ZVAL_NULL(&arg);
+		ZVAL_NULL(arg(args, 0));
 	}
-	ZVAL_UNDEF(&ret);
-	bool yes = call_user_function(NULL, NULL, &fn, &ret, 1, &arg) == SUCCESS
-		&& EG(exception) == NULL && Z_TYPE(ret) == IS_TRUE;
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&arg);
-	zval_ptr_dtor(&ret);
-	return yes;
+	OWN_VAL(ret);
+	return own_call("Cairo\\Internal\\Signals::interruptible", args, &ret) && Z_TYPE_P(val_of(&ret)) == IS_TRUE;
 }
 
 // The thread's interrupt, inside whatever fiber is running. Inside Cairo's
@@ -171,12 +166,8 @@ static void cairo_signals_start_fiber(void)
 	if (atomic_load(&scheduled) || cairo_thread_id() < 0 || EG(active_fiber) == NULL) {
 		return;
 	}
-	zval fn, ret;
-	ZVAL_STRING(&fn, "Cairo\\Internal\\Signals::watch");
-	ZVAL_UNDEF(&ret);
-	call_user_function(NULL, NULL, &fn, &ret, 0, NULL);
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&ret);
+	OWN_VAL(ret);
+	own_call_no_args("Cairo\\Internal\\Signals::watch", &ret);
 }
 
 // pcntl_signal(), which stays PHP's: around it Go begins or ends to listen

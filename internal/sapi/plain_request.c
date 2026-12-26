@@ -22,12 +22,13 @@
 #include "plain_answer.h"
 #include "plain_request.h"
 #include "wire.h"
+#include "own.h"
 
-static __thread bool serving;    // a request of this server runs on the thread
+REQUEST_FLAG(serving);           // a request of this server runs on the thread
 static __thread int64_t call;
-static __thread zval ev;         // the call's event (internal/wire, decoded)
-static __thread HashTable *script;
-static __thread const char *cookie;
+REQUEST_VALS(ev, 1);             // the call's event (internal/wire, decoded)
+REQUEST_PTR(HashTable *, script);
+REQUEST_PTR(const char *, cookie);
 static __thread size_t posted;   // what read_post gave of the body
 
 static zval *field(HashTable *ht, const char *key)
@@ -50,20 +51,28 @@ static const char *str(HashTable *ht, const char *key, size_t *len)
 // The first value of request header name (Go has it canonical), or NULL.
 static const char *header(const char *name)
 {
-	zval *hs = field(Z_ARRVAL(ev), "headers");
+	zval *hs = field(Z_ARRVAL_P(ev), "headers");
 	zval *list = hs != NULL && Z_TYPE_P(hs) == IS_ARRAY ? field(Z_ARRVAL_P(hs), name) : NULL;
 	zval *first = list != NULL && Z_TYPE_P(list) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(list), 0) : NULL;
 	return first != NULL && Z_TYPE_P(first) == IS_STRING ? Z_STRVAL_P(first) : NULL;
 }
 
+// What PHP takes as a char * of a request and only reads.
+static char *read_by_php(const char *text)
+{
+	// unsafe: PHP parses a copy of a request's query string and of its
+	// cookies and reads its URI: it writes to none, and they stay the event's.
+	return unsafe_not_const(text);
+}
+
 // The request info that PHP's startup reads, as PHP-FPM sets it.
 static void request_info(void)
 {
-	HashTable *e = Z_ARRVAL(ev);
+	HashTable *e = Z_ARRVAL_P(ev);
 	size_t n;
 	SG(request_info).request_method = str(e, "method", &n);
-	SG(request_info).query_string = (char *)str(e, "query", &n);
-	SG(request_info).request_uri = (char *)str(e, "path", &n);
+	SG(request_info).query_string = read_by_php(str(e, "query", &n));
+	SG(request_info).request_uri = read_by_php(str(e, "path", &n));
 	SG(request_info).content_type = header("Content-Type");
 	str(e, "body", &n);
 	SG(request_info).content_length = (zend_long)n;   // what Go read, as nginx gives PHP-FPM
@@ -76,7 +85,7 @@ static void request_info(void)
 // clock that the hooks and the hard stop read.
 static void deadline(void)
 {
-	zval *at = field(Z_ARRVAL(ev), "deadline");
+	zval *at = field(Z_ARRVAL_P(ev), "deadline");
 	if (at == NULL || Z_TYPE_P(at) != IS_DOUBLE) {
 		return;
 	}
@@ -96,16 +105,14 @@ static void begin(int64_t id, const char *event, size_t len)
 	cairo_plain_answer_begin(id);
 	// Before the PHP request starts, where a fatal error has nowhere to
 	// return to: an event past memory_limit is refused, not fatal.
-	if (cairo_wire_decode_event(event, len, &ev) != SUCCESS || Z_TYPE(ev) != IS_ARRAY) {
-		zval_ptr_dtor(&ev);
-		ZVAL_UNDEF(&ev);
+	if (cairo_wire_decode_event(event, len, ev) != SUCCESS || Z_TYPE_P(ev) != IS_ARRAY) {
+		val_drop(ev);
 		return;
 	}
-	zval *sc = field(Z_ARRVAL(ev), "script");
+	zval *sc = field(Z_ARRVAL_P(ev), "script");
 	script = sc != NULL && Z_TYPE_P(sc) == IS_ARRAY ? Z_ARRVAL_P(sc) : NULL;
 	if (script == NULL) {
-		zval_ptr_dtor(&ev);
-		ZVAL_UNDEF(&ev);
+		val_drop(ev);
 		return;
 	}
 	request_info();
@@ -121,7 +128,7 @@ static void put(zval *arr, const char *key, const char *val, size_t len)
 static void put_remote(zval *arr)
 {
 	size_t n;
-	const char *remote = str(Z_ARRVAL(ev), "remote", &n);
+	const char *remote = str(Z_ARRVAL_P(ev), "remote", &n);
 	const char *colon = zend_memrchr(remote, ':', n);
 	if (colon == NULL) {
 		put(arr, "REMOTE_ADDR", remote, n);
@@ -153,30 +160,31 @@ static void put_header(zval *arr, zend_string *name, HashTable *values)
 		key[off + i] = c == '-' ? '_' : (char)toupper((unsigned char)c);
 	}
 	key[off + ZSTR_LEN(name)] = '\0';
-	smart_str val = {0};
+	OWN_TEXT(val);
+	bool more = false;
 	zval *item;
-	ZEND_HASH_FOREACH_VAL(values, item) {
+	EACH_VAL(values, item) {
 		if (Z_TYPE_P(item) == IS_STRING) {
-			if (val.s != NULL) {
-				smart_str_appendl(&val, ", ", 2);
+			if (more) {
+				smart_str_appendl(text_of(&val), ", ", 2);
 			}
-			smart_str_appendl(&val, Z_STRVAL_P(item), Z_STRLEN_P(item));
+			smart_str_appendl(text_of(&val), Z_STRVAL_P(item), Z_STRLEN_P(item));
+			more = true;
 		}
-	} ZEND_HASH_FOREACH_END();
-	put(arr, key, val.s ? ZSTR_VAL(val.s) : "", val.s ? ZSTR_LEN(val.s) : 0);
-	smart_str_free(&val);
+	}
+	put(arr, key, text_span(&val));
 }
 
 static void put_headers(zval *arr)
 {
-	zval *hs = field(Z_ARRVAL(ev), "headers");
+	zval *hs = field(Z_ARRVAL_P(ev), "headers");
 	if (hs == NULL || Z_TYPE_P(hs) != IS_ARRAY) {
 		return;
 	}
 	zend_ulong idx;
 	zend_string *name;
 	zval *values;
-	ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(hs), idx, name, values) {
+	EACH_KEY_VAL(Z_ARRVAL_P(hs), idx, name, values) {
 		if (Z_TYPE_P(values) != IS_ARRAY) {
 			continue;
 		}
@@ -186,24 +194,23 @@ static void put_headers(zval *arr)
 		}
 		// PHP keeps a name that is a whole number as an integer key: the
 		// header is named by the number, with its sign.
-		zend_string *number = zend_long_to_str((zend_long)idx);
-		put_header(arr, number, Z_ARRVAL_P(values));
-		zend_string_release(number);
-	} ZEND_HASH_FOREACH_END();
+		OWN_STR(number);
+		str_new(&number, zend_long_to_str, (zend_long)idx);
+		put_header(arr, str_of(&number), Z_ARRVAL_P(values));
+	}
 }
 
 // key is a, then sep and b when there is a b.
 static void put_joined(zval *arr, const char *key, const char *a, size_t an, const char *sep, const char *b, size_t bn)
 {
-	smart_str s = {0};
-	smart_str_appendl(&s, a, an);
+	OWN_TEXT(s);
+	smart_str_appendl(text_of(&s), a, an);
 	if (bn > 0) {
-		smart_str_appends(&s, sep);
-		smart_str_appendl(&s, b, bn);
+		smart_str_appends(text_of(&s), sep);
+		smart_str_appendl(text_of(&s), b, bn);
 	}
-	smart_str_0(&s);
-	put(arr, key, s.s ? ZSTR_VAL(s.s) : "", s.s ? ZSTR_LEN(s.s) : 0);
-	smart_str_free(&s);
+	smart_str_0(text_of(&s));
+	put(arr, key, text_span(&s));
 }
 
 // $_SERVER with the keys a classic script had before (Superglobals::build()
@@ -211,10 +218,10 @@ static void put_joined(zval *arr, const char *key, const char *a, size_t an, con
 // REQUEST_TIME_FLOAT, and PHP_AUTH_USER and PHP_AUTH_PW as PHP-FPM does.
 static void server_vars(zval *arr)
 {
-	if (Z_TYPE(ev) != IS_ARRAY) {
+	if (Z_TYPE_P(ev) != IS_ARRAY) {
 		return;   // begin() refused the event
 	}
-	HashTable *e = Z_ARRVAL(ev);
+	HashTable *e = Z_ARRVAL_P(ev);
 	size_t n, pn, qn, nn, pin;
 	const char *path = str(e, "path", &pn), *query = str(e, "query", &qn);
 	const char *name = str(script, "name", &nn), *info = str(script, "path_info", &pin);
@@ -259,14 +266,14 @@ static void server_vars(zval *arr)
 
 static char *read_cookies(void)
 {
-	return (char *)cookie;
+	return read_by_php(cookie);
 }
 
 static size_t read_post(char *buf, size_t len)
 {
 	size_t n;
-	const char *body = Z_TYPE(ev) == IS_ARRAY ? str(Z_ARRVAL(ev), "body", &n) : "";
-	if (Z_TYPE(ev) != IS_ARRAY || posted >= n) {
+	const char *body = Z_TYPE_P(ev) == IS_ARRAY ? str(Z_ARRVAL_P(ev), "body", &n) : "";
+	if (Z_TYPE_P(ev) != IS_ARRAY || posted >= n) {
 		return 0;
 	}
 	size_t take = n - posted < len ? n - posted : len;
@@ -284,17 +291,16 @@ static void run_runtime_file(const char *name)
 	}
 	zend_file_handle fh;
 	zend_stream_init_filename(&fh, path);
-	zend_op_array *op = zend_compile_file(&fh, ZEND_REQUIRE);
+	OWN_MEM(zend_op_array, op);
+	mem_made(op, zend_compile_file, &fh, ZEND_REQUIRE);
 	zend_destroy_file_handle(&fh);
-	if (op == NULL) {
+	if (mem_count(op) == 0) {
 		return;
 	}
-	zval rv;
-	ZVAL_UNDEF(&rv);
-	zend_execute(op, &rv);
-	zval_ptr_dtor(&rv);
-	destroy_op_array(op);
-	efree(op);
+	OWN_VAL(rv);
+	zend_execute(&mem_at(op, 0), val_of(&rv));
+	val_drop(&rv);
+	destroy_op_array(&mem_at(op, 0));
 }
 
 static void clear_exit(void)
@@ -308,7 +314,7 @@ static void clear_exit(void)
 // before the output goes (shutdown functions, destructors), and answers.
 static void serve(void)
 {
-	if (Z_TYPE(ev) != IS_ARRAY) {
+	if (Z_TYPE_P(ev) != IS_ARRAY) {
 		cairo_plain_answer_text(500, "Internal Server Error\n");
 		return;
 	}
@@ -366,10 +372,7 @@ static void request_shutdown(void)
 static void closed(void)
 {
 	cairo_plain_answer_closed();
-	if (Z_TYPE(ev) != IS_UNDEF) {
-		zval_ptr_dtor(&ev);
-		ZVAL_UNDEF(&ev);
-	}
+	val_drop(ev);
 	script = NULL;
 	cookie = NULL;
 }
@@ -382,7 +385,7 @@ static void end(void)
 	script = NULL;
 	cookie = NULL;
 	posted = 0;
-	ZVAL_UNDEF(&ev);
+	ZVAL_UNDEF(ev);
 	cairo_plain_answer_end();
 	SG(request_info).request_method = NULL;
 	SG(request_info).query_string = NULL;
@@ -398,26 +401,25 @@ static void end(void)
 static PHP_FUNCTION(cairo_plain_call)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	if (!serving || Z_TYPE(ev) != IS_ARRAY) {
+	if (!serving || Z_TYPE_P(ev) != IS_ARRAY) {
 		zend_throw_error(NULL, "cairo_plain_call(): no script is served in C");
 		RETURN_THROWS();
 	}
 	array_init(return_value);
 	add_assoc_long(return_value, "id", call);
-	zval *v = field(Z_ARRVAL(ev), "deadline");
+	zval *v = field(Z_ARRVAL_P(ev), "deadline");
 	if (v != NULL && Z_TYPE_P(v) == IS_DOUBLE) {
 		add_assoc_double(return_value, "deadline", Z_DVAL_P(v));
 	} else {
 		add_assoc_null(return_value, "deadline");
 	}
-	v = field(Z_ARRVAL(ev), "values");
+	v = field(Z_ARRVAL_P(ev), "values");
 	if (v != NULL && Z_TYPE_P(v) == IS_ARRAY) {
-		Z_ADDREF_P(v);
-		add_assoc_zval(return_value, "values", v);
+		arr_put_shared(return_value, "values", v);
 	} else {
-		zval none;
-		array_init(&none);
-		add_assoc_zval(return_value, "values", &none);
+		OWN_VAL(none);
+		array_init(val_of(&none));
+		arr_put(return_value, "values", &none);
 	}
 }
 

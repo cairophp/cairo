@@ -27,26 +27,22 @@
 
 #include "extension.h"
 #include "persistent_stream.h"
+#include "own.h"
 
 // The connect that failed before the stream was made, kept for the connect
 // that PHP asks of the stream right after (no fiber runs in between).
-static __thread struct {
-	php_stream *stream;
-	zend_string *error;
-	int code;
-} failed;
+REQUEST_PTR(php_stream *, failed_stream);
+REQUEST_PTR(zend_string *, failed_error);
+static __thread int failed_code;
 
 // The waits that fibers of this thread are inside, each on its fiber's stack.
-static __thread cairo_persistent_wait *waits;
+REQUEST_PTR(cairo_persistent_wait *, waits);
 
 static void forget_failed(void)
 {
-	if (failed.error != NULL) {
-		zend_string_release(failed.error);
-	}
-	failed.stream = NULL;
-	failed.error = NULL;
-	failed.code = 0;
+	str_drop(&failed_error);
+	failed_stream = NULL;
+	failed_code = 0;
 }
 
 php_stream *cairo_persistent_connected(php_stream_transport_factory make, const cairo_xport_args *a STREAMS_DC)
@@ -56,19 +52,16 @@ php_stream *cairo_persistent_connected(php_stream_transport_factory make, const 
 	if (own == NULL) {
 		return NULL;
 	}
-	zend_string *error = NULL;
+	OWN_STR(error);
 	int code = 0;
 	php_stream_context_set(own, a->context);
-	php_stream_xport_connect(own, a->name, a->namelen, 0, a->timeout, &error, &code);
+	php_stream_xport_connect(own, a->name, a->namelen, 0, a->timeout, str_filled_by(&error, php_stream_xport_connect), &code);
 	php_stream_context_set(own, NULL);   // a stream that is freed gives its context back to nobody
 	php_stream *stream = NULL;
 	if (EG(exception) == NULL && php_stream_from_persistent_id(a->persistent_id, &stream) == PHP_STREAM_PERSISTENT_SUCCESS) {
 		// Another request opened the id meanwhile: this one gets that
 		// stream, as it would have a moment later. PHP sets its path anew.
-		if (stream->orig_path != NULL) {
-			pefree(stream->orig_path, 1);
-			stream->orig_path = NULL;
-		}
+		mem_drop_persistent(stream->orig_path);
 	} else if (EG(exception) == NULL) {
 		stream = make(a->proto, a->protolen, a->name, a->namelen, a->persistent_id, a->options, a->flags, a->timeout,
 			a->context STREAMS_REL_CC);
@@ -79,13 +72,9 @@ php_stream *cairo_persistent_connected(php_stream_transport_factory make, const 
 		from->socket = -1;
 	} else if (to != NULL && to->socket == -1) {
 		forget_failed();
-		failed.stream = stream;
-		failed.error = error;
-		failed.code = code;
-		error = NULL;
-	}
-	if (error != NULL) {
-		zend_string_release(error);
+		failed_stream = stream;
+		str_move(&failed_error, &error);
+		failed_code = code;
 	}
 	php_stream_close(own);
 	return stream;
@@ -98,14 +87,13 @@ bool cairo_persistent_connect(php_stream *stream, php_netstream_data_t *sock, ph
 		xparam->outputs.error_code = 0;
 		return true;
 	}
-	if (failed.stream != stream) {
+	if (failed_stream != stream) {
 		return false;
 	}
 	xparam->outputs.returncode = -1;
-	xparam->outputs.error_code = failed.code;
+	xparam->outputs.error_code = failed_code;
 	if (xparam->want_errortext) {
-		xparam->outputs.error_text = failed.error;
-		failed.error = NULL;
+		xparam->outputs.error_text = str_give(&failed_error);
 	}
 	forget_failed();
 	return true;
@@ -157,11 +145,4 @@ bool cairo_persistent_refused(const php_stream *stream)
 void cairo_persistent_stacks_freed(void)
 {
 	waits = NULL;
-}
-
-void cairo_persistent_request_end(void)
-{
-	failed.stream = NULL;
-	failed.error = NULL;   // the request's memory, which is gone
-	waits = NULL;          // on the stacks of the request's fibers
 }

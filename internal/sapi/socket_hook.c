@@ -827,6 +827,5 @@ static void cairo_hook_sockets(void)
 
 const cairo_extension cairo_socket_hooks = {
 	.startup = cairo_hook_sockets,
-	.request_end = cairo_persistent_request_end,
 	.stacks_freed = cairo_persistent_stacks_freed,
 };

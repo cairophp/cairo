@@ -10,6 +10,7 @@
 
 #include "filter_input.h"
 #include "request_state.h"
+#include "own.h"
 
 // Set at module startup, before any PHP thread exists.
 static zend_module_entry *session;  // PHP's session extension, where PHP has it
@@ -23,19 +24,25 @@ static ZEND_INI_MH((*time_limit_original));
 static __thread bool shared;       // its requests run side by side
 static __thread bool session_due;  // the session extension's request start
 static __thread bool applying;     // cairo_session_begin() sets the handler again
-static __thread zval *handler;     // what session_set_save_handler() was given last
-static __thread uint32_t handler_argc;
+// What session_set_save_handler() was given last: its arguments, of which
+// it takes no more than these, and then empty places.
+#define HANDLER_ARGS 9
+REQUEST_VALS(handler, HANDLER_ARGS);
+
+static uint32_t handler_argc(void)
+{
+	uint32_t n = 0;
+	while (n < HANDLER_ARGS && !Z_ISUNDEF(handler[n])) {
+		n++;
+	}
+	return n;
+}
 
 static void forget_handler(void)
 {
-	for (uint32_t i = 0; i < handler_argc; i++) {
-		zval_ptr_dtor(&handler[i]);
+	for (uint32_t i = 0; i < HANDLER_ARGS; i++) {
+		val_drop(&handler[i]);
 	}
-	if (handler != NULL) {
-		efree(handler);
-	}
-	handler = NULL;
-	handler_argc = 0;
 }
 
 // session_set_save_handler(). PHP forgets a handler as a request ends. On
@@ -49,10 +56,8 @@ static ZEND_NAMED_FUNCTION(set_save_handler)
 		return;
 	}
 	forget_handler();
-	handler = safe_emalloc(ZEND_NUM_ARGS(), sizeof(zval), 0);
-	handler_argc = ZEND_NUM_ARGS();
-	for (uint32_t i = 0; i < handler_argc; i++) {
-		ZVAL_COPY(&handler[i], ZEND_CALL_ARG(execute_data, i + 1));
+	for (uint32_t i = 0; i < ZEND_NUM_ARGS() && i < HANDLER_ARGS; i++) {
+		val_share(&handler[i], ZEND_CALL_ARG(execute_data, i + 1));
 	}
 }
 
@@ -163,16 +168,15 @@ static PHP_FUNCTION(cairo_session_begin)
 	}
 	session_due = false;
 	zend_function *set = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("session_set_save_handler"));
-	if (handler_argc > 0 && set != NULL) {
+	uint32_t argc = handler_argc();
+	if (argc > 0 && set != NULL) {
 		// Before the extension's request start: session.auto_start must
 		// find the handler. Without it the start reads the setting, which
 		// stands for the handler by then.
-		zval ret;
-		ZVAL_UNDEF(&ret);
+		OWN_VAL(ret);
 		applying = true;
-		zend_call_known_function(set, NULL, NULL, &ret, handler_argc, handler, NULL);
+		zend_call_known_function(set, NULL, NULL, val_of(&ret), argc, handler, NULL);
 		applying = false;
-		zval_ptr_dtor(&ret);
 	}
 	if (session->request_startup_func != NULL && EG(exception) == NULL) {
 		session->request_startup_func(session->type, session->module_number);
@@ -233,8 +237,6 @@ static void state_startup(void)
 static void state_request_end(void)
 {
 	shared = session_due = applying = false;
-	handler = NULL;
-	handler_argc = 0;
 }
 
 const cairo_extension cairo_request_state = {

@@ -180,6 +180,23 @@ REQUEST_PTR(zend_function *, connect_fn);
 REQUEST_VALS(vals_kept, 2);
 REQUEST_FLAG(vals_given);
 
+// Text of the thread's that is built in the request's memory, as the answer
+// of a script is.
+REQUEST_TEXT(text_kept);
+
+// A function that returns memory of the request for its caller to free, as
+// PHP's compiler returns an op array, or none.
+static zend_long *made_number(zend_long n)
+{
+	if (n < 0) {
+		return NULL;
+	}
+	zend_long *made = emalloc(sizeof(zend_long));
+	*made = n;
+	return made;
+}
+MAKES_MEM(made_number);
+
 ZEND_BEGIN_ARG_INFO_EX(no_args, 0, 0, 0)
 ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(one_or_none, 0, 0, 0)
@@ -694,6 +711,86 @@ PHP_FUNCTION(own_t_keep)
 	add_next_index_bool(return_value, vals_given);
 }
 
+// env_hook.c: a value is shared under a key that is a string of PHP's, as
+// PHP's own arrays have it (the text of a number is that number), and moved
+// in under a name that stays the string it is: [how many elements, whether
+// the name is a key, whether the moved value left an empty place].
+PHP_FUNCTION(own_t_under)
+{
+	zend_string *key;
+	zval *val;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Sz", &key, &val) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_VAL(made);
+	array_init(val_of(&made));
+	arr_put_shared_under(val_of(&made), key, val);
+	OWN_VAL(moved);
+	val_share(&moved, val);
+	arr_put_name(val_of(&made), ZSTR_VAL(key), ZSTR_LEN(key), &moved);
+	HashTable *table = Z_ARRVAL_P(val_of(&made));
+	array_init(return_value);
+	add_next_index_long(return_value, zend_hash_num_elements(table));
+	add_next_index_bool(return_value, zend_hash_str_exists(table, ZSTR_VAL(key), ZSTR_LEN(key)));
+	add_next_index_bool(return_value, Z_ISUNDEF_P(val_of(&moved)));
+}
+
+// The one element that a function made, or none; a second one in the same
+// owner frees the first.
+PHP_FUNCTION(own_t_made)
+{
+	zend_long n;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_MEM(zend_long, one);
+	mem_made(one, made_number, n);
+	if (mem_count(one) == 0) {
+		RETURN_NULL();
+	}
+	mem_made(one, made_number, mem_at(one, 0) + 1);
+	RETURN_LONG(mem_at(one, 0));
+}
+
+// A field that owns memory of the process, as a persistent stream's path:
+// freed, and NULL from then on.
+PHP_FUNCTION(own_t_process_memory)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	struct { char *path; } stream = {pestrdup("tcp://db.internal:5432", 1)};
+	mem_drop_persistent(stream.path);
+	mem_drop_persistent(stream.path);          // nothing to free
+	RETURN_BOOL(stream.path == NULL);
+}
+
+static void piece_out(zval *out, const char *bytes, int len)
+{
+	ZVAL_STRINGL(out, bytes, len);
+}
+
+// More text of the thread's, and a piece of what was built so far as a
+// function with an int for the length takes it: [its length, the piece].
+PHP_FUNCTION(own_t_text)
+{
+	zend_string *more;
+	zend_long at, len;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "Sll", &more, &at, &len) == FAILURE) {
+		RETURN_THROWS();
+	}
+	smart_str_append(text_of(&text_kept), more);
+	OWN_VAL(piece);
+	piece_out(val_of(&piece), text_piece_int(&text_kept, at, len));
+	array_init(return_value);
+	add_next_index_long(return_value, (zend_long)text_len(&text_kept));
+	arr_push(return_value, &piece);
+}
+
+PHP_FUNCTION(own_t_text_drop)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	text_drop(&text_kept);
+}
+
 PHP_FUNCTION(own_t_request_ended)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -728,6 +825,11 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_call_none, no_args)
 	PHP_FE(own_t_filter, two_args)
 	PHP_FE(own_t_keep, one_or_none)
+	PHP_FE(own_t_under, two_args)
+	PHP_FE(own_t_made, one_arg)
+	PHP_FE(own_t_process_memory, no_args)
+	PHP_FE(own_t_text, three_args)
+	PHP_FE(own_t_text_drop, no_args)
 	PHP_FE(own_t_request_ended, no_args)
 	PHP_FE_END
 };

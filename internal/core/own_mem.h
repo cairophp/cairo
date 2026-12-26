@@ -133,6 +133,21 @@ OWN_FN_ void *own_mem_again_(void *memory, size_t count, size_t size)
 		(name).own_n_ = own_c_new_; \
 	})
 
+// The owner takes the one element that maker(...) returns, or none where it
+// returns NULL: a function that was said to return memory of the request
+// for its caller to free (MAKES_MEM). The old memory is dropped once the
+// function has returned, so its arguments may read it. What the element
+// holds besides is the caller's to end before the owner goes.
+#define mem_made(name, maker, ...) \
+	({ \
+		OWN_SAID_(MAKES_MEM, maker); \
+		__typeof__((name).own_p_) own_made_ = maker(__VA_ARGS__); \
+		own_mem_end_(&(name)); \
+		(name).own_p_ = own_made_; \
+		(name).own_n_ = own_made_ != NULL; \
+	})
+MAKES_MEM(zend_compile_file);
+
 #define mem_count(name) ((name).own_n_ + (size_t)0)
 // Element i, to read or to write: checked against the count.
 #define mem_at(name, i) ((name).own_p_[own_at_((i), (name).own_n_)])
@@ -176,6 +191,22 @@ OWN_FN_ void own_mem_free_(void *memory)
 		void *own_given_ = *own_f_; \
 		*own_f_ = NULL; \
 		own_mem_free_(own_given_); \
+	})
+
+OWN_FN_ void own_mem_free_persistent_(void *memory)
+{
+	if (memory != NULL) {
+		pefree(memory, 1);
+	}
+}
+// A field of PHP's that owns memory of the process (a persistent stream's
+// path, which PHP frees with pefree(..., 1)): freed and set to NULL.
+#define mem_drop_persistent(field) \
+	({ \
+		__typeof__(&(field)) own_f_ = &(field); \
+		void *own_given_ = *own_f_; \
+		*own_f_ = NULL; \
+		own_mem_free_persistent_(own_given_); \
 	})
 
 // ---- a value for PHP's input filter -----------------------------------------

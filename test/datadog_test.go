@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,16 +40,16 @@ type tracedAnswer struct {
 	Tasks         []traced
 }
 
-// serveDatadog serves file on one PHP thread with the tracer loaded, and a
-// gRPC server at the address it returns.
-func serveDatadog(t *testing.T, file string) (nonblockingServer, string) {
+// serveDatadog serves file on one PHP thread with the tracer loaded and the
+// lines in its php.ini, and a gRPC server at the address it returns.
+func serveDatadog(t *testing.T, file string, lines ...string) (nonblockingServer, string) {
 	t.Helper()
 	ext := os.Getenv("CAIRO_TEST_DDTRACE")
 	if ext == "" {
 		t.Skip("CAIRO_TEST_DDTRACE is not set")
 	}
 	dir := t.TempDir()
-	ini := "extension=" + ext + "\n"
+	ini := "extension=" + ext + "\n" + strings.Join(lines, "")
 	if sources := os.Getenv("CAIRO_TEST_DDTRACE_SOURCES"); sources != "" {
 		ini += "datadog.trace.sources_path=" + sources + "\n"
 	}
@@ -88,26 +89,32 @@ func inTheirOwnTraces(t *testing.T, answers []tracedAnswer, root string, resourc
 	}
 }
 
+// Also where php.ini disables ini_set(): the tracer's settings for a thread
+// whose PHP request lives on are the server's own to set.
 func TestDatadogTraceForEachRequest(t *testing.T) {
-	s, _ := serveDatadog(t, "../examples/datadog/server.php")
-	const n = 10
-	answers := make([]tracedAnswer, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			body, err := s.fetch(fmt.Sprintf("/who/%d", i))
-			if err != nil {
-				t.Error(err)
-				return
+	for name, lines := range map[string]string{"php.ini as it comes": "", "ini_set() disabled": "disable_functions=" + hardened + "\n"} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := serveDatadog(t, "../examples/datadog/server.php", lines)
+			const n = 10
+			answers := make([]tracedAnswer, n)
+			var wg sync.WaitGroup
+			for i := 0; i < n; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					body, err := s.fetch(fmt.Sprintf("/who/%d", i))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					decode(t, body, &answers[i])
+				}()
 			}
-			decode(t, body, &answers[i])
-		}()
-	}
-	wg.Wait()
-	if !t.Failed() {
-		inTheirOwnTraces(t, answers, "web.request", func(string) string { return "GET /who/{id}" })
+			wg.Wait()
+			if !t.Failed() {
+				inTheirOwnTraces(t, answers, "web.request", func(string) string { return "GET /who/{id}" })
+			}
+		})
 	}
 }
 

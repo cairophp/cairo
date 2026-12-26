@@ -19,7 +19,13 @@ void cairo_thread_leave(void);
 // what a php.ini sets.
 void cairo_shared_ini_defaults(HashTable *configuration_hash);
 
-// cairo_cli_script(): void, in cli.c, for the module's function table.
+// cairo_cli_script(): void and cairo_cli_script_stack(bool $on): void, in
+// cli.c, for the module's function table.
 PHP_FUNCTION(cairo_cli_script);
+PHP_FUNCTION(cairo_cli_script_stack);
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_cli_script_stack, 0, 0, 1)
+	ZEND_ARG_INFO(0, on)
+ZEND_END_ARG_INFO()
 
 #endif

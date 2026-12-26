@@ -395,13 +395,17 @@ return $app;
 // server.php), the output buffers it had then, and no seed of mt_srand():
 // nothing of the job before it, in fiber and in isolated mode.
 func TestAnOffloadJobBeginsAsARequestDoes(t *testing.T) {
-	for _, c := range []struct{ mode, late string }{{"fiber", "0"}, {"isolated", "0"}, {"fiber", "1"}} {
+	cases := []struct {
+		mode, late string
+		args       []string
+	}{{"fiber", "0", nil}, {"isolated", "0", nil}, {"fiber", "1", nil}, {"fiber", "0", []string{"--php-ini", hardenedINI(t, "")}}}
+	for _, c := range cases {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "server.php"), []byte(offloadStateApp), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		addr := freeAddr()
-		startIn(t, dir, addr, []string{"MODE=" + c.mode, "LATE=" + c.late}, "server.php", "--threads", "1")
+		startIn(t, dir, addr, []string{"MODE=" + c.mode, "LATE=" + c.late}, append([]string{"server.php", "--threads", "1"}, c.args...)...)
 		read := func(path string) string {
 			_, got := body(t, "http://"+addr+path)
 			return strings.TrimSpace(string(got))

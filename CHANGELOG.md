@@ -161,6 +161,29 @@ change the PHP API; patch versions do not.
   and asks C for php.ini's time limit: a php.ini that disables them, as
   the lists for a hardened php.ini do, serves a declared app and a folder
   of scripts, whose scripts keep php.ini's `max_execution_time`.
+- **Cairo's own PHP code calls no function that a hardened `php.ini`
+  disables.** `disable_functions` can list `chdir`, `chmod`, `umask`,
+  `error_log`, `ini_set`, `ini_restore` and `ini_alter` beside the
+  functions that run commands, as guides for a hardened php.ini do: a
+  declared app in every mode, a folder of scripts, a reload, an offload
+  job and a script of `cairo php` work under it. What the server needs
+  of such a function is done in C, by a function that does that one
+  thing: a script beside an app's routes runs in its own directory (by
+  the steps of `chdir()`: where `open_basedir` allows the directory, and
+  a relative name is looked at anew there), a moved upload has the mode
+  of a file the app made (the umask is read from the kernel, on Linux 4.7
+  and newer, and no longer set for a moment to read it), what
+  the server writes to PHP's log is written (an exception that no handler
+  caught, a cleanup that failed, a transaction it rolled back, a blocking
+  report), a thread that a reload started has opcache compare its files
+  with the disk, a script of `cairo php` has a stack as large as its
+  thread's, an offload job begins with the thread's default locale, and
+  Datadog's tracer has the settings it needs where one PHP request serves
+  a thread's requests. None of those functions sets a setting or calls a
+  function that its caller names. `$file->moveTo()` is
+  `move_uploaded_file()`, the app's own call, and needs that one
+  enabled. `scripts/disabled-calls.php` has the names that such lists
+  give, and a test fails when a PHP file of the runtime names one.
 - **A `tls://` stream is connected by Go whichever connect it was opened
   with.** `stream_socket_client()` returns a `tls://`, `ssl://` or
   `tlsv1.x://` stream once Go has connected it, checked the server's

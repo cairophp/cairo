@@ -15,6 +15,7 @@
 static zend_module_entry *session;  // PHP's session extension, where PHP has it
 static zend_module_entry *rng;      // and its random extension (PHP 8.2)
 static zend_string *save_handler;   // "session.save_handler"
+static zend_string *default_locale; // "intl.default_locale"
 static zif_handler session_start_original, set_handler_original;
 static ZEND_INI_MH((*time_limit_original));
 
@@ -68,6 +69,10 @@ static ZEND_NAMED_FUNCTION(session_start_alone)
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_state_none, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_locale_reset, 0, 0, 1)
+	ZEND_ARG_INFO(0, locale)
+ZEND_END_ARG_INFO()
+
 // cairo_session_refuse(): void
 // The requests of the calling thread run side by side: session_start()
 // throws there from now on.
@@ -116,6 +121,34 @@ static PHP_FUNCTION(cairo_random_forget)
 	}
 }
 
+// Whether ext/intl's default locale is locale, as ini_get() tells it.
+static bool locale_is(const zend_string *locale)
+{
+	const zend_string *now = zend_ini_get_value(default_locale);
+	return now != NULL && zend_string_equals(now, locale);
+}
+
+// cairo_locale_reset(string $locale): void
+// The default locale of ext/intl is $locale again, which an offload thread
+// had before its first job: a job begins with it, as a request does.
+// php.ini's value first, because intl takes no empty one back, and $locale
+// where php.ini's is another. Not ini_restore() and ini_set(), which
+// php.ini can disable.
+static PHP_FUNCTION(cairo_locale_reset)
+{
+	zend_string *locale;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(locale)
+	ZEND_PARSE_PARAMETERS_END();
+	if (locale_is(locale)) {
+		return;
+	}
+	zend_restore_ini_entry(default_locale, ZEND_INI_STAGE_RUNTIME);
+	if (!locale_is(locale)) {
+		zend_alter_ini_entry(default_locale, locale, ZEND_INI_USER, ZEND_INI_STAGE_RUNTIME);
+	}
+}
+
 // cairo_session_begin(): void
 // A request begins that may use PHP's session, and has its cookies: the
 // session extension begins its request, as it does once PHP has read a
@@ -149,6 +182,7 @@ static const zend_function_entry state_functions[] = {
 	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
 	PHP_FE(cairo_random_forget, arginfo_cairo_state_none)
+	PHP_FE(cairo_locale_reset, arginfo_cairo_locale_reset)
 	PHP_FE_END
 };
 
@@ -178,6 +212,7 @@ static void swap(const char *name, zif_handler with, zif_handler *original)
 static void state_startup(void)
 {
 	rng = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("random"));
+	default_locale = zend_string_init_interned(ZEND_STRL("intl.default_locale"), true);
 	session = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("session"));
 	if (session != NULL) {
 		save_handler = zend_string_init_interned(ZEND_STRL("session.save_handler"), true);

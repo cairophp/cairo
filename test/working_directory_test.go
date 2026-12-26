@@ -1,6 +1,7 @@
 package test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -98,5 +99,27 @@ func TestAScriptWorksInItsOwnDirectory(t *testing.T) {
 				t.Errorf("the script and its shutdown function worked in %q, want %q", body, want)
 			}
 		})
+	}
+}
+
+// And a relative name there is the script's directory's, also one that the
+// app's own code looked at just before from the directory the server was
+// started in: PHP remembers the last file it looked at by the name it was
+// given, and no longer once the directory is another. The thread's first
+// request and those after it, which begin with less of Cairo's own code.
+func TestAScriptLooksAtTheFilesOfItsOwnDirectory(t *testing.T) {
+	dir, app := workingDirectory(t)
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("of the server's directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := serveIn(t, dir, freeAddr(), []string{filepath.Join(app, "server.php")}, "CAIRO_CONCURRENCY=classic")
+	for request := 1; request <= 3; request++ {
+		body, err := s.fetch("/note.php")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "false" {
+			t.Errorf("request %d: is_file('note.txt') in a script whose directory has none: %s", request, body)
+		}
 	}
 }

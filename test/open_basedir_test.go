@@ -144,6 +144,21 @@ func TestAScriptConfinedToItsFolderRunsOnTheCommandLine(t *testing.T) {
 	whatConfinedCodeFinds(t, string(out), setting)
 }
 
+// madeMode is the mode of a file that a program makes in dir with no mode
+// of its own in mind: what the umask leaves of 0666.
+func madeMode(t *testing.T, dir string) os.FileMode {
+	t.Helper()
+	made := filepath.Join(dir, "made")
+	if err := os.WriteFile(made, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode()
+}
+
 // movedUpload posts an upload to the app's /move, which tries how with it,
 // and returns the answer and the file the upload was to be moved to.
 func movedUpload(t *testing.T, s nonblockingServer, dir, how string) (map[string]any, string) {
@@ -167,14 +182,7 @@ func movedUpload(t *testing.T, s nonblockingServer, dir, how string) (map[string
 func TestAConfinedAppMovesAnUpload(t *testing.T) {
 	dir := t.TempDir()
 	app, ini, _ := confined(t, []string{dir})
-	made := filepath.Join(dir, "made")
-	if err := os.WriteFile(made, nil, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	mode, err := os.Stat(made)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mode := madeMode(t, dir)
 	for _, concurrency := range []string{"fibers", "isolated", "classic"} {
 		t.Run(concurrency, func(t *testing.T) {
 			s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini},
@@ -189,8 +197,8 @@ func TestAConfinedAppMovesAnUpload(t *testing.T) {
 				if got["reads it where it is kept"] != false || got["moved"] != true || got["content"] != "xxxxxxxx" {
 					t.Errorf("%s: %v", how, got)
 				}
-				if info, err := os.Stat(file); err != nil || info.Mode() != mode.Mode() {
-					t.Errorf("%s: the moved file is %v (%v), want the mode %v", how, info, err, mode.Mode())
+				if info, err := os.Stat(file); err != nil || info.Mode() != mode {
+					t.Errorf("%s: the moved file is %v (%v), want the mode %v", how, info, err, mode)
 				}
 				if said == "" {
 					continue
@@ -222,5 +230,27 @@ func TestAFileThatIsNoUploadIsNotMoved(t *testing.T) {
 	}
 	if _, err := os.Stat(strings.TrimPrefix(outside, "CAIRO_TEST_OUTSIDE=")); err != nil {
 		t.Errorf("the file outside the setting: %v", err)
+	}
+}
+
+// The function that runs a classic request's script takes the code that
+// calls it itself nowhere that chdir() would not take it: under a setting
+// that allows one file of a directory and not the directory, the file runs,
+// and afterwards the code is where it was.
+func TestRunningAScriptEntersNoDirectoryOutsideTheSetting(t *testing.T) {
+	outside := outsidePHP(t)
+	app, ini, _ := confined(t, []string{strings.TrimPrefix(outside, "CAIRO_TEST_OUTSIDE=")})
+	s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini}, "CAIRO_CONCURRENCY=classic", outside)
+	body, err := s.fetch("/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Ran           bool
+		Before, After string
+	}
+	decode(t, body, &got)
+	if !got.Ran || got.Before == "" || got.After != got.Before {
+		t.Errorf("the file ran: %v, in %q before and in %q after", got.Ran, got.Before, got.After)
 	}
 }

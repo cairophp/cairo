@@ -2,6 +2,7 @@
 
 #include <php.h>
 
+#include "extension.h"
 #include "opcache_times.h"
 
 #if PHP_VERSION_ID >= 80400
@@ -36,4 +37,24 @@ void cairo_opcache_thread(void)
 	set_for_thread("opcache.revalidate_freq", "315360000");
 	set_for_thread("opcache.validate_timestamps", "1");
 #endif
+}
+
+void cairo_opcache_new_code(void)
+{
+#if PHP_VERSION_ID >= 80400
+	static const char *const ini[][2] = {{"opcache.validate_timestamps", "1"}, {"opcache.revalidate_freq", "0"}};
+#else
+	static const char *const ini[][2] = {{"opcache.enable", "0"}};
+#endif
+	for (size_t i = 0; i < sizeof(ini) / sizeof(ini[0]); i++) {
+		zend_string *name = zend_string_init(ini[i][0], strlen(ini[i][0]), 0);
+		zend_alter_ini_entry_chars(name, ini[i][1], strlen(ini[i][1]), PHP_INI_USER, PHP_INI_STAGE_RUNTIME);
+		zend_string_release(name);
+	}
+}
+
+PHP_FUNCTION(cairo_see_new_code)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	cairo_opcache_new_code();
 }

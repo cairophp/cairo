@@ -106,6 +106,11 @@ then hand a `catch` a stale local after a built-in function throws
 `open_basedir` can list the app's folders alone: the server needs no entry
 for its own PHP files, for the uploads it keeps or for `php.ini`
 (`$file->contents()` reads under the setting, so move the upload first).
+`disable_functions` can list the names that guides for a hardened php.ini
+give (`exec`, `proc_open`, `chdir`, `chmod`, `ini_set`, `ini_restore`,
+`error_log`, `parse_ini_file` and the like): the server's own PHP code calls
+none of them. `$file->moveTo()` is `move_uploaded_file()`, so keep that one
+enabled where the app moves uploads.
 
 ## Threads and memory
 

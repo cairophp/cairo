@@ -47,4 +47,8 @@ PHP_FUNCTION(cairo_thread_check_passed);
 // cairo_run_script(string $file): bool
 PHP_FUNCTION(cairo_run_script);
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_run_script, 0, 0, 1)
+	ZEND_ARG_INFO(0, file)
+ZEND_END_ARG_INFO()
+
 #endif

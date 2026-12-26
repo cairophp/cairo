@@ -179,7 +179,7 @@ namespace Cairo {
                     try {
                         $fn();
                     } catch (\Throwable $e) {
-                        error_log('cairo: deferred callback failed: ' . $e);
+                        \cairo_log('cairo: deferred callback failed: ' . $e);
                     }
                 }
             }

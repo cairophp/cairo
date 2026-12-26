@@ -190,10 +190,10 @@ namespace Cairo\Internal {
                         throw new \RuntimeException('rollBack() returned false');
                     }
                     self::ended($pdo);
-                    error_log('cairo: ' . $what . ' ended with a PDO transaction open: rolled back');
+                    \cairo_log('cairo: ' . $what . ' ended with a PDO transaction open: rolled back');
                 } catch (\Throwable $e) {
                     // A connection that could not answer is cut or gone, and the database rolls back with it.
-                    error_log('cairo: ' . $what . ' ended with a PDO transaction open, and its rollback failed: ' . $e->getMessage());
+                    \cairo_log('cairo: ' . $what . ' ended with a PDO transaction open, and its rollback failed: ' . $e->getMessage());
                 }
             }
         }

@@ -63,7 +63,7 @@ namespace Cairo\Internal {
             if ($e instanceof Context\Canceled) {
                 return "canceled\0" . $e->getMessage();
             }
-            error_log('cairo: ' . $e);
+            \cairo_log('cairo: ' . $e);
             return "php\0" . $e->getMessage();
         }
 

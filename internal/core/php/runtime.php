@@ -38,17 +38,12 @@ namespace Cairo\Internal {
             cli($info);
             return;
         }
-        if ($info['reloaded'] && PHP_VERSION_ID >= 80400) {
+        if ($info['reloaded']) {
             // The code has changed since the server started (Engine.Reload):
             // opcache compares every file it has with the one on disk,
             // whatever php.ini says, or this thread would run the old code.
-            ini_set('opcache.validate_timestamps', '1');
-            ini_set('opcache.revalidate_freq', '0');
-        } elseif ($info['reloaded']) {
-            // New code beside the old is what fills opcache, and before 8.4
-            // nothing tells that it is about to wipe its cache under the
-            // threads that run (startgate.h): this thread compiles for itself.
-            ini_set('opcache.enable', '0');
+            // Before PHP 8.4 the thread compiles for itself (opcache_times.c).
+            \cairo_see_new_code();
         }
         if ($info['late'] && !firstJob()) {
             return;

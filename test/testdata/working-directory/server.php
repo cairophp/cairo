@@ -42,4 +42,9 @@ if ($mode === 'classic') {
     $http->scripts(__DIR__ . '/site');
 }
 
+// The last file this code looks at, by a relative name: PHP remembers the
+// last one it looked at, and a classic request runs this file before its
+// script.
+$noted = is_file('note.txt');
+
 return $app;

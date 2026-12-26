@@ -31,6 +31,6 @@ namespace Cairo\Internal {
             $lines[] = sprintf('  %s:%d in %s', $frame['file'], $frame['line'] ?? 0, $fn);
         }
         $request = \Cairo\Context::current()->requestId;
-        error_log("cairo: blocking: request $request kept its PHP thread busy for {$ms}ms; other requests on the thread waited. At:\n" . implode("\n", $lines));
+        \cairo_log("cairo: blocking: request $request kept its PHP thread busy for {$ms}ms; other requests on the thread waited. At:\n" . implode("\n", $lines));
     }
 }

@@ -114,12 +114,11 @@ namespace Cairo\Internal {
 
         /**
          * What follows a move by move_uploaded_file() (upload_move.c, which
-         * moves an upload as PHP's own function does): the file has the
-         * mode of a file the app made, and $from is no upload any more.
+         * moves an upload as PHP's own function does and gives the file the
+         * mode of a file the app made): $from is no upload any more.
          */
-        public static function moved(string $from, string $to): void
+        public static function moved(string $from): void
         {
-            @chmod($to, 0666 & ~umask());
             unset(self::$uploads[$from]);
         }
     }

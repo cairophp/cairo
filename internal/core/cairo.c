@@ -59,6 +59,7 @@
 #include "parked.h"
 #include "opcache_times.h"
 #include "runtime_files.h"
+#include "runtime_log.h"
 #include "sighandlers.h"
 #include "startgate.h"
 #include "switch_guard.h"
@@ -234,10 +235,6 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_next_event, 0, 0, 1)
 	ZEND_ARG_INFO(0, turn)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_run_script, 0, 0, 1)
-	ZEND_ARG_INFO(0, file)
-ZEND_END_ARG_INFO()
-
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_guard, 0, 0, 1)
 	ZEND_ARG_INFO(0, fn)
 ZEND_END_ARG_INFO()
@@ -248,12 +245,15 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_next_event, arginfo_cairo_next_event)
 	PHP_FE(cairo_stuck, arginfo_cairo_none)
 	PHP_FE(cairo_cli_script, arginfo_cairo_none)
+	PHP_FE(cairo_cli_script_stack, arginfo_cairo_cli_script_stack)
 	PHP_FE(cairo_thread_again, arginfo_cairo_none)
 	PHP_FE(cairo_cserve, arginfo_cairo_none)
 	PHP_FE(cairo_thread_checked, arginfo_cairo_none)
 	PHP_FE(cairo_thread_check_passed, arginfo_cairo_none)
 	PHP_FE(cairo_hold_calls, arginfo_cairo_none)
 	PHP_FE(cairo_run_script, arginfo_cairo_run_script)
+	PHP_FE(cairo_log, arginfo_cairo_log)
+	PHP_FE(cairo_see_new_code, arginfo_cairo_none)
 	PHP_FE(cairo_respond, arginfo_cairo_respond)
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
 	PHP_FE(cairo_request_over, arginfo_cairo_request_over)

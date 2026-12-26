@@ -188,6 +188,36 @@ static const cairo_cli_options *cli_pending;
 static zend_file_handle *cli_file;
 static bool cli_running;   // the script has begun and not ended
 
+// The stack of the fiber that the scheduler runs the script in: what a PHP
+// thread has (cairo_php_thread()), which is the script's under PHP. And what
+// a fiber has otherwise, kept while the script's fiber is made.
+#define CLI_SCRIPT_STACK ((size_t)16 << 20)
+static size_t cli_fiber_stack;
+static bool cli_stack_lent;
+
+// cairo_cli_script_stack(bool $on): void
+// With $on, the fiber that is made next is the script's and gets a stack as
+// large as its thread's, and not the 2 MiB of a fiber; without, from inside
+// that fiber, the fibers that the script starts are fibers again. It sets
+// what PHP read of fiber.stack_size and leaves the setting as it is: the
+// setting is ini_set()'s to change, which php.ini can disable. Nothing
+// where no script waits to run, so no fiber of a server is made with it.
+PHP_FUNCTION(cairo_cli_script_stack)
+{
+	bool on;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_BOOL(on)
+	ZEND_PARSE_PARAMETERS_END();
+	if (on && cli_pending != NULL && !cli_stack_lent) {
+		cli_fiber_stack = EG(fiber_stack_size);
+		EG(fiber_stack_size) = CLI_SCRIPT_STACK;
+		cli_stack_lent = true;
+	} else if (!on && cli_stack_lent) {
+		EG(fiber_stack_size) = cli_fiber_stack;
+		cli_stack_lent = false;
+	}
+}
+
 // cairo_cli_script(): void
 // Runs the script of the command line. The runtime calls it once: in the
 // fiber that its scheduler made for the script, or outside any when the run

@@ -9,10 +9,14 @@ import (
 	"time"
 )
 
-// hardened is a list that guides for a hardened php.ini give for
-// disable_functions. PHP takes a listed function away before any PHP code
+// hardened is what guides for a hardened php.ini give for disable_functions:
+// a list that is copied widely, and the functions of other such lists whose
+// work for a request Cairo does in C (a script's directory, the mode of a
+// moved upload with the umask it is made of, a line for the log, a setting
+// of the server's own). PHP takes a listed function away before any PHP code
 // runs, Cairo's own included.
-const hardened = "exec,passthru,shell_exec,system,proc_open,popen,curl_exec,curl_multi_exec,parse_ini_file,show_source"
+const hardened = "exec,passthru,shell_exec,system,proc_open,popen,curl_exec,curl_multi_exec,parse_ini_file,show_source," +
+	"chdir,chmod,umask,error_log,ini_set,ini_restore,ini_alter"
 
 // hardenedINI is a php.ini that disables the functions of hardened, with
 // lines after it.
@@ -48,6 +52,7 @@ func TestAnAppWithDisabledFunctionsIsServed(t *testing.T) {
 		{"fibers", freeAddr(), "/disabled", []string{app + "/server.php", "--php-ini", ini}, []string{"CAIRO_CONCURRENCY=fibers"}},
 		{"isolated", freeAddr(), "/disabled", []string{app + "/server.php", "--php-ini", ini}, []string{"CAIRO_CONCURRENCY=isolated"}},
 		{"classic", freeAddr(), "/disabled", []string{app + "/server.php", "--php-ini", ini}, []string{"CAIRO_CONCURRENCY=classic"}},
+		{"a script beside routes", freeAddr(), "/disabled.php", []string{app + "/server.php", "--php-ini", ini}, []string{"CAIRO_CONCURRENCY=classic"}},
 		{"a folder", folder, "/disabled.php", []string{app + "/site", "--listen", folder, "--php-ini", ini}, nil},
 	}
 	for _, c := range cases {

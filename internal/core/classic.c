@@ -6,6 +6,7 @@
 #include <SAPI.h>
 #include <zend_exceptions.h>
 #include <ext/standard/basic_functions.h>
+#include <ext/standard/php_filestat.h>
 
 #include "classic.h"
 #include "extension.h"
@@ -96,9 +97,9 @@ static void execute(void *fh)
 {
 	// PHP makes the script's directory the working directory while the
 	// script runs, as for a request's script, and puts back the one before,
-	// which php/scripts.php set to the same: the script's shutdown functions
-	// run there after a script that went elsewhere. The thread's runtime
-	// file, which is under way, runs with that off (runtime_files.c).
+	// which cairo_run_script() set to the same: the script's shutdown
+	// functions run there after a script that went elsewhere. The thread's
+	// runtime file, which is under way, runs with that off (runtime_files.c).
 	int options = SG(options);
 	SG(options) &= ~SAPI_OPTION_NO_CHDIR;
 	php_execute_script(fh);   // false for exit() too: CG(unclean_shutdown) tells a fatal error
@@ -112,6 +113,25 @@ static void shutdown_functions(void *arg)
 	php_free_shutdown_functions();
 }
 
+// The script's directory becomes the working directory by the steps of
+// chdir(), which php.ini can disable: only where open_basedir allows the
+// directory (PHP has warned of one it refuses), so code that calls
+// cairo_run_script() goes nowhere that chdir() would not take it, and what
+// PHP remembers of the file it looked at last goes, because the same
+// relative name is another file now.
+static void enter_directory_of(const zend_string *file)
+{
+	char dir[MAXPATHLEN];
+	if (ZSTR_LEN(file) >= sizeof(dir)) {
+		return;
+	}
+	memcpy(dir, ZSTR_VAL(file), ZSTR_LEN(file) + 1);
+	dir[zend_dirname(dir, ZSTR_LEN(file))] = '\0';
+	if (php_check_open_basedir(dir) == 0 && VCWD_CHDIR(dir) == 0) {
+		php_clear_stat_cache(0, NULL, 0);
+	}
+}
+
 // cairo_run_script(string $file): bool
 // Runs the script $file of a classic request where it is called, as PHP
 // runs a request's script: in the global scope, with auto_prepend_file and
@@ -120,12 +140,15 @@ static void shutdown_functions(void *arg)
 // runs them before its output ends). exit() ends the script. Returns false
 // when a fatal error ended it, which PHP has reported: the request is then
 // answered with what was written, and nothing more runs in this PHP request.
+// Relative includes and file names start where the script is from here on,
+// as under PHP-FPM.
 PHP_FUNCTION(cairo_run_script)
 {
 	zend_string *file;
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_PATH_STR(file)
 	ZEND_PARSE_PARAMETERS_END();
+	enter_directory_of(file);
 	zend_file_handle fh;
 	zend_stream_init_filename_ex(&fh, file);
 	fh.primary_script = 1;

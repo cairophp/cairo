@@ -51,12 +51,11 @@ namespace Cairo\Internal {
             }
             self::authorization($_SERVER['HTTP_AUTHORIZATION'] ?? '');
             \cairo_http_input($body);
-            // Relative includes and file names start where the script is, as
-            // under PHP-FPM.
-            chdir(dirname($script['file']));
             // getenv() and $_ENV have these as under PHP-FPM, whatever the
             // script then does to $_SERVER.
             \cairo_cgi_env($_SERVER);
+            // In the script's directory, where its relative includes and
+            // file names start (cairo_run_script() goes there).
             \cairo_run_script($script['file']);
             // Past the deadline the answer is a 504, as Go's own timeout gives:
             // an uncaught DeadlineExceeded made the script's status 500, and

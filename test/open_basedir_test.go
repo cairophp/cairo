@@ -224,3 +224,25 @@ func TestAFileThatIsNoUploadIsNotMoved(t *testing.T) {
 		t.Errorf("the file outside the setting: %v", err)
 	}
 }
+
+// The function that runs a classic request's script takes the code that
+// calls it itself nowhere that chdir() would not take it: under a setting
+// that allows one file of a directory and not the directory, the file runs,
+// and afterwards the code is where it was.
+func TestRunningAScriptEntersNoDirectoryOutsideTheSetting(t *testing.T) {
+	outside := outsidePHP(t)
+	app, ini, _ := confined(t, []string{strings.TrimPrefix(outside, "CAIRO_TEST_OUTSIDE=")})
+	s := serveIn(t, "", freeAddr(), []string{filepath.Join(app, "server.php"), "--php-ini", ini}, "CAIRO_CONCURRENCY=classic", outside)
+	body, err := s.fetch("/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Ran           bool
+		Before, After string
+	}
+	decode(t, body, &got)
+	if !got.Ran || got.Before == "" || got.After != got.Before {
+		t.Errorf("the file ran: %v, in %q before and in %q after", got.Ran, got.Before, got.After)
+	}
+}

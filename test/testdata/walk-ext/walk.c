@@ -276,6 +276,102 @@ PHP_FUNCTION(walk_t_table)
 	table_drop(&table);
 }
 
+// A table under numbers, walked with each number: every second element is
+// taken out by its number as it is met, and the first step can add three
+// times as many, which moves the table's memory. [steps, numbers that were
+// not the element's, left].
+PHP_FUNCTION(walk_t_numbers)
+{
+	zend_long apart;
+	bool grows;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "lb", &apart, &grows) == FAILURE) {
+		RETURN_THROWS();
+	}
+	int numbers[64];
+	HashTable *table = NULL;
+	table_new(&table, 8, NULL);
+	for (int i = 0; i < 64; i++) {
+		numbers[i] = i;
+	}
+	for (int i = 0; i < 16; i++) {
+		zend_hash_index_add_ptr(table, (zend_ulong)(i * apart), &numbers[i]);
+	}
+	zend_long steps = 0, wrong = 0;
+	zend_ulong h;
+	const int *n;
+	EACH_NUM_PTR(table, h, n) {
+		steps++;
+		wrong += h != (zend_ulong)(*n * apart);
+		if (grows && steps == 1) {
+			for (int i = 16; i < 64; i++) {
+				zend_hash_index_add_ptr(table, (zend_ulong)(i * apart), &numbers[i]);
+			}
+		}
+		if (*n % 2 == 1) {
+			zend_hash_index_del(table, h);
+		}
+	}
+	array_init(return_value);
+	add_next_index_long(return_value, steps);
+	add_next_index_long(return_value, wrong);
+	add_next_index_long(return_value, zend_hash_num_elements(table));
+	table_drop(&table);
+}
+
+// The properties of an object, each with its name: a declared property is
+// read where the object has it, and one with no value is passed.
+PHP_FUNCTION(walk_t_props)
+{
+	zval *object;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "o", &object) == FAILURE) {
+		RETURN_THROWS();
+	}
+	zend_ulong h;
+	zend_string *key;
+	zval *item;
+	array_init(return_value);
+	EACH_KEY_VAL_IND(Z_OBJPROP_P(object), h, key, item) {
+		OWN_VAL(pair);
+		array_init(val_of(&pair));
+		if (key != NULL) {
+			OWN_VAL(name);
+			val_set_str_shared(&name, key);
+			arr_push(val_of(&pair), &name);
+		} else {
+			add_next_index_long(val_of(&pair), (zend_long)h);
+		}
+		OWN_VAL(value);
+		val_share(&value, item);
+		arr_push(val_of(&pair), &value);
+		arr_push(return_value, &pair);
+	}
+}
+
+// What the walk of an object's properties is for: each value is made a
+// string, which runs the __toString() of an object, and that code gives the
+// walked object more properties. The walk ends at a value that reads "stop".
+PHP_FUNCTION(walk_t_prop_texts)
+{
+	zval *object;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "o", &object) == FAILURE) {
+		RETURN_THROWS();
+	}
+	zend_ulong h;
+	zend_string *key;
+	zval *item;
+	array_init(return_value);
+	EACH_KEY_VAL_IND(Z_OBJPROP_P(object), h, key, item) {
+		OWN_STR(text);
+		str_new(&text, zval_try_get_string, item);
+		if (str_of(&text) == NULL || zend_string_equals_literal(str_of(&text), "stop")) {
+			break;
+		}
+		OWN_VAL(one);
+		val_set_str(&one, &text);
+		arr_push(return_value, &one);
+	}
+}
+
 ZEND_BEGIN_ARG_INFO_EX(one_arg, 0, 0, 1)
 	ZEND_ARG_INFO(0, value)
 ZEND_END_ARG_INFO()
@@ -297,6 +393,9 @@ static const zend_function_entry functions[] = {
 	PHP_FE(walk_t_out, two_args)
 	PHP_FE(walk_t_texts, one_arg)
 	PHP_FE(walk_t_table, two_args)
+	PHP_FE(walk_t_numbers, two_args)
+	PHP_FE(walk_t_props, one_arg)
+	PHP_FE(walk_t_prop_texts, one_arg)
 	PHP_FE_END
 };
 

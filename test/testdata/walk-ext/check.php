@@ -93,6 +93,22 @@ $same('walked', walk_t_out([], 0), 0);
 $same('a literal, held only where it is counted', walk_t_out($literal, 2), $everyones ? 0 : -1);
 $same('and walked to its end', walk_t_out($literal, 0), 33);
 $same('with the count it had', walk_t_holders($literal), walk_t_holders($literal));
+// Gives an object more properties while it is made a string.
+final class WritesProps
+{
+    public function __construct(private object $to, private string $text, private int $adds)
+    {
+    }
+
+    public function __toString(): string
+    {
+        for ($i = 0; $i < $this->adds; $i++) {
+            $this->to->{"added {$this->text} $i"} = $i;
+        }
+
+        return $this->text;
+    }
+}
 
 // The list is written while it is read: emptied by the first element, and
 // grown by a hundred, which moves its memory.
@@ -123,6 +139,45 @@ foreach ([false, true] as $byName) {
     $same("packed again in the walk, $kind", [$steps <= 8, $left], [true, 8]);
 }
 
+// A table under numbers, with each element's number: [steps, wrong numbers,
+// left] where every second element is taken out by its number.
+$same('numbers in a row', walk_t_numbers(1, false), [16, 0, 8]);
+$same('numbers far apart', walk_t_numbers(1000003, false), [16, 0, 8]);
+$same('numbers in a row, grown in the walk', walk_t_numbers(1, true)[1], 0);
+$same('numbers far apart, grown in the walk', walk_t_numbers(1000003, true)[1], 0);
+
+// An object's properties: a declared one is read where the object has it,
+// and one that has no value is passed.
+#[AllowDynamicProperties]
+final class WalkProps
+{
+    public int $a = 1;
+    public string $none;
+    public ?array $c = null;
+    public mixed $d = 'x';
+}
+$props = new WalkProps();
+$props->added = [5];
+$same('declared and added properties', walk_t_props($props), [['a', 1], ['c', null], ['d', 'x'], ['added', [5]]]);
+$same('the object still has them', [$props->a, $props->added, isset($props->none)], [1, [5], false]);
+$same('a plain object', walk_t_props((object) ['x' => 1, 'y' => [2]]), [['x', 1], ['y', [2]]]);
+$same('an object with none', walk_t_props(new stdClass()), []);
+
+// The properties are written while they are read: the walk goes on over
+// the table it began with, and the object has what its code wrote.
+$grown = new stdClass();
+$grown->a = new WritesProps($grown, 'one', 100);
+$grown->b = 'two';
+$grown->c = new WritesProps($grown, 'three', 100);
+$grown->d = 4;
+$same('properties added in the walk', walk_t_prop_texts($grown), ['one', 'two', 'three', '4']);
+$same('and the object has them', count(get_object_vars($grown)), 204);
+$declared = new WalkProps();
+$declared->d = new WritesProps($declared, 'dee', 100);
+$same('declared properties, others added in the walk', walk_t_prop_texts($declared), ['1', '', 'dee']);
+$same('and the object has them', count(get_object_vars($declared)), 103);
+$same('a walk that is left', walk_t_prop_texts((object) ['a' => 'x', 'b' => 'stop', 'c' => 'y']), ['x']);
+
 // Nothing is kept from one call to the next.
 $before = memory_get_usage();
 for ($i = 0; $i < 20000; $i++) {
@@ -130,6 +185,9 @@ for ($i = 0; $i < 20000; $i++) {
     walk_t_names($mixed);
     walk_t_out($counted, $i % 5);
     walk_t_table($i % 6, $i % 2 === 0);
+    walk_t_numbers($i % 2 === 0 ? 1 : 1000003, $i % 3 === 0);
+    walk_t_props($props);
+    walk_t_prop_texts($i % 2 === 0 ? $grown : $declared);
 }
 $same('memory after 20,000 rounds', memory_get_usage() - $before < 16384, true);
 

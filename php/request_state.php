@@ -43,12 +43,8 @@ namespace Cairo\Internal {
     OffloadWorker::onStart(static function (OffloadWorker $worker): void {
         $locale = ini_get('intl.default_locale');   // false without ext/intl
         $worker->beforeJob(static function () use ($locale): void {
-            if ($locale !== false && ini_get('intl.default_locale') !== $locale) {
-                // php.ini's value first: intl takes no empty one back.
-                ini_restore('intl.default_locale');
-                if (ini_get('intl.default_locale') !== $locale) {
-                    ini_set('intl.default_locale', $locale);
-                }
+            if ($locale !== false) {
+                \cairo_locale_reset($locale);
             }
             \cairo_random_forget();
         });

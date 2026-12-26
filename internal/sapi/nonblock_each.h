@@ -35,7 +35,6 @@ void nb_each_leave(const void *conn);
 bool nb_each_inside(const void *conn);
 
 void nb_each_shutdown(void);      // the request shuts down
-void nb_each_request_end(void);   // the request's memory is gone
 
 // From nonblock.c. nb_gate_wait() parks the fiber at a gate until
 // nb_gate_next() wakes it, and is false with an exception thrown when its

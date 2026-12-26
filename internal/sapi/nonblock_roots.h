@@ -28,6 +28,5 @@ void nb_root_made(const zend_execute_data *ex, const zval *made, const void *con
 void nb_root_forget(const void *thing);
 
 void nb_roots_shutdown(void);      // the request shuts down
-void nb_roots_request_end(void);   // the request's memory is gone
 
 #endif

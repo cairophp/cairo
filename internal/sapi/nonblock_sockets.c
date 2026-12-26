@@ -14,6 +14,7 @@
 
 #include "hooks.h"
 #include "nonblock_fd.h"
+#include "own.h"
 
 #define real_recvfrom(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_recvfrom, fd, b, n, f, a, l))
 #define real_sendto(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_sendto, fd, b, n, f, a, l))
@@ -198,27 +199,30 @@ static void sent_of(struct msghdr *m, size_t n)
 	m->msg_controllen = 0;
 }
 
-// The rest of a sendmsg() of total bytes after its first try sent first of
-// them (below 0: none, the socket was full): on a copy of the buffers'
-// list, which the caller's call must leave as it was.
-static ssize_t nb_sendmsg_rest(int fd, const struct msghdr *msg, int flags, ssize_t first, size_t total, int fl)
+// m is the caller's message on a copy of its buffers' list, which the
+// caller's call must leave as it was.
+static void on_copy(struct iovec *iov, size_t n, struct msghdr *m, const struct msghdr *msg)
 {
-	struct iovec small[16];
-	struct iovec *iov = msg->msg_iovlen <= 16 ? small : safe_emalloc(msg->msg_iovlen, sizeof(struct iovec), 0);
-	memcpy(iov, msg->msg_iov, msg->msg_iovlen * sizeof(struct iovec));
-	struct msghdr m = *msg;
-	m.msg_iov = iov;
+	memcpy(iov, msg->msg_iov, n * sizeof(*iov));
+	*m = *msg;
+	m->msg_iov = iov;
+}
+
+// The rest of a sendmsg() of total bytes after its first try sent first of
+// them (below 0: none, the socket was full).
+static ssize_t rest_of(int fd, struct msghdr *m, int flags, ssize_t first, size_t total, int fl)
+{
 	size_t sent = 0;
 	if (first > 0) {
 		sent = (size_t)first;
-		sent_of(&m, sent);
+		sent_of(m, sent);
 	}
 	while (sent < total) {
 		int w = wait_for(fd, POLLOUT, SO_SNDTIMEO, fl);
 		if (w < 0) {
 			break;
 		}
-		ssize_t r = real_sendmsg(fd, &m, w == 0 ? flags : flags | MSG_DONTWAIT);
+		ssize_t r = real_sendmsg(fd, m, w == 0 ? flags : flags | MSG_DONTWAIT);
 		if (r < 0) {
 			if (w != 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
 				continue;
@@ -226,17 +230,36 @@ static ssize_t nb_sendmsg_rest(int fd, const struct msghdr *msg, int flags, ssiz
 			break;
 		}
 		sent += (size_t)r;
-		sent_of(&m, (size_t)r);
+		sent_of(m, (size_t)r);
 		if (w == 0) {
 			break;   // the call that blocks sent what the kernel sends
 		}
 	}
-	if (iov != small) {
-		int saved = errno;
-		efree(iov);
-		errno = saved;
-	}
 	return sent > 0 ? (ssize_t)sent : -1;
+}
+
+// A long list of buffers is copied into the request's memory, which goes
+// with the request where the fiber that waits here never goes on.
+static ssize_t nb_sendmsg_rest(int fd, const struct msghdr *msg, int flags, ssize_t first, size_t total, int fl)
+{
+	size_t n = (size_t)msg->msg_iovlen;
+	struct msghdr m;
+	if (n <= 16) {
+		struct iovec small[16];
+		on_copy(small, n, &m, msg);
+		return rest_of(fd, &m, flags, first, total, fl);
+	}
+	ssize_t sent;
+	int saved;
+	{
+		OWN_MEM(struct iovec, list);
+		mem_new(list, n);
+		on_copy(mem_span(list), &m, msg);
+		sent = rest_of(fd, &m, flags, first, total, fl);
+		saved = errno;
+	}
+	errno = saved;   // as the send left it, whatever freeing the list did
+	return sent;
 }
 
 ssize_t nb_sendmsg(int fd, const struct msghdr *msg, int flags, int fl)

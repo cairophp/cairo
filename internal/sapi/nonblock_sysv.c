@@ -21,6 +21,7 @@
 #include <php.h>
 
 #include "nonblock.h"
+#include "own.h"
 
 #define real_semop(id, ops, n) ((int)syscall(SYS_semop, id, ops, n))
 #define real_msgrcv(id, msg, size, type, flags) ((ssize_t)syscall(SYS_msgrcv, id, msg, size, type, flags))

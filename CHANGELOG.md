@@ -7,6 +7,18 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Added
+
+- **A server names the functions of `disable_functions` that its own PHP
+  code calls.** PHP takes a function that the setting names away before
+  any PHP code runs, Cairo's own included, and its error comes only with
+  the request that first reaches a line which calls it. As a server starts
+  it now writes a warning for each such function, with the classes that
+  call it (`function=move_uploaded_file "called by"=Cairo\Http\UploadedFile`),
+  whether the setting is php.ini's or `cairo.yml`'s. The lists that guides
+  for a hardened php.ini give name one of them, `move_uploaded_file`, which
+  `$file->moveTo()` calls. `cairo php` writes no such line.
+
 ### Changed
 
 - **A `publicDir()` costs a route's request half of what it did.** The
@@ -215,8 +227,8 @@ change the PHP API; patch versions do not.
   a thread's requests. None of those functions sets a setting or calls a
   function that its caller names. `$file->moveTo()` is
   `move_uploaded_file()`, the app's own call, and needs that one
-  enabled. `scripts/disabled-calls.php` has the names that such lists
-  give, and a test fails when a PHP file of the runtime names one.
+  enabled. A test has the names that such lists give and fails when a
+  PHP file of the runtime calls one.
 - **The files that `Cairo\Net\listen()` and `Cairo\Grpc\Client` name are
   read as PHP reads them**, as a TLS client's are. A relative name is one
   from the working directory of the code, as it starts the listener or

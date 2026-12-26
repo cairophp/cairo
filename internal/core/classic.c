@@ -74,7 +74,9 @@ PHP_FUNCTION(cairo_thread_checked)
 PHP_FUNCTION(cairo_thread_check_passed)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	checked = true;
+	if (!cairo_loop_reached()) {
+		checked = true;
+	}
 }
 
 // Runs fn at the bottom of the stack, as PHP runs a request's script and its

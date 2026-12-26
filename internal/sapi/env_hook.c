@@ -226,7 +226,8 @@ PHP_FUNCTION(cairo_cgi_env)
 
 // cairo_env_local(string $class, string $property): void
 // The changes live in that static property from now on, which the caller
-// makes request-local; what was set until now is its value.
+// makes request-local; what was set until now is its value. Once in a PHP
+// request, which can be all of the thread's: a later call changes nothing.
 PHP_FUNCTION(cairo_env_local)
 {
 	zend_string *class_name, *name;
@@ -234,6 +235,9 @@ PHP_FUNCTION(cairo_env_local)
 		Z_PARAM_STR(class_name)
 		Z_PARAM_STR(name)
 	ZEND_PARSE_PARAMETERS_END();
+	if (local != NULL) {
+		return;
+	}
 	zend_class_entry *ce = zend_lookup_class(class_name);
 	if (ce == NULL) {
 		zend_throw_error(NULL, "class %s does not exist", ZSTR_VAL(class_name));

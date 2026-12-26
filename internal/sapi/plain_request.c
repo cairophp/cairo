@@ -29,10 +29,6 @@ static __thread zval ev;         // the call's event (internal/wire, decoded)
 static __thread HashTable *script;
 static __thread const char *cookie;
 static __thread size_t posted;   // what read_post gave of the body
-// Where Cairo's PHP files are, and whether the server's code was reloaded:
-// the thread outlives its PHP requests.
-static __thread char runtime_dir[MAXPATHLEN];
-static __thread bool reloaded;
 
 static zval *field(HashTable *ht, const char *key)
 {
@@ -279,11 +275,11 @@ static size_t read_post(char *buf, size_t len)
 	return take;
 }
 
-// Runs Cairo's file name of the runtime's directory, as require does.
+// Runs Cairo's own PHP file name, as require does.
 static void run_runtime_file(const char *name)
 {
 	char path[MAXPATHLEN];
-	if (snprintf(path, sizeof(path), "%s/%s", runtime_dir, name) >= (int)sizeof(path)) {
+	if (snprintf(path, sizeof(path), "%s/%s", cairo_runtime_files_dir(), name) >= (int)sizeof(path)) {
 		return;
 	}
 	zend_file_handle fh;
@@ -330,9 +326,6 @@ static void serve(void)
 		VCWD_CHDIR(dir);   // relative includes start where the script is
 	}
 	cairo_cgi_env_from(server_vars);   // getenv() and $_ENV have them, as under PHP-FPM
-	if (reloaded) {
-		cairo_opcache_new_code();   // as runtime.php has it for a thread of the runtime
-	}
 	run_runtime_file("plain_request.php");   // Cairo's functions
 	zend_file_handle fh;
 	zend_stream_init_filename(&fh, file);
@@ -399,27 +392,6 @@ static void end(void)
 	SG(request_info).cookie_data = NULL;
 }
 
-// cairo_plain_runtime(string $dir, bool $reloaded = false): void
-// Where the scripts that the thread serves in C find Cairo's PHP files, and
-// whether the server's code was reloaded before the thread started.
-static PHP_FUNCTION(cairo_plain_runtime)
-{
-	char *dir;
-	size_t len;
-	bool again = false;
-	ZEND_PARSE_PARAMETERS_START(1, 2)
-		Z_PARAM_PATH(dir, len)
-		Z_PARAM_OPTIONAL
-		Z_PARAM_BOOL(again)
-	ZEND_PARSE_PARAMETERS_END();
-	if (len >= sizeof(runtime_dir)) {
-		zend_value_error("cairo_plain_runtime(): the path is too long");
-		RETURN_THROWS();
-	}
-	memcpy(runtime_dir, dir, len + 1);
-	reloaded = again;
-}
-
 // cairo_plain_call(): array{id: int, deadline: ?float, values: array}
 // The call that the script served in C answers, for the runtime that it
 // loads (php/plain_request.php).
@@ -465,16 +437,10 @@ static PHP_FUNCTION(cairo_plain_time_limit)
 	RETURN_LONG(seconds);
 }
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_plain_runtime, 0, 0, 1)
-	ZEND_ARG_INFO(0, dir)
-	ZEND_ARG_INFO(0, reloaded)
-ZEND_END_ARG_INFO()
-
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_plain_call, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
 static const zend_function_entry functions[] = {
-	PHP_FE(cairo_plain_runtime, arginfo_cairo_plain_runtime)
 	PHP_FE(cairo_plain_call, arginfo_cairo_plain_call)
 	PHP_FE(cairo_plain_time_limit, arginfo_cairo_plain_call)
 	PHP_FE_END

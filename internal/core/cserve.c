@@ -5,10 +5,10 @@
 
 #include "cserve.h"
 #include "loop.h"
+#include "opcache_times.h"
 #include "queue.h"
 
 static __thread bool on;          // outlives the PHP requests of the thread
-static __thread bool for_runtime; // the next PHP request is for an event the runtime takes
 static __thread cairo_msg *call;  // of the PHP request that the server serves
 static __thread const cairo_cserver *server;
 
@@ -17,12 +17,14 @@ static char server_context;
 
 // cairo_cserve(): bool
 // The calling request thread's next PHP requests are served in C, by the
-// extension that has a cairo_cserver. False when none has, or when this PHP
-// request runs for an event that is not a call, which the runtime then takes.
+// extension that has a cairo_cserver. False when none has, and once the
+// thread has come to its loop: how its requests are served is settled by
+// then, and a PHP request that runs for an event that is not a call is the
+// runtime's, which takes the event.
 PHP_FUNCTION(cairo_cserve)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	if (for_runtime || cairo_extensions_cserver() == NULL || cairo_thread_id() < 0) {
+	if (cairo_loop_reached() || cairo_extensions_cserver() == NULL || cairo_thread_id() < 0) {
 		RETURN_FALSE;
 	}
 	on = true;
@@ -31,13 +33,11 @@ PHP_FUNCTION(cairo_cserve)
 
 bool cairo_cserve_take(int tid)
 {
-	for_runtime = false;
 	if (!on) {
 		return false;
 	}
 	call = cairo_loop_take_call(tid);
 	if (call == NULL) {
-		for_runtime = true;
 		return false;
 	}
 	server = cairo_extensions_cserver();
@@ -49,6 +49,12 @@ bool cairo_cserve_take(int tid)
 const cairo_cserver *cairo_cserving(void)
 {
 	return call != NULL ? server : NULL;
+}
+
+void cairo_cserve_run(void)
+{
+	cairo_opcache_request();
+	server->serve();
 }
 
 void cairo_cserve_done(void)
@@ -65,5 +71,5 @@ void cairo_cserve_done(void)
 
 void cairo_cserve_forget(void)
 {
-	on = for_runtime = false;
+	on = false;
 }

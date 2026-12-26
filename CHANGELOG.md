@@ -196,6 +196,18 @@ change the PHP API; patch versions do not.
   `move_uploaded_file()`, the app's own call, and needs that one
   enabled. `scripts/disabled-calls.php` has the names that such lists
   give, and a test fails when a PHP file of the runtime names one.
+- **How a PHP thread serves its requests is settled before its first one.**
+  Whether a classic thread's requests are PHP's own SAPI requests, that its
+  declaration has been checked, that a reload started it (opcache then
+  compares its files with the disk), that its requests share it (each fiber
+  then has its own output buffers, and `session_start()` throws), which
+  extensions' functions suspend only their fiber, and where `putenv()`
+  writes: Cairo's PHP code says each as the thread starts. The internal
+  functions it says them with change nothing for the requests that come
+  after the one that calls them, and where Cairo's own PHP files are is no
+  longer said from PHP at all (the internal function
+  `cairo_plain_runtime()` is gone): the server knows the directory it wrote
+  them to.
 - **A classic script's directory is entered as `chdir()` enters it.** What
   runs a script beside an app's routes makes the script's directory the
   working directory where `open_basedir` allows it, and by no other way,

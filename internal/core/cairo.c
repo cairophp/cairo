@@ -602,14 +602,14 @@ PHP_FUNCTION(cairo_guard)
 
 // Serves the thread's call in C, guarded as cairo_guard() guards a handler:
 // at the deadline the request is stopped, then unwound (cserve.h).
-static void cairo_serve_in_c(const cairo_cserver *server)
+static void cairo_serve_in_c(void)
 {
 	cairo_fiber_state *st = cairo_current_fiber_state();
 	if (st != NULL) {
 		st->guards++;
 	}
 	zend_try {
-		server->serve();
+		cairo_cserve_run();
 	} zend_end_try();
 	if (st != NULL) {
 		st->guards--;
@@ -1038,7 +1038,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 		}
 		cairo_interrupt_register();
 		if (in_c) {
-			cairo_serve_in_c(cairo_cserving());
+			cairo_serve_in_c();
 		} else {
 			status = cairo_runtime_run(runtime_file);
 		}

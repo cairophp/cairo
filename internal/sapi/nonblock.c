@@ -101,6 +101,7 @@ typedef struct {
 
 static __thread uint8_t nb_on[NB_MAX];   // an entry's flags on this thread; 0: not listed here
 static __thread bool nb_any;
+static __thread bool nb_settled;         // this PHP request has its list
 static __thread uint8_t nb_pdo[16];      // its PDO entries
 static __thread int nb_pdo_count;
 static __thread nb_gate nb_gates[NB_MAX];
@@ -681,7 +682,9 @@ static void gate(int e, zend_long places)
 // has above its flags (from the ninth bit on) how many fibers it lets in
 // at once, 0 for any number. Names of extensions that are not loaded are
 // left out; the number of entries kept is returned. watch is
-// App::detectBlocking()'s threshold in seconds.
+// App::detectBlocking()'s threshold in seconds. Once in a PHP request, which
+// can be all of the thread's: a later call changes nothing and returns 0,
+// because fibers wait at the gates of the list that is there.
 PHP_FUNCTION(cairo_nonblocking)
 {
 	HashTable *entries;
@@ -691,6 +694,10 @@ PHP_FUNCTION(cairo_nonblocking)
 		Z_PARAM_OPTIONAL
 		Z_PARAM_DOUBLE(watch)
 	ZEND_PARSE_PARAMETERS_END();
+	if (nb_settled) {
+		RETURN_LONG(0);
+	}
+	nb_settled = true;
 	memset(nb_on, 0, sizeof(nb_on));
 	for (int e = 0; e < NB_MAX; e++) {
 		gate(e, 0);
@@ -827,7 +834,7 @@ static void nb_request_shutdown(void)
 // the thread calls from here on (its shutdown) is never listed.
 static void nb_request_end(void)
 {
-	nb_any = false;
+	nb_settled = nb_any = false;
 	nb_watch_ns = 0;
 	memset(nb_on, 0, sizeof(nb_on));
 	memset(nb_gates, 0, sizeof(nb_gates));

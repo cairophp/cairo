@@ -7,6 +7,7 @@
 #include <zend_fibers.h>
 #include <zend_observer.h>
 
+#include "extension.h"
 #include "fiber_data.h"
 #include "fiber_output.h"
 #include "fibers.h"
@@ -72,6 +73,9 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 PHP_FUNCTION(cairo_fiber_buffers)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
+	if (cairo_loop_reached()) {
+		return;
+	}
 	apart = true;
 	owner = EG(current_fiber_context);
 }

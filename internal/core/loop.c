@@ -459,13 +459,19 @@ static cairo_msg *next_msg(cairo_mailbox *box, int64_t wait, int handed, int64_t
 	return m;
 }
 
+static __thread bool reached;
+
+bool cairo_loop_reached(void)
+{
+	return reached;
+}
+
 // The thread has run server.php and come to its loop: Go may give it the
 // requests of the thread it replaces (retire in supervise.go).
 static void at_loop(int tid)
 {
-	static __thread bool ready;
-	if (!ready) {
-		ready = 1;
+	if (!reached) {
+		reached = true;
 		cairo_outbox_ready(tid);
 	}
 }

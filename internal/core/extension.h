@@ -190,14 +190,18 @@ int64_t cairo_stack_deadline(void);
 // the PHP request ends.
 void cairo_stack_set_deadline(int64_t tick);
 
-// The code has changed since the server started, and the calling thread was
-// started after (Engine.Reload): for the PHP request that runs, opcache
-// compares each file it has with the one on disk, whatever php.ini says, or
-// the thread would run the old code. Before PHP 8.4, where nothing tells
-// that opcache is about to wipe its cache under the threads that run
-// (startgate.h), the request compiles for itself instead. In each PHP
-// request of such a thread: PHP puts the settings back as a request ends.
-void cairo_opcache_new_code(void);
+// Whether the calling thread has come to its loop, in this PHP request or an
+// earlier one: the app's requests and jobs run on it from then on. What is
+// settled once for the rest of a thread's life (how its requests are served,
+// that a reload started it, that they share the thread) is settled before,
+// by Cairo's PHP code and as server.php runs, and the PHP functions that
+// settle it change nothing afterwards: a request changes nothing for the
+// thread's next ones with them.
+bool cairo_loop_reached(void);
+
+// The directory of Cairo's own PHP files, the core's and the extensions'
+// (RegisterPHP), with no slash at its end.
+const char *cairo_runtime_files_dir(void);
 
 // The one index that Cairo has among PHP's reserved pointers, which PHP has
 // six of for the whole process and every tracer and profiler wants one of

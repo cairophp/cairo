@@ -36,8 +36,7 @@ namespace Cairo\Internal {
         {
             // What Datadog documents for a script that lives on: no root span
             // for the PHP request, and a trace is sent when its own root closes.
-            \ini_set('datadog.trace.generate_root_span', '0');
-            \ini_set('datadog.trace.auto_flush_enabled', '1');
+            \cairo_datadog_lives_on();
             \DDTrace\install_hook(HttpAnswer::class . '::answer', self::request(...));
             \DDTrace\install_hook('cairo_respond_http', self::answered(...));
             \DDTrace\install_hook(GrpcAnswer::class . '::answer', self::call(...));

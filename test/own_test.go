@@ -210,6 +210,7 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 		"own_t_memory(4, 'index')", "own_t_memory(4, 'negative')", "own_t_memory(4, 'range')",
 		"own_t_list(5, 'index')", "own_t_list(5, 'pop')", "own_t_list(5, 'cut')",
 		"own_t_buffer('abcd', 16)", "own_t_buffer('abcd', -1)",
+		"own_t_text('abcd', 3, 2)", "own_t_text('abcd', 5, 0)", "own_t_text('abcd', 0, -1)",
 	} {
 		code := "register_shutdown_function(function () { echo 'the process goes on'; }); " + call + "; echo 'the call returned';"
 		cmd := exec.Command(cairoBin, "php", "-r", code)
@@ -230,7 +231,7 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 // above each begins "// unsafe:" and says why it is right. The log has their
 // number: it is the C that review has to read, and it should not grow.
 func TestEveryUnsafeCallSaysWhy(t *testing.T) {
-	call := regexp.MustCompile(`\bunsafe_\w+\(|^(MAKES|FILLS)_(STR|LIBC)\(`)
+	call := regexp.MustCompile(`\bunsafe_\w+\(|^(MAKES|FILLS)_(STR|LIBC|MEM)\(`)
 	uses := 0
 	for _, pattern := range []string{"../internal/core/*.[ch]", "../internal/sapi/*.[ch]"} {
 		files, err := filepath.Glob(pattern)

@@ -66,6 +66,7 @@
 #define MAKES_STR(fn) enum { MAKES_STR_was_not_said_of_##fn = 1 }
 #define FILLS_STR(fn) enum { FILLS_STR_was_not_said_of_##fn = 1 }
 #define MAKES_LIBC(fn) enum { MAKES_LIBC_was_not_said_of_##fn = 1 }
+#define MAKES_MEM(fn) enum { MAKES_MEM_was_not_said_of_##fn = 1 }
 #define FILLS_LIBC(fn) enum { FILLS_LIBC_was_not_said_of_##fn = 1 }
 
 // ---- values (zval) ----------------------------------------------------------
@@ -216,6 +217,7 @@ MAKES_STR(zend_double_to_str);
 MAKES_STR(smart_str_extract);
 MAKES_STR(php_base64_encode);
 MAKES_STR(php_base64_decode);
+FILLS_STR(php_stream_xport_connect);
 
 #define str_set(place, bytes, len) own_str_put_(OWN_STR_PLACE_(place), zend_string_init(bytes, len, 0))
 #define str_set_lit(place, text) own_str_put_(OWN_STR_PLACE_(place), zend_string_init("" text, sizeof(text) - 1, 0))
@@ -291,6 +293,26 @@ OWN_FN_ void own_arr_put_shared_(zval *array, const char *key, size_t len, zval 
 }
 #define arr_put_shared(array, key, from) own_arr_put_shared_(array, "" key, sizeof(key) - 1, OWN_VAL_PLACE_(from))
 #define arr_put_shared_key(array, key, len, from) own_arr_put_shared_(array, key, len, OWN_VAL_PLACE_(from))
+
+OWN_FN_ void own_arr_put_shared_under_(zval *array, zend_string *key, zval *from)
+{
+	zval shared;
+	ZVAL_COPY(&shared, from);
+	zend_symtable_update(Z_ARRVAL_P(array), key, &shared);
+}
+// The same under a key that is a string of PHP's, which the array shares.
+#define arr_put_shared_under(array, key, from) own_arr_put_shared_under_(array, key, OWN_VAL_PLACE_(from))
+
+OWN_FN_ void own_arr_put_name_(zval *array, const char *name, size_t len, zval *from)
+{
+	zval moved;
+	ZVAL_COPY_VALUE(&moved, from);
+	ZVAL_UNDEF(from);
+	zend_hash_str_update(Z_ARRVAL_P(array), name, len, &moved);
+}
+// The value moves into the array under a name that stays the string it is:
+// one that reads as a number is not made that number, as the keys above are.
+#define arr_put_name(array, name, len, from) own_arr_put_name_(array, name, len, OWN_VAL_PLACE_(from))
 
 OWN_FN_ void own_arr_put_str_(zval *array, const char *key, size_t len, zend_string **from)
 {
@@ -511,6 +533,22 @@ OWN_FN_ __attribute__((warn_unused_result)) int own_text_int_len_(smart_str *t)
 #define text_span_int(t) own_text_bytes_(text_of(t)), own_text_int_len_(text_of(t))
 // How many bytes were built so far.
 #define text_len(t) own_text_len_(text_of(t))
+OWN_FN_ char *own_text_piece_(smart_str *t, size_t at, size_t len)
+{
+	size_t built = own_text_len_(t);
+	if (UNEXPECTED(at > built || len > built - at)) {
+		own_fault_past_(at + len, built);
+	}
+	if (UNEXPECTED(len > INT_MAX)) {
+		own_fault_past_(len, INT_MAX);
+	}
+	return own_text_bytes_(t) + at;
+}
+// `len` bytes of what was built, from byte `at` on, as the two arguments of
+// a function whose length is an int: checked against what was built. The
+// length is a variable, because it is read for the check and for the
+// argument: an expression that counts is no variable and does not compile.
+#define text_piece_int(t, at, len) own_text_piece_(text_of(t), (at), *&(len)), (int)*&(len)
 
 OWN_FN_ void own_text_drop_(smart_str *t) { smart_str_free(t); }
 // Lets go of what was built: the place is empty and can be built in again.
@@ -573,9 +611,10 @@ OWN_FN_ bool own_call_known_(zend_function *fn, zend_object *object, uint32_t n,
 // REQUEST_LIST(type, name) is a list of the thread's (own_mem.h) in that
 // memory, forgotten the same way, REQUEST_VALS(name, count) are values of the
 // thread's that hold what is in that memory (each is a place for the verbs,
-// and empty again then: not dropped, the memory is gone), and
-// REQUEST_FLAG(name) is a bool that says something of that request, false
-// again then.
+// and empty again then: not dropped, the memory is gone), REQUEST_TEXT(name)
+// is text of the thread's that is built in that memory (a text_slot, empty
+// again then), and REQUEST_FLAG(name) is a bool that says something of that
+// request, false again then.
 
 typedef void (*own_forget_fn)(void);
 #define OWN_FORGOTTEN_(name) \
@@ -594,6 +633,10 @@ typedef void (*own_forget_fn)(void);
 	static void name##_forget_(void) { memset(name, 0, sizeof(name)); } \
 	OWN_FORGOTTEN_(name)
 #define REQUEST_FLAG(name) REQUEST_PTR(bool, name)
+#define REQUEST_TEXT(name) \
+	static __thread text_slot name; \
+	static void name##_forget_(void) { memset(&name, 0, sizeof(name)); } \
+	OWN_FORGOTTEN_(name)
 
 extern const own_forget_fn __start_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));
 extern const own_forget_fn __stop_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));

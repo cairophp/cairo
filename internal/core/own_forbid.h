@@ -158,9 +158,9 @@
 #undef efree_large
 #define efree_large(...) OWN_FORBID_("efree_large", "memory is freed by its owner: OWN_MEM, OWN_LIBC, or mem_drop() of a field")
 #undef pefree
-#define pefree(...) OWN_FORBID_("pefree", "memory is freed by its owner: OWN_MEM, OWN_LIBC, or mem_drop() of a field")
+#define pefree(...) OWN_FORBID_("pefree", "memory is freed by its owner: OWN_MEM, OWN_LIBC, mem_drop() of a field of the request's, or mem_drop_persistent() of one of the process's")
 #undef pefree_size
-#define pefree_size(...) OWN_FORBID_("pefree_size", "memory is freed by its owner: OWN_MEM, OWN_LIBC, or mem_drop() of a field")
+#define pefree_size(...) OWN_FORBID_("pefree_size", "memory is freed by its owner: OWN_MEM, OWN_LIBC, mem_drop() of a field of the request's, or mem_drop_persistent() of one of the process's")
 #undef free
 #define free(...) OWN_FORBID_("free", "memory is freed by its owner: OWN_MEM, OWN_LIBC, or mem_drop() of a field")
 #undef erealloc
@@ -484,15 +484,15 @@
 #pragma GCC poison own_val_end_ own_val_place_ own_zval_place_ own_val_drop_ own_val_move_ own_val_share_ own_val_swap_ own_val_out_
 #pragma GCC poison own_str_end_ own_str_place_ own_slot_place_ own_strp_place_ own_str_put_ own_str_out_ own_slot_out_ own_str_filled_
 #pragma GCC poison own_str_copy_ own_str_move_ own_str_give_ own_val_set_str_ own_val_set_str_shared_
-#pragma GCC poison own_arr_put_ own_arr_put_shared_ own_arr_put_str_ own_arr_push_
+#pragma GCC poison own_arr_put_ own_arr_put_shared_ own_arr_put_shared_under_ own_arr_put_name_ own_arr_put_str_ own_arr_push_
 #pragma GCC poison own_obj_put_ own_obj_end_ own_obj_place_ own_objp_place_ own_obj_counted_ own_obj_move_ own_val_set_obj_
 #pragma GCC poison own_arr_set_ own_arr_end_ own_arr_place_ own_arrp_place_ own_val_set_arr_
 #pragma GCC poison own_table_drop_ own_table_new_ own_table_end_
 #pragma GCC poison own_val_new_bytes_ own_val_new_text_ own_val_new_bytes_fast_ own_val_new_object_ own_val_new_empty_string_
 #pragma GCC poison own_val_new_char_ own_val_new_empty_array_ own_separate_array_ own_array_init_ own_array_init_size_ own_stream_to_zval_ own_input_filter_
 #pragma GCC poison own_fault_past_ own_never_past_ own_index_ own_index32_ own_index_signed_ own_range_ own_mem_end_ own_mem_alloc_ own_mem_again_ own_mem_write_
-#pragma GCC poison own_mem_free_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
-#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_drop_ own_call_ own_call_known_
+#pragma GCC poison own_mem_free_ own_mem_free_persistent_ own_libc_end_ own_list_more_ own_list_twice_ own_list_last_
+#pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_call_ own_call_known_
 #pragma GCC poison own_walk own_w_ own_wa_ own_wz_ own_wc_ own_wi_ own_ws_ own_walk_held_ own_walk_end_ own_walk_on_ own_walk_empty_
 #pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_
 // A copy of an owner needs its type, which has no name here: the words that

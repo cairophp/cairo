@@ -104,9 +104,24 @@ $same('known for the request', own_t_known(), true);
 $same('a known call', own_t_call_known(3), ['known', 'host', 3.0, 0]);
 own_t_keep(42);
 $same('values and a flag of the thread for the request', own_t_keep(), [42, 42, true]);
+$same('text of the thread, and a piece of it', own_t_text('abcdef', 2, 3), [6, 'cde']);
+$same('the text grows on', own_t_text('gh', 6, 2), [8, 'gh']);
+$same('a piece of no length at its end', own_t_text('', 8, 0), [8, '']);
+own_t_text_drop();
+$same('dropped text is none', own_t_text('', 0, 0), [0, '']);
+$same('and is built again', own_t_text('ij', 1, 1), [2, 'j']);
 own_t_request_ended();
 $same('forgotten with the request', own_t_known(), false);
 $same('and so are the values and the flag', own_t_keep(), [null, null, false]);
+$same('and the text', own_t_text('', 0, 0), [0, '']);
+own_t_text_drop();
+
+$same('a value under a key of PHP\'s and under a name', own_t_under('host', $made), [1, true, true]);
+$same('the text of a number is a number as a key, and itself as a name', own_t_under('7', $made), [2, true, true]);
+$same('and the value is still the caller\'s', $made, str_repeat('f', 64));
+$same('memory that a function made', own_t_made(41), 42);
+$same('a function that made none', own_t_made(-1), null);
+$same('memory of the process in a field', own_t_process_memory(), true);
 
 $piece = str_repeat('p', 10);
 $same(
@@ -180,6 +195,12 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_gather($piece, 3, ($i & 1) === 0);
     own_t_call_none();
     own_t_filter('own_seen', $seen);
+    own_t_under('host', $made);
+    own_t_under('7', $seen);
+    own_t_made($i);
+    own_t_process_memory();
+    own_t_text($piece, 5, 5);
+    own_t_text_drop();
 }
 $same('memory after 20,000 rounds', memory_get_usage() - $before <= 4096, true);
 

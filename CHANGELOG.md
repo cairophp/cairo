@@ -84,6 +84,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A request-local static that is registered from a destructor after a
+  request is refused.** `RequestLocal::register()` and a request-local ini
+  setting are for before the thread's first request. A registration is now
+  refused for as long as the values of any request exist: also once the
+  request has ended, while a task of it still runs or its values are being
+  let go of (a destructor that registers).
 - **A call that fails once its deadline has passed throws the deadline's
   exception.** A deadline is kept by more than one timer: the context's
   own in Go, a connection's, and PHP's for a handler that Go or Rust

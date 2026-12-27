@@ -59,6 +59,7 @@ REQUEST_FLAG(cairo_requests_init);
 REQUEST_STRUCTS(cairo_local_store, cairo_boot, 1);
 REQUEST_PTR(cairo_local_store *, cairo_live);  // whose values are in the slots; NULL: the boot store
 REQUEST_PTR(cairo_local_store *, cairo_dead);  // unreferenced, freed at the next safe point
+REQUEST_PTR(uint32_t, cairo_stores);  // the stores that requests have, until each is freed
 REQUEST_STRUCTS(zend_ini_entry *, cairo_inis, CAIRO_LOCAL_INI_MAX);  // the registered ini settings
 REQUEST_PTR(uint32_t, cairo_ini_count);
 REQUEST_PTR(cairo_local_store *, cairo_ini_live);  // whose settings PHP has now; NULL: nobody's that still runs
@@ -415,8 +416,9 @@ static zend_never_inline void cairo_dead_freed(void)
 		cairo_local_store *s = cairo_dead;
 		cairo_dead = s->next_dead;
 		cairo_ini_free(s);
-		cairo_values_free(s);
+		cairo_values_free(s);  // can run a destructor: s counts until its values are gone
 		mem_drop(s);
+		cairo_stores--;
 	}
 }
 
@@ -445,6 +447,7 @@ static zend_never_inline cairo_local_store *cairo_new_store(void)
 	mem_new_zeroed(made, 1);
 	cairo_local_store *s = &mem_at(made, 0);
 	s->refs = 1;
+	cairo_stores++;
 	uint32_t count = list_count(&cairo_slots);
 	list_reserve(&s->values, count);
 	zval none;
@@ -570,11 +573,14 @@ bool cairo_local_has(const zval *slot)
 	return false;
 }
 
-// Whether the thread has served no request yet: a slot or a setting that
-// came later would be missing in the stores of the requests under way.
+// Whether no request has a store: a slot or a setting that came later
+// would be missing in the stores there are. That is a request under way,
+// one that ended and whose task still runs, and one whose values are being
+// let go of just now, by a destructor that asks.
 static bool cairo_local_open(void)
 {
-	return cairo_live == NULL && !(cairo_requests_init && zend_hash_num_elements(&cairo_requests) > 0);
+	cairo_free_dead();
+	return cairo_stores == 0;
 }
 
 static void cairo_requests_table(void)
@@ -794,6 +800,7 @@ void cairo_local_shutdown(void)
 		list_drop(&cairo_live->values);  // they are in the slots
 		mem_drop(cairo_live);
 	}
+	request_forget(cairo_stores);
 	cairo_ini_free(cairo_boot);
 	cairo_values_free(cairo_boot);  // the boot values, when a request's are in the slots
 	list_drop(&cairo_slots);

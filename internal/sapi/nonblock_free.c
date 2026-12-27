@@ -36,20 +36,25 @@
 #include "nonblock_free.h"
 #include "nonblock_roots.h"
 #include "pending.h"
+#include "own.h"
 
 // A class or a table of handlers of a listed extension, and what the
 // binary stands in front of. Never removed; written under mu, key last,
 // and read without it.
+typedef union {
+	zend_object *(*create)(zend_class_entry *);
+	zend_object_free_obj_t free_obj;
+} nb_orig;
+
+LIBC_SLOT(zend_object_handlers, nb_handlers);
+
 typedef struct nb_wrap {
 	const void *key;
-	union {
-		zend_object *(*create)(zend_class_entry *);
-		zend_object_free_obj_t free;
-	} orig;
+	nb_orig orig;
 	const struct nb_wrap *cls;   // of handlers: the class whose object first had them
 	// Of a class, once its first object was made (made, written last):
 	const zend_object_handlers *theirs;   // the table that its extension writes for every object,
-	const zend_object_handlers *own;      // and the copy that its objects have instead
+	nb_handlers own;                      // and the copy that its objects have instead, for the life of the process
 	uint8_t made;
 	// Of a class, and written again when its extension is listed another way:
 	int16_t entry;    // its extension's, or -1 while only drivers of it are listed
@@ -90,8 +95,10 @@ static nb_wrap *wrap_of(const void *key)
 	}
 }
 
-// Under mu. False when the table is full: key stays as it was.
-static bool wrap_add(const void *key, nb_wrap w)
+// Under mu: a wrap of a table of handlers (cls: the class whose object had
+// it) or of a class (cls is NULL). False when the table is full: key stays
+// as it was.
+static bool wrap_add(const void *key, nb_orig orig, const nb_wrap *cls, int16_t entry, bool by_driver)
 {
 	if (wrap_count >= NB_WRAPS / 2) {
 		return false;
@@ -100,10 +107,10 @@ static bool wrap_add(const void *key, nb_wrap w)
 	while (wraps[i].key != NULL) {
 		i = (i + 1) & (NB_WRAPS - 1);
 	}
-	wraps[i].orig = w.orig;
-	wraps[i].cls = w.cls;
-	wraps[i].entry = w.entry;
-	wraps[i].by_driver = w.by_driver;
+	wraps[i].orig = orig;
+	wraps[i].cls = cls;
+	wraps[i].entry = entry;
+	wraps[i].by_driver = by_driver;
 	__atomic_store_n(&wraps[i].key, key, __ATOMIC_RELEASE);
 	wrap_count++;
 	return true;
@@ -202,7 +209,7 @@ static void nb_free(zend_object *obj)
 	int entry = may_wait() ? entry_for(w->cls, obj) : -1;
 	int flags = entry >= 0 ? nb_flags_of(entry) : 0;
 	if (flags == 0) {
-		w->orig.free(obj);
+		w->orig.free_obj(obj);
 		nb_root_forget(obj);
 		return;
 	}
@@ -219,7 +226,7 @@ static void nb_free(zend_object *obj)
 	// me is on this fiber's stack, and a fatal error on the way has PHP free
 	// the stack while code of the app still runs: it is taken off first.
 	zend_try {
-		w->orig.free(obj);
+		w->orig.free_obj(obj);
 	} zend_catch {
 		freed(&me);
 		zend_bailout();
@@ -244,8 +251,11 @@ static void wrap_handlers(const zend_object_handlers *handlers, const nb_wrap *c
 {
 	pthread_mutex_lock(&mu);
 	if (handlers->free_obj != nb_free
-		&& (wrap_of(handlers) != NULL || wrap_add(handlers, (nb_wrap){.orig.free = handlers->free_obj, .cls = cls}))) {
-		__atomic_store_n(&((zend_object_handlers *)handlers)->free_obj, nb_free, __ATOMIC_RELEASE);
+		&& (wrap_of(handlers) != NULL || wrap_add(handlers, (nb_orig){.free_obj = handlers->free_obj}, cls, 0, false))) {
+		// unsafe: the table is the extension's own variable, which it filled
+		// as it started; an object points to it as const.
+		zend_object_handlers *theirs = unsafe_not_const(handlers);
+		__atomic_store_n(&theirs->free_obj, nb_free, __ATOMIC_RELEASE);
 	}
 	pthread_mutex_unlock(&mu);
 }
@@ -257,32 +267,45 @@ static bool frees_itself(const zend_object *obj)
 	if (obj->handlers == &std_object_handlers) {
 		return false;
 	}
-	zend_object_free_obj_t free = __atomic_load_n(&obj->handlers->free_obj, __ATOMIC_ACQUIRE);
-	return free != nb_free && free != zend_object_std_dtor;
+	zend_object_free_obj_t theirs = __atomic_load_n(&obj->handlers->free_obj, __ATOMIC_ACQUIRE);
+	return theirs != nb_free && theirs != zend_object_std_dtor;
 }
 
 // Under first, with the extension's table as the extension filled it: the
 // copy of it that the objects of class w get from now on. False with no
-// memory or no room for it: the class stays as it is.
+// memory or no room for it: the class stays as it is. A class has one copy:
+// a create_object that makes another object of its class comes here again
+// while the first call is on its way, and objects have the copy by then.
 static bool own_copy(nb_wrap *w, const zend_object_handlers *theirs)
 {
-	zend_object_handlers *own = malloc(sizeof(*own));
-	if (own == NULL) {
+	if (libc_in(w->own) != NULL) {
+		return w->theirs == theirs;
+	}
+	OWN_LIBC_ONE(zend_object_handlers, own);
+	if (!libc_one(own)) {
 		return false;
 	}
-	memcpy(own, theirs, sizeof(*own));
-	own->free_obj = nb_free;
+	libc_at(own) = *theirs;
+	libc_at(own).free_obj = nb_free;
 	pthread_mutex_lock(&mu);
-	bool added = wrap_add(own, (nb_wrap){.orig.free = theirs->free_obj, .cls = w});
+	bool added = wrap_add(&libc_at(own), (nb_orig){.free_obj = theirs->free_obj}, w, 0, false);
 	pthread_mutex_unlock(&mu);
 	if (!added) {
-		free(own);
 		return false;
 	}
 	w->theirs = theirs;
-	w->own = own;
+	libc_keep(w->own, own);
 	return true;
 }
+
+// An object of class ce as its extension makes it, with the one count that
+// PHP gives a new object.
+static zend_object *made_by(const nb_wrap *w, zend_class_entry *ce)
+{
+	return w->orig.create(ce);
+}
+// unsafe: a create_object returns a new object with its one count, or NULL.
+MAKES_OBJ(made_by);
 
 // The first object of class w, made with no other thread making one, and
 // a second one beside it, which goes at once: when making that one took the
@@ -295,14 +318,15 @@ static zend_object *first_object(nb_wrap *w, zend_class_entry *ce)
 		pthread_mutex_unlock(&first);
 		return NULL;
 	}
-	zend_object *obj = w->orig.create(ce), *second = NULL;
+	zend_object *obj = w->orig.create(ce);
+	OWN_OBJ(second);
 	uint8_t made = NB_IN_PLACE;
 	if (obj != NULL && EG(exception) == NULL && frees_itself(obj)) {
 		const zend_object_handlers *theirs = obj->handlers;
 		wrap_handlers(theirs, w);
-		second = w->orig.create(ce);
-		if (second != NULL && second->handlers == theirs && theirs->free_obj != nb_free && own_copy(w, theirs)) {
-			obj->handlers = w->own;
+		obj_new(&second, made_by, w, ce);
+		if (obj_of(&second) != NULL && obj_of(&second)->handlers == theirs && theirs->free_obj != nb_free && own_copy(w, theirs)) {
+			obj->handlers = libc_in(w->own);
 			made = NB_OWN_COPY;
 		}
 	}
@@ -310,14 +334,14 @@ static zend_object *first_object(nb_wrap *w, zend_class_entry *ce)
 		__atomic_store_n(&w->made, made, __ATOMIC_RELEASE);
 	}
 	pthread_mutex_unlock(&first);
-	if (second != NULL) {
-		// Never constructed, so it has no destructor to run. Outside the
-		// lock: its free handler may be the binary's, which can wait.
+	if (obj_of(&second) != NULL) {
+		// Never constructed, so it has no destructor to run. It goes outside
+		// the lock: its free handler may be the binary's, which can wait.
 		if (made == NB_OWN_COPY) {
-			second->handlers = w->own;
+			obj_of(&second)->handlers = libc_in(w->own);
 		}
-		zend_object_store_ctor_failed(second);
-		OBJ_RELEASE(second);
+		zend_object_store_ctor_failed(obj_of(&second));
+		obj_drop(&second);
 	}
 	return obj;
 }
@@ -344,7 +368,7 @@ static zend_object *nb_create(zend_class_entry *ce)
 		return NULL;
 	}
 	if (made == NB_OWN_COPY && obj->handlers == w->theirs) {
-		obj->handlers = w->own;
+		obj->handlers = libc_in(w->own);
 	} else if (frees_itself(obj)) {
 		wrap_handlers(obj->handlers, w);
 	}
@@ -366,12 +390,8 @@ static void wrap_class(zend_class_entry *ce, int entry)
 		}
 		return;
 	}
-	nb_wrap add = {
-		.orig.create = ce->create_object,
-		.entry = by_driver ? -1 : (int16_t)entry,
-		.by_driver = by_driver,
-	};
-	if (ce->create_object != nb_create && wrap_add(ce, add)) {
+	int16_t under = by_driver ? -1 : (int16_t)entry;
+	if (ce->create_object != nb_create && wrap_add(ce, (nb_orig){.create = ce->create_object}, NULL, under, by_driver)) {
 		__atomic_store_n(&ce->create_object, nb_create, __ATOMIC_RELEASE);
 	}
 }
@@ -380,18 +400,18 @@ void nb_free_mark(const zend_module_entry *m, int entry)
 {
 	zend_class_entry *ce;
 	pthread_mutex_lock(&mu);
-	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
+	EACH_PTR(CG(class_table), ce) {
 		if (ce->type == ZEND_INTERNAL_CLASS && ce->info.internal.module == m && ce->create_object != NULL) {
 			wrap_class(ce, entry);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	// A class of another extension that extends one of m's (Pdo\Pgsql)
 	// makes its objects as that one did when PHP registered it.
-	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
+	EACH_PTR(CG(class_table), ce) {
 		if (ce->type == ZEND_INTERNAL_CLASS && ce->info.internal.module != m) {
 			nb_free_copy(ce);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	pthread_mutex_unlock(&mu);
 }
 

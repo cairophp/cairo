@@ -12,6 +12,7 @@
 #include "native_quick.h"
 #include "native_rust.h"
 #include "wire.h"
+#include "own.h"
 
 int goNativeDirect(int i, char *buf, int size);
 int goNativeRust(int id);
@@ -45,7 +46,7 @@ typedef struct direct_fn {
 	uint8_t call;      // CALL_*
 	uint8_t result;    // KIND_* of the result, with KIND_NULL where it may be null
 	uint8_t n, required;
-	direct_param params[];
+	LIBC_MEM(direct_param) params; // n of them
 } direct_fn;
 
 // A PHP function to its direct_fn. PHP has six reserved pointers for a
@@ -59,8 +60,8 @@ static HashTable functions;
 
 // An argument as its parameter takes it.
 typedef struct direct_arg {
-	zval *value; // NULL for one that was not passed, or null where that means the same
-	zval scalar; // what a bool, an int, a float or a string was read as
+	zval *value; // borrowed: the call's own argument, or scalar; NULL for one that was not passed, or null where that means the same
+	zval scalar; // what a bool, an int or a float was read as
 } direct_arg;
 
 static const char *kind_name(uint8_t kind)
@@ -110,19 +111,25 @@ static int read_arg(const direct_param *p, uint32_t i, zval *z, direct_arg *arg)
 		break;
 	}
 	case KIND_STRING: {
+		// What PHP reads as a string it makes one in the argument's own place.
 		zend_string *s;
-		ok = zend_parse_arg_str(z, &s, false, i + 1);
-		if (ok) {
-			ZVAL_STR(&arg->scalar, s); // the argument's own: not counted here
+		if (zend_parse_arg_str(z, &s, false, i + 1)) {
+			arg->value = z;
+			return SUCCESS;
 		}
+		ok = false;
 		break;
 	}
 	case KIND_ARRAY:
-		ok = Z_TYPE_P(z) == IS_ARRAY || Z_TYPE_P(z) == IS_OBJECT;
-		ZVAL_COPY_VALUE(&arg->scalar, z);
+		if (Z_TYPE_P(z) == IS_ARRAY || Z_TYPE_P(z) == IS_OBJECT) {
+			arg->value = z;
+			return SUCCESS;
+		}
+		ok = false;
 		break;
 	default:
-		ZVAL_COPY_VALUE(&arg->scalar, z);
+		arg->value = z;
+		return SUCCESS;
 	}
 	if (!ok) {
 		if (!EG(exception)) {
@@ -131,27 +138,46 @@ static int read_arg(const direct_param *p, uint32_t i, zval *z, direct_arg *arg)
 		}
 		return FAILURE;
 	}
-	arg->value = &arg->scalar;
+	arg->value = &arg->scalar; // one store for every number and bool: a choice of two pointers here cost each of them two instructions
 	return SUCCESS;
 }
+
+// The failure of a call with numbers alone that did not fit the call's
+// room, which the call has no more.
+static char *far_of(cairo_native_call *call)
+{
+	char *far = call->far;
+	call->far = NULL;
+	return far;
+}
+// unsafe: goNativeScalars and cairo_rust_scalars leave such a failure in C
+// memory for their caller to free (far of a cairo_native_call).
+MAKES_LIBC(far_of);
 
 // Throws the failure of a call with numbers alone, which is in the call's
 // room or, when it is longer, in C memory that is freed here.
 static void throw_failure(cairo_native_call *call)
 {
-	if (call->far == NULL) {
-		cairo_native_throw(call->room, call->len < 0 || call->len > call->size ? 0 : (size_t)call->len);
-		return;
+	bool fatal = false;
+	{
+		OWN_LIBC(char, far);
+		libc_new(far, far_of, call);
+		if (libc_of(far) == NULL) {
+			cairo_native_throw(call->room, call->len < 0 || call->len > call->size ? 0 : (size_t)call->len);
+			return;
+		}
+		// A fatal error on the way (the message does not fit in
+		// memory_limit) would leave the C memory behind: the error goes on
+		// once the failure's owner has let go of it.
+		zend_try {
+			cairo_native_throw(libc_of(far), call->len < 0 ? 0 : (size_t)call->len);
+		} zend_catch {
+			fatal = true;
+		} zend_end_try();
 	}
-	// A fatal error on the way (the message does not fit in memory_limit)
-	// would leave the C memory behind.
-	zend_try {
-		cairo_native_throw(call->far, call->len < 0 ? 0 : (size_t)call->len);
-	} zend_catch {
-		free(call->far);
+	if (fatal) {
 		zend_bailout();
-	} zend_end_try();
-	free(call->far);
+	}
 }
 
 // The call with numbers alone: each argument as eight bytes, and the
@@ -207,9 +233,10 @@ static int pack(const direct_fn *f, direct_arg *args, uint32_t argc, smart_str *
 		if (args[i].value == NULL) {
 			continue;
 		}
-		uint32_t len = (uint32_t)ZSTR_LEN(f->params[i].name);
+		const zend_string *name = libc_mem_at(f->params, i).name;
+		uint32_t len = (uint32_t)ZSTR_LEN(name);
 		smart_str_appendl(out, (const char *)&len, sizeof(len));
-		smart_str_appendl(out, ZSTR_VAL(f->params[i].name), len);
+		smart_str_appendl(out, ZSTR_VAL(name), len);
 		if (cairo_wire_encode_member(args[i].value, out) == FAILURE) {
 			return FAILURE;
 		}
@@ -223,8 +250,7 @@ static void as_array(const direct_fn *f, direct_arg *args, uint32_t argc, zval *
 	array_init_size(out, argc);
 	for (uint32_t i = 0; i < argc; i++) {
 		if (args[i].value != NULL) {
-			Z_TRY_ADDREF_P(args[i].value);
-			zend_hash_add_new(Z_ARRVAL_P(out), f->params[i].name, args[i].value);
+			arr_put_shared_under(out, libc_mem_at(f->params, i).name, args[i].value);
 		}
 	}
 }
@@ -264,7 +290,7 @@ static void hold_result(const direct_fn *f, zval *return_value)
 		return;
 	}
 	static const char wrong[] = "internal\0cairo: the result is not of the type the function was registered with";
-	zval_ptr_dtor(return_value);
+	val_drop(return_value);
 	ZVAL_NULL(return_value);
 	cairo_native_throw(wrong, sizeof(wrong) - 1);
 }
@@ -278,9 +304,9 @@ static const direct_fn *running(const zend_function *fn)
 	if (EXPECTED(f != NULL) || fn->common.function_name == NULL) {
 		return f;
 	}
-	zend_string *key = zend_string_tolower(fn->common.function_name);
-	const zend_function *own = zend_hash_find_ptr(EG(function_table), key);
-	zend_string_release(key);
+	OWN_STR(key);
+	str_new(&key, zend_string_tolower, fn->common.function_name);
+	const zend_function *own = zend_hash_find_ptr(EG(function_table), str_of(&key));
 	return own != NULL ? zend_hash_index_find_ptr(&functions, KEY_OF(own)) : NULL;
 }
 
@@ -321,16 +347,16 @@ static ZEND_NAMED_FUNCTION(native_direct)
 		return;
 	}
 	direct_arg args[MAX_PARAMS];
+	const direct_param *params = libc_mem_first(f->params, argc);
 	for (uint32_t i = 0; i < argc; i++) {
-		if (read_arg(&f->params[i], i, ZEND_CALL_ARG(execute_data, i + 1), &args[i]) == FAILURE) {
+		if (read_arg(&params[i], i, ZEND_CALL_ARG(execute_data, i + 1), &args[i]) == FAILURE) {
 			RETURN_THROWS();
 		}
 	}
 	if (f->quick < 0) {
-		zval array;
-		as_array(f, args, argc, &array);
-		cairo_native_later(NULL, f->name, &array, return_value);
-		zval_ptr_dtor(&array);
+		OWN_VAL(array);
+		as_array(f, args, argc, val_of(&array));
+		cairo_native_later(NULL, f->name, val_of(&array), return_value);
 		hold_result(f, return_value);
 		return;
 	}
@@ -392,23 +418,33 @@ static unsigned byte(reader *r)
 	return *r->at++;
 }
 
-// A string of at most max bytes behind its length, copied for the process.
-static char *text(reader *r, size_t *len, size_t max)
+// A string of at most max bytes behind its length, where it is: good while
+// the description is.
+static const char *text(reader *r, size_t *len, size_t max)
 {
 	*len = byte(r);
 	if (*len > max || (size_t)(r->end - r->at) < *len) {
 		r->cut = true;
 		*len = 0;
 	}
-	char *s = pemalloc(*len + 1, 1);
-	memcpy(s, r->at, *len);
-	s[*len] = 0;
+	const char *s = (const char *)r->at;
 	r->at += *len;
 	return s;
 }
 
-// Makes the PHP function of one description. The memory is the process's
-// and stays: PHP keeps the names and the argument info of a function.
+static ZEND_COLD ZEND_NORETURN void unreadable(void)
+{
+	zend_error_noreturn(E_CORE_ERROR, "cairo: a native function with a description that cannot be read");
+}
+
+static ZEND_COLD ZEND_NORETURN void no_memory(void)
+{
+	zend_error_noreturn(E_CORE_ERROR, "cairo: no memory for a native function");
+}
+
+// Makes the PHP function of one description. Its memory is the process's
+// and stays: PHP reads the argument info of a function, and the names in
+// it, for as long as the function is there.
 static void make(reader *r)
 {
 	unsigned call = byte(r), result = byte(r), n = byte(r), required = byte(r);
@@ -420,12 +456,19 @@ static void make(reader *r)
 	bits |= (uint32_t)byte(r) << 24;
 	int quick = (int32_t)bits;
 	size_t php_len, name_len;
-	char *php = text(r, &php_len, MAX_PHP_NAME);
-	char *name = text(r, &name_len, MAX_NAME);
+	const char *php_at = text(r, &php_len, MAX_PHP_NAME);
+	const char *name = text(r, &name_len, MAX_NAME);
 	if (r->cut || n > MAX_PARAMS || required > n || ((call & CALL_SCALARS) && n > MAX_SLOTS)) {
-		zend_error_noreturn(E_CORE_ERROR, "cairo: a native function with a description that cannot be read");
+		unreadable();
 	}
-	direct_fn *f = pecalloc(1, sizeof(*f) + n * sizeof(direct_param), 1);
+	char php[MAX_PHP_NAME + 1] = {0}; // PHP reads a function's name up to a zero byte, and keeps its own
+	memcpy(php, php_at, php_len);
+	OWN_LIBC_MEM(direct_fn, made);
+	OWN_LIBC_MEM(zend_internal_arg_info, info);
+	if (!libc_mem_new(made, 1) || !libc_mem_new(info, n + 1) || !libc_mem_new(libc_mem_at(made, 0).params, n)) {
+		no_memory();
+	}
+	direct_fn *f = &libc_mem_at(made, 0);
 	f->name = zend_string_init_interned(name, name_len, 1);
 	f->quick = quick;
 	f->rust = quick >= 0 ? goNativeRust(quick) : -1;
@@ -433,42 +476,39 @@ static void make(reader *r)
 	f->result = (uint8_t)result;
 	f->n = (uint8_t)n;
 	f->required = (uint8_t)required;
-	pefree(name, 1);
 
-	zend_internal_arg_info *info = pecalloc(n + 1, sizeof(*info), 1);
-	info[0].name = (const char *)(uintptr_t)required;
-	info[0].type = type_of((uint8_t)result, false, true);
+	libc_mem_at(info, 0).name = (const char *)(uintptr_t)required;
+	libc_mem_at(info, 0).type = type_of((uint8_t)result, false, true);
 	for (unsigned i = 0; i < n; i++) {
 		unsigned kind = byte(r);
 		size_t len;
-		char *param = text(r, &len, MAX_NAME);
+		const char *param = text(r, &len, MAX_NAME);
 		if (r->cut) {
-			zend_error_noreturn(E_CORE_ERROR, "cairo: a native function with a description that cannot be read");
+			unreadable();
 		}
-		f->params[i].name = zend_string_init_interned(param, len, 1);
-		f->params[i].kind = (uint8_t)kind;
-		f->params[i].optional = i >= required;
-		info[i + 1].name = param;
+		direct_param *p = &libc_mem_at(f->params, i);
+		p->name = zend_string_init_interned(param, len, 1);
+		p->kind = (uint8_t)kind;
+		p->optional = i >= required;
+		zend_internal_arg_info *of = &libc_mem_at(info, i + 1);
+		of->name = ZSTR_VAL(p->name); // the process's, as the string is
 		if (call & CALL_ARRAY) {
-			info[i + 1].type = (zend_type)ZEND_TYPE_INIT_MASK(MAY_BE_ARRAY);
-			info[i + 1].default_value = "[]";
+			of->type = (zend_type)ZEND_TYPE_INIT_MASK(MAY_BE_ARRAY);
+			of->default_value = "[]";
 		} else {
-			info[i + 1].type = type_of((uint8_t)kind, i >= required, false);
-			info[i + 1].default_value = i >= required ? "null" : NULL;
+			of->type = type_of((uint8_t)kind, i >= required, false);
+			of->default_value = i >= required ? "null" : NULL;
 		}
 	}
-	zend_function_entry entries[2] = {{php, native_direct, info, n, 0}, {0}};
-	zend_string *key = zend_string_alloc(php_len, 0);
-	zend_str_tolower_copy(ZSTR_VAL(key), php, php_len);
+	zend_function_entry entries[2] = {{php, native_direct, libc_mem_give(info), n, 0}, {0}};
 	zend_function *fn = NULL;
 	if (zend_register_functions(NULL, entries, NULL, MODULE_PERSISTENT) == SUCCESS) {
-		fn = zend_hash_find_ptr(CG(function_table), key);
+		fn = zend_hash_str_find_ptr_lc(CG(function_table), php, php_len);
 	}
-	zend_string_release(key);
 	if (fn == NULL || fn->type != ZEND_INTERNAL_FUNCTION || fn->internal_function.handler != native_direct) {
 		zend_error_noreturn(E_CORE_ERROR, "cairo: the native function %s() could not be made", php);
 	}
-	zend_hash_index_add_new_ptr(&functions, KEY_OF(fn), f);
+	zend_hash_index_add_new_ptr(&functions, KEY_OF(fn), libc_mem_give(made));
 }
 
 static void direct_startup(void)

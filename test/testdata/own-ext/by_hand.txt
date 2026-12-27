@@ -23,10 +23,7 @@ internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
 internal/sapi/memmove.c
-internal/sapi/native_direct.c
 internal/sapi/native_rust.c
-internal/sapi/nonblock.c
-internal/sapi/nonblock_free.c
 internal/sapi/nonblock_libc.c
 internal/sapi/nonblock_popen.c
 internal/sapi/sched_batch.c

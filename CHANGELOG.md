@@ -84,6 +84,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A fiber of the app's own writes into its handler's output buffers after
+  it started a task.** A fiber that a handler makes itself (`new Fiber`)
+  echoes into the buffers of the code that resumed it. In fiber mode that
+  holds after the fiber called `Cairo\async()` too: the task runs with
+  buffers of its own, and the handler's are PHP's again when the fiber goes
+  on. A buffer that such a fiber leaves open ends with its request.
 - **The report of a shared connection names the code that an object went
   in.** A listed extension's object can wait as it is freed (a connection
   that says goodbye), from wherever its last reference went. When another

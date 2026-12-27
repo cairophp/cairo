@@ -188,6 +188,47 @@ $http->get('/nested', function (): Response {
     return Response::text((string) ob_get_clean());
 });
 
+// A fiber the handler makes itself starts a task and goes on writing: into
+// the handler's buffer still, and a buffer it opens is the handler's too.
+$http->get('/nested/task', function (): Response {
+    ob_start();
+    echo 'a';
+    $inner = null;
+    $fiber = new Fiber(static function () use (&$inner): void {
+        echo 'b';
+        $task = Cairo\async(static fn (): int => ob_get_level());
+        echo 'c';
+        ob_start();
+        echo 'inner';
+        Fiber::suspend();
+        $inner = ob_get_clean();
+        echo 'e', Cairo\await($task);
+    });
+    $fiber->start();
+    echo 'd';
+    $fiber->resume();
+    return Response::json(['page' => ob_get_clean(), 'inner' => $inner]);
+});
+
+// A fiber of the handler's own leaves a buffer open after a task.
+$http->get('/nested/left', function (): Response {
+    $fiber = new Fiber(static function (): void {
+        Cairo\async(static fn (): int => 1);
+        ob_start();
+        echo 'left by a fiber';
+        Fiber::suspend();
+    });
+    $fiber->start();
+    return Response::text('ok');
+});
+
+// What a request and a task of it find open.
+$http->get('/levels', function (): Response {
+    $level = ob_get_level();
+    $task = Cairo\async(static fn (): array => [ob_get_level(), ob_get_level() > 0 ? ob_get_contents() : null]);
+    return Response::json(['handler' => $level, 'task' => Cairo\await($task)]);
+});
+
 // Leaves its buffer open: it ends with the request.
 $http->get('/unclosed', function (): Response {
     ob_start();

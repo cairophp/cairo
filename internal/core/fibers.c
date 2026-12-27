@@ -220,13 +220,17 @@ bool cairo_fiber_bound(const zend_fiber_context *ctx)
 	return bound_to(ctx) != NULL;
 }
 
-zend_fiber_context *cairo_fiber_owner(void)
+zend_fiber_context *cairo_fiber_owner_of(zend_fiber_context *ctx)
 {
-	zend_fiber_context *ctx = EG(current_fiber_context);
 	while (ctx != NULL && bound_to(ctx) == NULL && ctx != EG(main_fiber_context) && ctx->kind == zend_ce_fiber) {
 		ctx = zend_fiber_from_context(ctx)->caller;
 	}
 	return ctx;
+}
+
+zend_fiber_context *cairo_fiber_owner(void)
+{
+	return cairo_fiber_owner_of(EG(current_fiber_context));
 }
 
 bool cairo_fiber_parks(void)

@@ -531,7 +531,10 @@ namespace Cairo {
      *
      * A request's fiber gets the context of its request, and an async() task
      * a child of the context that started it. A context lives on its PHP
-     * thread: its deadline is a time that the thread's own waits watch.
+     * thread: its deadline is a tick of the thread's clock (hrtime(), which
+     * nobody sets), that the thread's own waits watch. Never a time of day:
+     * a system clock that was set forward by more than a request may take
+     * would have ended every request in flight at once.
      * When a fiber asks Go for an operation, the operation runs under the
      * Go context of its request, narrowed to this context's deadline.
      *
@@ -547,10 +550,11 @@ namespace Cairo {
         /**
          * @internal
          * @param int $requestId the request this context belongs to; 0 outside any
+         * @param ?int $tick its deadline in hrtime() nanoseconds, the clock that the thread's timers run on; null for none
          */
         public function __construct(
             public readonly int $requestId,
-            private readonly ?float $deadline,
+            private readonly ?int $tick,
             private readonly ?self $parent = null,
             private readonly bool $derived = false,
             private readonly bool $detached = false,
@@ -674,6 +678,7 @@ namespace Cairo {
         {
         }
 
+        /** The time of day at which the context ends, as the system's clock has it now, or null when it has no deadline. */
         public function deadline(): ?\DateTimeImmutable
         {
         }
@@ -767,10 +772,10 @@ namespace Cairo {
 
         /**
          * @internal What a Go operation asked for under this scoped context
-         * runs under, besides its request's own context: the deadline as a
-         * Unix time, INF when there is none (Go takes 0.0 for a context that
-         * is not scoped). Throws when the context has ended, which Go would
-         * not know.
+         * runs under, besides its request's own context: the tick of its
+         * deadline, on the clock that Go's timers count on too, INF when
+         * there is none (Go takes 0.0 for a context that is not scoped).
+         * Throws when the context has ended, which Go would not know.
          */
         public function goScope(): float
         {
@@ -815,11 +820,6 @@ namespace Cairo {
          * It never carries values.
          */
         public function done(): Channel
-        {
-        }
-
-        /** @internal the deadline as a Unix time, or null */
-        public function deadlineAt(): ?float
         {
         }
 

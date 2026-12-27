@@ -18,8 +18,9 @@ import (
 // at every turn of its loop without a call into Go. What is C's alone has no
 // name here.
 type mailbox struct {
-	// When the thread last came back to its loop (unix ns; 0 while it
-	// sleeps): dispatch passes over a thread that has run PHP for too long
+	// When the thread last came back to its loop (a tick of the thread
+	// clock, as the other times here: clock.go; 0 while it sleeps):
+	// dispatch passes over a thread that has run PHP for too long
 	// (leastBusy), and extensions ask which threads are busy (EachBusyThread).
 	since atomic.Int64
 	// A moving average of how long the thread runs PHP between two visits
@@ -34,10 +35,10 @@ type mailbox struct {
 	// reads it once the thread has ended (queuedCalls).
 	next *C.cairo_msg
 	// When the thread last went on from one fiber to the next without a
-	// visit to its loop (unix ns): later than since while it runs a fiber
+	// visit to its loop: later than since while it runs a fiber
 	// that began so, which is then the one that keeps it (EachBusyThread).
 	fiber atomic.Int64
-	// Since when the fiber that runs computes (unix ns), while it is one
+	// Since when the fiber that runs computes, while it is one
 	// that gave way to the thread's other fibers and went on (a time
 	// slice): the thread has been to its loop meanwhile, and one request
 	// keeps it all the same (leastBusy). 0 for any other fiber.

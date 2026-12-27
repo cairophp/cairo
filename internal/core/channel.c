@@ -384,11 +384,10 @@ static int give(channel *c, zval *value)
 // Where a Cairo\Context keeps what a wait asks it for: the places of its
 // properties, which are the same in every thread and every request, looked
 // up once for the thread. The methods that decide (endedAs(),
-// deadlineTick(), Waits::exceptionOf()) are PHP's and are called when a
-// context has ended or has no tick yet; a fiber that waits under a live
-// context reads four properties.
+// Waits::exceptionOf()) are PHP's and are called when a context has ended;
+// a fiber that waits under a live context reads four properties.
 static __thread struct {
-	uint32_t request, ended, parent, detached, deadline, tick;
+	uint32_t request, ended, parent, detached, tick;
 	bool known, missing;
 } at;
 
@@ -414,7 +413,7 @@ static bool readable(zend_object *context)
 	if (!at.known && !at.missing) {
 		at.known = place_of(ce, ZEND_STRL("requestId"), &at.request) && place_of(ce, ZEND_STRL("ended"), &at.ended)
 			&& place_of(ce, ZEND_STRL("parent"), &at.parent) && place_of(ce, ZEND_STRL("detached"), &at.detached)
-			&& place_of(ce, ZEND_STRL("deadline"), &at.deadline) && place_of(ce, ZEND_STRL("tick"), &at.tick);
+			&& place_of(ce, ZEND_STRL("tick"), &at.tick);
 		at.missing = !at.known;
 	}
 	return at.known;
@@ -482,20 +481,9 @@ static int where_to_wait(const channel *c, under *u)
 		zval *parent = OBJ_PROP(up, at.parent);
 		up = Z_TYPE_P(OBJ_PROP(up, at.detached)) != IS_TRUE && Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
 	}
-	if (!ended && Z_TYPE_P(OBJ_PROP(context, at.deadline)) == IS_DOUBLE) {
-		zval *tick = OBJ_PROP(context, at.tick);
-		if (Z_TYPE_P(tick) != IS_LONG) {
-			{
-				OWN_VAL(ret);
-				zend_call_method_with_0_params(context, context->ce, NULL, "deadlinetick", val_of(&ret));
-			}
-			if (EG(exception) != NULL) {
-				return ENDED;
-			}
-			if (Z_TYPE_P(tick) != IS_LONG) {
-				return ELSEWHERE;
-			}
-		}
+	// Its deadline, which a context has as a tick from when it is made.
+	zval *tick = OBJ_PROP(context, at.tick);
+	if (!ended && Z_TYPE_P(tick) == IS_LONG) {
 		u->until = Z_LVAL_P(tick);
 		ended = now() >= u->until;
 	}

@@ -13,12 +13,12 @@
 // thread id. Go reads it as atomics (mailbox in mailbox.go has the same
 // layout), C with the __atomic builtins.
 typedef struct {
-	int64_t since;    // when the thread last came back to its loop, in unix ns; 0 while it sleeps
+	int64_t since;    // when the thread last came back to its loop, in ns of CLOCK_MONOTONIC as the times below; 0 while it sleeps
 	int64_t stretch;  // a moving average of how long it runs PHP between two visits, in ns
 	int64_t took;     // how many events the thread has taken out of its inbox, and
 	int64_t served;   // how many of them began a call or were an offload job
 	cairo_msg *next;  // the events it took and has not read yet, oldest first
-	int64_t fiber;    // when it last went on from one fiber to the next without a visit, in unix ns
+	int64_t fiber;    // when it last went on from one fiber to the next without a visit
 	int64_t kept;     // since when the fiber that runs computes, while it is one that gave way and went on; else 0
 	int32_t handed;   // 1 when the thread gave Go an operation or an answer since its last visit
 	// What the thread writes at every visit and what senders write share no
@@ -56,7 +56,7 @@ int64_t cairo_wait_began(int64_t request);
 void cairo_wait_ended(int64_t request, int kind, int64_t began);
 
 // What a fiber that gives way takes along: what it has run so far (0 when
-// requests are not probed) and since when it computes, in unix ns.
+// requests are not probed) and since when it computes, in ns of CLOCK_MONOTONIC.
 typedef struct {
 	int64_t ran, since;
 } cairo_stretch;

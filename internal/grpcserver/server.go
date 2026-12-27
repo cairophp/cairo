@@ -220,7 +220,7 @@ type event struct {
 // RouteName is the full gRPC method, for the slow request log.
 func (ev *event) RouteName() string { return ev.full }
 
-func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
+func (ev *event) AppendWire(b []byte, id int64, deadline int64) []byte {
 	n := 4
 	for _, set := range []bool{deadline > 0, len(ev.Values) > 0, ev.Message != nil, ev.Stream != 0} {
 		if set {
@@ -234,7 +234,7 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	b = wire.AppendString(wire.AppendKey(b, "type"), "grpc")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
 	if deadline > 0 {
-		b = wire.AppendFloat(wire.AppendKey(b, "deadline"), deadline)
+		b = wire.AppendInt(wire.AppendKey(b, "deadline"), deadline)
 	}
 	b = wire.AppendInt(wire.AppendKey(b, "service"), int64(ev.Service))
 	b = wire.AppendString(wire.AppendKey(b, "method"), ev.Method)

@@ -387,7 +387,7 @@ int64_t cairo_fibers_trim(int64_t now)
 		trim_at = 0;
 		return -1;
 	}
-	if (trim_at == 0 || trim_at - now > CAIRO_IDLE_PERIOD) {  // or the clock was set back
+	if (trim_at == 0) {
 		idle_low = list_count(&idle);
 		trim_at = now + CAIRO_IDLE_PERIOD;
 	}

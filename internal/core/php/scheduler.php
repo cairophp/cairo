@@ -510,7 +510,7 @@ namespace Cairo\Internal {
         private function start(array $event): void
         {
             $id = (int) $event['id'];
-            $context = new Context($id, isset($event['deadline']) ? (float) $event['deadline'] : null);
+            $context = new Context($id, isset($event['deadline']) ? (int) $event['deadline'] : null);
             if (isset($event['values'])) {
                 $context->setGoValues((array) $event['values']);
             }

@@ -318,7 +318,7 @@ static int64_t look(int64_t *retry)
 		*retry = RETRY;
 		return -1;
 	}
-	int64_t now = clock_ns(CLOCK_REALTIME);   // the clock of cairo_thread_runs_since()
+	int64_t now = clock_ns(CLOCK_MONOTONIC);   // the clock of cairo_thread_runs_since()
 	int64_t next = -1;
 	bool cannot = false, soon = false;
 	for (int tid = 0, n = atomic_load(&named); tid < n; tid++) {

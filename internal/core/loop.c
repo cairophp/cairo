@@ -248,14 +248,10 @@ static cairo_msg *take(cairo_mailbox *box)
 	return m;
 }
 
-// The time as Go's time.Now().UnixNano() gives it: dispatch compares the two.
-static int64_t unix_ns(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_REALTIME, &ts);
-	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
-}
-
+// The thread's clock, which Go has too (tickOf() in clock.go: dispatch
+// compares the two) and nobody sets: since when a thread runs is not told
+// by the time of day, or a clock that is set forward has every thread
+// running since long ago.
 static int64_t mono_ns(void)
 {
 	struct timespec ts;
@@ -380,7 +376,7 @@ void cairo_loop_resumes(void)
 	}
 	int tid = cairo_thread_id();
 	if (tid >= 0) {
-		int64_t now = unix_ns();
+		int64_t now = mono_ns();
 		if (carried != 0) {   // the fiber that went on waits: its run is over
 			stretch_ran(tid, 0, now);
 		}
@@ -402,7 +398,7 @@ bool cairo_thread_went_on(int tid)
 int64_t cairo_fiber_ran(void)
 {
 	int tid = cairo_thread_id();
-	return tid < 0 ? 0 : fiber_ran(&boxes[tid], unix_ns());
+	return tid < 0 ? 0 : fiber_ran(&boxes[tid], mono_ns());
 }
 
 cairo_stretch cairo_loop_gave_way(void)
@@ -415,7 +411,7 @@ cairo_stretch cairo_loop_gave_way(void)
 	cairo_mailbox *box = &boxes[tid];
 	s.since = box->kept != 0 ? box->kept : fiber_began(box);   // only this thread writes kept
 	if (__atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
-		s.ran = carried + fiber_ran(box, unix_ns());
+		s.ran = carried + fiber_ran(box, mono_ns());
 		carried = 0;
 	}
 	return s;
@@ -441,7 +437,7 @@ void cairo_loop_answered(int tid)
 	cairo_mailbox *box = &boxes[tid];
 	box->handed = 1;
 	if (box->since != 0 && __atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
-		int64_t now = unix_ns();
+		int64_t now = mono_ns();
 		stretch_ran(tid, now - box->since, now);
 	}
 }
@@ -472,7 +468,7 @@ static cairo_msg *next_msg(cairo_mailbox *box, int64_t wait, int handed, int64_t
 	}
 	if (m == NULL && wait != 0) {
 		m = nap(box, wait);
-		*now = unix_ns();
+		*now = mono_ns();
 	}
 	return m;
 }
@@ -515,7 +511,7 @@ cairo_msg *cairo_loop_take_call(int tid)
 {
 	at_loop(tid);
 	cairo_mailbox *box = &boxes[tid];
-	int64_t now = unix_ns();
+	int64_t now = mono_ns();
 	int handed = came_back(box, tid, now);
 	cairo_msg *m;
 	for (;;) {
@@ -613,7 +609,7 @@ PHP_FUNCTION(cairo_next_event)
 	}
 	at_loop(tid);
 	cairo_mailbox *box = &boxes[tid];
-	int64_t now = unix_ns();
+	int64_t now = mono_ns();
 	int handed = came_back(box, tid, now);
 	int64_t wait = turn ? cairo_parked_tick() : 0;
 	if (turn && EG(active_fiber) == NULL) {

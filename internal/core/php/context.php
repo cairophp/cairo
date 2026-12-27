@@ -14,7 +14,10 @@ namespace Cairo {
      *
      * A request's fiber gets the context of its request, and an async() task
      * a child of the context that started it. A context lives on its PHP
-     * thread: its deadline is a time that the thread's own waits watch.
+     * thread: its deadline is a tick of the thread's clock (hrtime(), which
+     * nobody sets), that the thread's own waits watch. Never a time of day:
+     * a system clock that was set forward by more than a request may take
+     * would have ended every request in flight at once.
      * When a fiber asks Go for an operation, the operation runs under the
      * Go context of its request, narrowed to this context's deadline.
      *
@@ -40,10 +43,11 @@ namespace Cairo {
         /**
          * @internal
          * @param int $requestId the request this context belongs to; 0 outside any
+         * @param ?int $tick its deadline in hrtime() nanoseconds, the clock that the thread's timers run on; null for none
          */
         public function __construct(
             public readonly int $requestId,
-            private readonly ?float $deadline,
+            private readonly ?int $tick,
             private readonly ?self $parent = null,
             private readonly bool $derived = false,
             private readonly bool $detached = false,
@@ -87,7 +91,7 @@ namespace Cairo {
         /** @internal the context of a fiber that code under this one starts */
         public function child(): self
         {
-            return new self($this->requestId, $this->deadline, $this);
+            return new self($this->requestId, $this->tick, $this);
         }
 
         /**
@@ -243,18 +247,20 @@ namespace Cairo {
             return ($this->running ?? $this)->deadlineTick();
         }
 
+        /** The time of day at which the context ends, as the system's clock has it now, or null when it has no deadline. */
         public function deadline(): ?\DateTimeImmutable
         {
-            if ($this->deadline === null) {
+            if ($this->tick === null) {
                 return null;
             }
-            return \DateTimeImmutable::createFromFormat('U.u', sprintf('%.6F', $this->deadline)) ?: null;
+            $at = microtime(true) + ($this->tick - hrtime(true)) / 1e9;
+            return \DateTimeImmutable::createFromFormat('U.u', sprintf('%.6F', $at)) ?: null;
         }
 
         /** Seconds left before the deadline, or INF when there is none. */
         public function remaining(): float
         {
-            return $this->deadline === null ? INF : max(0.0, $this->deadline - microtime(true));
+            return $this->tick === null ? INF : max(0, $this->tick - hrtime(true)) / 1e9;
         }
 
         /** Why the context ended (it, or a context it derives from), or null while it is live. */
@@ -276,25 +282,19 @@ namespace Cairo {
                 }
             }
             // Its own deadline is the earliest of those above it.
-            return $this->deadline !== null && hrtime(true) >= $this->deadlineTick() ? 'deadline_exceeded' : null;
+            return $this->tick !== null && hrtime(true) >= $this->tick ? 'deadline_exceeded' : null;
         }
 
         /** @internal whether the deadline has passed, however the context ended: a client that left has ended it before */
         public function overdue(): bool
         {
-            return $this->deadline !== null && hrtime(true) >= $this->deadlineTick();
+            return $this->tick !== null && hrtime(true) >= $this->tick;
         }
-
-        /** The deadline on hrtime()'s clock, which the thread's timers run on. */
-        private ?int $tick = null;
 
         /** @internal the deadline in hrtime() nanoseconds; PHP_INT_MAX when there is none */
         public function deadlineTick(): int
         {
-            if ($this->deadline === null) {
-                return PHP_INT_MAX;
-            }
-            return $this->tick ??= hrtime(true) + (int) (($this->deadline - microtime(true)) * 1e9);
+            return $this->tick ?? PHP_INT_MAX;
         }
 
         /** @internal whether this context is $other or derives from it, so that it ends when $other does */
@@ -385,7 +385,7 @@ namespace Cairo {
             if (!is_finite($seconds)) {
                 throw new \ValueError('withoutCancel() needs a finite number of seconds');
             }
-            return new self($this->requestId, microtime(true) + min(max(0.0, $seconds), self::LONGEST), $this, true, true);
+            return new self($this->requestId, hrtime(true) + (int) (min(max(0.0, $seconds), self::LONGEST) * 1e9), $this, true, true);
         }
 
         /**
@@ -398,7 +398,7 @@ namespace Cairo {
 
         private function derive(?float $timeout): self
         {
-            $deadline = $this->deadline;
+            $tick = $this->tick;
             if ($timeout !== null) {
                 // Not more than none (negative, NAN) is none: the context is
                 // past its deadline at once. Not max(), which is NAN for NAN
@@ -406,24 +406,24 @@ namespace Cairo {
                 // turns round. Thirty years or more is no deadline of its own.
                 $timeout = $timeout > 0 ? $timeout : 0.0;
                 if ($timeout < self::LONGEST) {
-                    $at = microtime(true) + $timeout;
-                    $deadline = $deadline === null ? $at : min($deadline, $at);
+                    $at = hrtime(true) + (int) ($timeout * 1e9);
+                    $tick = $tick === null ? $at : min($tick, $at);
                 }
             }
-            return new self($this->requestId, $deadline, $this, true);
+            return new self($this->requestId, $tick, $this, true);
         }
 
         /**
          * @internal What a Go operation asked for under this scoped context
-         * runs under, besides its request's own context: the deadline as a
-         * Unix time, INF when there is none (Go takes 0.0 for a context that
-         * is not scoped). Throws when the context has ended, which Go would
-         * not know.
+         * runs under, besides its request's own context: the tick of its
+         * deadline, on the clock that Go's timers count on too, INF when
+         * there is none (Go takes 0.0 for a context that is not scoped).
+         * Throws when the context has ended, which Go would not know.
          */
         public function goScope(): float
         {
             $this->throwIfDone();
-            return $this->deadline ?? INF;
+            return $this->tick ?? INF;
         }
 
         /** @internal Go operation $id began under this context: cancel() ends it. */
@@ -539,12 +539,6 @@ namespace Cairo {
             return $this->done;
         }
 
-        /** @internal the deadline as a Unix time, or null */
-        public function deadlineAt(): ?float
-        {
-            return $this->deadline;
-        }
-
         /**
          * @internal This fiber's context ended, as Go reported or a wait on
          * the thread found. Its parents ended too when the cause is theirs:
@@ -559,7 +553,7 @@ namespace Cairo {
                 if ($ctx->ended !== null) {
                     continue;
                 }
-                if ($why === 'canceled' || ($ctx->deadline !== null && $this->deadline !== null && $ctx->deadline <= $this->deadline)) {
+                if ($why === 'canceled' || ($ctx->tick !== null && $this->tick !== null && $ctx->tick <= $this->tick)) {
                     $ctx->ended = $why;
                 }
             }

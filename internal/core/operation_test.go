@@ -56,7 +56,7 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 		}
 	}
 
-	soon := float64(time.Now().Add(20*time.Millisecond).UnixNano()) / 1e9
+	soon := float64(tickOf(time.Now().Add(20 * time.Millisecond))) // the tick of the thread clock (clock.go)
 	for _, tc := range []struct {
 		name  string
 		scope float64

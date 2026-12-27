@@ -256,7 +256,7 @@ func (ev *event) release() {
 // RouteName is the route's method and pattern, for the slow request log.
 func (ev *event) RouteName() string { return ev.name }
 
-func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
+func (ev *event) AppendWire(b []byte, id int64, deadline int64) []byte {
 	n := 13
 	if deadline > 0 {
 		n++
@@ -280,7 +280,7 @@ func (ev *event) AppendWire(b []byte, id int64, deadline float64) []byte {
 	b = wire.AppendString(wire.AppendKey(b, "type"), "http")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
 	if deadline > 0 {
-		b = wire.AppendFloat(wire.AppendKey(b, "deadline"), deadline)
+		b = wire.AppendInt(wire.AppendKey(b, "deadline"), deadline)
 	}
 	b = wire.AppendInt(wire.AppendKey(b, "route"), int64(ev.route))
 	b = wire.AppendString(wire.AppendKey(b, "method"), ev.method)

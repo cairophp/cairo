@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "native_rust.h"
 #include "own.h"
@@ -29,7 +30,7 @@ struct cairo_call {
 	size_t len;
 	int failed;
 	int answered;
-	int64_t deadline_ns;
+	int64_t deadline; // the tick of CLOCK_MONOTONIC at which the call's context ends, 0 for never
 	const int32_t *done;
 	int64_t ctx;
 };
@@ -143,9 +144,24 @@ static void host_fail(cairo_call *c, const uint8_t *kind, size_t kind_len, const
 	put(c, kind_len + 1, message, message_len);
 }
 
+static int64_t clock_ns(clockid_t clock)
+{
+	struct timespec ts;
+	clock_gettime(clock, &ts);
+	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+// When the call's context ends, as the boundary tells it: a time of day, in
+// nanoseconds since 1970. It is counted at each ask, from what is left on
+// the clock that nobody sets, so a function that asks after the system's
+// clock was set finds as much time left as there is.
 static int64_t host_deadline(cairo_call *c)
 {
-	return c->deadline_ns;
+	if (c->deadline == 0) {
+		return 0;
+	}
+	int64_t at = clock_ns(CLOCK_REALTIME) + (c->deadline - clock_ns(CLOCK_MONOTONIC));
+	return at > 0 ? at : 1;
 }
 
 static int host_done(cairo_call *c)
@@ -255,7 +271,7 @@ uint64_t cairo_rust_scalars(int i, const uint64_t *slots, int n, cairo_native_ca
 
 cairo_rust_out cairo_rust_call(int i, cairo_rust_in in)
 {
-	cairo_call c = {.args = in.args, .args_len = in.args_len, .room = in.room, .size = in.size, .deadline_ns = in.deadline_ns, .done = in.done, .ctx = in.ctx};
+	cairo_call c = {.args = in.args, .args_len = in.args_len, .room = in.room, .size = in.size, .deadline = in.deadline, .done = in.done, .ctx = in.ctx};
 	run(i, in.scalars, &c);
 	return (cairo_rust_out){libc_mem_give(c.far), c.len, c.failed};
 }

@@ -6,8 +6,6 @@
 // it sets become the answer (plain_answer.c). No PHP of Cairo's runs around
 // the script.
 
-#include <time.h>
-
 #include <php.h>
 #include <php_main.h>
 #include <php_output.h>
@@ -81,21 +79,14 @@ static void request_info(void)
 	SG(sapi_headers).http_response_code = 200;   // PHP's startup leaves the last request's
 }
 
-// The deadline of the call, a time of Go's clock (Unix seconds), on the
-// clock that the hooks and the hard stop read.
+// The deadline of the call, which Go tells as a tick of the clock that the
+// hooks and the hard stop read (wire.Event).
 static void deadline(void)
 {
 	zval *at = field(Z_ARRVAL_P(ev), "deadline");
-	if (at == NULL || Z_TYPE_P(at) != IS_DOUBLE) {
-		return;
+	if (at != NULL && Z_TYPE_P(at) == IS_LONG && Z_LVAL_P(at) > 0) {
+		cairo_stack_set_deadline(Z_LVAL_P(at));
 	}
-	struct timespec real, mono;
-	clock_gettime(CLOCK_REALTIME, &real);
-	clock_gettime(CLOCK_MONOTONIC, &mono);
-	double left = Z_DVAL_P(at) - ((double)real.tv_sec + (double)real.tv_nsec / 1e9);
-	int64_t now = (int64_t)mono.tv_sec * 1000000000 + mono.tv_nsec;
-	int64_t tick = now + (left > 0 ? (int64_t)(left * 1e9) : 0);
-	cairo_stack_set_deadline(tick > 0 ? tick : 1);
 }
 
 static void begin(int64_t id, const char *event, size_t len)
@@ -406,7 +397,7 @@ static void end(void)
 	SG(request_info).cookie_data = NULL;
 }
 
-// cairo_plain_call(): array{id: int, deadline: ?float, values: array}
+// cairo_plain_call(): array{id: int, deadline: ?int, values: array}
 // The call that the script served in C answers, for the runtime that it
 // loads (php/plain_request.php).
 static PHP_FUNCTION(cairo_plain_call)
@@ -419,8 +410,8 @@ static PHP_FUNCTION(cairo_plain_call)
 	array_init(return_value);
 	add_assoc_long(return_value, "id", call);
 	zval *v = field(Z_ARRVAL_P(ev), "deadline");
-	if (v != NULL && Z_TYPE_P(v) == IS_DOUBLE) {
-		add_assoc_double(return_value, "deadline", Z_DVAL_P(v));
+	if (v != NULL && Z_TYPE_P(v) == IS_LONG) {
+		add_assoc_long(return_value, "deadline", Z_LVAL_P(v));
 	} else {
 		add_assoc_null(return_value, "deadline");
 	}

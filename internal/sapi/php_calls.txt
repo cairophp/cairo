@@ -127,7 +127,7 @@ getenv	Cairo\Internal\Declares, Cairo\Internal\Superglobals
 hash	Cairo\Internal\Leaks
 header_remove	Cairo\Internal\HttpOutput
 headers_list	Cairo\Internal\HttpOutput
-hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits
+hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits, internal/core/php/channel.php
 http_response_code	Cairo\Internal\HttpOutput
 implode	Cairo\Internal\Form, Cairo\Internal\Superglobals, php/blocking.php, php/net.php
 in_array	Cairo\Configured, Cairo\Http\WebSocket
@@ -150,7 +150,7 @@ ltrim	Cairo\Internal\Declares, Cairo\Internal\HttpOutput, Cairo\Internal\Leaks
 max	Cairo\Context, Cairo\Http\Events, internal/core/php/channel.php
 memory_get_usage	Cairo\Internal\Scheduler
 method_exists	Cairo\App, Cairo\Grpc\Stream, Cairo\Http\Adapter, Cairo\Internal\GrpcAnswer
-microtime	Cairo\Context, Cairo\Internal\Superglobals, Cairo\Pool, internal/core/php/channel.php
+microtime	Cairo\Context, Cairo\Internal\Superglobals, Cairo\Pool
 min	Cairo\Context, Cairo\Http\Server, Cairo\Internal\Waits, internal/core/php/async.php, internal/core/php/channel.php
 move_uploaded_file	Cairo\Http\UploadedFile
 ob_end_flush	Cairo\Internal\HttpOutput

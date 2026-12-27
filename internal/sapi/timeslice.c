@@ -13,7 +13,6 @@
 
 #include <php.h>
 #include <zend_fibers.h>
-#include <zend_observer.h>
 
 #include "last_errors.h"
 #include "sched_batch.h"
@@ -144,15 +143,16 @@ static void timer_end(int tid)
 	}
 }
 
-// PHP switches fibers. Where the thread's loop goes on to a fiber, the
+// The thread's loop goes on to a fiber (the extension's turn, which also
+// tells of a fiber that hands the thread straight to the next one): the
 // timer is set to a slice of CPU time from now, unless it was set for a
 // fiber that began less than half a slice before this one: that timer ends
 // when this fiber has had more than half its slice, and the watcher waits
 // for the rest by the clock.
-static void timeslice_switch(zend_fiber_context *from, zend_fiber_context *to)
+static void timeslice_turn(zend_fiber_context *to)
 {
 	pid_t watcher_now = atomic_load_explicit(&watcher_tid, memory_order_relaxed);
-	if (from != EG(main_fiber_context) || (watcher_now == 0 && timer_state != TIMER)) {
+	if (watcher_now == 0 && timer_state != TIMER) {
 		return;
 	}
 	int tid = cairo_thread_id();
@@ -188,11 +188,6 @@ static void timeslice_switch(zend_fiber_context *from, zend_fiber_context *to)
 	// again.
 	atomic_store(&armed_at[tid], goes_on ? began - long_ns : began);
 	timer_settime(slice_timer, 0, &in, NULL);
-}
-
-static void cairo_timeslice_startup(void)
-{
-	zend_observer_fiber_switch_register(timeslice_switch);
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_timeslice_thread, 0, 0, 0)
@@ -579,8 +574,8 @@ static const zend_function_entry timeslice_functions[] = {
 };
 
 const cairo_extension cairo_timeslice = {
-	.startup = cairo_timeslice_startup,
 	.request_end = cairo_timeslice_thread_end,
+	.turn = timeslice_turn,
 	.request_shutdown = cairo_last_errors_shutdown,
 	.request_keeps = &cairo_last_errors_state,
 	.interrupt = cairo_timeslice_interrupt,

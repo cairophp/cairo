@@ -32,6 +32,29 @@ change the PHP API; patch versions do not.
   instructions to 4,655), a task a tenth; a page of a framework, which
   switches a few times a request, measures the same.
 
+- **A fiber that begins to wait switches straight to the next one that is
+  ready.** It went back to its thread's loop, which took the next fiber
+  off its list and switched to that: two switches where one does, each
+  with what PHP and Cairo do around a switch. Now the fiber that waits
+  makes the one switch itself, for every wait of Cairo's (a channel, a
+  sleep, a socket, `await()`, a call into Go), and the loop still has its
+  turn after 64 of them, for the timers and for what Go has for the
+  thread. Nothing changes for an app: the fibers run in the order they
+  became ready, as before, and a fiber of the app's own (`new Fiber`) is
+  switched to from the loop as before. A round trip between two fibers
+  over a channel is another fifth faster (4,655 instructions to 3,642).
+
+- **A sleep costs a third of what it did.** `Cairo\sleep()`, and PHP's own
+  `sleep()` and `usleep()` in a fiber, asked the fiber's context in PHP
+  for its request, whether it had ended and its deadline before the C
+  function that parks the fiber was called, and again afterwards. For a
+  fiber of a request that is now one function in C, which reads the
+  context itself, as a channel's `recv()` and `send()` do (a sleep among
+  64 fibers: 5,512 instructions to 1,762). And a fiber that waits on a
+  channel takes the wait's memory from the wait before it where it made
+  and freed some each time (a round trip between two fibers: 3,857
+  instructions to 3,662).
+
 - **A `publicDir()` costs a route's request half of what it did.** The
   folder is asked about every GET of the app before its routes, and nearly
   all of them are no file: the server now asks the kernel once about the

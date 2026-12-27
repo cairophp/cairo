@@ -271,10 +271,10 @@ namespace Cairo\Internal {
             $fiber = \Fiber::getCurrent();
             $this->io[$id] = $fiber ?? true;
             if (!$ctx->scoped) {
-                $event = $fiber !== null ? \Fiber::suspend() : $this->stackEvent($id);
+                $event = $fiber !== null ? \cairo_suspend() : $this->stackEvent($id);
             } else {
                 $ctx->goOpBegan($id);   // cancel() ends it
-                $event = $fiber !== null ? \Fiber::suspend() : $this->stackEvent($id);
+                $event = $fiber !== null ? \cairo_suspend() : $this->stackEvent($id);
                 $ctx->goOpEnded($id);
             }
             if (isset($event['error'])) {

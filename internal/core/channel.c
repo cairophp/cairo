@@ -2,7 +2,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <time.h>
 
 #include <php.h>
 #include <zend_exceptions.h>
@@ -13,6 +12,7 @@
 #include "channel.h"
 #include "fibers.h"
 #include "parked.h"
+#include "under.h"
 #include "own.h"
 
 #define PARKED 1  // Waits::PARKED: what the fiber waits in, for its request's probe
@@ -381,129 +381,54 @@ static int give(channel *c, zval *value)
 	return how;
 }
 
-// Where a Cairo\Context keeps what a wait asks it for: the places of its
-// properties, which are the same in every thread and every request, looked
-// up once for the thread. The methods that decide (endedAs(),
-// Waits::exceptionOf()) are PHP's and are called when a context has ended;
-// a fiber that waits under a live context reads four properties.
-static __thread struct {
-	uint32_t request, ended, parent, detached, tick;
-	bool known, missing;
-} at;
-
-static bool place_of(zend_class_entry *ce, const char *name, size_t len, uint32_t *offset)
+// How the code that runs can wait on c (under.h): a fiber of a request
+// parks under its context, and select() decides for the rest, which knows
+// the thread's own stack, the code outside every request and the deadline
+// of a done() channel's context.
+static int where_to_wait(const channel *c, cairo_under *u)
 {
-	zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, name, len);
-	if (info == NULL || (info->flags & ZEND_ACC_STATIC)) {
-		return false;
-	}
-	*offset = info->offset;
-	return true;
+	return cairo_under_of(c->context == NULL && EG(active_fiber) != NULL ? cairo_fiber_current() : NULL, u);
 }
 
-// Whether context is a Cairo\Context whose properties are where C reads
-// them. The class is asked by its name at every wait: an object of another
-// class must never be read at these places.
-static bool readable(zend_object *context)
-{
-	zend_class_entry *ce = context->ce;
-	if (!zend_string_equals_literal(ce->name, "Cairo\\Context")) {
-		return false;
-	}
-	if (!at.known && !at.missing) {
-		at.known = place_of(ce, ZEND_STRL("requestId"), &at.request) && place_of(ce, ZEND_STRL("ended"), &at.ended)
-			&& place_of(ce, ZEND_STRL("parent"), &at.parent) && place_of(ce, ZEND_STRL("detached"), &at.detached)
-			&& place_of(ce, ZEND_STRL("tick"), &at.tick);
-		at.missing = !at.known;
-	}
-	return at.known;
-}
-
-static int64_t now(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);  // the clock of hrtime(), which a context's tick is on
-	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
-}
-
-// Throws what a wait under context throws when it has ended
-// (Waits::exceptionOf()): false when it has not.
-static bool throw_ended(zend_object *context)
-{
-	OWN_VAL(how);
-	zend_call_method_with_0_params(context, context->ce, NULL, "endedas", val_of(&how));
-	if (Z_TYPE_P(val_of(&how)) != IS_STRING) {
-		return EG(exception) != NULL;
-	}
-	zend_class_entry *waits = class_named(ZEND_STRL("Cairo\\Internal\\Waits"));
-	OWN_VAL(error);
-	OWN_VAL(self);
-	ZVAL_OBJ_COPY(val_of(&self), context);
-	if (waits != NULL) {
-		zend_call_method_with_2_params(NULL, waits, NULL, "exceptionof", val_of(&error), val_of(&self), val_of(&how));
-	}
-	if (Z_TYPE_P(val_of(&error)) == IS_OBJECT && EG(exception) == NULL) {
-		throw_from(val_of(&error));
-	} else if (EG(exception) == NULL) {
-		zend_throw_error(NULL, "the context has ended");
-	}
-	return true;
-}
-
-typedef struct {
-	zend_object *context;
-	zend_long request;
-	int64_t until;
-} under;
-
-enum { PARK, ELSEWHERE, ENDED };
-
-// How the code that runs can wait on c. PARK: it is a fiber of a request,
-// which parks under *u. ELSEWHERE: select() decides, which knows the
-// thread's own stack, the code outside every request and the deadline of a
-// done() channel's context. ENDED, with its exception thrown: its context
-// has ended.
-static int where_to_wait(const channel *c, under *u)
-{
-	zend_object *context = c->context == NULL && EG(active_fiber) != NULL ? cairo_fiber_current() : NULL;
-	if (context == NULL || !readable(context) || Z_TYPE_P(OBJ_PROP(context, at.request)) != IS_LONG) {
-		return ELSEWHERE;
-	}
-	u->context = context;
-	u->request = Z_LVAL_P(OBJ_PROP(context, at.request));
-	u->until = INT64_MAX;
-	if (u->request == 0) {
-		return ELSEWHERE;
-	}
-	bool ended = false;
-	for (zend_object *up = context; up != NULL && !ended;) {
-		ended = Z_TYPE_P(OBJ_PROP(up, at.ended)) == IS_STRING;
-		zval *parent = OBJ_PROP(up, at.parent);
-		up = Z_TYPE_P(OBJ_PROP(up, at.detached)) != IS_TRUE && Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
-	}
-	// Its deadline, which a context has as a tick from when it is made.
-	zval *tick = OBJ_PROP(context, at.tick);
-	if (!ended && Z_TYPE_P(tick) == IS_LONG) {
-		u->until = Z_LVAL_P(tick);
-		ended = now() >= u->until;
-	}
-	return ended && throw_ended(context) ? ENDED : PARK;
-}
+// The node of the thread's last wait that is over, for its next one: two
+// fibers that pass values to each other made and freed one for each wait,
+// a hundred instructions of the 1,900 that a wait is.
+REQUEST_PTR(node *, spare);
 
 // A wait of the running fiber on q, which the caller parks.
 static node *waiting(waiters *q)
 {
-	// Above every id that Waits gives out (Waits::$lastId), for the thread's life.
-	static __thread zend_long last;
-	if (last == 0) {
-		last = (zend_long)1 << 62;
+	node *n = spare;
+	if (n != NULL) {
+		spare = NULL;
+	} else {
+		OWN_MEM(node, made);
+		mem_new_zeroed(made, 1);
+		n = mem_give(made);  // the fiber that waits lets go of it when it runs again
 	}
-	OWN_MEM(node, made);
-	mem_new_zeroed(made, 1);
-	node *n = mem_give(made);  // the fiber that waits frees it when it runs again
-	n->id = ++last;
+	n->id = cairo_under_wait_id();
 	enqueue(q, n);
 	return n;
+}
+
+// The fiber that waited with n runs again: n is on no channel and holds no
+// value any more.
+static void waited(node *n)
+{
+	if (spare == NULL) {
+		*n = (node){0};
+		spare = n;
+	} else {
+		mem_drop(n);
+	}
+}
+
+void cairo_channel_shutdown(void)
+{
+	if (!CG(unclean_shutdown) && spare != NULL) {
+		mem_drop(spare);
+	}
+	request_forget(spare);
 }
 
 // select() with the one case, a receive when value is NULL, into result, a
@@ -542,9 +467,9 @@ static bool select_one(zval *this, zval *value, zval *result)
 // is its context's.
 static void recv_waits(channel *c, zval *this, zval *return_value)
 {
-	under u;
+	cairo_under u;
 	int where = where_to_wait(c, &u);
-	if (where == ELSEWHERE) {
+	if (where == CAIRO_UNDER_ELSEWHERE) {
 		OWN_VAL(got);
 		if (!select_one(this, NULL, val_of(&got))) {
 			return;
@@ -558,7 +483,7 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 		}
 		return;
 	}
-	if (where == ENDED) {
+	if (where == CAIRO_UNDER_ENDED) {
 		return;
 	}
 	node *n = waiting(&c->receivers);
@@ -569,13 +494,13 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 	int state = n->state;
 	OWN_VAL(value);
 	val_move(&value, &n->value);
-	mem_drop(n);
+	waited(n);
 	if (EG(exception) != NULL) {  // the fiber could not suspend, or is being destroyed
 		return;
 	}
 	if (state == DONE) {
 		val_move(return_value, &value);
-	} else if (state == CLOSED || !throw_ended(u.context)) {
+	} else if (state == CLOSED || !cairo_under_throw_ended(u.context)) {
 		throw_closed();  // also for a fiber that other code resumed, as recv() always had it
 	}
 }
@@ -583,14 +508,14 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 // send() when it must wait, as recv_waits() is for recv().
 static void send_waits(channel *c, zval *this, zval *value)
 {
-	under u;
+	cairo_under u;
 	int where = where_to_wait(c, &u);
-	if (where == ELSEWHERE) {
+	if (where == CAIRO_UNDER_ELSEWHERE) {
 		OWN_VAL(got);
 		select_one(this, value, val_of(&got));
 		return;
 	}
-	if (where == ENDED) {
+	if (where == CAIRO_UNDER_ENDED) {
 		return;
 	}
 	node *n = waiting(&c->senders);
@@ -601,14 +526,14 @@ static void send_waits(channel *c, zval *this, zval *value)
 	}
 	int state = n->state;
 	val_drop(&n->value);  // not taken; a receiver that took it left nothing here
-	mem_drop(n);
+	waited(n);
 	if (EG(exception) != NULL) {
 		return;
 	}
 	if (state == CLOSED) {
 		throw_closed();
 	} else if (state == WAITING) {
-		throw_ended(u.context);  // a fiber that other code resumed goes on, as send() always had it
+		cairo_under_throw_ended(u.context);  // a fiber that other code resumed goes on, as send() always had it
 	}
 }
 

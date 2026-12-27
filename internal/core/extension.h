@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct _zend_fiber_context;
 struct _zend_function_entry;
 struct _zend_string;
 struct _zval_struct;
@@ -59,6 +60,7 @@ typedef struct cairo_extension {
 	void (*request_shutdown)(void);   // on a PHP thread, as one of its PHP requests shuts down, while its memory is still there
 	void (*stacks_freed)(void); // on a PHP thread, as one of its PHP requests shuts down, before the above: see below
 	void (*interrupt)(int tid); // on PHP thread tid, once the engine interrupted it: see below
+	void (*turn)(struct _zend_fiber_context *to);   // on a PHP thread, as its loop gives fiber `to` its turn: see below
 	bool (*output)(const char *str, size_t len);   // what a server's PHP wrote and no buffer holds: true when taken
 	void (*flush)(void);        // a server's PHP called flush()
 	const struct _zend_function_entry *functions;   // PHP functions it adds
@@ -77,6 +79,12 @@ typedef struct cairo_extension {
 // handler) and would follow such a list into a stack that is freed:
 // request_end comes after all of it, and request_shutdown after that of the
 // extensions added before, which may free an object.
+
+// turn is called where a thread's loop goes on to a fiber: as PHP's main
+// context switches to one, and as a fiber that begins to wait switches
+// straight to the next ready one (fibers.c), which no switch from the main
+// context tells of. Before the switch, so it must not fail, and it runs no
+// PHP code. Four extensions at most have one.
 
 // Adds an extension; returns -1 when the table is full. Extensions start in
 // the order they were added and must not rely on one another. Only before
@@ -238,6 +246,7 @@ void cairo_extensions_request_end(void);
 void cairo_extensions_request_shutdown(void);
 void cairo_extensions_stacks_freed(void);
 void cairo_extensions_interrupt(int tid);
+void cairo_extensions_turn(struct _zend_fiber_context *to);
 bool cairo_extensions_output(const char *str, size_t len);   // false: no extension took it
 void cairo_extensions_flush(void);
 // The extensions' request states, up to max of them, in out; their number.

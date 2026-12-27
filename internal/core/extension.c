@@ -12,6 +12,12 @@
 static const cairo_extension *extensions[CAIRO_MAX_EXTENSIONS];
 static int extension_count;
 
+// Those that follow the turns of the fibers, found at startup: a turn
+// begins at every wake-up of a fiber, and asks no table for them.
+#define CAIRO_MAX_TURNS 4
+static void (*turns[CAIRO_MAX_TURNS])(struct _zend_fiber_context *to);
+static int turn_count;
+
 int cairo_extension_add(const cairo_extension *ext)
 {
 	if (extension_count == CAIRO_MAX_EXTENSIONS) {
@@ -27,6 +33,12 @@ int cairo_extensions_startup(void)
 		const cairo_extension *ext = extensions[i];
 		if (ext->startup != NULL) {
 			ext->startup();
+		}
+		if (ext->turn != NULL) {
+			if (turn_count == CAIRO_MAX_TURNS) {
+				return FAILURE;
+			}
+			turns[turn_count++] = ext->turn;
 		}
 		if (ext->functions != NULL
 			&& zend_register_functions(NULL, ext->functions, NULL, MODULE_PERSISTENT) == FAILURE) {
@@ -76,6 +88,13 @@ void cairo_extensions_interrupt(int tid)
 		if (extensions[i]->interrupt != NULL) {
 			extensions[i]->interrupt(tid);
 		}
+	}
+}
+
+void cairo_extensions_turn(struct _zend_fiber_context *to)
+{
+	for (int i = 0; i < turn_count && i < CAIRO_MAX_TURNS; i++) {
+		turns[i](to);
 	}
 }
 

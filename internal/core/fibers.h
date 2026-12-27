@@ -37,7 +37,17 @@ zend_result cairo_fiber_suspend(zval *ret);
 // thread, and asking again here was a tenth of what a wait on a channel
 // costs. An exception that the fiber is resumed with is left in
 // EG(exception).
+//
+// The switch goes to whoever resumed the fiber, or, where that was the
+// thread's loop (cairo_run_ready()) and another fiber is ready, straight to
+// that one, as if the loop had resumed it: one switch where the way through
+// PHP's main context is two.
 void cairo_fiber_suspend_asked(zval *ret);
+
+// The thread's loop goes on to fiber `to`: its turn begins. Called before
+// the switch, from PHP's main context (the switch observer of cairo.c) or
+// from the fiber that hands the thread on.
+void cairo_fiber_turn(zend_fiber_context *to);
 
 // The Cairo\Context of the code that runs, as Context::current() has it:
 // the one its fiber is bound to, or the one that Context::run() has named
@@ -122,6 +132,7 @@ PHP_FUNCTION(cairo_fiber_context);
 PHP_FUNCTION(cairo_fiber_bind);
 PHP_FUNCTION(cairo_fiber_reuse);
 PHP_FUNCTION(cairo_fiber_idle);
+PHP_FUNCTION(cairo_suspend);
 PHP_FUNCTION(cairo_fiber_alone);
 PHP_FUNCTION(cairo_ready);
 PHP_FUNCTION(cairo_run_ready);

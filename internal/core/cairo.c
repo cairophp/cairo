@@ -61,6 +61,7 @@
 #include "startgate.h"
 #include "switch_guard.h"
 #include "tsrm_cache.h"
+#include "under.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -286,12 +287,14 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_bind, arginfo_cairo_fiber_bind)
 	PHP_FE(cairo_fiber_reuse, arginfo_cairo_fiber_reuse)
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
+	PHP_FE(cairo_suspend, arginfo_cairo_fiber_idle)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
 	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
+	PHP_FE(cairo_sleep, arginfo_cairo_sleep)
 	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
 	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)
@@ -317,7 +320,7 @@ static const zend_function_entry cairo_functions[] = {
 static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	if (from == EG(main_fiber_context)) {
-		cairo_giveway_turn();
+		cairo_fiber_turn(to);
 	}
 	if (from->status != ZEND_FIBER_STATUS_DEAD) {
 		cairo_fiber_data *d = cairo_fiber_data_for(from);
@@ -672,6 +675,7 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	cairo_local_shutdown();
 	cairo_worlds_shutdown();
 	cairo_parked_shutdown();   // the tables of a wait since then: a destructor can wait
+	cairo_channel_shutdown();
 	cairo_sockets_shutdown();
 	return SUCCESS;
 }

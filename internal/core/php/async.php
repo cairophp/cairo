@@ -63,7 +63,7 @@ namespace Cairo {
             $fiber = \Fiber::getCurrent();
             if ($fiber !== null) {
                 $task->waiters[] = $fiber;
-                \Fiber::suspend();
+                \cairo_suspend();
             } elseif (Scheduler::onStack()) {
                 Scheduler::instance()->drive(static fn (): bool => $task->done);
             } else {
@@ -100,6 +100,9 @@ namespace Cairo {
      */
     function sleep(float $seconds): void
     {
+        if (\cairo_sleep($seconds)) {
+            return;   // a fiber of a request: parked from C (under.c)
+        }
         if (\Fiber::getCurrent() === null) {
             if (Scheduler::onStack()) {
                 await(async(static fn () => sleep($seconds)));

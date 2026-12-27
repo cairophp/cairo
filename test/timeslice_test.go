@@ -323,6 +323,32 @@ func TestKeepTurn(t *testing.T) {
 	}
 }
 
+// A library sets a setting of the thread's, works with no wait and puts back
+// what it found. Four requests do that again and again while they are
+// switched every millisecond: none runs inside another's block, and the
+// thread has its own value afterwards. A call that sets what is there keeps
+// no turn, so such requests are switched inside theirs.
+func TestTimeSliceLeavesASettingWithItsBlock(t *testing.T) {
+	get := serveSlices(t, "--time-slice", "1ms")
+	start := get("/setting/now")
+	for _, entered := range fourAtOnce(get, "/setting?ms=300") {
+		if entered != "0" {
+			t.Errorf("%s times another request ran between a setting's change and its way back, want 0", entered)
+		}
+	}
+	if now := get("/setting/now"); now != start {
+		t.Errorf("the thread's setting is %q after the requests, want %q as before", now, start)
+	}
+	all := 0
+	for _, entered := range fourAtOnce(get, "/setting?ms=300&same=1") {
+		n, _ := strconv.Atoi(entered)
+		all += n
+	}
+	if all == 0 {
+		t.Error("no request ran inside another's block that set what was there, want the slices to end there")
+	}
+}
+
 // A fiber that cannot give way where its slice is over, because an argument
 // of a call is about to be stored, is asked again by the watcher, and does
 // not ask for the next interrupt itself: where that opcode begins code that

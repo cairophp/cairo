@@ -358,6 +358,7 @@ func Start(opts Options) (_ *Engine, failed error) {
 			return nil, err
 		}
 	}
+	go sweepLeftRuntimes(e.log)
 	return e, nil
 }
 

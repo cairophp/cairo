@@ -38,9 +38,10 @@ change the PHP API; patch versions do not.
   fibers with their timers, and the sockets it watches),
   `Cairo\Channel`, the fibers of a thread that are idle or ready to go
   on, what a thread keeps for each request of the registered statics
-  and ini settings, the worlds (`Cairo\World`), and what Cairo keeps for
-  each fiber, the output buffers a fiber left open among it, are on it;
-  an app sees no change.
+  and ini settings, the worlds (`Cairo\World`), what Cairo keeps for
+  each fiber, the output buffers a fiber left open among it, and Cairo's
+  own SAPI with the start of PHP's threads are on it; an app sees no
+  change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

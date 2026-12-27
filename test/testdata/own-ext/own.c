@@ -314,6 +314,31 @@ PHP_FUNCTION(own_t_verbs)
 	val_move(return_value, &list);
 }
 
+// A value that two places hold leaves one of them with val_unshare(): a
+// count less, and nothing freed. alone: a value that only this place holds,
+// whose last count is not let go of that way.
+PHP_FUNCTION(own_t_unshare)
+{
+	zval *value;
+	bool alone;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "zb", &value, &alone) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_VAL(held);
+	if (alone) {
+		array_init(val_of(&held));
+		add_next_index_long(val_of(&held), 1);
+	} else {
+		val_share(&held, value);
+	}
+	zend_long before = Z_REFCOUNTED_P(value) ? (zend_long)Z_REFCOUNT_P(value) : 0;
+	val_unshare(&held);
+	zend_long after = Z_REFCOUNTED_P(value) ? (zend_long)Z_REFCOUNT_P(value) : 0;
+	array_init(return_value);
+	add_next_index_long(return_value, before - after);
+	add_next_index_bool(return_value, Z_ISUNDEF_P(val_of(&held)));
+}
+
 // The host of "tcp://host:port", as crypto_peer_host() of socket_hook.c.
 PHP_FUNCTION(own_t_host)
 {
@@ -929,6 +954,7 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_push_hand, one_arg)
 	PHP_FE(own_t_pin, two_args)
 	PHP_FE(own_t_verbs, two_args)
+	PHP_FE(own_t_unshare, two_args)
 	PHP_FE(own_t_host, one_arg)
 	PHP_FE(own_t_json, one_arg)
 	PHP_FE(own_t_memory, two_args)

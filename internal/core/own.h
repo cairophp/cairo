@@ -131,6 +131,30 @@ OWN_FN_ void own_val_swap_(zval *a, zval *b)
 }
 #define val_swap(a, b) own_val_swap_(OWN_VAL_PLACE_(a), OWN_VAL_PLACE_(b))
 
+static ZEND_COLD ZEND_NORETURN __attribute__((noinline, unused)) void own_fault_last_count_(void)
+{
+	zend_error_noreturn(E_ERROR, "cairo: C code let go of the last count of a value where nothing may be freed:"
+		" stopped before the count was touched (a bug in Cairo, please report it)");
+}
+
+// A value that another place holds too leaves this one: its count is one
+// less and nothing is freed, so no destructor runs and the collector is not
+// asked. The drop for where no PHP code may run, the middle of a fiber
+// switch. Checked in every build: the last count of a value is not let go
+// of this way, which is a fatal error before the count is touched.
+OWN_FN_ void own_val_unshare_(zval *z)
+{
+	if (Z_REFCOUNTED_P(z)) {
+		zend_refcounted *counted = Z_COUNTED_P(z);
+		if (UNEXPECTED(GC_REFCOUNT(counted) < 2)) {
+			own_fault_last_count_();
+		}
+		GC_DELREF(counted);
+	}
+	ZVAL_UNDEF(z);
+}
+#define val_unshare(place) own_val_unshare_(OWN_VAL_PLACE_(place))
+
 // A place for a function that writes its result without looking at what is
 // there: dropped first.
 OWN_FN_ zval *own_val_out_(zval *z)

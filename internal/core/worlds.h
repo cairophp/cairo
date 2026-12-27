@@ -45,7 +45,4 @@ void cairo_worlds_startup(void);
 // thread's tables of them, which are the request's memory.
 void cairo_worlds_shutdown(void);
 
-// After request shutdown: the worlds were the request's memory.
-void cairo_worlds_request_end(void);
-
 #endif

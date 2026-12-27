@@ -14,8 +14,8 @@ func syncServer(t *testing.T, mode string, env ...string) nonblockingServer {
 
 // givenBack is how often the log tells of a task that ended with a lock or
 // with permits.
-func (s nonblockingServer) givenBack() int {
-	return strings.Count(s.logs.String(), "Cairo: a task ended with")
+func (s nonblockingServer) givenBack(want int) int {
+	return s.lines("Cairo: a task ended with", want)
 }
 
 // A Mutex lets one request in at a time: 50 requests that each read the
@@ -47,7 +47,7 @@ func TestAMutexLetsOneTaskInAtATime(t *testing.T) {
 	if ping := <-pinged; ping > 500*time.Millisecond {
 		t.Errorf("/ping took %v while requests waited for the lock: the thread waited with them", ping)
 	}
-	if n := s.givenBack(); n != 0 {
+	if n := s.givenBack(0); n != 0 {
 		t.Errorf("the log tells of %d locks given back, and with() unlocked each\n%s", n, s.logs.String())
 	}
 }
@@ -83,7 +83,7 @@ func TestALockEndsWithItsTask(t *testing.T) {
 				if status, got := s.answer(t, "/held"); status != 200 || got != "free" {
 					t.Fatalf("after a request that left by %s with the lock: %d %s\n%s", c.how, status, got, s.logs.String())
 				}
-				if n := s.givenBack(); n != i+1 {
+				if n := s.givenBack(i + 1); n != i+1 {
 					t.Errorf("after %s the log tells of %d locks given back, want %d\n%s", c.how, n, i+1, s.logs.String())
 				}
 			}
@@ -94,7 +94,7 @@ func TestALockEndsWithItsTask(t *testing.T) {
 			if status, got := s.answer(t, "/held"); status != 200 || got != "free" {
 				t.Errorf("after a request that unlocked: %d %s", status, got)
 			}
-			if n := s.givenBack(); n != 3 {
+			if n := s.givenBack(3); n != 3 {
 				t.Errorf("the log tells of %d locks given back, want the 3 that were left locked\n%s", n, s.logs.String())
 			}
 			if !strings.Contains(s.logs.String(), `Cairo: a task ended with a Cairo\\Sync\\Mutex locked, which was unlocked for it`) {
@@ -128,7 +128,7 @@ func TestLocksBetweenTheTasksOfARequest(t *testing.T) {
 					t.Errorf("%s: %d %s, want %s\n%s", path, status, got, body, s.logs.String())
 				}
 			}
-			if n := s.givenBack(); n != 0 {
+			if n := s.givenBack(0); n != 0 {
 				t.Errorf("the log tells of %d locks given back, and every task released its own\n%s", n, s.logs.String())
 			}
 		})

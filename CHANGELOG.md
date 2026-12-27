@@ -104,6 +104,13 @@ change the PHP API; patch versions do not.
   php.ini's `openssl.cafile` and `openssl.capath`, as a stream of PHP's
   does. It took the system's authorities alone, so an app that trusts a CA
   of its own through php.ini could not reach its servers with `dial()`.
+- **A read or a write on a socket pair suspends only its fiber.** The two
+  streams of `stream_socket_pair()` and a `'socket'` of `proc_open()` are
+  read and written with PHP's stream functions (`fread()`, `fgets()`,
+  `fwrite()`, `stream_get_contents()`, `file_put_contents()`), whose waits
+  held the PHP thread: two tasks that talked over a pair waited for each
+  other until the socket's timeout. They wait with the fiber now, as on a
+  pipe, for as long as the stream's own timeout says.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

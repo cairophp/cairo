@@ -50,6 +50,7 @@
 #define NB_FDS 4096
 static __thread uint8_t nb_kind[NB_FDS];
 static __thread uint8_t nb_owner[NB_FDS];   // the entry that connected it, plus 1; 0: none
+#define NB_PAIRED UINT8_MAX                  // no entry's: an end of a socket pair
 
 #ifndef SYS_newfstatat
 #define SYS_newfstatat SYS_fstatat   // its name on some architectures
@@ -88,25 +89,35 @@ static void forget(int fd)
 
 void nb_connected(int fd, int entry)
 {
-	if (fd >= 0 && fd < NB_FDS && entry >= 0 && entry < UINT8_MAX) {
+	if (fd >= 0 && fd < NB_FDS && entry >= 0 && entry < NB_PAIRED - 1) {
 		nb_owner[fd] = (uint8_t)(entry + 1);
 	}
 }
 
-int nb_owner_flags(int fd)
+void nb_paired(int fd)
+{
+	if (fd >= 0 && fd < NB_FDS) {
+		nb_owner[fd] = NB_PAIRED;
+	}
+}
+
+int nb_owner_flags(int fd, int fl)
 {
 	if (fd < 0 || fd >= NB_FDS || nb_owner[fd] == 0) {
 		return 0;
 	}
-	int fl = nb_flags_of(nb_owner[fd] - 1);
-	return (fl & NB_CONCURRENT) ? fl : 0;
+	if (nb_owner[fd] == NB_PAIRED) {
+		return fl;
+	}
+	int owners = nb_flags_of(nb_owner[fd] - 1);
+	return (owners & NB_CONCURRENT) ? owners : 0;
 }
 
-// read() and write(): a stream function waits for pipes, and for a socket
-// that a listed extension connected.
+// read() and write(): a stream function waits for pipes, for a socket that
+// a listed extension connected and for an end of a socket pair.
 static int flags_on(int fd, int kind, int fl)
 {
-	return kind != K_PIPE && (fl & NB_PIPES) ? nb_owner_flags(fd) : fl;
+	return kind != K_PIPE && (fl & NB_PIPES) ? nb_owner_flags(fd, fl) : fl;
 }
 
 // PHP looks at each file it opens (fstat() in plain_wrapper.c): what it

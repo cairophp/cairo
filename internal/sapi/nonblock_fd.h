@@ -46,15 +46,22 @@ static inline int listed_all(void)
 // inside the extension at the same time: one that takes turns would have
 // to be entered before its library runs, and PHP does not know whose
 // stream it reads until then. 0: nobody's, and the call blocks as usual.
+//
+// A socket pair is a pipe in both directions, which PHP hands to code as
+// two streams (stream_socket_pair(), a 'socket' of proc_open()) and no
+// extension connected: the thread remembers its ends (nb_paired(), until
+// each is closed), and a stream function's call on one goes by the stream
+// function's own flags, fl, as on a pipe.
 void nb_connected(int fd, int entry);
-int nb_owner_flags(int fd);
+void nb_paired(int fd);
+int nb_owner_flags(int fd, int fl);
 
 // What a call on fd goes by: the listed entry, or for a stream function
-// the entry that connected fd.
+// the entry that connected fd, or its own on an end of a socket pair.
 static inline int listed_on(int fd)
 {
 	int fl = nb_listed();
-	return (fl & NB_PIPES) ? nb_owner_flags(fd) : fl;
+	return (fl & NB_PIPES) ? nb_owner_flags(fd, fl) : fl;
 }
 
 // What the thread has seen descriptor fd to be.

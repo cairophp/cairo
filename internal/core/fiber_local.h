@@ -59,7 +59,9 @@ void cairo_local_states_freed(void);
 // of slots.
 void cairo_local_shutdown(void);
 
-// After request shutdown: the slots and stores were the request's memory.
+// After request shutdown: the entries go, and the thread holds no request's
+// state. The slots and the stores were the request's memory, which the layer
+// forgets by itself (own_request_ended()).
 void cairo_local_request_end(void);
 
 #endif

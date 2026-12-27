@@ -11,8 +11,6 @@ internal/core/fiber_output.c
 internal/core/fibers.c
 internal/core/fixedmap.c
 internal/core/isolated.c
-internal/core/parked.c
-internal/core/sockets.c
 internal/core/stackbound.c
 internal/core/worlds.c
 internal/sapi/deepbind.c

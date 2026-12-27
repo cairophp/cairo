@@ -138,7 +138,7 @@ static void cairo_entry_drop_states(cairo_request_entry *e)
 	if (!e->held) {
 		return;
 	}
-	for (int i = 0; i < cairo_state_count; i++) {
+	for (int i = 0; i < cairo_state_count && i < CAIRO_REQUEST_STATES_MAX; i++) {
 		if (e->states[i] != NULL) {
 			cairo_states[i]->drop(e->states[i]);
 			e->states[i] = NULL;

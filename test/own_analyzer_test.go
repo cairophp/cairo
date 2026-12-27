@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,7 @@ func analyzer(t *testing.T) (gcc string, flags []string) {
 		t.Fatal(err)
 	}
 	// Not optimized: the analyzer reads the code as it was written.
-	flags = append([]string{"-D_GNU_SOURCE", "-O0", "-fanalyzer", "-c", "-o", os.DevNull, "-include", model}, includes...)
+	flags = append([]string{"-D_GNU_SOURCE", "-O0", "-fanalyzer", "-fno-analyzer-state-merge", "-c", "-o", os.DevNull, "-include", model}, includes...)
 	return gcc, flags
 }
 
@@ -101,6 +102,10 @@ func TestTheAnalyzerFindsWhatTheCompilerAccepts(t *testing.T) {
 func TestTheAnalyzerFindsNoMemoryFaultOnTheLayer(t *testing.T) {
 	gcc, flags := analyzer(t)
 	var all sync.WaitGroup
+	// As many compilers at a time as the machine has CPUs: one holds
+	// hundreds of megabytes while it analyzes, and every file at once is
+	// all of them at their largest where the CPUs are busy.
+	turn := make(chan struct{}, runtime.NumCPU())
 	analyzed := 0
 	for _, pkg := range []string{"../internal/core", "../internal/sapi"} {
 		files := onTheLayer(t, pkg)
@@ -113,6 +118,8 @@ func TestTheAnalyzerFindsNoMemoryFaultOnTheLayer(t *testing.T) {
 			all.Add(1)
 			go func() {
 				defer all.Done()
+				turn <- struct{}{}
+				defer func() { <-turn }()
 				for _, fault := range faultsIn(t, gcc, own, file) {
 					t.Errorf("%s: %s", file, fault)
 				}

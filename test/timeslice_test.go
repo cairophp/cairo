@@ -305,7 +305,11 @@ func TestTimeSliceLeavesAHandlerWithItsCode(t *testing.T) {
 // Cairo\keepTurn(): four requests read a number they share, compute and
 // write it back, switched every millisecond. Those that keep their turn from the
 // read to the write never find it changed in between, and those that do not
-// keep it do.
+// keep it do, in one round or another: a slice of 1 ms can end up to a tick
+// of the kernel's late (4 ms on many), which is longer than the 2 ms from a
+// read to a write, so a slice ends there only where a tick falls in the
+// second of them, and steps of 2 ms can stay in step with ticks of 4 ms
+// for a whole round.
 func TestKeepTurn(t *testing.T) {
 	get := serveSlices(t, "--time-slice", "1ms")
 	for _, lost := range fourAtOnce(get, "/tally?ms=300&keep=1") {
@@ -313,13 +317,15 @@ func TestKeepTurn(t *testing.T) {
 			t.Errorf("%s times another request wrote during a kept turn, want 0", lost)
 		}
 	}
-	all := 0
-	for _, lost := range fourAtOnce(get, "/tally?ms=300") {
-		n, _ := strconv.Atoi(lost)
-		all += n
-	}
-	if all == 0 {
-		t.Error("no request wrote between another's read and write without keepTurn(), want the slices to end there")
+	deadline := time.Now().Add(10 * time.Second)
+	for all := 0; all == 0; {
+		for _, lost := range fourAtOnce(get, "/tally?ms=300") {
+			n, _ := strconv.Atoi(lost)
+			all += n
+		}
+		if all == 0 && time.Now().After(deadline) {
+			t.Fatal("no request wrote between another's read and write without keepTurn() in 10 s, want the slices to end there")
+		}
 	}
 }
 

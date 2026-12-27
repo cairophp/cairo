@@ -356,6 +356,22 @@ OWN_FN_ void *own_libc_again_(void *memory, size_t count, size_t size)
 			} \
 		} \
 	})
+// The element leaves for a place that the layer cannot declare (a pointer
+// of PHP's, a field of a struct that files off the layer share): the owner
+// has none then, and the pointer is the place's, which had none. The word
+// names the place and has no value, so an element is not given to nobody.
+// It comes back to an owner through libc_one_new() and nowhere else.
+#define libc_give(place, name) \
+	((void)((place) = (name).own_c1_, (name).own_c1_ = NULL))
+// The owner takes the element that a function returns which was said to
+// return one that libc_give() gave away (MAKES_LIBC_ONE): the function
+// takes it out of its place, or is handed it by the code that did. Under a
+// claim of its own: memory that Go handed over is never taken for one
+// element. No value, as libc_new() has none: what the owner holds is not
+// returned.
+#define libc_one_new(name, maker, ...) \
+	(OWN_SAID_(MAKES_LIBC_ONE, maker), own_libc_end_(&(name)), (name).own_c1_ = NULL, \
+		(void)((name).own_c1_ = maker(__VA_ARGS__)))
 // The slot is emptied, then its element is freed.
 #define libc_drop(slot) \
 	({ \

@@ -127,6 +127,38 @@ static unsigned int fill_ints(int *at, unsigned int count)
 	return count;
 }
 
+// A place that the layer cannot declare keeps an element: its maker gives
+// it, and an owner takes it back from the function that was said to return
+// what was given.
+static __thread void *elsewhere;
+static chain_link *kept_elsewhere(void)
+{
+	chain_link *l = elsewhere;
+	elsewhere = NULL;
+	return l;
+}
+// unsafe: `elsewhere` holds what given_away() gave it, or nothing.
+MAKES_LIBC_ONE(kept_elsewhere);
+
+static zend_long given_away(void)
+{
+	OWN_LIBC_ONE(chain_link, one);
+	OWN_LIBC_ONE(chain_link, back);
+	void *again;
+	libc_give(elsewhere, one);                     // an owner with none gives none
+	bool none = elsewhere == NULL;
+	if (!libc_one(one)) {
+		return 0;
+	}
+	libc_at(one).number = 7;
+	libc_give(elsewhere, one);                     // the owner has none now, and frees none
+	libc_give(again, one);
+	libc_one_new(back, kept_elsewhere);
+	zend_long seen = libc_at(back).number * 10 + (none && again == NULL);
+	libc_one_new(back, kept_elsewhere);            // nothing is there: what the owner had is freed
+	return seen;
+}
+
 // A place that is full when it is given another element, or other memory,
 // frees what it had, and a move to the place itself changes nothing.
 static zend_long onto_full(void)
@@ -162,7 +194,7 @@ static zend_long onto_full(void)
 	}
 	libc_drop(a);
 	libc_drop(b);
-	return seen;
+	return seen * 100 + given_away();
 }
 
 // Memory and built text in fields that PHP's own code would free: moved

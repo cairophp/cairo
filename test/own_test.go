@@ -268,7 +268,7 @@ func TestAReachOnAThreadWithNoPHPEndsTheProcess(t *testing.T) {
 // above each begins "// unsafe:" and says why it is right. The log has their
 // number: it is the C that review has to read, and it should not grow.
 func TestEveryUnsafeCallSaysWhy(t *testing.T) {
-	call := regexp.MustCompile(`\bunsafe_\w+\(|^\s*(MAKES|FILLS)_(STR|LIBC|MEM|OBJ)\(`)
+	call := regexp.MustCompile(`\bunsafe_\w+\(|^\s*(MAKES|FILLS)_(STR|LIBC|LIBC_ONE|MEM|OBJ)\(`)
 	uses := 0
 	for _, pattern := range []string{"../internal/core/*.[ch]", "../internal/sapi/*.[ch]"} {
 		files, err := filepath.Glob(pattern)

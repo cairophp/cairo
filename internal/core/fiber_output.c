@@ -11,22 +11,74 @@
 #include "fiber_data.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "own.h"
 
 // The buffers of a fiber that does not run: PHP's stack of output handlers
-// as the fiber left it. The memory of the thread's PHP request, as the
-// handlers are.
-typedef struct buffers {
+// as the fiber left it. The handlers are the memory of the thread's PHP
+// request; this is libc's, as fiber_data.c's: it is made in a fiber switch,
+// where an allocation that passed memory_limit could not raise its error,
+// and on the switch out of a fiber that has ended would end the process.
+typedef struct buffers buffers;
+LIBC_SLOT(buffers, buffers_slot);
+struct buffers {
 	zend_stack handlers;
 	php_output_handler *active;
 	php_output_handler *running;
-	struct buffers *next;  // among the orphans
-} buffers;
+	buffers_slot next;  // among the orphans
+};
 
 // A fiber's buffers wait in what Cairo keeps for it while it does not run
 // (`output` of its cairo_fiber_data): NULL when it left none open.
-static __thread bool apart;                 // cairo_fiber_buffers() was called
-static __thread zend_fiber_context *owner;  // whose buffers PHP has now: the scheduler's fiber that ran last, or PHP's main context
-static __thread buffers *orphans;           // of fibers that ended with buffers open
+REQUEST_FLAG(apart);                        // cairo_fiber_buffers() was called
+REQUEST_PTR(zend_fiber_context *, owner);   // whose buffers PHP has now: the scheduler's fiber that ran last, or PHP's main context
+static __thread buffers_slot orphans;       // of fibers that ended with buffers open
+
+// The buffers that a fiber left open, out of what Cairo keeps for it.
+static buffers *left_by(cairo_fiber_data *d)
+{
+	buffers *b = d->output;
+	d->output = NULL;
+	return b;
+}
+// unsafe: `output` of a fiber's data is written in this file alone, with
+// buffers that their maker gave it (libc_give()), and taken out through
+// this function alone, which empties it. Elsewhere it is only asked whether
+// it is NULL.
+MAKES_LIBC_ONE(left_by);
+
+// The fiber that leaves has buffers open: they wait in what Cairo keeps for
+// it, or among the orphans when it has ended. Out of line, as taken() is:
+// few switches have a buffer to move, and none of them pays for these.
+static zend_never_inline void left_open(void)
+{
+	OWN_LIBC_ONE(buffers, left);
+	if (!libc_one(left)) {
+		abort();
+	}
+	libc_at(left).handlers = OG(handlers);
+	libc_at(left).active = OG(active);
+	libc_at(left).running = OG(running);
+	zend_stack_init(&OG(handlers), sizeof(php_output_handler *));
+	OG(active) = OG(running) = NULL;
+	cairo_fiber_data *d = owner->status == ZEND_FIBER_STATUS_DEAD ? NULL : cairo_fiber_data_for(owner);
+	if (d == NULL) {
+		libc_move(libc_at(left).next, orphans);
+		libc_keep(orphans, left);
+	} else {
+		libc_give(d->output, left);
+	}
+}
+
+// The fiber that comes in left buffers open: PHP has them again.
+static zend_never_inline void taken(cairo_fiber_data *d)
+{
+	OWN_LIBC_ONE(buffers, back);
+	libc_one_new(back, left_by, d);
+	zend_stack_destroy(&OG(handlers));  // empty: the fiber that left had none open
+	OG(handlers) = libc_at(back).handlers;
+	OG(active) = libc_at(back).active;
+	OG(running) = libc_at(back).running;
+}
 
 // A switch to the fiber whose buffers PHP has costs two comparisons here,
 // and one to a fiber with none open three.
@@ -38,35 +90,13 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 	if (!apart || to == owner || (to != EG(main_fiber_context) && !cairo_fiber_bound(to))) {
 		return;
 	}
-	if (OG(active) != NULL) {
-		// libc's memory, as fiber_data.c's: an allocation in a fiber switch
-		// that passed memory_limit could not raise its error, and on the
-		// switch out of a fiber that has ended would end the process.
-		buffers *b = malloc(sizeof(*b));
-		if (b == NULL) {
-			abort();
-		}
-		*b = (buffers){OG(handlers), OG(active), OG(running), NULL};
-		zend_stack_init(&OG(handlers), sizeof(php_output_handler *));
-		OG(active) = OG(running) = NULL;
-		cairo_fiber_data *d = owner->status == ZEND_FIBER_STATUS_DEAD ? NULL : cairo_fiber_data_for(owner);
-		if (d == NULL) {
-			b->next = orphans;
-			orphans = b;
-		} else {
-			d->output = b;
-		}
+	if (UNEXPECTED(OG(active) != NULL)) {
+		left_open();
 	}
 	owner = to;
 	cairo_fiber_data *d = cairo_fiber_data_of(to);
-	buffers *b = d != NULL ? d->output : NULL;
-	if (b != NULL) {
-		d->output = NULL;
-		zend_stack_destroy(&OG(handlers));  // empty: the fiber that left had none open
-		OG(handlers) = b->handlers;
-		OG(active) = b->active;
-		OG(running) = b->running;
-		free(b);
+	if (d != NULL && UNEXPECTED(d->output != NULL)) {
+		taken(d);
 	}
 }
 
@@ -120,22 +150,29 @@ void cairo_fiber_output_idle(void)
 
 void cairo_fiber_output_release(void)
 {
-	while (orphans != NULL) {
-		buffers *b = orphans;
-		orphans = b->next;
-		drop(&b->handlers);
-		zend_stack_destroy(&b->handlers);
-		free(b);
+	while (libc_in(orphans) != NULL) {
+		OWN_LIBC_ONE(buffers, b);
+		libc_take(b, orphans);
+		libc_move(orphans, libc_at(b).next);
+		drop(&libc_at(b).handlers);
+		zend_stack_destroy(&libc_at(b).handlers);
 	}
+}
+
+// The buffers of a fiber that is destroyed wait among the orphans. Out of
+// line: few fibers end with one open, and every fiber that ends asks.
+static zend_never_inline void orphaned(cairo_fiber_data *d)
+{
+	OWN_LIBC_ONE(buffers, b);
+	libc_one_new(b, left_by, d);
+	libc_move(libc_at(b).next, orphans);
+	libc_keep(orphans, b);
 }
 
 void cairo_fiber_output_destroyed(cairo_fiber_data *d)
 {
-	buffers *b = d->output;
-	if (b != NULL) {
-		d->output = NULL;
-		b->next = orphans;
-		orphans = b;
+	if (UNEXPECTED(d->output != NULL)) {
+		orphaned(d);
 	}
 }
 
@@ -146,11 +183,11 @@ void cairo_fiber_output_startup(void)
 
 void cairo_fiber_output_request_end(void)
 {
-	apart = false;
-	owner = NULL;
-	while (orphans != NULL) {   // their handlers were the request's memory, which is gone
-		buffers *b = orphans;
-		orphans = b->next;
-		free(b);
+	request_forget(apart);
+	request_forget(owner);
+	while (libc_in(orphans) != NULL) {   // their handlers were the request's memory, which is gone
+		OWN_LIBC_ONE(buffers, b);
+		libc_take(b, orphans);
+		libc_move(orphans, libc_at(b).next);
 	}
 }

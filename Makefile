@@ -52,3 +52,4 @@ static:
 # Regenerate stubs/cairo.php (Cairo's PHP API for IDEs) from the PHP files of the core and the extensions.
 stubs:
 	php scripts/stubs.php > stubs/cairo.php
+	php scripts/php-calls.php > internal/sapi/php_calls.txt

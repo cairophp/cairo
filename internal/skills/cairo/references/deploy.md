@@ -116,7 +116,11 @@ the code. It is a safety net, as under PHP: the folders and files that
 give (`exec`, `proc_open`, `chdir`, `chmod`, `ini_set`, `ini_restore`,
 `error_log`, `parse_ini_file` and the like): the server's own PHP code calls
 none of them. `$file->moveTo()` is `move_uploaded_file()`, so keep that one
-enabled where the app moves uploads.
+enabled where the app moves uploads. For any other name on the list, read the
+server's log at its start: it has a warning for each listed function that
+Cairo's own PHP code calls, with the classes that call it (`function=...
+"called by"=...`), and a request that reaches such a call ends with "Call to
+undefined function".
 
 ## Threads and memory
 

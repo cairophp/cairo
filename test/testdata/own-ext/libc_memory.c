@@ -54,6 +54,8 @@ PHP_FUNCTION(own_t_libc)
 	}
 	OWN_LIBC_MEM(zend_long, numbers);
 	made = made && libc_mem_new(numbers, n);
+	OWN_LIBC_MEM(zend_long, other);
+	made = made && libc_mem_new(other, 3);
 	LIBC_LIST(zend_long) list = {0};
 	for (zend_long i = 0; made && i < n; i++) {
 		made = libc_list_push(&list, i * 3);
@@ -67,6 +69,12 @@ PHP_FUNCTION(own_t_libc)
 		if (n >= 2) {
 			libc_mem_write(numbers, 0, two, 2);
 		}
+		// To a place that holds memory, which is freed, and back with the
+		// count: the first place has none meanwhile.
+		libc_mem_move(other, numbers);
+		total += (zend_long)libc_mem_count(numbers);
+		libc_mem_move(numbers, other);
+		libc_mem_move(numbers, numbers);
 		if (zend_string_equals_literal(past, "index")) {
 			libc_mem_at(numbers, n) = 1;
 		} else if (zend_string_equals_literal(past, "negative")) {
@@ -116,7 +124,7 @@ PHP_FUNCTION(own_t_libc)
 	add_next_index_long(return_value, links);
 	add_next_index_long(return_value, left);
 	add_next_index_long(return_value, listed);
-	add_next_index_long(return_value, (zend_long)(libc_list_count(&list) + libc_mem_count(numbers)));
+	add_next_index_long(return_value, (zend_long)(libc_list_count(&list) + libc_mem_count(numbers) + libc_mem_count(other)));
 }
 
 static unsigned int fill_ints(int *at, unsigned int count)
@@ -191,6 +199,13 @@ static zend_long onto_full(void)
 	if (seen == 2121 && libc_mem_new(room, 4) && libc_mem_new(room, 8)) {
 		seen = seen * 10 + fill_ints(libc_mem_span(room));
 		seen = seen * 10 + libc_mem_at(room, 7);
+	}
+	// A copy, and then a copy of its own second half over it: made before
+	// the first is freed.
+	OWN_LIBC_MEM(int, copy);
+	if (seen == 212187 && libc_mem_copy(copy, libc_mem_first(room, 8), 8) && libc_mem_copy(copy, libc_mem_first(copy, 8) + 4, 4)
+		&& libc_mem_copy(room, NULL, 0)) {
+		seen = seen * 10 + libc_mem_at(copy, 2) + (zend_long)libc_mem_count(copy) + (zend_long)libc_mem_count(room) - 9;
 	}
 	libc_drop(a);
 	libc_drop(b);

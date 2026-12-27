@@ -88,7 +88,7 @@ $same('no memory of libc', own_t_libc(0, ''), [0, 0, 0, 0, 0]);
 // A full place frees what it had: the links 2, then 2 again, eight numbers and the last of them.
 // Then the 7 of an element that was given away and came back, and 1: an
 // owner with none gives none, and has none once it gave.
-$same('moves to a full place, and an element given away comes back', own_t_moves(), [21218771, 'second', true, 'built', true]);
+$same('moves to a full place, and an element given away comes back', own_t_moves(), [212187171, 'second', true, 'built', true]);
 $same('an element with bytes behind it', own_t_tailed('a note', ''), '<a note>');
 $same('an element with no bytes of its maker', own_t_tailed('', ''), '<>');
 $same('an element that its owner frees', own_t_tailed('a note', 'kept'), true);

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "native_rust.h"
+#include "own.h"
 
 void goRustCall(int64_t ctx, char *name, size_t name_len, char *args, size_t args_len, cairo_rust_take take, void *into);
 
@@ -24,7 +25,7 @@ struct cairo_call {
 	size_t args_len;
 	char *room; // where an answer of up to size bytes goes
 	size_t size;
-	char *far;  // an answer that is longer, in C memory
+	LIBC_MEM(char) far; // an answer that is longer, in C memory
 	size_t len;
 	int failed;
 	int answered;
@@ -35,8 +36,8 @@ struct cairo_call {
 
 // Written while the library's init runs, before any thread calls, and
 // only read afterwards.
-static cairo_rust_fn *fns;
-static int count, refused;
+static LIBC_LIST(cairo_rust_fn) fns;
+static int refused;
 static int loading;
 
 static int host_enroll(const cairo_rust_fn *f)
@@ -50,24 +51,21 @@ static int host_enroll(const cairo_rust_fn *f)
 	int described = f != NULL && (other ? (f->flags == CAIRO_RUST_START || f->flags == CAIRO_RUST_ROUTE) && f->scalars == NULL
 	                                    : f->params != NULL && f->params_len >= 2 && f->params_len <= MAX_DESCRIPTION);
 	if (!described || f->run == NULL || f->name == NULL || f->name_len == 0 || f->name_len > MAX_NAME ||
-	    count == MAX_FUNCTIONS) {
+	    libc_list_count(&fns) == MAX_FUNCTIONS) {
 		refused++;
 		return -1;
 	}
-	cairo_rust_fn *grown = realloc(fns, ((size_t)count + 1) * sizeof(*fns));
-	if (grown == NULL) {
+	cairo_rust_fn kept = *f;
+	if (kept.input == NULL || kept.input_len > MAX_TYPE) {
+		kept.input_len = kept.input == NULL ? 0 : MAX_TYPE;
+	}
+	if (kept.output == NULL || kept.output_len > MAX_TYPE) {
+		kept.output_len = kept.output == NULL ? 0 : MAX_TYPE;
+	}
+	if (!libc_list_push(&fns, kept)) {
 		refused++;
 		return -1;
 	}
-	fns = grown;
-	fns[count] = *f;
-	if (fns[count].input == NULL || fns[count].input_len > MAX_TYPE) {
-		fns[count].input_len = fns[count].input == NULL ? 0 : MAX_TYPE;
-	}
-	if (fns[count].output == NULL || fns[count].output_len > MAX_TYPE) {
-		fns[count].output_len = fns[count].output == NULL ? 0 : MAX_TYPE;
-	}
-	count++;
 	return 0;
 }
 
@@ -77,33 +75,45 @@ static const uint8_t *host_args(cairo_call *c, size_t *len)
 	return (const uint8_t *)c->args;
 }
 
-// Where the call's answer of len bytes goes: the room, or C memory when
-// it is longer. NULL for a call that has its answer: the first one counts.
-static char *place(cairo_call *c, size_t len)
+// Makes the place of the call's answer of len bytes: the room, or C memory
+// when it is longer, which is made as a copy of `whole` where the answer
+// comes in one piece (nothing is zeroed for it first). False for a call
+// that has its answer: the first one counts.
+static bool place(cairo_call *c, size_t len, const void *whole)
 {
 	static const char none[] = "internal\0cairo: no memory for the answer of a native function";
 	if (c->answered) {
-		return NULL;
+		return false;
 	}
 	c->answered = 1;
 	c->len = len;
 	if (len <= c->size) {
-		return c->room;
+		return true;
 	}
-	if (len <= INT_MAX && (c->far = malloc(len)) != NULL) {
-		return c->far;
+	if (len <= INT_MAX && (whole != NULL ? libc_mem_copy(c->far, whole, len) : libc_mem_new(c->far, len))) {
+		return true;
 	}
 	c->failed = 1;
 	c->len = sizeof(none) - 1 < c->size ? sizeof(none) - 1 : c->size;
-	memcpy(c->room, none, c->len);
-	return NULL;
+	buf_write(c->room, c->size, 0, none, c->len);
+	return false;
+}
+
+// Copies len bytes of the answer in from byte `at` on, where place() made
+// room for them.
+static void put(cairo_call *c, size_t at, const void *from, size_t len)
+{
+	if (libc_mem_count(c->far) > 0) {
+		libc_mem_write(c->far, at, from, len);
+	} else {
+		buf_write(c->room, c->size, at, from, len);
+	}
 }
 
 static void host_reply(cairo_call *c, const uint8_t *bytes, size_t len)
 {
-	char *to = place(c, len);
-	if (to != NULL && len > 0) {
-		memcpy(to, bytes, len);
+	if (place(c, len, bytes) && len <= c->size) {
+		buf_write(c->room, c->size, 0, bytes, len);
 	}
 }
 
@@ -124,16 +134,13 @@ static void host_fail(cairo_call *c, const uint8_t *kind, size_t kind_len, const
 	if (message_len > INT_MAX) {
 		message_len = 0;
 	}
-	char *to = place(c, kind_len + 1 + message_len);
-	if (to == NULL) {
+	if (!place(c, kind_len + 1 + message_len, NULL)) {
 		return;
 	}
 	c->failed = 1;
-	memcpy(to, kind, kind_len);
-	to[kind_len] = 0;
-	if (message_len > 0) {
-		memcpy(to + kind_len + 1, message, message_len);
-	}
+	put(c, 0, kind, kind_len);
+	put(c, kind_len, "", 1);
+	put(c, kind_len + 1, message, message_len);
 }
 
 static int64_t host_deadline(cairo_call *c)
@@ -161,8 +168,11 @@ static void host_call(cairo_call *c, const uint8_t *name, size_t name_len, const
 	} else if (args == NULL || args_len > INT_MAX) {
 		take(into, 1, (const uint8_t *)longer, sizeof(longer) - 1);
 	} else {
-		// A call with no context has the number 0, which Go refuses.
-		goRustCall(c != NULL ? c->ctx : 0, (char *)name, name_len, (char *)args, args_len, take, into);
+		int64_t ctx = c != NULL ? c->ctx : 0;   // a call with no context has the number 0, which Go refuses
+		// unsafe: Go copies the name and the arguments before it does
+		// anything else (goRustCall in native_rust_call.go), and writes
+		// neither; cgo has no const for them.
+		goRustCall(ctx, unsafe_not_const(name), name_len, unsafe_not_const(args), args_len, take, into);
 	}
 }
 
@@ -184,12 +194,12 @@ uint32_t cairo_rust_load(cairo_rust_init_fn init, uint32_t wire, int *out_refuse
 
 int cairo_rust_count(void)
 {
-	return count;
+	return (int)libc_list_count(&fns);
 }
 
 const cairo_rust_fn *cairo_rust_at(int i)
 {
-	return i >= 0 && i < count ? &fns[i] : NULL;
+	return i >= 0 && (uint32_t)i < libc_list_count(&fns) ? &libc_list_at(&fns, (uint32_t)i) : NULL;
 }
 
 static void failed(cairo_call *c, const char *kind, const char *message)
@@ -218,7 +228,7 @@ char *cairo_rust_quick(int i, cairo_native_call *call)
 	run(i, 0, &c);
 	call->len = (int)c.len;
 	call->failed = c.failed;
-	return c.far;
+	return libc_mem_give(c.far);
 }
 
 uint64_t cairo_rust_scalars(int i, const uint64_t *slots, int n, cairo_native_call *call)
@@ -226,19 +236,20 @@ uint64_t cairo_rust_scalars(int i, const uint64_t *slots, int n, cairo_native_ca
 	cairo_call c = {.args = (const char *)slots, .args_len = (size_t)n * sizeof(*slots), .room = call->room, .size = (size_t)call->size};
 	run(i, 1, &c);
 	uint64_t bits = 0;
-	if (!c.failed && c.far == NULL && c.len == sizeof(bits)) {
+	if (!c.failed && libc_mem_count(c.far) == 0 && c.len == sizeof(bits)) {
 		memcpy(&bits, c.room, sizeof(bits));
 		return bits;
 	}
 	if (!c.failed) {
-		// A result that is not eight bytes: nothing the crate writes.
-		free(c.far);
-		c = (cairo_call){.room = call->room, .size = (size_t)call->size};
+		// A result that is not eight bytes: nothing the crate writes. The
+		// call is answered again, with the failure.
+		libc_mem_drop(c.far);
+		c.answered = 0;
 		failed(&c, "internal", "cairo: a native function answered numbers with something else");
 	}
 	call->failed = 1;
 	call->len = (int)c.len;
-	call->far = c.far;
+	call->far = libc_mem_give(c.far);
 	return 0;
 }
 
@@ -246,5 +257,5 @@ cairo_rust_out cairo_rust_call(int i, cairo_rust_in in)
 {
 	cairo_call c = {.args = in.args, .args_len = in.args_len, .room = in.room, .size = in.size, .deadline_ns = in.deadline_ns, .done = in.done, .ctx = in.ctx};
 	run(i, in.scalars, &c);
-	return (cairo_rust_out){c.far, c.len, c.failed};
+	return (cairo_rust_out){libc_mem_give(c.far), c.len, c.failed};
 }

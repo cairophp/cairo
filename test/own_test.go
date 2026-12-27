@@ -316,10 +316,58 @@ func saysWhy(above []string) bool {
 	return strings.HasPrefix(first, "// unsafe:")
 }
 
+// byHandHas matches what a C file off the layer must not have: a header of
+// PHP's, of an extension or of cgo, the layer's own, and a call of libc's
+// allocator.
+var byHandHas = regexp.MustCompile(`(?m)^\s*#\s*include\s+[<"](php|zend|Zend/|main/|ext/|SAPI|TSRM|extension\.h|_cgo_export\.h)` +
+	`|\b(malloc|calloc|realloc|reallocarray|free|strdup|strndup|asprintf|vasprintf|aligned_alloc|posix_memalign)\s*\(`)
+
+// quotedInclude matches an include of one of Cairo's own headers.
+var quotedInclude = regexp.MustCompile(`(?m)^\s*#\s*include\s+"([^"]+)"`)
+
+// offLayerHas is what a C file off the layer must not have and has, in
+// itself or in a header of Cairo's that it includes, or "".
+func offLayerHas(t *testing.T, file string, seen map[string]bool) string {
+	t.Helper()
+	if seen[file] {
+		return ""
+	}
+	seen[file] = true
+	source, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := withoutComments(string(source))
+	if has := byHandHas.FindString(text); has != "" {
+		return strings.TrimSpace(has)
+	}
+	for _, include := range quotedInclude.FindAllStringSubmatch(text, -1) {
+		header := filepath.Join(filepath.Dir(file), include[1])
+		if _, err := os.Stat(header); err != nil {
+			header = filepath.Join("../internal/core", include[1]) // the extensions include the core's headers by name
+		}
+		if has := offLayerHas(t, header, seen); has != "" {
+			return include[1] + ": " + has
+		}
+	}
+	return ""
+}
+
+// withoutComments is C source with its line comments taken out.
+func withoutComments(source string) string {
+	lines := strings.Split(source, "\n")
+	for i, line := range lines {
+		if at := strings.Index(line, "//"); at >= 0 {
+			lines[i] = line[:at]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // New C is on the layer: every C file of the core and of the extensions
-// includes own.h, or is one of those that were written before it and are
-// named in testdata/own-ext/by_hand.txt. That list only shrinks: a file
-// that moved to the layer is taken off it.
+// includes own.h, or is one of those named in testdata/own-ext/by_hand.txt:
+// C with no PHP in it that allocates nothing, which this test holds each
+// of them to. A file that moved to the layer is taken off the list.
 func TestNewCIsOnTheLayer(t *testing.T) {
 	list, err := os.ReadFile("testdata/own-ext/by_hand.txt")
 	if err != nil {
@@ -351,6 +399,10 @@ func TestNewCIsOnTheLayer(t *testing.T) {
 				t.Errorf("%s does not include own.h as its last include", name)
 			case layered:
 				onLayer++
+			default:
+				if has := offLayerHas(t, file, map[string]bool{}); has != "" {
+					t.Errorf("%s is not on the layer and has %q: a file with PHP's headers or libc's allocator includes own.h", name, has)
+				}
 			}
 			delete(byHand, name)
 		}

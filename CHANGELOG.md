@@ -39,9 +39,12 @@ change the PHP API; patch versions do not.
   `Cairo\Channel`, the fibers of a thread that are idle or ready to go
   on, what a thread keeps for each request of the registered statics
   and ini settings, the worlds (`Cairo\World`), what Cairo keeps for
-  each fiber, the output buffers a fiber left open among it, and Cairo's
-  own SAPI with the start of PHP's threads are on it; an app sees no
-  change.
+  each fiber, the output buffers a fiber left open among it, Cairo's
+  own SAPI with the start of PHP's threads, the queue of the requests
+  that wait for a thread in isolated and classic mode, the boundary to an
+  app's Rust library, libc's calls that a fiber waits for on a goroutine
+  and `popen()` are on it: every C file of Cairo that works on PHP's
+  values or asks libc for memory. An app sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

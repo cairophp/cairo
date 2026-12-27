@@ -30,40 +30,40 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "own.h"
+
 extern char **environ;
 
-// The children of popen(), each with its stream.
-typedef struct piped {
-	struct piped *next;
+// The children of popen(), each with its stream: a list in libc's memory,
+// which a child is in from its popen() to its pclose().
+typedef struct piped piped;
+LIBC_SLOT(piped, piped_slot);
+struct piped {
+	piped_slot next;
 	FILE *file;
 	pid_t pid;
-} piped;
+};
 
-static piped *children;
+static piped_slot children;
 static pthread_mutex_t children_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void keep(piped *child)
+// Takes the child of file off the list: its pid, or -1 for a stream that
+// popen() did not make.
+static pid_t taken(FILE *file)
 {
+	OWN_LIBC_ONE(piped, child);
+	pid_t pid = -1;
 	pthread_mutex_lock(&children_lock);
-	child->next = children;
-	children = child;
-	pthread_mutex_unlock(&children_lock);
-}
-
-// Takes the child of file off the list and returns it.
-static piped *take(FILE *file)
-{
-	piped *found = NULL;
-	pthread_mutex_lock(&children_lock);
-	for (piped **at = &children; *at != NULL; at = &(*at)->next) {
-		if ((*at)->file == file) {
-			found = *at;
-			*at = found->next;
+	for (piped_slot *at = &children; libc_in(*at) != NULL; at = &libc_in(*at)->next) {
+		if (libc_in(*at)->file == file) {
+			libc_take(child, *at);
+			libc_move(*at, libc_at(child).next);
+			pid = libc_at(child).pid;
 			break;
 		}
 	}
 	pthread_mutex_unlock(&children_lock);
-	return found;
+	return pid;
 }
 
 // Starts the shell on command with the pipe's end as its descriptor to, as
@@ -77,15 +77,44 @@ static int shell(const char *command, int end, int to, pid_t *pid)
 	}
 	err = posix_spawn_file_actions_adddup2(&actions, end, to);
 	if (err == 0) {
+		// unsafe: posix_spawn() takes the arguments as `char *` and copies
+		// them for the child: it writes none.
+		char *words = unsafe_not_const(command);
 #ifdef __GLIBC__
-		char *argv[] = {"sh", "-c", "--", (char *)command, NULL};
+		char *argv[] = {"sh", "-c", "--", words, NULL};
 #else
-		char *argv[] = {"sh", "-c", (char *)command, NULL};
+		char *argv[] = {"sh", "-c", words, NULL};
 #endif
 		err = posix_spawn(pid, "/bin/sh", &actions, NULL, argv, environ);
 	}
 	posix_spawn_file_actions_destroy(&actions);
 	return err;
+}
+
+// Starts the shell on command with a stream on this side's end of the pipe,
+// and keeps the child with its stream. Returns 0 with the stream, or the
+// error, with both ends closed.
+static int piped_to(const char *command, int mine, const int *ends, FILE **stream)
+{
+	OWN_LIBC_ONE(piped, child);
+	FILE *file = libc_one(child) ? fdopen(ends[mine], mine == 0 ? "r" : "w") : NULL;
+	int err = file != NULL ? shell(command, ends[1 - mine], 1 - mine, &libc_at(child).pid) : errno;
+	close(ends[1 - mine]);
+	if (err != 0) {
+		if (file != NULL) {
+			fclose(file);
+		} else {
+			close(ends[mine]);
+		}
+		return err;
+	}
+	libc_at(child).file = file;
+	pthread_mutex_lock(&children_lock);
+	libc_move(libc_at(child).next, children);
+	libc_keep(children, child);
+	pthread_mutex_unlock(&children_lock);
+	*stream = file;
+	return 0;
 }
 
 FILE *popen(const char *command, const char *mode)
@@ -99,44 +128,28 @@ FILE *popen(const char *command, const char *mode)
 	if (pipe2(ends, O_CLOEXEC) != 0) {
 		return NULL;
 	}
-	piped *child = malloc(sizeof(*child));
-	FILE *file = child != NULL ? fdopen(ends[mine], mine == 0 ? "r" : "w") : NULL;
-	int err = file != NULL ? shell(command, ends[1 - mine], 1 - mine, &child->pid) : errno;
-	close(ends[1 - mine]);
+	FILE *file = NULL;
+	int err = piped_to(command, mine, ends, &file);
 	if (err != 0) {
-		if (file != NULL) {
-			fclose(file);
-		} else {
-			close(ends[mine]);
-		}
-		free(child);
 		errno = err;
 		return NULL;
 	}
-	child->file = file;
-	keep(child);
 	return file;
 }
 
 int pclose(FILE *file)
 {
-	piped *child = take(file);
+	pid_t pid = taken(file);
 	fclose(file);
-	if (child == NULL) {
+	if (pid < 0) {
 		errno = ECHILD;   // not a stream of popen()
 		return -1;
 	}
 	int status = 0;
 	pid_t ended;
-	while ((ended = waitpid(child->pid, &status, 0)) < 0 && errno == EINTR) {
+	while ((ended = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
 	}
 	// A fiber whose context ended waits no more (ECANCELED): the child
 	// goes on, and waitpid() has left it to Go.
-	int err = errno;
-	free(child);
-	if (ended < 0) {
-		errno = err;
-		return -1;
-	}
-	return status;
+	return ended < 0 ? -1 : status;
 }

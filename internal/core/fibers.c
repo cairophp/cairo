@@ -14,6 +14,7 @@
 #include "fibers.h"
 #include "loop.h"
 #include "worlds.h"
+#include "own.h"
 
 // The fibers that wait for their next job. A new one costs a stack mmap
 // and, when it is freed, a TLB shootdown on every CPU that runs a thread of
@@ -37,25 +38,25 @@ static zend_always_inline zend_object *bound_to(const zend_fiber_context *ctx)
 	return d != NULL ? d->context : NULL;
 }
 
-// All per thread, in the memory of its PHP request (cairo_fibers_request_end()
-// forgets them once it has ended). Each list holds a reference to its fibers.
-static __thread zend_fiber **idle;  // the last to idle is the first taken
-static __thread uint32_t nidle, idle_cap;
-static __thread uint32_t idle_low;  // the fewest that were idle since trim_at was set
-static __thread int64_t trim_at;    // when cairo_fibers_trim() frees next; 0: nothing to free
-static __thread zend_fiber **ready;  // a ring: the next to resume is at head
-static __thread uint32_t ready_head, ready_len, ready_cap;
-static __thread int64_t stack_deadline;  // cairo_stack_deadline()
+// All per thread, in the memory of its PHP request, whose end forgets them.
+// Each list holds a reference to its fibers: a place of one is a fiber's
+// object, or empty.
+REQUEST_LIST(zend_object *, idle);    // the last to idle is the first taken
+REQUEST_PTR(uint32_t, idle_low);      // the fewest that were idle since trim_at was set
+REQUEST_PTR(int64_t, trim_at);        // when cairo_fibers_trim() frees next; 0: nothing to free
+REQUEST_LIST(zend_object *, ready);   // a ring as large as the list's count, a power of two: the next to resume is at head
+REQUEST_PTR(uint32_t, ready_head);
+REQUEST_PTR(uint32_t, ready_len);
+REQUEST_PTR(int64_t, stack_deadline);  // cairo_stack_deadline()
 // In libc's memory: what was kept for each fiber that was destroyed while
 // bound, with its context, until release_orphans().
 static __thread cairo_fiber_data *orphans;
 
 static void fiber_error(const char *message)
 {
-	zend_string *name = zend_string_init(ZEND_STRL("FiberError"), 0);
-	zend_class_entry *ce = zend_lookup_class(name);
-	zend_string_release(name);
-	zend_throw_error(ce, "%s", message);
+	OWN_STR(name);
+	str_set_lit(&name, "FiberError");
+	zend_throw_error(zend_lookup_class(str_of(&name)), "%s", message);
 }
 
 bool cairo_fiber_may_switch(void)
@@ -79,10 +80,9 @@ static bool suspended(const zend_fiber *fiber)
 static zend_fiber_transfer transfer_to(zend_fiber_context *to, zval *value)
 {
 	zend_fiber_transfer transfer = {.context = to, .flags = 0};
+	ZVAL_NULL(&transfer.value);
 	if (value != NULL) {
-		ZVAL_COPY(&transfer.value, value);
-	} else {
-		ZVAL_NULL(&transfer.value);
+		val_share(&transfer.value, value);
 	}
 	zend_fiber_switch_context(&transfer);
 	if (UNEXPECTED(transfer.flags & ZEND_FIBER_TRANSFER_FLAG_BAILOUT)) {
@@ -99,7 +99,7 @@ static void transferred(zend_fiber_transfer *transfer, zval *ret)
 		zend_throw_exception_internal(Z_OBJ(transfer->value));
 		return;
 	}
-	ZVAL_COPY_VALUE(ret, &transfer->value);
+	val_move(ret, &transfer->value);
 }
 #endif
 
@@ -185,9 +185,9 @@ static void release_orphans(void)
 	while (orphans != NULL) {
 		cairo_fiber_data *d = orphans;
 		orphans = d->orphan;
-		zend_object *context = d->context;
+		OWN_OBJ(context);  // let go of at the end of the turn: that can run PHP code, which finds the list in order
+		obj_move(&context, &d->context);
 		cairo_fiber_data_free(d);
-		OBJ_RELEASE(context);  // can run PHP code, which finds the list in order
 	}
 }
 
@@ -208,13 +208,10 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 	if (d == NULL) {
 		return;  // nothing to take off, or no memory: the fiber stays bound to none
 	}
-	zend_object *old = d->context;
 	if (context != NULL) {
-		GC_ADDREF(context);
-	}
-	d->context = context;
-	if (old != NULL) {
-		OBJ_RELEASE(old);
+		obj_share(&d->context, context);
+	} else {
+		obj_drop(&d->context);
 	}
 }
 
@@ -298,9 +295,9 @@ static ZEND_METHOD(Cairo_Internal_CurrentContext, current)
 	ZEND_PARSE_PARAMETERS_NONE();
 	zend_object *context = cairo_fiber_current();
 	if (context == NULL) {
-		zend_string *name = zend_string_init(ZEND_STRL("Cairo\\Context"), 0);
-		zend_class_entry *ce = zend_lookup_class(name);
-		zend_string_release(name);
+		OWN_STR(name);
+		str_set_lit(&name, "Cairo\\Context");
+		zend_class_entry *ce = zend_lookup_class(str_of(&name));
 		if (ce != NULL) {
 			zend_call_method_with_0_params(NULL, ce, NULL, "background", return_value);
 		}
@@ -330,12 +327,18 @@ PHP_FUNCTION(cairo_fiber_bind)
 	zend_object *context;
 	zend_long request, deadline = 0;
 	ZEND_PARSE_PARAMETERS_START(3, 4)
-		Z_PARAM_OBJECT_OF_CLASS_OR_NULL(fiber, zend_ce_fiber)
+		Z_PARAM_OBJECT_OR_NULL(fiber)
 		Z_PARAM_OBJ_OR_NULL(context)
 		Z_PARAM_LONG(request)
 		Z_PARAM_OPTIONAL
 		Z_PARAM_LONG(deadline)
 	ZEND_PARSE_PARAMETERS_END();
+	// Not Z_PARAM_OBJECT_OF_CLASS_OR_NULL(), which takes a class's name to
+	// write: Fiber is final, so its objects are told by their class.
+	if (fiber != NULL && Z_OBJCE_P(fiber) != zend_ce_fiber) {
+		zend_wrong_parameter_class_or_null_error(1, "Fiber", fiber);
+		RETURN_THROWS();
+	}
 	release_orphans();
 	zend_fiber_context *ctx = fiber != NULL ? &((zend_fiber *)Z_OBJ_P(fiber))->context : EG(main_fiber_context);
 	if (fiber == NULL) {
@@ -360,10 +363,10 @@ int64_t cairo_stack_deadline(void)
 	}
 	// A fiber that the app made, under a request's fiber: the deadline is
 	// in that one's Cairo\Context.
-	zval tick;
-	ZVAL_UNDEF(&tick);
-	zend_call_method_with_0_params(context, context->ce, NULL, "waittick", &tick);
-	return Z_TYPE(tick) == IS_LONG && Z_LVAL(tick) != ZEND_LONG_MAX ? (int64_t)Z_LVAL(tick) : 0;
+	OWN_VAL(tick);
+	zend_call_method_with_0_params(context, context->ce, NULL, "waittick", val_of(&tick));
+	const zval *got = val_of(&tick);
+	return Z_TYPE_P(got) == IS_LONG && Z_LVAL_P(got) != ZEND_LONG_MAX ? (int64_t)Z_LVAL_P(got) : 0;
 }
 
 void cairo_stack_set_deadline(int64_t tick)
@@ -371,29 +374,14 @@ void cairo_stack_set_deadline(int64_t tick)
 	stack_deadline = tick;
 }
 
-// Whether the list has room for one more fiber, growing it when it is full.
-static bool idle_room(void)
-{
-	if (nidle < idle_cap) {
-		return true;
-	}
-	if (idle_cap >= CAIRO_IDLE_MAX) {
-		return false;
-	}
-	uint32_t cap = idle_cap == 0 ? 64 : 2 * idle_cap;
-	idle = safe_erealloc(idle, cap, sizeof(*idle), 0);
-	idle_cap = cap;
-	return true;
-}
-
 int64_t cairo_fibers_trim(int64_t now)
 {
-	if (nidle <= CAIRO_IDLE_FLOOR || zend_fiber_switch_blocked()) {
+	if (list_count(&idle) <= CAIRO_IDLE_FLOOR || zend_fiber_switch_blocked()) {
 		trim_at = 0;
 		return -1;
 	}
 	if (trim_at == 0 || trim_at - now > CAIRO_IDLE_PERIOD) {  // or the clock was set back
-		idle_low = nidle;
+		idle_low = list_count(&idle);
 		trim_at = now + CAIRO_IDLE_PERIOD;
 	}
 	if (now < trim_at) {
@@ -402,21 +390,28 @@ int64_t cairo_fibers_trim(int64_t now)
 	// Those below idle_low sat here for the whole period. Ending a fiber
 	// switches to it, so that its stack unwinds.
 	uint32_t n = idle_low > CAIRO_IDLE_FLOOR ? (idle_low - CAIRO_IDLE_FLOOR + 1) / 2 : 0;
-	zend_fiber **gone = n > 0 ? safe_emalloc(n, sizeof(*gone), 0) : NULL;
 	if (n > 0) {
-		memcpy(gone, idle, n * sizeof(*gone));
-		nidle -= n;
-		memmove(idle, idle + n, nidle * sizeof(*idle));
+		// They leave the list before the first of them ends: its code can
+		// start a task, which takes a fiber from the list.
+		OWN_MEM(zend_object *, gone);
+		mem_new_zeroed(gone, n);
+		uint32_t left = list_count(&idle) - n;
 		for (uint32_t i = 0; i < n; i++) {
-			OBJ_RELEASE(&gone[i]->std);
+			obj_move(&mem_at(gone, i), &list_at(&idle, i));
 		}
-		efree(gone);
+		for (uint32_t i = 0; i < left; i++) {
+			obj_move(&list_at(&idle, i), &list_at(&idle, i + n));
+		}
+		list_cut(&idle, left);
+		for (uint32_t i = 0; i < n; i++) {
+			obj_drop(&mem_at(gone, i));
+		}
 	}
-	if (nidle <= CAIRO_IDLE_FLOOR) {
+	if (list_count(&idle) <= CAIRO_IDLE_FLOOR) {
 		trim_at = 0;
 		return -1;
 	}
-	idle_low = nidle;
+	idle_low = list_count(&idle);
 	trim_at = now + CAIRO_IDLE_PERIOD;
 	return CAIRO_IDLE_PERIOD;
 }
@@ -439,22 +434,21 @@ PHP_FUNCTION(cairo_fiber_reuse)
 	if (!cairo_fiber_may_switch()) {
 		RETURN_THROWS();
 	}
-	while (nidle > 0) {
-		zend_fiber *fiber = idle[--nidle];  // with the list's reference
-		if (nidle < idle_low) {
-			idle_low = nidle;
+	while (list_count(&idle) > 0) {
+		OWN_OBJ(taken);
+		obj_move(&taken, &list_pop(&idle));  // the last leaves the list, with the list's reference
+		zend_fiber *fiber = (zend_fiber *)obj_of(&taken);
+		if (list_count(&idle) < idle_low) {
+			idle_low = list_count(&idle);
 		}
 		if (EXPECTED(suspended(fiber))) {
-			zval ret;
+			OWN_VAL(ret);
 			set_context(&fiber->context, context);
 			cairo_local_bind_fiber(&fiber->context, request);
 			cairo_world_bind_fiber(&fiber->context, true);
-			cairo_fiber_resume(fiber, job, &ret);
-			zval_ptr_dtor(&ret);
-			OBJ_RELEASE(&fiber->std);
+			cairo_fiber_resume(fiber, job, val_of(&ret));
 			RETURN_TRUE;
 		}
-		OBJ_RELEASE(&fiber->std);
 	}
 	RETURN_FALSE;
 }
@@ -477,11 +471,11 @@ PHP_FUNCTION(cairo_fiber_idle)
 	set_context(&fiber->context, NULL);
 	cairo_local_bind_fiber(&fiber->context, 0);
 	cairo_world_bind_fiber(&fiber->context, false);
-	if (EG(exception) != NULL || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED) || !idle_room()) {
+	if (EG(exception) != NULL || (fiber->flags & ZEND_FIBER_FLAG_DESTROYED) || list_count(&idle) >= CAIRO_IDLE_MAX) {
 		return;
 	}
-	GC_ADDREF(&fiber->std);
-	idle[nidle++] = fiber;
+	list_push(&idle, (zend_object *)NULL);
+	obj_share(&list_at(&idle, list_count(&idle) - 1), &fiber->std);
 	if (cairo_fiber_suspend(return_value) == FAILURE) {
 		RETURN_THROWS();
 	}
@@ -504,23 +498,40 @@ uint32_t cairo_fibers_queued(void)
 	return ready_len;
 }
 
+// The fiber takes the ring's next place, which is there and empty.
+static zend_always_inline void put_ready(zend_fiber *fiber)
+{
+	obj_share(&list_at(&ready, (ready_head + ready_len++) & (list_count(&ready) - 1)), &fiber->std);
+}
+
+// The ring is full: twice its places, where it is, and then the fiber's.
+// Those from the head to the old end move to the new end, the last first,
+// each into an empty place. A function of its own that cairo_fibers_queue()
+// ends in: with this inside it, every call there saved six registers.
+static zend_never_inline void queue_grown(zend_fiber *fiber)
+{
+	uint32_t old = list_count(&ready), size = old == 0 ? 64 : old * 2;
+	list_reserve(&ready, size);
+	while (list_count(&ready) < size) {
+		list_push(&ready, (zend_object *)NULL);
+	}
+	if (ready_head > 0) {
+		uint32_t more = size - old;
+		for (uint32_t i = old; i-- > ready_head;) {
+			obj_move(&list_at(&ready, i + more), &list_at(&ready, i));
+		}
+		ready_head += more;
+	}
+	put_ready(fiber);
+}
+
 void cairo_fibers_queue(zend_fiber *fiber)
 {
-	if (ready_len == ready_cap) {
-		uint32_t cap = ready_cap == 0 ? 64 : ready_cap * 2;
-		zend_fiber **ring = safe_emalloc(cap, sizeof(*ring), 0);
-		for (uint32_t i = 0; i < ready_len; i++) {
-			ring[i] = ready[(ready_head + i) & (ready_cap - 1)];
-		}
-		if (ready != NULL) {
-			efree(ready);
-		}
-		ready = ring;
-		ready_head = 0;
-		ready_cap = cap;
+	if (UNEXPECTED(ready_len == list_count(&ready))) {
+		queue_grown(fiber);
+		return;
 	}
-	GC_ADDREF(&fiber->std);
-	ready[(ready_head + ready_len++) & (ready_cap - 1)] = fiber;
+	put_ready(fiber);
 }
 
 // cairo_ready(Fiber $fiber): void
@@ -529,8 +540,12 @@ PHP_FUNCTION(cairo_ready)
 {
 	zval *fiber;
 	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_OBJECT_OF_CLASS(fiber, zend_ce_fiber)
+		Z_PARAM_OBJECT(fiber)
 	ZEND_PARSE_PARAMETERS_END();
+	if (Z_OBJCE_P(fiber) != zend_ce_fiber) {
+		zend_wrong_parameter_class_error(1, "Fiber", fiber);
+		RETURN_THROWS();
+	}
 	cairo_fibers_queue((zend_fiber *)Z_OBJ_P(fiber));
 }
 
@@ -548,16 +563,17 @@ PHP_FUNCTION(cairo_run_ready)
 		RETURN_THROWS();
 	}
 	while (max-- > 0 && ready_len > 0) {
-		zend_fiber *fiber = ready[ready_head];
-		ready_head = (ready_head + 1) & (ready_cap - 1);
+		OWN_OBJ(next);  // with the ring's reference
+		obj_move(&next, &list_at(&ready, ready_head));
+		ready_head = (ready_head + 1) & (list_count(&ready) - 1);
 		ready_len--;
+		zend_fiber *fiber = (zend_fiber *)obj_of(&next);
 		if (EXPECTED(suspended(fiber))) {
-			zval ret;
+			OWN_VAL(ret);
 			cairo_loop_resumes();
-			cairo_fiber_resume(fiber, NULL, &ret);
-			zval_ptr_dtor(&ret);
+			cairo_fiber_resume(fiber, NULL, val_of(&ret));
 		}
-		OBJ_RELEASE(&fiber->std);
+		obj_drop(&next);  // before the look below: a fiber's end can throw
 		if (UNEXPECTED(EG(exception) != NULL)) {
 			RETURN_THROWS();
 		}
@@ -591,32 +607,32 @@ void cairo_fibers_shutdown(void)
 	}
 	// What the lists hold goes before PHP counts what the request left: no
 	// fiber runs any more, and a debug build reports the rest as lost.
-	while (nidle > 0) {
-		OBJ_RELEASE(&idle[--nidle]->std);
+	while (list_count(&idle) > 0) {
+		OWN_OBJ(gone);
+		uint32_t last = list_count(&idle) - 1;
+		obj_move(&gone, &list_at(&idle, last));
+		list_cut(&idle, last);
 	}
-	for (; ready_len > 0; ready_len--) {
-		OBJ_RELEASE(&ready[ready_head]->std);
-		ready_head = (ready_head + 1) & (ready_cap - 1);
+	while (ready_len > 0) {
+		OWN_OBJ(gone);
+		obj_move(&gone, &list_at(&ready, ready_head));
+		ready_head = (ready_head + 1) & (list_count(&ready) - 1);
+		ready_len--;
 	}
 	release_orphans();
-	if (idle != NULL) {
-		efree(idle);
-	}
-	if (ready != NULL) {
-		efree(ready);
-	}
-	cairo_fibers_request_end();
+	list_drop(&idle);
+	list_drop(&ready);
+	request_forget(idle_low);
+	request_forget(trim_at);
+	request_forget(ready_head);
+	request_forget(ready_len);
+	request_forget(stack_deadline);
+	drop_orphans();
 }
 
 void cairo_fibers_request_end(void)
 {
-	idle = NULL;
-	nidle = idle_cap = idle_low = 0;
-	trim_at = 0;
-	ready = NULL;
-	ready_head = ready_len = ready_cap = 0;
 	drop_orphans();
-	stack_deadline = 0;
 }
 
 void cairo_fibers_startup(void)

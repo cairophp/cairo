@@ -81,8 +81,9 @@ void cairo_fibers_startup(void);
 // of the thread's fibers hold.
 void cairo_fibers_shutdown(void);
 
-// After request shutdown: the lists of the thread's fibers were the
-// request's memory, and are empty for the thread's next PHP request.
+// After request shutdown: what is still kept for fibers that ended is
+// dropped. The lists of the thread's fibers were the request's memory, and
+// the layer forgets them for the thread's next PHP request.
 void cairo_fibers_request_end(void);
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_context, 0, 0, 0)

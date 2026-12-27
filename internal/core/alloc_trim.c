@@ -9,7 +9,7 @@
 // each one that ended stayed: 20 MB more than musl's allocator a server
 // with 2 PHP threads, 37 MB and growing with 8. The calls below are
 // mimalloc's documented mi_collect(): forced at the end of a thread
-// (cairo.c), and not forced every 10 s from internal/sapi/alloctrim.go.
+// (thread_start.c), and not forced every 10 s from internal/sapi/alloctrim.go.
 
 #include <stddef.h>
 

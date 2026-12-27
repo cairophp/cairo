@@ -84,6 +84,18 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A destructor that PHP's collector runs can wait.** An object that only
+  the collector frees has its destructor run wherever the collection
+  happens. Before PHP 8.4, PHP lets no fiber switch meanwhile, and a
+  `sleep()`, a read of a socket or a pipe, a connect or a lookup of a name
+  in such a destructor threw `FiberError`; from PHP 8.4 on, a call there of
+  an extension that takes turns threw `LogicException` while another fiber
+  was inside the extension. Such a wait now holds the thread, as the wait of
+  an object that the collector frees does, and ends at the deadline of its
+  context; the call of an extension that takes turns is made without
+  waiting for its turn. Cairo's own waits (`await()`, a channel,
+  `Cairo\sleep()`) still throw there before PHP 8.4, as `Fiber::suspend()`
+  does.
 - **A start that fails leaves no folder behind.** The server writes its
   own PHP files into a folder of the temporary directory
   (`cairo-runtime-*`) and removes it when it stops. A start that failed, on

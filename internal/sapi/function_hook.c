@@ -46,7 +46,7 @@ static int sleep_on_stack(double seconds)
 // Returns 1 when the runtime slept for us (or threw), 0 to fall back.
 static int cairo_hooked_sleep(double seconds)
 {
-	if (!cairo_fiber_parks()) {
+	if (!cairo_hook_parks()) {
 		return sleep_on_stack(seconds);
 	}
 	OWN_ARGS(args, 1);
@@ -169,7 +169,7 @@ static int forward(const char *method, zend_execute_data *execute_data, zval *re
 // host's can be is PHP's to refuse, with its warning.
 static void lookup(const char *method, int original, INTERNAL_FUNCTION_PARAMETERS)
 {
-	if (EG(active_fiber) != NULL) {
+	if (cairo_hook_fiber()) {
 		zend_string *host;
 		ZEND_PARSE_PARAMETERS_START(1, 1)
 			Z_PARAM_PATH_STR(host)

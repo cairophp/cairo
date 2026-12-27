@@ -114,9 +114,19 @@ bool cairo_hook_ended(void)
 	return ended != NULL && EG(exception) != NULL && instanceof_function(EG(exception)->ce, ended);
 }
 
+bool cairo_hook_fiber(void)
+{
+	return EG(active_fiber) != NULL && !cairo_hook_collecting();
+}
+
+bool cairo_hook_parks(void)
+{
+	return cairo_fiber_parks() && !cairo_hook_collecting();
+}
+
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)
 {
-	if (!cairo_fiber_parks()) {
+	if (!cairo_hook_parks()) {
 		return wait_on_stack(fd, write, timeout);
 	}
 	zend_function **fn = pgsql ? &wait_pgsql_fn : &wait_fn;
@@ -273,11 +283,11 @@ static int cairo_sock_dial(php_stream *stream, php_netstream_data_t *sock, php_s
 		cairo_tls_options(stream, tls_method(kind), val_of(&opts));
 	}
 	// Options Go's dialer does not take (a local bind address): let PHP do it.
-	if (!is_tls && (EG(active_fiber) == NULL || (kind == SOCK_TCP && PHP_STREAM_CONTEXT(stream)
+	if (!is_tls && (!cairo_hook_fiber() || (kind == SOCK_TCP && PHP_STREAM_CONTEXT(stream)
 		&& php_stream_context_get_option(PHP_STREAM_CONTEXT(stream), "socket", "bindto") != NULL))) {
 		return 0;
 	}
-	if (EG(active_fiber) == NULL) {
+	if (!cairo_hook_fiber()) {
 		cairo_tls_connect_sync(sock, xparam, timeout, val_of(&opts));
 		return 1;
 	}
@@ -358,7 +368,7 @@ static int cairo_sock_enable_crypto(php_stream *stream, php_netstream_data_t *so
 
 	OWN_VAL(answer);
 	zval *result = val_of(&answer);
-	if (EG(active_fiber) != NULL) {
+	if (cairo_hook_fiber()) {
 		OWN_ARGS(args, 4);
 		ZVAL_LONG(arg(args, 0), fd);
 		val_set_str_shared(arg(args, 1), str_of(&host));
@@ -436,7 +446,7 @@ static int cairo_sock_disable_crypto(php_stream *stream, php_netstream_data_t *s
 
 	OWN_VAL(answer);
 	zval *result = val_of(&answer);
-	if (EG(active_fiber) != NULL) {
+	if (cairo_hook_fiber()) {
 		OWN_ARGS(args, 2);
 		ZVAL_LONG(arg(args, 0), fd);
 		ZVAL_DOUBLE(arg(args, 1), timeout);
@@ -752,7 +762,7 @@ static php_stream *cairo_socket_make(const char *proto, size_t protolen,
 	// A TLS server is ext/openssl's, in a fiber too: Go's TLS here is a
 	// client's, and the plain socket below would listen in clear text.
 	int serves = kind >= SOCK_TLS && (flags & STREAM_XPORT_SERVER);
-	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && (serves || EG(active_fiber) == NULL)) {
+	if (kind >= SOCK_TLS && tls_factory_orig[kind] != NULL && (serves || !cairo_hook_fiber())) {
 		return tls_factory_orig[kind](proto, protolen, resourcename, resourcenamelen,
 			persistent_id, options, flags, timeout, context STREAMS_REL_CC);
 	}
@@ -794,7 +804,7 @@ static php_stream *cairo_socket_factory(const char *proto, size_t protolen,
 	// a plain socket's that was asked for with STREAM_CLIENT_ASYNC_CONNECT.
 	int connects = flags & (STREAM_XPORT_CONNECT | STREAM_XPORT_CONNECT_ASYNC);
 	bool parks = connects == STREAM_XPORT_CONNECT || (connects != 0 && sock_kind(proto, protolen) >= SOCK_TLS);
-	if (persistent_id != NULL && EG(active_fiber) != NULL && !(flags & STREAM_XPORT_SERVER) && parks) {
+	if (persistent_id != NULL && cairo_hook_fiber() && !(flags & STREAM_XPORT_SERVER) && parks) {
 		cairo_xport_args args = {proto, protolen, resourcename, resourcenamelen, persistent_id, options, flags, timeout, context};
 		return cairo_persistent_connected(cairo_socket_make, &args STREAMS_REL_CC);
 	}

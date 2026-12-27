@@ -22,6 +22,7 @@
 
 #include "copied_layouts.h"
 #include "extension.h"
+#include "hooks.h"
 #include "pdo_transactions.h"
 #include "own.h"
 
@@ -124,7 +125,7 @@ void cairo_pdo_rollback(zif_handler rollback, INTERNAL_FUNCTION_PARAMETERS)
 	}
 	// With arguments PDO's own refuses the call; where no wait parks its
 	// fiber, the stack's deadline is the only end there is.
-	zend_function *fn = ZEND_NUM_ARGS() != 0 || ends_with_php() || !cairo_fiber_parks()
+	zend_function *fn = ZEND_NUM_ARGS() != 0 || ends_with_php() || !cairo_hook_parks()
 		? NULL
 		: method(&rollback_fn, ZEND_STRL("rollback"));
 	if (fn != NULL) {

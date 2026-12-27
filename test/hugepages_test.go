@@ -111,6 +111,9 @@ func TestOpcacheMemoryOnHugePages(t *testing.T) {
 	if !canCollapseShared(t) {
 		t.Skip("this kernel makes no huge pages of shared memory when asked (before Linux 6.1, or transparent huge pages are off)")
 	}
+	if sanitized(t) {
+		t.Skip("a build under the address sanitizer leaves opcache's memory where the kernel put it (fixedmap.c), which is where no huge page fits")
+	}
 	noJIT := filepath.Join(t.TempDir(), "php.ini")
 	if err := os.WriteFile(noJIT, []byte("opcache.jit_buffer_size=0\n"), 0o644); err != nil {
 		t.Fatal(err)

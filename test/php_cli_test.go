@@ -124,6 +124,14 @@ func TestPHPCommandLineNames(t *testing.T) {
 }
 
 func TestPHPCommandLineOptions(t *testing.T) {
+	// Deeper than a fiber's own stack takes, which is 2 MiB: a fiber of the
+	// script's ends before 6,000 of these calls, and under the address
+	// sanitizer, where a call takes more than twice the stack, before
+	// 3,000, and the thread's stack ends there between 6,000 and 8,000.
+	deep := "20000"
+	if sanitized(t) {
+		deep = "5000"
+	}
 	cases := map[string]struct {
 		run    cliRun
 		status int
@@ -154,7 +162,7 @@ func TestPHPCommandLineOptions(t *testing.T) {
 		// PHP runs: its variables are the globals and nothing called it.
 		"the script is a fiber":     {cliRun{args: []string{"php", "-r", `echo Fiber::getCurrent() === null ? "main" : "fiber", count(debug_backtrace());`}}, 0, `^fiber0$`},
 		"its variables are globals": {cliRun{args: []string{"php", "-r", `$x = 7; function f() { global $x; return $x; } echo f(), $GLOBALS["x"];`}}, 0, `^77$`},
-		"it has the thread's stack": {cliRun{args: []string{"php", "-r", `function r($n) { return $n ? array_map("r", [$n - 1])[0] + 1 : 0; } echo r(20000);`}}, 0, `^20000$`},
+		"it has the thread's stack": {cliRun{args: []string{"php", "-r", `function r($n) { return $n ? array_map("r", [$n - 1])[0] + 1 : 0; } echo r(` + deep + `);`}}, 0, `^` + deep + `$`},
 		"a channel between fibers":  {cliRun{args: []string{"php", "-r", `$c = new Cairo\Channel(); Cairo\async(function () use ($c) { foreach ([1, 2, 3] as $v) { $c->send($v); } $c->close(); }); foreach ($c as $v) { echo $v; }`}}, 0, `^123$`},
 		"a context with a timeout":  {cliRun{args: []string{"php", "-r", `try { Cairo\Context::current()->withTimeout(0.05)->run(fn () => sleep(30)); } catch (Cairo\Context\DeadlineExceeded $e) { echo "late"; }`}}, 0, `^late$`},
 		"a task left behind ends":   {cliRun{args: []string{"php", "-r", `Cairo\async(function () { try { sleep(30); } catch (Cairo\Context\Canceled $e) { echo "canceled"; } }); echo "done ";`}}, 0, `^done canceled$`},

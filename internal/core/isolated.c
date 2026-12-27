@@ -106,15 +106,17 @@ static bool table_room(void)
 // With mu held.
 static void list_unlink(waiting *w)
 {
-	if (w->prev != NULL) {
-		w->prev->next = w->next;
-	} else {
+	// Asked by the ends, not by w's own pointers: the list then names w
+	// nowhere, whatever those hold.
+	if (head == w) {
 		head = w->next;
-	}
-	if (w->next != NULL) {
-		w->next->prev = w->prev;
 	} else {
+		w->prev->next = w->next;
+	}
+	if (tail == w) {
 		tail = w->prev;
+	} else {
+		w->next->prev = w->prev;
 	}
 }
 

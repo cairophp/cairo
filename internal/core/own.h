@@ -50,7 +50,10 @@
 #include <SAPI.h>
 #include <zend_smart_str.h>
 
-#define OWN_FN_ static zend_always_inline
+// Always inlined, with the headers of a debug PHP too, where
+// zend_always_inline is a plain inline: the check of an index is proved
+// away in its caller, which knows the count.
+#define OWN_FN_ static inline __attribute__((always_inline))
 #define OWN_AT_END_(fn) __attribute__((cleanup(fn)))
 // A struct with a const member cannot be assigned: an owner is never copied.
 #define OWN_NO_COPY_ const char own_no_copy_[0]

@@ -36,8 +36,9 @@ change the PHP API; patch versions do not.
   Go and the PHP threads (a thread's loop, the answers, offloaded jobs and
   the requests that C serves), the waits of a PHP thread (its parked
   fibers with their timers, and the sockets it watches),
-  `Cairo\Channel`, and the fibers of a thread that are idle or ready to
-  go on are on it; an app sees no change.
+  `Cairo\Channel`, the fibers of a thread that are idle or ready to go
+  on, and what a thread keeps for each request of the registered statics
+  and ini settings are on it; an app sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

@@ -155,7 +155,7 @@ namespace Cairo\Internal {
             $fiber = \Fiber::getCurrent();
             $this->closers[$id] = $fiber ?? true;
             if ($fiber !== null) {
-                \Fiber::suspend();
+                \cairo_suspend();
             } else {
                 Scheduler::instance()->drive(fn (): bool => !isset($this->closers[$id]));
             }

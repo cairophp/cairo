@@ -105,8 +105,10 @@ extension to call. On those versions cairo_fiber_resume() and
 cairo_fiber_suspend() switch fibers with code adapted from Fiber::resume(),
 Fiber::suspend() and the functions they call in Zend/zend_fibers.c of the PHP
 source distribution (https://github.com/php/php-src, PHP 8.3), by Aaron
-Piotrowski and Martin Schröder. That code is distributed under the Zend
-Engine License, version 2.00, reproduced below. Cairo's changes are under
+Piotrowski and Martin Schröder. On every version, handoff() suspends one
+fiber and resumes another in one switch, with the steps of the same two
+functions (the same from PHP 8.1 to 8.6). That code is distributed under the
+Zend Engine License, version 2.00, reproduced below. Cairo's changes are under
 Cairo's own license, the Apache License 2.0 (LICENSE).
 
 This product includes the Zend Engine, freely available at

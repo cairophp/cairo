@@ -81,6 +81,7 @@ cairo_signals_raise	Cairo\Internal\Signals
 cairo_signals_watch	Cairo\Internal\Signals
 cairo_spec	internal/core/php/runtime.php
 cairo_stuck	Cairo\Internal\Scheduler
+cairo_suspend	Cairo\Internal\Scheduler, Cairo\Internal\Waits, internal/core/php/async.php
 cairo_thread_again	Cairo\Internal\Plain, Cairo\Internal\Scheduler, php/scripts_in_c.php
 cairo_thread_check_passed	Cairo\Internal\Plain, internal/core/php/runtime.php
 cairo_thread_checked	internal/core/php/runtime.php

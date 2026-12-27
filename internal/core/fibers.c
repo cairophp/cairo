@@ -12,6 +12,7 @@
 #include "fiber_local.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "giveway.h"
 #include "loop.h"
 #include "worlds.h"
 #include "own.h"
@@ -51,6 +52,27 @@ REQUEST_PTR(int64_t, stack_deadline);  // cairo_stack_deadline()
 // In libc's memory: what was kept for each fiber that was destroyed while
 // bound, with its context, until release_orphans().
 static __thread cairo_fiber_data *orphans;
+
+// A fiber that begins to wait hands the thread to the next ready fiber
+// itself (handoff()), while the loop that resumed it would have gone on to
+// that one: cairo_run_ready() says how many more fibers its call may
+// resume, and takes those that were handed to for its own. Each is held
+// here, with the ring's reference, until the loop is back in PHP's main
+// context: a fiber that runs is held by whoever resumed it, and the one
+// that handed on waits itself.
+#define CAIRO_HANDED_MAX 64
+REQUEST_PTR(uint32_t, handoffs_left);
+REQUEST_STRUCTS(zend_object *, handed, CAIRO_HANDED_MAX);
+REQUEST_PTR(uint32_t, handed_count);
+
+// The steps of a hand-off are PHP's own for a suspend and a resume, which
+// are the same from PHP 8.1 to 8.6 (Zend/zend_fibers.c). A newer PHP gets
+// the two switches until its steps were read.
+#define CAIRO_HANDOFF_READ_UNTIL 80700
+
+// The tests' binary defines it (test/probe/handoff.go) to count the
+// hand-offs; no other binary has it.
+extern void cairo_handoff_test_seen(void) __attribute__((weak));
 
 static void fiber_error(const char *message)
 {
@@ -136,10 +158,89 @@ bool cairo_fiber_may_suspend(void)
 	return cairo_fiber_may_switch();
 }
 
+void cairo_fiber_turn(zend_fiber_context *to)
+{
+	cairo_giveway_turn();
+	cairo_extensions_turn(to);
+}
+
+// The ready fiber that the running one, which begins to wait, can hand the
+// thread to: the loop resumed the running one and may resume more, and the
+// next in the ring still waits to be resumed. Only a fiber of a request: one
+// that the app made itself (new Fiber, which await() queues as any other)
+// runs with the values of the code that resumed it, which is the loop's,
+// and a switch from here would give it this fiber's.
+static zend_always_inline zend_fiber *next_to_hand_to(const zend_fiber *fiber)
+{
+#if PHP_VERSION_ID < CAIRO_HANDOFF_READ_UNTIL
+	if (handoffs_left == 0 || ready_len == 0 || fiber->caller != EG(main_fiber_context)) {
+		return NULL;
+	}
+	zend_fiber *next = (zend_fiber *)list_at(&ready, ready_head);
+	if (next != fiber && suspended(next) && cairo_fiber_bound(&next->context) && handed_count < CAIRO_HANDED_MAX) {
+		return next;
+	}
+#else
+	(void)fiber;
+#endif
+	return NULL;
+}
+
+// from, which the loop resumed from PHP's main context, suspends, and to,
+// the ring's first, goes on in its place as if the loop had resumed it:
+// PHP's steps for a suspend and for a resume (zend_fiber_suspend(),
+// zend_fiber_resume(); third_party/NOTICES) with the one switch between
+// them. Nothing here can fail before the switch: the wait that from begins
+// is listed already (parked.c).
+static void handoff(zend_fiber *from, zend_fiber *to, zval *ret)
+{
+	obj_move(&handed[handed_count], &list_at(&ready, ready_head));
+	handed_count++;
+	ready_head = (ready_head + 1) & (list_count(&ready) - 1);
+	ready_len--;
+	handoffs_left--;
+	if (UNEXPECTED(cairo_handoff_test_seen != NULL)) {
+		cairo_handoff_test_seen();
+	}
+	zend_fiber_context *loop = from->caller;
+	zend_execute_data *resumer = from->stack_bottom->prev_execute_data;
+	from->execute_data = EG(current_execute_data);
+	from->stack_bottom->prev_execute_data = NULL;
+	from->previous = EG(current_fiber_context);
+	from->caller = NULL;
+	to->stack_bottom->prev_execute_data = resumer;
+	to->caller = loop;
+	EG(active_fiber) = to;
+	cairo_loop_resumes();
+	cairo_fiber_turn(&to->context);  // no switch from the main context tells of this turn
+	zend_fiber_transfer transfer = {.context = to->previous, .flags = 0};
+	ZVAL_NULL(&transfer.value);
+	zend_fiber_switch_context(&transfer);
+	if (UNEXPECTED(transfer.flags & ZEND_FIBER_TRANSFER_FLAG_BAILOUT)) {
+		EG(active_fiber) = NULL;
+		zend_bailout();  // a fatal error over there is one here
+	}
+	// PHP keeps the active fiber with what a context saves as it switches
+	// away, which was `to` here: whoever resumes from makes it the active
+	// one, and this is where it would have been set back.
+	EG(active_fiber) = from;
+	if (transfer.flags & ZEND_FIBER_TRANSFER_FLAG_ERROR) {
+		// Not zend_throw_exception_object(): an unwind (exit) is no Throwable.
+		zend_throw_exception_internal(Z_OBJ(transfer.value));
+		return;
+	}
+	val_move(ret, &transfer.value);
+}
+
 void cairo_fiber_suspend_asked(zval *ret)
 {
 	ZVAL_NULL(ret);
 	zend_fiber *fiber = EG(active_fiber);
+	zend_fiber *next = next_to_hand_to(fiber);
+	if (next != NULL) {
+		handoff(fiber, next, ret);
+		return;
+	}
 #if PHP_VERSION_ID >= 80400
 	zend_fiber_suspend(fiber, NULL, ret);
 #else
@@ -488,6 +589,20 @@ PHP_FUNCTION(cairo_fiber_idle)
 	}
 }
 
+// cairo_suspend(): mixed
+// Fiber::suspend() for Cairo's own PHP: the running fiber waits until
+// something resumes it (cairo_ready(), Fiber::resume() with a value,
+// Fiber::throw()) and returns what it is resumed with. Unlike PHP's, it can
+// hand the thread straight to the next ready fiber, as a wait that begins
+// in C does.
+PHP_FUNCTION(cairo_suspend)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (cairo_fiber_suspend(return_value) == FAILURE) {
+		RETURN_THROWS();
+	}
+}
+
 // cairo_fiber_alone(): bool
 // Whether the thread has no other fiber to go on with while the running one
 // waits, as far as this file knows them: none is ready, and none waits for
@@ -556,6 +671,45 @@ PHP_FUNCTION(cairo_ready)
 	cairo_fibers_queue((zend_fiber *)Z_OBJ_P(fiber));
 }
 
+// Lets go of the fibers that hand-offs resumed since mark, the last first.
+// In PHP's main context, where the loop let go of each fiber it resumed: a
+// fiber's end can run PHP code.
+static zend_always_inline void handed_drop(uint32_t mark)
+{
+	while (handed_count > mark) {
+		handed_count--;
+		obj_drop(&handed[handed_count]);
+	}
+}
+
+// The loop of cairo_run_ready(): until max fibers were resumed, by it or by
+// a fiber that handed on, the ring is empty or an exception is on its way.
+static zend_never_inline void run_ready(zend_long max, uint32_t mark)
+{
+	while (max > 0 && ready_len > 0) {
+		OWN_OBJ(next);  // with the ring's reference
+		obj_move(&next, &list_at(&ready, ready_head));
+		ready_head = (ready_head + 1) & (list_count(&ready) - 1);
+		ready_len--;
+		max--;
+		zend_fiber *fiber = (zend_fiber *)obj_of(&next);
+		if (EXPECTED(suspended(fiber))) {
+			OWN_VAL(ret);
+			uint32_t may = max > CAIRO_HANDED_MAX ? CAIRO_HANDED_MAX : (uint32_t)max;
+			handoffs_left = may;
+			cairo_loop_resumes();
+			cairo_fiber_resume(fiber, NULL, val_of(&ret));
+			max -= may - handoffs_left;  // those that were handed to count as this call's
+			handoffs_left = 0;
+		}
+		obj_drop(&next);  // before the look below: a fiber's end can throw
+		handed_drop(mark);
+		if (UNEXPECTED(EG(exception) != NULL)) {
+			return;
+		}
+	}
+}
+
 // cairo_run_ready(int $max): bool
 // Resumes the fibers that are ready, in the order they became so, $max of
 // them at most, and says whether none is left. A fiber that is not
@@ -569,21 +723,23 @@ PHP_FUNCTION(cairo_run_ready)
 	if (max > 0 && ready_len > 0 && !cairo_fiber_may_switch()) {
 		RETURN_THROWS();
 	}
-	while (max-- > 0 && ready_len > 0) {
-		OWN_OBJ(next);  // with the ring's reference
-		obj_move(&next, &list_at(&ready, ready_head));
-		ready_head = (ready_head + 1) & (list_count(&ready) - 1);
-		ready_len--;
-		zend_fiber *fiber = (zend_fiber *)obj_of(&next);
-		if (EXPECTED(suspended(fiber))) {
-			OWN_VAL(ret);
-			cairo_loop_resumes();
-			cairo_fiber_resume(fiber, NULL, val_of(&ret));
-		}
-		obj_drop(&next);  // before the look below: a fiber's end can throw
-		if (UNEXPECTED(EG(exception) != NULL)) {
-			RETURN_THROWS();
-		}
+	// What a call inside this one left (the loop run from a fiber's own
+	// stack, Scheduler::drive()) is that call's again when this one is over.
+	uint32_t outer = handoffs_left, mark = handed_count;
+	zend_try {
+		run_ready(max, mark);
+	} zend_catch {
+		// A fatal error in one of the fibers. PHP code still runs on the
+		// thread (shutdown functions), and no fiber hands on for a loop
+		// that is gone. Nothing is let go of: the memory goes as it is.
+		request_forget(handoffs_left);
+		request_forget(handed);
+		request_forget(handed_count);
+		zend_bailout();
+	} zend_end_try();
+	handoffs_left = outer;
+	if (UNEXPECTED(EG(exception) != NULL)) {
+		RETURN_THROWS();
 	}
 	RETURN_BOOL(ready_len == 0);
 }
@@ -626,9 +782,11 @@ void cairo_fibers_shutdown(void)
 		ready_head = (ready_head + 1) & (list_count(&ready) - 1);
 		ready_len--;
 	}
+	handed_drop(0);
 	release_orphans();
 	list_drop(&idle);
 	list_drop(&ready);
+	request_forget(handoffs_left);
 	request_forget(idle_low);
 	request_forget(trim_at);
 	request_forget(ready_head);

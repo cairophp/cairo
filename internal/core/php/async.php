@@ -63,7 +63,7 @@ namespace Cairo {
             $fiber = \Fiber::getCurrent();
             if ($fiber !== null) {
                 $task->waiters[] = $fiber;
-                \Fiber::suspend();
+                \cairo_suspend();
             } elseif (Scheduler::onStack()) {
                 Scheduler::instance()->drive(static fn (): bool => $task->done);
             } else {

@@ -306,6 +306,18 @@ static long g_dup3(void)
 	return rc;
 }
 
+static long g_socketpair(void)
+{
+	CALL(int, socketpair, int, int, int, int *)
+	int pair[2];
+	long rc = told(socketpair_(AF_UNIX, SOCK_STREAM, 0, pair));
+	if (rc == 0) {
+		close(pair[0]);
+		close(pair[1]);
+	}
+	return rc;
+}
+
 static long g_fstat(void)
 {
 	CALL(int, fstat, int, struct stat *)
@@ -658,7 +670,7 @@ static const struct {
 	{"recvmsg", g_recvmsg},
 	{"write", g_write}, {"writev", g_writev}, {"send", g_send}, {"sendto", g_sendto}, {"sendmsg", g_sendmsg},
 	{"connect", g_connect}, {"accept", g_accept}, {"accept4", g_accept4},
-	{"close", g_close}, {"dup2", g_dup2}, {"dup3", g_dup3}, {"fstat", g_fstat},
+	{"close", g_close}, {"dup2", g_dup2}, {"dup3", g_dup3}, {"fstat", g_fstat}, {"socketpair", g_socketpair},
 	{"fcntl", g_fcntl}, {"fcntl64", g_fcntl64},
 	{"flock", g_flock}, {"lockf", g_lockf}, {"lockf64", g_lockf64},
 	{"fsync", g_fsync}, {"fdatasync", g_fdatasync},

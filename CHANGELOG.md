@@ -99,6 +99,11 @@ change the PHP API; patch versions do not.
   time could leave that mark on one of them for good, and waits of that
   fiber that have nothing to do with PostgreSQL were then treated as
   libpq's. The thread now keeps a list of the fibers that are inside.
+- **`Cairo\Net\dial()` checks a TLS server with php.ini's authorities.**
+  Where its options name no `cafile` and no `capath`, a `tls` dial takes
+  php.ini's `openssl.cafile` and `openssl.capath`, as a stream of PHP's
+  does. It took the system's authorities alone, so an app that trusts a CA
+  of its own through php.ini could not reach its servers with `dial()`.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

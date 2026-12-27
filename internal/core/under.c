@@ -69,6 +69,15 @@ int64_t cairo_under_deadline(zend_object *context)
 	return Z_TYPE_P(tick) == IS_LONG ? Z_LVAL_P(tick) : INT64_MAX;
 }
 
+zend_object *cairo_under_above(zend_object *context)
+{
+	if (!readable(context)) {
+		return NULL;
+	}
+	const zval *parent = OBJ_PROP(context, at.parent);
+	return Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
+}
+
 bool cairo_under_throw_ended(zend_object *context)
 {
 	OWN_VAL(how);

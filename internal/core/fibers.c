@@ -14,6 +14,7 @@
 #include "fibers.h"
 #include "giveway.h"
 #include "loop.h"
+#include "sync_semaphore.h"
 #include "worlds.h"
 #include "own.h"
 
@@ -286,6 +287,7 @@ static void release_orphans(void)
 	while (orphans != NULL) {
 		cairo_fiber_data *d = orphans;
 		orphans = d->orphan;
+		cairo_semaphore_task_ended(d->context);
 		OWN_OBJ(context);  // let go of at the end of the turn: that can run PHP code, which finds the list in order
 		obj_move(&context, &d->context);
 		cairo_fiber_data_free(d);
@@ -308,6 +310,9 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 	cairo_fiber_data *d = context != NULL ? cairo_fiber_data_for(ctx) : cairo_fiber_data_of(ctx);
 	if (d == NULL) {
 		return;  // nothing to take off, or no memory: the fiber stays bound to none
+	}
+	if (d->context != NULL && d->context != context) {
+		cairo_semaphore_task_ended(d->context);  // before the fiber lets go of it
 	}
 	if (context != NULL) {
 		obj_share(&d->context, context);
@@ -332,6 +337,12 @@ zend_fiber_context *cairo_fiber_owner_of(zend_fiber_context *ctx)
 zend_fiber_context *cairo_fiber_owner(void)
 {
 	return cairo_fiber_owner_of(EG(current_fiber_context));
+}
+
+zend_object *cairo_fiber_own(void)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	return owner != NULL ? bound_to(owner) : NULL;
 }
 
 bool cairo_fiber_parks(void)

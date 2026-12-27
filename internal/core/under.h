@@ -44,6 +44,10 @@ bool cairo_under_has_ended(const cairo_under *u);
 int64_t cairo_under_now(void);
 int64_t cairo_under_deadline(zend_object *context);
 
+// The context that context was derived from: NULL for one that has none,
+// and for an object that is no Cairo\Context.
+zend_object *cairo_under_above(zend_object *context);
+
 // Throws what a wait under context throws when it has ended: false, with
 // nothing thrown, when it has not.
 bool cairo_under_throw_ended(zend_object *context);

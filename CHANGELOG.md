@@ -119,6 +119,15 @@ change the PHP API; patch versions do not.
   now made again for the time that is left, as under PHP, where those
   signals are ignored. A signal that the script handles and PHP's own
   timer (`max_execution_time`) end a wait as before.
+- **A gRPC client shows the certificate that its files hold now.** A
+  `Cairo\Grpc\Client` keeps its connection for the life of the server, and
+  the files of its `tls` option (`cafile`, `cert`, `key`) were read when the
+  connection was made. They are now read for each handshake, so a
+  certificate that was renewed, or an authority that was replaced, is the
+  next handshake's with no restart. The connections that a server keeps
+  for its clients are bounded too: at 1,024, a new target takes the place
+  of connections that have had no call for half an hour, and is refused
+  with UNAVAILABLE when there is none.
 - **A script's answer has its status whether or not it streams.** An
   answer that is sent as it is written (`flush()`, or more than 1 MiB of
   output) took only a status from 200 to 599: with any other, a script

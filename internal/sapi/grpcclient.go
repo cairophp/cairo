@@ -4,19 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -27,7 +21,6 @@ import (
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/grpcserver"
-	"github.com/cairophp/cairo/internal/telemetry"
 	"github.com/cairophp/cairo/internal/wire"
 )
 
@@ -69,14 +62,7 @@ type grpcCallRequest struct {
 	TLS         grpcClientTLS       `json:"tls"`
 }
 
-type grpcConnKey struct {
-	target string
-	tls    grpcClientTLS
-}
-
 var (
-	grpcConnsMu sync.Mutex
-	grpcConns   = map[grpcConnKey]*grpc.ClientConn{}
 	grpcFilesMu sync.Mutex
 	grpcFiles   = map[string]*protoregistry.Files{}
 	grpcMethods sync.Map // grpcMethodKey -> *grpcMethod
@@ -92,51 +78,6 @@ type grpcMethod struct {
 }
 
 type grpcMethodKey struct{ protos, descriptors, method string }
-
-func grpcConn(target string, o grpcClientTLS) (*grpc.ClientConn, error) {
-	key := grpcConnKey{target, o}
-	grpcConnsMu.Lock()
-	defer grpcConnsMu.Unlock()
-	if c, ok := grpcConns[key]; ok {
-		return c, nil
-	}
-	creds := insecure.NewCredentials()
-	if o.Enabled {
-		cfg := &tls.Config{ServerName: o.ServerName, InsecureSkipVerify: !o.Verify}
-		if o.CAFile != "" {
-			pem, err := os.ReadFile(o.CAFile)
-			if err != nil {
-				return nil, fmt.Errorf("cafile: %w", err)
-			}
-			cfg.RootCAs = x509.NewCertPool()
-			if !cfg.RootCAs.AppendCertsFromPEM(pem) {
-				return nil, errors.New("cafile holds no PEM certificates")
-			}
-		}
-		if o.Cert != "" {
-			k := o.Key
-			if k == "" {
-				k = o.Cert
-			}
-			cert, err := tls.LoadX509KeyPair(o.Cert, k)
-			if err != nil {
-				return nil, fmt.Errorf("client certificate: %w", err)
-			}
-			cfg.Certificates = []tls.Certificate{cert}
-		}
-		creds = credentials.NewTLS(cfg)
-	}
-	// Requests and replies are frames: the bytes grpcserver.Message made
-	// and reads.
-	frames := grpc.WithDefaultCallOptions(grpc.ForceCodecV2(grpcserver.NewCodec()))
-	opts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds), frames}, telemetry.GRPCClient()...)
-	c, err := grpc.NewClient(target, opts...)
-	if err != nil {
-		return nil, err
-	}
-	grpcConns[key] = c
-	return c, nil
-}
 
 // grpcRegistry returns the descriptors for a call, compiled once per set of
 // .proto files or descriptor set.

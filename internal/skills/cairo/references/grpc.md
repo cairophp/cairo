@@ -96,6 +96,7 @@ use Inventory\V1\{GetItemRequest, InventoryClient, ListItemsRequest};
 // Build once in server.php (connections are shared across requests and threads).
 $inventory = new InventoryClient(getenv('INVENTORY_ADDR') ?: 'localhost:9000', ['timeout' => 2]);
 // TLS: ['tls' => true] or ['tls' => ['cafile' => ..., 'cert' => ..., 'key' => ..., 'server_name' => ...]]
+// (the files are read at each handshake: a renewed certificate needs no restart)
 
 $item = $inventory->GetItem(new GetItemRequest(sku: 'MUG-01'), ['timeout' => 0.5, 'metadata' => ['x-trace' => $id]]);
 foreach ($inventory->ListItems(new ListItemsRequest(minStock: 1)) as $item) { /* ... */ }

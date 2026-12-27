@@ -84,6 +84,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A shutdown function of `cairo php` reads the script's globals after a
+  fatal error.** A script's global variables are kept with the code that
+  runs, and a fatal error ends that code where it is: the command now
+  moves them into the table of globals first, whether the error was in the
+  script, in a file it included or in the code of `-r`, so a shutdown
+  function (a framework's report of the error) reads them as the script
+  left them and the command ends with status 255, as under PHP.
 - **Code that runs while a PHP request shuts down after a fatal error finds
   its thread in order.** A fatal error ends the PHP request of its thread,
   and code still runs until that request has ended: the close of a stream

@@ -36,6 +36,7 @@
 #include "module.h"
 #include "sighandlers.h"
 #include "_cgo_export.h"
+#include "tsrm_cache.h"
 #include "own.h"
 
 #define CLI_STDIN_NAME "Standard input code"
@@ -397,6 +398,7 @@ static int cli_run(cairo_cli_options *o)
 	signal(SIGPIPE, SIG_IGN);
 #ifdef ZTS
 	php_tsrm_startup();
+	cairo_tsrm_cache_set();
 #endif
 	zend_signal_startup();
 	sapi_startup(&cli_module);   // clears ini_entries; set them after
@@ -433,6 +435,7 @@ static int cli_run(cairo_cli_options *o)
 	sapi_shutdown();
 #ifdef ZTS
 	tsrm_shutdown();
+	cairo_tsrm_cache_forget();
 #endif
 	return status;
 }

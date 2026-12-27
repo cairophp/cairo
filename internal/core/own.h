@@ -57,7 +57,7 @@
 
 // A place takes a pointer that is its own to free only from a function that
 // was said to return one. MAKES_STR(fn), FILLS_STR(fn), MAKES_LIBC(fn),
-// FILLS_LIBC(fn), MAKES_MEM(fn) and MAKES_OBJ(fn) say it, once for a
+// MAKES_LIBC_ONE(fn), FILLS_LIBC(fn), MAKES_MEM(fn) and MAKES_OBJ(fn) say it, once for a
 // function, and the words that take such a pointer name the function: with
 // no such line for it, the name below is not declared and the compiler stops
 // there. PHP's own are said here; a file says it of a function of Go's it
@@ -67,6 +67,7 @@
 #define MAKES_STR(fn) enum { MAKES_STR_was_not_said_of_##fn = 1 }
 #define FILLS_STR(fn) enum { FILLS_STR_was_not_said_of_##fn = 1 }
 #define MAKES_LIBC(fn) enum { MAKES_LIBC_was_not_said_of_##fn = 1 }
+#define MAKES_LIBC_ONE(fn) enum { MAKES_LIBC_ONE_was_not_said_of_##fn = 1 }
 #define MAKES_OBJ(fn) enum { MAKES_OBJ_was_not_said_of_##fn = 1 }
 #define MAKES_MEM(fn) enum { MAKES_MEM_was_not_said_of_##fn = 1 }
 #define FILLS_LIBC(fn) enum { FILLS_LIBC_was_not_said_of_##fn = 1 }

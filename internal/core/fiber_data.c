@@ -12,6 +12,7 @@
 #include "fiber_local.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "own.h"
 
 int cairo_reserved = -1;
 
@@ -29,7 +30,10 @@ cairo_fiber_data *cairo_fiber_data_make(zend_fiber_context *ctx)
 	} else {
 		// Not the request's memory: made inside a fiber switch, where an
 		// allocation that passes memory_limit could not raise its error.
-		d = calloc(1, sizeof(*d));
+		// PHP's pointer keeps it, or nothing when there was no memory.
+		OWN_LIBC_ONE(cairo_fiber_data, made);
+		libc_one(made);
+		libc_give(d, made);
 	}
 	ctx->reserved[cairo_reserved] = d;
 	return d;
@@ -48,13 +52,25 @@ static void fiber_destroyed(zend_fiber_context *ctx)
 	cairo_fiber_output_destroyed(d);
 	ctx->reserved[cairo_reserved] = NULL;
 	if (d != &main_data && !cairo_fiber_context_destroyed(d)) {
-		free(d);
+		cairo_fiber_data_free(d);
 	}
 }
 
+static cairo_fiber_data *given(cairo_fiber_data *d)
+{
+	return d;
+}
+// unsafe: a fiber's data is made by cairo_fiber_data_make() alone, which
+// gives it to PHP's reserved pointer, and fiber_destroyed() alone takes it
+// out of there. Whoever calls cairo_fiber_data_free() has taken it out of
+// where it was kept: fiber_destroyed() out of that pointer, and fibers.c,
+// which keeps the data of a fiber that was still bound, out of its list.
+MAKES_LIBC_ONE(given);
+
 void cairo_fiber_data_free(cairo_fiber_data *d)
 {
-	free(d);
+	OWN_LIBC_ONE(cairo_fiber_data, gone);
+	libc_one_new(gone, given, d);
 }
 
 int cairo_reserved_pointer(void)

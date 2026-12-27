@@ -101,6 +101,19 @@ change the PHP API; patch versions do not.
   (`cairo-runtime-*`) and removes it when it stops. A start that failed, on
   a server file that throws or an address that is in use, left the folder
   there, one for each try.
+- **A setting that code sets and puts back stays with its block under
+  time slices.** A library sets something of the thread's (`ini_set()`,
+  `libxml_use_internal_errors()`, `mb_internal_encoding()`, `bcscale()`,
+  `date_default_timezone_set()`, `setlocale()`, a seed, the collector's
+  switch), works without waiting and puts back what it found. A slice that
+  ended inside such a block let another request find the block's value as
+  the one to put back, and the thread kept it. A fiber that changed one of
+  these now keeps its turn until it waits, as it does with no slices. A
+  call that sets the value that is already there keeps no turn where the
+  function tells (`ini_set()`, `set_include_path()`, `bcscale()`,
+  `libxml_use_internal_errors()`). A request that changes a setting and
+  then computes for long is not sliced until its next wait:
+  `Cairo\sleep(0)` after the block gives the turn back.
 - **A start removes the folders of servers that ended without stopping.**
   A server that is killed or crashes removes nothing, so each left its
   `cairo-runtime-*` folder (51 files) in the temporary directory. A server

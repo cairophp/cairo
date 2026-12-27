@@ -208,8 +208,11 @@ Counter::$value = $n + cost();
 - PHP's last error of a call (`error_get_last()`, `json_last_error()`,
   `preg_last_error()`, `libxml_get_errors()`, `openssl_error_string()`,
   `DateTime::getLastErrors()`)
-  goes with the fiber when its slice ends; settings (`bcscale()`, the time
-  zone, `libxml_use_internal_errors()`) stay the thread's. A persistent connection (`pfsockopen()`) is
+  goes with the fiber when its slice ends; settings (`ini_set()`, `bcscale()`, the time
+  zone, `libxml_use_internal_errors()`, `mb_internal_encoding()`, `setlocale()`) stay the thread's,
+  and a fiber that changed one is not sliced until it waits, so a block that sets one, computes and
+  puts it back runs in one piece. After such a block, code that goes on computing for long calls
+  `Cairo\sleep(0)` to be sliced again. A persistent connection (`pfsockopen()`) is
   the fiber's from a read or a write until it waits elsewhere.
 - A task that `async()` starts runs at once, on the slice of the code that
   started it. A slice can end inside the new task, which then gives way

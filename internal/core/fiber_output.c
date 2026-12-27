@@ -85,10 +85,18 @@ static zend_never_inline void taken(cairo_fiber_data *d)
 static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 {
 	(void)from;
-	// A fiber that the app made itself (new Fiber) writes into the buffers
-	// of the code that resumed it, as a function it called would.
-	if (!apart || to == owner || (to != EG(main_fiber_context) && !cairo_fiber_bound(to))) {
+	if (!apart || to == owner) {
 		return;
+	}
+	// A fiber that the app made itself (new Fiber) writes into the buffers
+	// of the code that resumed it, as a function it called would. Those are
+	// not always the ones PHP has: a task that the fiber started ran in
+	// between, with its own.
+	if (to != EG(main_fiber_context) && !cairo_fiber_bound(to)) {
+		to = cairo_fiber_owner_of(to);
+		if (to == NULL || to == owner || (to != EG(main_fiber_context) && !cairo_fiber_bound(to))) {
+			return;
+		}
 	}
 	if (UNEXPECTED(OG(active) != NULL)) {
 		left_open();

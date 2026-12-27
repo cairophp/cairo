@@ -84,6 +84,39 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A task that is started after its request has the request's values.** A
+  task that goes on after its request (`withoutCancel()`) and then starts a
+  task with `async()` had that one run with the values `server.php` set, and
+  each such task left a set of values in the thread's memory until the
+  thread ended. The new task now runs with the request-local statics and
+  ini settings of its request, which go when the last of its tasks has.
+- **A request-local static that is registered from a destructor after a
+  request is refused.** `RequestLocal::register()` and a request-local ini
+  setting are for before the thread's first request. A registration is now
+  refused for as long as the values of any request exist: also once the
+  request has ended, while a task of it still runs or its values are being
+  let go of (a destructor that registers).
+- **A call that fails once its deadline has passed throws the deadline's
+  exception.** A deadline is kept by more than one timer: the context's
+  own in Go, a connection's, and PHP's for a handler that Go or Rust
+  called. When one of the others failed a call a moment before the
+  context's own timer, PHP got the call's error (a `Cairo\NativeException`
+  for a native function whose handler was ended) where it now gets
+  `Cairo\Context\DeadlineExceeded` whichever timer was first.
+- **A fiber of the app's own writes into its handler's output buffers after
+  it started a task.** A fiber that a handler makes itself (`new Fiber`)
+  echoes into the buffers of the code that resumed it. In fiber mode that
+  holds after the fiber called `Cairo\async()` too: the task runs with
+  buffers of its own, and the handler's are PHP's again when the fiber goes
+  on. A buffer that such a fiber leaves open ends with its request.
+- **The report of a shared connection names the code that an object went
+  in.** A listed extension's object can wait as it is freed (a connection
+  that says goodbye), from wherever its last reference went. When another
+  fiber of the thread waits on the same connection just then, the server
+  writes its warning ("two fibers of a PHP thread wait on one connection")
+  with the function of the app that let the object go, or `(no function)`
+  for a file's own code, and with no extension, and the wait is refused
+  with its exception, as one inside a function of the extension is.
 - **Reading the umask sets nothing.** The umask is the process's, so every
   PHP thread has the same one, and the system has no call that only reads
   it. `umask()` with no argument, and the mode that `move_uploaded_file()`

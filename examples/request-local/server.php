@@ -24,6 +24,9 @@ final class Tenant
     /** @var list<string> */
     public static array $features = ['search', 'billing'];
 
+    /** @var list<string> the thread's own: what the tasks of /late read */
+    public static array $late = [];
+
     /** @return list<string> */
     public static function seen(string $name): array
     {
@@ -131,5 +134,19 @@ $http->get('/fiber', function (Request $req): Response {
     $fiber->resume();
     return Response::json(['tenant' => Tenant::$current, 'env' => getenv('TENANT')]);
 });
+
+// A task that goes on after its request, and starts a task of its own once
+// the request is over: both still run with the request's values.
+$http->get('/late', function (Request $req): Response {
+    Tenant::$current = (string) $req->query('name');
+    async(static function (): void {
+        Cairo\Context::current()->withoutCancel(5.0)->run(static function (): void {
+            sleep(0.05);
+            Tenant::$late[] = Tenant::$current . ', ' . await(async(static fn (): string => Tenant::$current));
+        });
+    });
+    return Response::text('ok');
+});
+$http->get('/late/read', fn (): Response => Response::json(Tenant::$late));
 
 return $app;

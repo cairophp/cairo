@@ -41,6 +41,8 @@
 
 typedef struct cairo_local_store {
 	uint32_t refs;
+	bool ended;         // its request is over: fibers alone hold it, and the last takes it out of cairo_requests
+	zend_long request;  // its key there
 	LIST(zval) values;  // one per slot; UNDEF while its request runs
 	// What each registered ini setting was when the request last ran (NULL:
 	// what PHP started the thread with), read when another request ran next.
@@ -54,11 +56,12 @@ typedef struct cairo_local_store {
 // of every store: a store is made once the slots are.
 REQUEST_LIST(zval *, cairo_slots);  // the static properties
 REQUEST_LIST(zend_property_info *, cairo_slot_infos);  // their declarations, for their types
-static __thread HashTable cairo_requests;  // request id -> its store, until cairo_local_end()
+static __thread HashTable cairo_requests;  // request id -> its store, until the request is over and no fiber has it
 REQUEST_FLAG(cairo_requests_init);
 REQUEST_STRUCTS(cairo_local_store, cairo_boot, 1);
 REQUEST_PTR(cairo_local_store *, cairo_live);  // whose values are in the slots; NULL: the boot store
 REQUEST_PTR(cairo_local_store *, cairo_dead);  // unreferenced, freed at the next safe point
+REQUEST_PTR(uint32_t, cairo_stores);  // the stores that requests have, until each is freed
 REQUEST_STRUCTS(zend_ini_entry *, cairo_inis, CAIRO_LOCAL_INI_MAX);  // the registered ini settings
 REQUEST_PTR(uint32_t, cairo_ini_count);
 REQUEST_PTR(cairo_local_store *, cairo_ini_live);  // whose settings PHP has now; NULL: nobody's that still runs
@@ -415,8 +418,9 @@ static zend_never_inline void cairo_dead_freed(void)
 		cairo_local_store *s = cairo_dead;
 		cairo_dead = s->next_dead;
 		cairo_ini_free(s);
-		cairo_values_free(s);
+		cairo_values_free(s);  // can run a destructor: s counts until its values are gone
 		mem_drop(s);
+		cairo_stores--;
 	}
 }
 
@@ -432,6 +436,9 @@ static void cairo_release(cairo_local_store *s)
 	if (s == NULL || --s->refs > 0) {
 		return;
 	}
+	if (s->ended) {
+		zend_hash_index_del(&cairo_requests, (zend_ulong)s->request);  // the last fiber of a request that is over
+	}
 	if (s == cairo_live) {
 		return;  // its values are in the slots: queued when the switch moves them out
 	}
@@ -445,6 +452,7 @@ static zend_never_inline cairo_local_store *cairo_new_store(void)
 	mem_new_zeroed(made, 1);
 	cairo_local_store *s = &mem_at(made, 0);
 	s->refs = 1;
+	cairo_stores++;
 	uint32_t count = list_count(&cairo_slots);
 	list_reserve(&s->values, count);
 	zval none;
@@ -570,11 +578,14 @@ bool cairo_local_has(const zval *slot)
 	return false;
 }
 
-// Whether the thread has served no request yet: a slot or a setting that
-// came later would be missing in the stores of the requests under way.
+// Whether no request has a store: a slot or a setting that came later
+// would be missing in the stores there are. That is a request under way,
+// one that ended and whose task still runs, and one whose values are being
+// let go of just now, by a destructor that asks.
 static bool cairo_local_open(void)
 {
-	return cairo_live == NULL && !(cairo_requests_init && zend_hash_num_elements(&cairo_requests) > 0);
+	cairo_free_dead();
+	return cairo_stores == 0;
 }
 
 static void cairo_requests_table(void)
@@ -704,6 +715,7 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 		s = zend_hash_index_find_ptr(&cairo_requests, (zend_ulong)request);
 		if (s == NULL) {
 			s = cairo_new_store();  // the request's reference
+			s->request = request;
 			zend_hash_index_add_new_ptr(&cairo_requests, (zend_ulong)request, s);
 		}
 		s->refs++;  // the fiber's
@@ -740,9 +752,12 @@ PHP_FUNCTION(cairo_local_end)
 	if (!cairo_requests_init) {
 		return;
 	}
+	// The request's reference goes. A task that runs on has its own, and
+	// the store stays the request's for the fibers that such a task binds
+	// to it later (a task it starts), until the last of them lets go.
 	cairo_local_store *s = zend_hash_index_find_ptr(&cairo_requests, (zend_ulong)request);
-	if (s != NULL) {
-		zend_hash_index_del(&cairo_requests, (zend_ulong)request);
+	if (s != NULL && !s->ended) {
+		s->ended = true;
 		cairo_release(s);
 	}
 	cairo_free_dead();
@@ -785,7 +800,9 @@ void cairo_local_shutdown(void)
 	}
 	cairo_local_store *s;
 	EACH_PTR(&cairo_requests, s) {
-		cairo_release(s);  // a request that did not end
+		if (!s->ended) {
+			cairo_release(s);  // a request that did not end
+		}
 	}
 	table_end(&cairo_requests);
 	cairo_free_dead();
@@ -794,6 +811,7 @@ void cairo_local_shutdown(void)
 		list_drop(&cairo_live->values);  // they are in the slots
 		mem_drop(cairo_live);
 	}
+	request_forget(cairo_stores);
 	cairo_ini_free(cairo_boot);
 	cairo_values_free(cairo_boot);  // the boot values, when a request's are in the slots
 	list_drop(&cairo_slots);

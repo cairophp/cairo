@@ -101,10 +101,22 @@ func (e *Engine) perform(o operation) (res any, failed string) {
 	switch {
 	case o.ctx.Err() != nil:
 		return nil, CtxError(o.ctx)
+	case err != nil && pastDeadline(o.ctx):
+		return nil, "deadline_exceeded"
 	case err != nil:
 		return nil, err.Error()
 	}
 	return res, ""
+}
+
+// pastDeadline is whether ctx's deadline has passed by the clock. A
+// deadline has more than one timer: ctx's own, and those of whoever was
+// given the same time (a connection's, the PHP code a handler runs). One of
+// those can fail an operation before ctx itself says that it ended, and
+// that failure is the deadline's all the same.
+func pastDeadline(ctx context.Context) bool {
+	at, has := ctx.Deadline()
+	return has && !time.Now().Before(at)
 }
 
 // Panicked is what PHP is told of a call into Go named op that panicked

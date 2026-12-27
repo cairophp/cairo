@@ -772,16 +772,24 @@ int64_t nb_watch_begin(void)
 	return cairo_mono_ns();
 }
 
-// The function of an extension that is running, and its name for a report.
-static const zend_function *running(char *name, size_t size)
+// What runs, by its name for a report, and the extension it is of. A wait
+// of a listed extension need not be inside one of its functions: an object's
+// free handler runs from wherever the last reference went, which is PHP code
+// of the app, a file's own code (no name) or no code at all (the request's
+// end). Such code has no extension: "".
+static const char *running(char *name, size_t size)
 {
-	const zend_function *fn = EG(current_execute_data)->func;
-	if (fn->common.scope != NULL) {
+	const zend_execute_data *ex = EG(current_execute_data);
+	const zend_function *fn = ex != NULL ? ex->func : NULL;
+	if (fn == NULL || fn->common.function_name == NULL) {
+		snprintf(name, size, "(no function)");
+	} else if (fn->common.scope != NULL) {
 		snprintf(name, size, "%s::%s", ZSTR_VAL(fn->common.scope->name), ZSTR_VAL(fn->common.function_name));
 	} else {
 		snprintf(name, size, "%s", ZSTR_VAL(fn->common.function_name));
 	}
-	return fn;
+	bool of_extension = fn != NULL && fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module != NULL;
+	return of_extension ? fn->internal_function.module->name : "";
 }
 
 void nb_watch_end(int64_t began, const char *call)
@@ -792,8 +800,8 @@ void nb_watch_end(int64_t began, const char *call)
 	}
 	int saved = errno;
 	char name[160];
-	const zend_function *fn = running(name, sizeof(name));
-	goNonblockBlocked(for_go(fn->internal_function.module->name), name, for_go(call), (long)(ns / 1000000));
+	const char *extension = running(name, sizeof(name));
+	goNonblockBlocked(for_go(extension), name, for_go(call), (long)(ns / 1000000));
 	errno = saved;
 }
 
@@ -801,8 +809,8 @@ void nb_report_shared(void)
 {
 	int saved = errno;
 	char name[160];
-	const zend_function *fn = running(name, sizeof(name));
-	goNonblockShared(for_go(fn->internal_function.module->name), name);
+	const char *extension = running(name, sizeof(name));
+	goNonblockShared(for_go(extension), name);
 	errno = saved;
 }
 

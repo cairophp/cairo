@@ -56,6 +56,10 @@ bool cairo_fiber_bound(const zend_fiber_context *ctx);
 // function it called would, and so does that one's deadline.
 zend_fiber_context *cairo_fiber_owner(void);
 
+// The same for ctx, which need not run: at a fiber switch, the fiber that
+// is switched to (PHP has named its caller by then).
+zend_fiber_context *cairo_fiber_owner_of(zend_fiber_context *ctx);
+
 // Queues fiber, which is suspended, for cairo_run_ready() to resume; and
 // how many fibers are queued.
 void cairo_fibers_queue(zend_fiber *fiber);

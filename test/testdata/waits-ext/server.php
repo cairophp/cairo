@@ -79,6 +79,32 @@ $http->get('/closed', function (Request $req): Response {
     return Response::json(['poll' => await($waiter), 'closed' => $closed, 'took' => (hrtime(true) - $start) / 1e9]);
 });
 
+// A connection to ?addr= that goes, and says its goodbye, while a task of
+// the same request waits on its descriptor: two fibers on one connection,
+// which the server reports and refuses the second of. ?from= says where the
+// last reference goes: `function` in this handler, `file` in the top-level
+// code of a file.
+$http->get('/farewell/shared', function (Request $req): Response {
+    [$ip, $port] = explode(':', (string) $req->query('addr'));
+    $connection = new WaitsFarewell($ip, (int) $port);
+    $fd = $connection->fd();
+    $beside = async(static fn (): int => waits_poll_fd($fd, 300));
+    Cairo\sleep(0.05);
+    $refused = null;
+    try {
+        if ($req->query('from') === 'file') {
+            $GLOBALS['parting'] = $connection;
+            unset($connection);
+            require __DIR__ . '/part.inc';
+        } else {
+            unset($connection);
+        }
+    } catch (RuntimeException $e) {
+        $refused = $e->getMessage();
+    }
+    return Response::json(['refused' => $refused, 'beside' => await($beside)]);
+});
+
 // ?n= fibers that each connect to ?addr= and let the connection go, which
 // says goodbye and waits for the server's answer: at the end of the
 // function, or with ?thrown=1 while it unwinds. ?sub=1: of a class of the

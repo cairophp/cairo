@@ -5,6 +5,7 @@
 #include <php.h>
 
 #include "go_paths.h"
+#include "tls_options.h"
 #include "own.h"
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_tls_paths, 0, 1, IS_ARRAY, 0)
@@ -102,7 +103,8 @@ void cairo_tls_paths(zval *options, bool warns)
 
 // cairo_tls_paths(array $options): array
 // The options of a TLS client as Cairo's own PHP code hands them to Go,
-// with their file names made what Go must be given (cairo_tls_paths()).
+// with php.ini's authorities where they name none, as a stream's have
+// them, and their file names made what Go must be given (cairo_tls_paths()).
 // It warns of nothing: its caller throws what Go answers to "refused".
 static PHP_FUNCTION(cairo_tls_paths)
 {
@@ -113,6 +115,7 @@ static PHP_FUNCTION(cairo_tls_paths)
 	OWN_ARR(copy);
 	arr_copy(&copy, Z_ARRVAL_P(options));
 	val_set_arr(return_value, &copy);
+	cairo_tls_ini_roots(return_value);
 	cairo_tls_paths(return_value, false);
 }
 

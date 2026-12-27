@@ -25,7 +25,15 @@ static inline int real_ppoll(struct pollfd *fds, nfds_t n, int ms)
 		ts.tv_nsec = (long)(ms % 1000) * 1000000;
 		at = &ts;
 	}
-	return (int)syscall(SYS_ppoll, fds, n, at, NULL, (size_t)(_NSIG / 8));
+	// The system call counts ts down, so a wait that is made again
+	// (nb_again()) has the time that is left.
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_ppoll, fds, n, at, NULL, (size_t)(_NSIG / 8));
+		if (r >= 0 || !nb_again(signals)) {
+			return r;
+		}
+	}
 }
 #define real_read(fd, b, n) ((ssize_t)syscall(SYS_read, fd, b, n))
 #define real_write(fd, b, n) ((ssize_t)syscall(SYS_write, fd, b, n))
@@ -46,15 +54,22 @@ static inline int listed_all(void)
 // inside the extension at the same time: one that takes turns would have
 // to be entered before its library runs, and PHP does not know whose
 // stream it reads until then. 0: nobody's, and the call blocks as usual.
+//
+// A socket pair is a pipe in both directions, which PHP hands to code as
+// two streams (stream_socket_pair(), a 'socket' of proc_open()) and no
+// extension connected: the thread remembers its ends (nb_paired(), until
+// each is closed), and a stream function's call on one goes by the stream
+// function's own flags, fl, as on a pipe.
 void nb_connected(int fd, int entry);
-int nb_owner_flags(int fd);
+void nb_paired(int fd);
+int nb_owner_flags(int fd, int fl);
 
 // What a call on fd goes by: the listed entry, or for a stream function
-// the entry that connected fd.
+// the entry that connected fd, or its own on an end of a socket pair.
 static inline int listed_on(int fd)
 {
 	int fl = nb_listed();
-	return (fl & NB_PIPES) ? nb_owner_flags(fd) : fl;
+	return (fl & NB_PIPES) ? nb_owner_flags(fd, fl) : fl;
 }
 
 // What the thread has seen descriptor fd to be.

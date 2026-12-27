@@ -175,7 +175,9 @@ void cairo_plain_answer_text(int status, const char *text)
 // with (Go cuts a stream that failed).
 static void answer_now(int status)
 {
-	if (stream != 0) {
+	// A stream that could not begin (the status is none that a body follows)
+	// leaves the answer in one piece: the head, and what is still there.
+	if (stream > 0) {
 		send_out();
 		HashTable none;
 		zend_hash_init(&none, 0, NULL, NULL, 0);
@@ -217,7 +219,7 @@ void cairo_plain_answer(void)
 	}
 	answered = true;
 	if (past_deadline()) {
-		if (stream == 0) {
+		if (stream <= 0) {
 			cairo_plain_answer_text(504, "Gateway Timeout\n");   // as Go's own timeout answers
 		} else {
 			answer_now(504);

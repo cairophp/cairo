@@ -180,8 +180,10 @@ bool cairo_thread_went_on(int tid);
 // thread in PHP's own functions: the tick of CLOCK_MONOTONIC, in
 // nanoseconds, at which the deadline of its request passes, so that a hook
 // can end such a wait there. The request is the one on the thread's own
-// stack, or the one whose fiber resumed the fiber that the app made. 0 when
-// there is none, or it has no deadline.
+// stack, or the one whose fiber resumed the fiber that the app made, or the
+// running fiber's own where PHP lets it switch to no other (its collector
+// runs a destructor, before PHP 8.4). 0 when there is none, or it has no
+// deadline.
 int64_t cairo_stack_deadline(void);
 
 // Gives the request that runs outside any fiber its deadline, a tick of

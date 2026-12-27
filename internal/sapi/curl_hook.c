@@ -28,6 +28,7 @@
 #include <curl/curl.h>
 
 #include "curl_hook.h"
+#include "hooks.h"
 #include "own.h"
 
 // In the static binary (scripts/build-static.sh) libcurl is linked in, so the
@@ -390,7 +391,7 @@ static int wait_multi(CURLM *multi, long timeout_ms)
 // itself is no PHP thread and has no PHP state to ask: its calls are curl's own.
 static int in_fiber(void)
 {
-	return tsrm_get_ls_cache() != NULL && EG(active_fiber) != NULL;
+	return tsrm_get_ls_cache() != NULL && cairo_hook_fiber();
 }
 
 CURLcode CAIRO_HOOK(curl_easy_perform)(CURL *easy)

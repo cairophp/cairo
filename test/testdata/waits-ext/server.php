@@ -20,6 +20,29 @@ final class Parting extends WaitsFarewell
 {
 }
 
+/** An object in a cycle, whose destructor calls the extension when PHP's collector frees it. */
+final class CollectedCall
+{
+    private self $cycle;
+
+    public static string $said = '';
+
+    public function __construct()
+    {
+        $this->cycle = $this;
+    }
+
+    public function __destruct()
+    {
+        try {
+            waits_epoll(20);
+            self::$said = 'waited';
+        } catch (Throwable $e) {
+            self::$said = $e::class;
+        }
+    }
+}
+
 $app = new App();
 // CAIRO_NB_LIST=pdo:waits lists the extension's PDO driver alone: the class
 // of PDO::connect()'s objects is the extension's, and would be under its
@@ -53,6 +76,16 @@ $http->get('/epoll', function (Request $req): Response {
     $start = hrtime(true);
     $events = waits_epoll((int) $req->query('ms'));
     return Response::json(['events' => $events, 'waited' => (hrtime(true) - $start) / 1e9]);
+});
+
+// A destructor that the collector runs calls the extension while a task is
+// inside it.
+$http->get('/collected', function (): Response {
+    $inside = async(static fn (): int => waits_epoll(200));
+    new CollectedCall();
+    gc_collect_cycles();
+    await($inside);
+    return Response::text(CollectedCall::$said);
 });
 
 // ?n= fibers that are each inside the extension for ?ms=.

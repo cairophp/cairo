@@ -362,11 +362,14 @@ int64_t cairo_stack_deadline(void)
 		return stack_deadline;
 	}
 	zend_object *context = bound_to(owner);
-	if (owner == EG(current_fiber_context) || context == NULL) {
-		return 0;   // a fiber of the scheduler's parks, and its wait ends with its context
+	// A fiber of the scheduler's parks, and its wait ends with its context:
+	// but not where PHP lets it switch to no other (its collector runs a
+	// destructor, before PHP 8.4), where its waits are the thread's.
+	if (context == NULL || (owner == EG(current_fiber_context) && !zend_fiber_switch_blocked())) {
+		return 0;
 	}
-	// A fiber that the app made, under a request's fiber: the deadline is
-	// in that one's Cairo\Context.
+	// A fiber that the app made, under a request's fiber, or that one
+	// itself: the deadline is in its Cairo\Context.
 	OWN_VAL(tick);
 	zend_call_method_with_0_params(context, context->ce, NULL, "waittick", val_of(&tick));
 	const zval *got = val_of(&tick);

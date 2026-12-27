@@ -284,6 +284,20 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
 	return nb_sendmsg(fd, msg, flags, fl);
 }
 
+// ---- a socket pair ----
+
+// PHP makes one for stream_socket_pair() and for a 'socket' of proc_open(),
+// and its ends are read and written with the stream functions.
+int socketpair(int domain, int type, int protocol, int sv[2])
+{
+	int r = (int)syscall(SYS_socketpair, domain, type, protocol, sv);
+	if (r == 0) {
+		nb_paired(sv[0]);
+		nb_paired(sv[1]);
+	}
+	return r;
+}
+
 // ---- connect and accept ----
 
 int connect(int fd, const struct sockaddr *addr, socklen_t len)

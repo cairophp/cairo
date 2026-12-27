@@ -2,6 +2,8 @@
 #define CAIRO_NONBLOCK_H
 
 #include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "extension.h"
@@ -82,6 +84,25 @@ void nb_watch_end(int64_t began, const char *call);
 		nb_watch_end(nb_began_, call); \
 	} \
 	nb_r_; })
+
+// A wait that holds its thread ends with EINTR when the handler of a signal
+// ran on the thread, and Go has a handler for nearly every signal: it
+// preempts its threads with one (SIGURG), and a child's exit can land on
+// any thread. Under PHP itself those signals are ignored and the wait goes
+// on. So a call that never comes back by itself after a handler (a sleep,
+// poll, select, epoll, a System V queue or semaphore) is made again for the
+// time that is left, unless something of PHP's wants the thread: a signal
+// that the script handles ran here (signals.c counts them), or the VM was
+// asked to interrupt (a deadline, PHP's own timer). nb_again() says so
+// after a call that failed, given the count from before the call; on a
+// thread that is not PHP's it always says no.
+extern __thread volatile sig_atomic_t nb_script_signals;
+bool nb_again(sig_atomic_t before);
+
+// The milliseconds of a wait that is made again: what is left until the
+// time it began with (cairo_mono_ns()), and timeout itself where that
+// counts no time (0, or less for no end).
+int nb_ms_left(int timeout, int64_t until);
 
 // A listed call is about to wait on a descriptor that another fiber of the
 // thread waits on, which is refused: reported with the function that made

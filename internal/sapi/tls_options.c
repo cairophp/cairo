@@ -86,7 +86,7 @@ static bool can_capture(void)
 
 // The authorities of php.ini (openssl.cafile, openssl.capath) where the
 // context names none, each on its own, as ext/openssl takes them.
-static void ini_roots(zval *out)
+void cairo_tls_ini_roots(zval *out)
 {
 	// Not const: PHP before 8.3 takes a setting's name as a char *.
 	static char *const names[][2] = {{"cafile", "openssl.cafile"}, {"capath", "openssl.capath"}};
@@ -207,7 +207,7 @@ static void context_options(php_stream *stream, int method, zval *out)
 void cairo_tls_options(php_stream *stream, int method, zval *out)
 {
 	context_options(stream, method, out);
-	ini_roots(out);
+	cairo_tls_ini_roots(out);
 	// Last, so php.ini's authorities are named as the context's are. It
 	// warns of a name outside open_basedir, as a stream of PHP's does.
 	cairo_tls_paths(out, true);

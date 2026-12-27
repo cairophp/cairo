@@ -144,6 +144,18 @@ static void put_remote(zval *arr)
 	put(arr, "REMOTE_PORT", colon + 1, n - hl - 1);
 }
 
+// How much of a Host header is the host: all before its port. An IPv6
+// address is in brackets, which it keeps, and its colons are no port's.
+static size_t host_name(const char *host, size_t n)
+{
+	const char *end = n > 0 && host[0] == '[' ? memchr(host, ']', n) : NULL;
+	if (end != NULL) {
+		return (size_t)(end - host) + 1;
+	}
+	const char *colon = memchr(host, ':', n);
+	return colon != NULL ? (size_t)(colon - host) : n;
+}
+
 // One request header as CGI names it: HTTP_X_Y, or CONTENT_TYPE and
 // CONTENT_LENGTH as they are, with its values joined by ", ".
 static void put_header(zval *arr, zend_string *name, HashTable *values)
@@ -246,8 +258,7 @@ static void server_vars(zval *arr)
 	}
 	put_remote(arr);
 	v = str(e, "host", &n);
-	const char *colon = memchr(v, ':', n);
-	put(arr, "SERVER_NAME", v, colon != NULL ? (size_t)(colon - v) : n);
+	put(arr, "SERVER_NAME", v, host_name(v, n));
 	if (n > 0) {
 		put(arr, "HTTP_HOST", v, n);   // Go keeps the Host header apart from the others
 	}

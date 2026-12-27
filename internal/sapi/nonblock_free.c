@@ -31,6 +31,7 @@
 #include <zend_fibers.h>
 #include <zend_gc.h>
 
+#include "hooks.h"
 #include "nonblock.h"
 #include "nonblock_each.h"
 #include "nonblock_free.h"
@@ -161,6 +162,11 @@ static int nb_collect(void)
 	int found = collect();
 	collecting--;
 	return found;
+}
+
+bool cairo_hook_collecting(void)
+{
+	return collecting > 0 && (zend_fiber_switch_blocked() || !cairo_fiber_parks());
 }
 
 void nb_free_startup(void)

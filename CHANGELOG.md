@@ -84,6 +84,70 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A destructor that PHP's collector runs can wait.** An object that only
+  the collector frees has its destructor run wherever the collection
+  happens. Before PHP 8.4, PHP lets no fiber switch meanwhile, and a
+  `sleep()`, a read of a socket or a pipe, a connect or a lookup of a name
+  in such a destructor threw `FiberError`; from PHP 8.4 on, a call there of
+  an extension that takes turns threw `LogicException` while another fiber
+  was inside the extension. Such a wait now holds the thread, as the wait of
+  an object that the collector frees does, and ends at the deadline of its
+  context; the call of an extension that takes turns is made without
+  waiting for its turn. Cairo's own waits (`await()`, a channel,
+  `Cairo\sleep()`) still throw there before PHP 8.4, as `Fiber::suspend()`
+  does.
+- **A start that fails leaves no folder behind.** The server writes its
+  own PHP files into a folder of the temporary directory
+  (`cairo-runtime-*`) and removes it when it stops. A start that failed, on
+  a server file that throws or an address that is in use, left the folder
+  there, one for each try.
+- **`SERVER_NAME` of an IPv6 host is the address in its brackets.** For a
+  request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
+  address's first colon (`[2001`). It is the Host header without its port:
+  `[2001:db8::1]`.
+- **`getNotify()` in two fibers at once leaves no mark behind.** While a
+  fiber waits in `getNotify()` of pdo_pgsql, its wait is taken for libpq's
+  and suspends the fiber. Two fibers of a thread that waited at the same
+  time could leave that mark on one of them for good, and waits of that
+  fiber that have nothing to do with PostgreSQL were then treated as
+  libpq's. The thread now keeps a list of the fibers that are inside.
+- **`Cairo\Net\dial()` checks a TLS server with php.ini's authorities.**
+  Where its options name no `cafile` and no `capath`, a `tls` dial takes
+  php.ini's `openssl.cafile` and `openssl.capath`, as a stream of PHP's
+  does. It took the system's authorities alone, so an app that trusts a CA
+  of its own through php.ini could not reach its servers with `dial()`.
+- **A read or a write on a socket pair suspends only its fiber.** The two
+  streams of `stream_socket_pair()` and a `'socket'` of `proc_open()` are
+  read and written with PHP's stream functions (`fread()`, `fgets()`,
+  `fwrite()`, `stream_get_contents()`, `file_put_contents()`), whose waits
+  held the PHP thread: two tasks that talked over a pair waited for each
+  other until the socket's timeout. They wait with the fiber now, as on a
+  pipe, for as long as the stream's own timeout says.
+- **A wait that holds its thread lasts its whole time.** Go's runtime
+  handles nearly every signal and sends its threads one to preempt them,
+  and a handler that runs ends a sleep, a `poll()` or a `select()` of the
+  thread early: `sleep()` returned the seconds that were left,
+  `stream_select()` warned of an interrupted system call. Such a wait is
+  now made again for the time that is left, as under PHP, where those
+  signals are ignored. A signal that the script handles and PHP's own
+  timer (`max_execution_time`) end a wait as before.
+- **A gRPC client shows the certificate that its files hold now.** A
+  `Cairo\Grpc\Client` keeps its connection for the life of the server, and
+  the files of its `tls` option (`cafile`, `cert`, `key`) were read when the
+  connection was made. They are now read for each handshake, so a
+  certificate that was renewed, or an authority that was replaced, is the
+  next handshake's with no restart. The connections that a server keeps
+  for its clients are bounded too: at 1,024, a new target takes the place
+  of connections that have had no call for half an hour, and is refused
+  with UNAVAILABLE when there is none.
+- **A script's answer has its status whether or not it streams.** An
+  answer that is sent as it is written (`flush()`, or more than 1 MiB of
+  output) took only a status from 200 to 599: with any other, a script
+  served as PHP-FPM serves it answered an empty 200, and `flush()` threw
+  in a declared app, where the same answer in one piece went out with its
+  status and body. A stream now has every status that an answer in one
+  piece has, `Response::stream()` too, and a number that is no status is
+  the same 500 either way.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

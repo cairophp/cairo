@@ -288,6 +288,14 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Whatever fails from here on, PHP is shut down: a server that could
+	// not listen leaves no thread and no file of the runtime behind. After
+	// the shutdown below this one finds nothing to do.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), *grace)
+		defer cancel()
+		_ = engine.Shutdown(ctx)
+	}()
 	if engine.Spec().Entry {
 		log.Info("serving scripts with no declaration, as PHP-FPM does", "path", path)
 	}

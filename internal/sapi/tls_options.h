@@ -13,6 +13,10 @@
 // open_basedir, or else named under "refused".
 void cairo_tls_options(php_stream *stream, int method, zval *out);
 
+// Adds the authorities of php.ini (openssl.cafile, openssl.capath) to the
+// options of a TLS client that name none, each on its own.
+void cairo_tls_ini_roots(zval *out);
+
 // Gives the context the peer's certificates where it asked for them
 // (capture_peer_cert, capture_peer_cert_chain), once Go has connected the
 // stream whose descriptor is fd.

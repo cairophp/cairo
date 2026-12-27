@@ -84,6 +84,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **The report of a shared connection names the code that an object went
+  in.** A listed extension's object can wait as it is freed (a connection
+  that says goodbye), from wherever its last reference went. When another
+  fiber of the thread waits on the same connection just then, the server
+  writes its warning ("two fibers of a PHP thread wait on one connection")
+  with the function of the app that let the object go, or `(no function)`
+  for a file's own code, and with no extension, and the wait is refused
+  with its exception, as one inside a function of the extension is.
 - **Reading the umask sets nothing.** The umask is the process's, so every
   PHP thread has the same one, and the system has no call that only reads
   it. `umask()` with no argument, and the mode that `move_uploaded_file()`

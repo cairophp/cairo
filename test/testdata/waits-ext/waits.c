@@ -146,6 +146,28 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll, 0, 2, IS_LONG, 0)
 	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+// waits_poll_fd(int $fd, int $ms): int. poll() for urgent data, which never
+// comes, on a descriptor by its number: a wait beside whoever owns it.
+PHP_FUNCTION(waits_poll_fd)
+{
+	zend_long fd, ms;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(fd)
+		Z_PARAM_LONG(ms)
+	ZEND_PARSE_PARAMETERS_END();
+	if (fd < 0 || fd > INT_MAX || ms < 0 || ms > 10000) {
+		RETURN_LONG(-EBADF);
+	}
+	struct pollfd p = {.fd = (int)fd, .events = POLLPRI};
+	int r = poll(&p, 1, (int)ms);
+	RETURN_LONG(r >= 0 ? r : -errno);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_waits_poll_fd, 0, 2, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, fd, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, ms, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 // System V semaphores and message queues, as sysvsem and sysvmsg call them.
 
 // waits_ipc_new(bool $queue): int
@@ -385,8 +407,19 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_farewell_construct, 0, 0, 2)
 	ZEND_ARG_TYPE_INFO(0, port, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+// WaitsFarewell::fd(): int. The connection's descriptor.
+PHP_METHOD(WaitsFarewell, fd)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	RETURN_LONG(((farewell *)((char *)Z_OBJ_P(ZEND_THIS) - offsetof(farewell, std)))->fd);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_farewell_fd, 0, 0, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry farewell_methods[] = {
 	PHP_ME(WaitsFarewell, __construct, arginfo_farewell_construct, ZEND_ACC_PUBLIC)
+	PHP_ME(WaitsFarewell, fd, arginfo_farewell_fd, ZEND_ACC_PUBLIC)
 	PHP_FE_END
 };
 
@@ -628,6 +661,7 @@ static const zend_function_entry waits_functions[] = {
 	PHP_FE(waits_epoll, arginfo_waits_epoll)
 	PHP_FE(waits_line, arginfo_waits_line)
 	PHP_FE(waits_poll, arginfo_waits_poll)
+	PHP_FE(waits_poll_fd, arginfo_waits_poll_fd)
 	PHP_FE(waits_open, arginfo_waits_open)
 	PHP_FE(waits_ipc_new, arginfo_waits_ipc_new)
 	PHP_FE(waits_ipc_remove, arginfo_waits_ipc_remove)

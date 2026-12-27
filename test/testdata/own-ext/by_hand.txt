@@ -4,7 +4,6 @@
 # file comes here only with a reason in its pull request (C with no PHP in it).
 internal/core/alloc_trim.c
 internal/core/cairo.c
-internal/core/channel.c
 internal/core/fiber_data.c
 internal/core/fiber_local.c
 internal/core/fiber_output.c

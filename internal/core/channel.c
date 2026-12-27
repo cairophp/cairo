@@ -13,6 +13,7 @@
 #include "channel.h"
 #include "fibers.h"
 #include "parked.h"
+#include "own.h"
 
 #define PARKED 1  // Waits::PARKED: what the fiber waits in, for its request's probe
 
@@ -40,8 +41,8 @@ typedef struct {
 } waiters;
 
 typedef struct {
-	zval *ring;            // the buffered values, the oldest at head
-	size_t size, len, head;
+	LIST(zval) ring;       // room for the buffered values, each place a value's or empty; the oldest at head
+	size_t len, head;
 	zend_long cap;
 	bool closed;
 	zend_object *context;  // of a context's done() channel: that Cairo\Context, a reference
@@ -77,10 +78,10 @@ static void detach(waiters *q, node *n)
 
 static void discard(node *n)
 {
-	zval_ptr_dtor(&n->key);
-	zval_ptr_dtor(&n->value);
-	OBJ_RELEASE(n->waiter);
-	efree(n);
+	val_drop(&n->key);
+	val_drop(&n->value);
+	obj_drop(&n->waiter);
+	mem_drop(n);
 }
 
 // The cases that left their channel during one call, until the channel is
@@ -111,33 +112,31 @@ static void discard_all(aside *left)
 static bool wake_case(node *n, zval *value, bool ok)
 {
 	zend_function *wake = zend_hash_str_find_ptr(&n->waiter->ce->function_table, ZEND_STRL("wake"));
-	zval ret, argv[3];
-	ZVAL_UNDEF(&ret);
-	ZVAL_COPY_VALUE(&argv[0], &n->key);
+	if (wake == NULL) {
+		return false;
+	}
+	OWN_VAL(ret);
+	OWN_ARGS(args, 3);
+	val_share(arg(args, 0), &n->key);
 	if (value != NULL) {
-		ZVAL_COPY_VALUE(&argv[1], value);
+		val_share(arg(args, 1), value);
 	} else {
-		ZVAL_NULL(&argv[1]);
+		ZVAL_NULL(arg(args, 1));
 	}
-	ZVAL_BOOL(&argv[2], ok);
-	if (wake != NULL) {
-		zend_call_known_instance_method(wake, n->waiter, &ret, 3, argv);
-	}
-	bool woke = Z_TYPE(ret) == IS_TRUE;
-	zval_ptr_dtor(&ret);
-	return woke;
+	ZVAL_BOOL(arg(args, 2), ok);
+	own_call_known(wake, n->waiter, args, &ret);
+	return Z_TYPE_P(val_of(&ret)) == IS_TRUE;
 }
 
 static zend_class_entry *class_named(const char *name, size_t len)
 {
-	zend_string *s = zend_string_init(name, len, 0);
-	zend_class_entry *ce = zend_lookup_class(s);
-	zend_string_release(s);
-	return ce;
+	OWN_STR(s);
+	str_set(&s, name, len);
+	return zend_lookup_class(str_of(&s));
 }
 
-// new Cairo\Channel\Closed(), which channel.php declares. False with an
-// exception thrown.
+// new Cairo\Channel\Closed(), which channel.php declares, into a place that
+// is empty. False with an exception thrown.
 static bool closed_error(zval *error)
 {
 	zend_class_entry *ce = class_named(ZEND_STRL("Cairo\\Channel\\Closed"));
@@ -151,59 +150,75 @@ static bool closed_error(zval *error)
 		zend_call_known_instance_method_with_0_params(ce->constructor, Z_OBJ_P(error), NULL);
 	}
 	if (EG(exception) != NULL) {
-		zval_ptr_dtor(error);
+		val_drop(error);
 		return false;
 	}
 	return true;
 }
 
+// Throws the exception in the place, which PHP takes with its count.
+static void throw_from(zval *error)
+{
+	zval thrown;
+	ZVAL_UNDEF(&thrown);
+	val_move(&thrown, error);
+	zend_throw_exception_object(&thrown);
+}
+
 static void throw_closed(void)
 {
-	zval error;
-	if (closed_error(&error)) {
-		zend_throw_exception_object(&error);
+	OWN_VAL(error);
+	if (closed_error(val_of(&error))) {
+		throw_from(val_of(&error));
 	}
 }
 
-// Makes room for one more value. The ring grows with what is buffered, up
-// to the capacity, which an app may have named far above what it ever
-// buffers.
+// Makes room for one more value in a ring that is full. The ring grows with
+// what is buffered, up to the capacity, which an app may have named far
+// above what it ever buffers. The new places come behind the old ones, so
+// the values from the head to the old end move to the new end, the last
+// first: each lands in a place that is empty.
 static void grow(channel *c)
 {
-	size_t size = c->size == 0 ? 8 : c->size * 2;
+	size_t old = list_count(&c->ring), size = old == 0 ? 8 : old * 2;
 	if ((zend_ulong)size > (zend_ulong)c->cap) {
 		size = (size_t)c->cap;
 	}
-	zval *ring = safe_emalloc(size, sizeof(zval), 0);
-	for (size_t i = 0; i < c->len; i++) {
-		size_t from = c->head + i;
-		ZVAL_COPY_VALUE(&ring[i], &c->ring[from >= c->size ? from - c->size : from]);
+	zval none;
+	ZVAL_UNDEF(&none);
+	list_reserve(&c->ring, size);
+	while (list_count(&c->ring) < size) {
+		list_push(&c->ring, none);
 	}
-	if (c->ring != NULL) {
-		efree(c->ring);
+	if (c->head > 0) {
+		size_t more = size - old;
+		for (size_t i = old; i-- > c->head;) {
+			val_swap(&list_at(&c->ring, i + more), &list_at(&c->ring, i));
+		}
+		c->head += more;
 	}
-	c->ring = ring;
-	c->size = size;
-	c->head = 0;
 }
 
-// Buffers value, which becomes the channel's. There is room: len < cap.
-static void put(channel *c, zval *value)
+// The place of one more buffered value, which is empty and the caller fills
+// before anything else. There is room: len < cap.
+static zval *room(channel *c)
 {
-	if (c->len == c->size) {
+	if (c->len == list_count(&c->ring)) {
 		grow(c);
 	}
-	size_t at = c->head + c->len;
-	ZVAL_COPY_VALUE(&c->ring[at >= c->size ? at - c->size : at], value);
+	size_t size = list_count(&c->ring), at = c->head + c->len;
 	c->len++;
+	return &list_at(&c->ring, at >= size ? at - size : at);
 }
 
-// Takes the oldest buffered value, which becomes the caller's.
+// Takes the oldest buffered value, which becomes the caller's. The ring is
+// in order before what the caller's place held goes.
 static void shift(channel *c, zval *into)
 {
-	ZVAL_COPY_VALUE(into, &c->ring[c->head]);
-	c->head = c->head + 1 == c->size ? 0 : c->head + 1;
+	size_t at = c->head;
+	c->head = at + 1 == list_count(&c->ring) ? 0 : at + 1;
 	c->len--;
+	val_move(into, &list_at(&c->ring, at));
 }
 
 // Takes the value of the sender that waits longest, which then goes on:
@@ -213,8 +228,7 @@ static bool from_sender(channel *c, zval *into, aside *left)
 	for (node *s; (s = c->senders.first) != NULL;) {
 		if (s->waiter == NULL) {
 			dequeue(&c->senders, s);
-			ZVAL_COPY_VALUE(into, &s->value);
-			ZVAL_UNDEF(&s->value);
+			val_move(into, &s->value);
 			s->state = DONE;
 			cairo_parked_wake(s->id);
 			return true;
@@ -222,8 +236,7 @@ static bool from_sender(channel *c, zval *into, aside *left)
 		detach(&c->senders, s);
 		bool woke = wake_case(s, NULL, true);
 		if (woke) {
-			ZVAL_COPY_VALUE(into, &s->value);
-			ZVAL_UNDEF(&s->value);
+			val_move(into, &s->value);
 		}
 		set_aside(left, s);
 		if (woke) {
@@ -240,7 +253,7 @@ static bool to_receiver(channel *c, zval *value, aside *left)
 	for (node *r; (r = c->receivers.first) != NULL;) {
 		if (r->waiter == NULL) {
 			dequeue(&c->receivers, r);
-			ZVAL_COPY(&r->value, value);
+			val_share(&r->value, value);
 			r->state = DONE;
 			cairo_parked_wake(r->id);
 			return true;
@@ -284,10 +297,9 @@ static void end_senders(channel *c, aside *left)
 		}
 		detach(&c->senders, s);
 		zend_function *fail = zend_hash_str_find_ptr(&s->waiter->ce->function_table, ZEND_STRL("fail"));
-		zval error;
-		if (fail != NULL && closed_error(&error)) {
-			zend_call_known_instance_method_with_1_params(fail, s->waiter, NULL, &error);
-			zval_ptr_dtor(&error);
+		OWN_VAL(error);
+		if (fail != NULL && closed_error(val_of(&error))) {
+			zend_call_known_instance_method_with_1_params(fail, s->waiter, NULL, val_of(&error));
 		}
 		set_aside(left, s);
 	}
@@ -298,12 +310,9 @@ static bool is_closed(channel *c)
 	if (c->context == NULL) {
 		return c->closed;
 	}
-	zval ended;
-	ZVAL_UNDEF(&ended);
-	zend_call_method_with_0_params(c->context, c->context->ce, NULL, "endedas", &ended);
-	bool closed = Z_TYPE(ended) == IS_STRING;
-	zval_ptr_dtor(&ended);
-	return closed;
+	OWN_VAL(ended);
+	zend_call_method_with_0_params(c->context, c->context->ce, NULL, "endedas", val_of(&ended));
+	return Z_TYPE_P(val_of(&ended)) == IS_STRING;
 }
 
 enum { GONE, SHUT, WAIT, THREW };  // a value went; the channel is closed; nothing can go now; an exception
@@ -314,9 +323,11 @@ static int taken(channel *c, zval *into, aside *left)
 	if (c->len > 0) {
 		shift(c, into);
 		// Room now: the longest waiting sender fills it.
-		zval next;
-		if (c->senders.first != NULL && from_sender(c, &next, left)) {
-			put(c, &next);
+		if (c->senders.first != NULL) {
+			OWN_VAL(next);
+			if (from_sender(c, val_of(&next), left)) {
+				val_move(room(c), &next);
+			}
 		}
 		return GONE;
 	}
@@ -356,9 +367,7 @@ static int given(channel *c, zval *value, aside *left)
 		return THREW;
 	}
 	if ((zend_ulong)c->len < (zend_ulong)c->cap) {
-		zval copy;
-		ZVAL_COPY(&copy, value);
-		put(c, &copy);
+		val_share(room(c), value);
 		return GONE;
 	}
 	return WAIT;
@@ -422,27 +431,22 @@ static int64_t now(void)
 // (Waits::exceptionOf()): false when it has not.
 static bool throw_ended(zend_object *context)
 {
-	zval how, self, error;
-	ZVAL_UNDEF(&how);
-	zend_call_method_with_0_params(context, context->ce, NULL, "endedas", &how);
-	if (Z_TYPE(how) != IS_STRING) {
-		zval_ptr_dtor(&how);
+	OWN_VAL(how);
+	zend_call_method_with_0_params(context, context->ce, NULL, "endedas", val_of(&how));
+	if (Z_TYPE_P(val_of(&how)) != IS_STRING) {
 		return EG(exception) != NULL;
 	}
 	zend_class_entry *waits = class_named(ZEND_STRL("Cairo\\Internal\\Waits"));
-	ZVAL_UNDEF(&error);
-	ZVAL_OBJ(&self, context);
+	OWN_VAL(error);
+	OWN_VAL(self);
+	ZVAL_OBJ_COPY(val_of(&self), context);
 	if (waits != NULL) {
-		zend_call_method_with_2_params(NULL, waits, NULL, "exceptionof", &error, &self, &how);
+		zend_call_method_with_2_params(NULL, waits, NULL, "exceptionof", val_of(&error), val_of(&self), val_of(&how));
 	}
-	zval_ptr_dtor(&how);
-	if (Z_TYPE(error) == IS_OBJECT && EG(exception) == NULL) {
-		zend_throw_exception_object(&error);
-	} else {
-		zval_ptr_dtor(&error);
-		if (EG(exception) == NULL) {
-			zend_throw_error(NULL, "the context has ended");
-		}
+	if (Z_TYPE_P(val_of(&error)) == IS_OBJECT && EG(exception) == NULL) {
+		throw_from(val_of(&error));
+	} else if (EG(exception) == NULL) {
+		zend_throw_error(NULL, "the context has ended");
 	}
 	return true;
 }
@@ -481,10 +485,10 @@ static int where_to_wait(const channel *c, under *u)
 	if (!ended && Z_TYPE_P(OBJ_PROP(context, at.deadline)) == IS_DOUBLE) {
 		zval *tick = OBJ_PROP(context, at.tick);
 		if (Z_TYPE_P(tick) != IS_LONG) {
-			zval ret;
-			ZVAL_UNDEF(&ret);
-			zend_call_method_with_0_params(context, context->ce, NULL, "deadlinetick", &ret);
-			zval_ptr_dtor(&ret);
+			{
+				OWN_VAL(ret);
+				zend_call_method_with_0_params(context, context->ce, NULL, "deadlinetick", val_of(&ret));
+			}
 			if (EG(exception) != NULL) {
 				return ENDED;
 			}
@@ -506,14 +510,16 @@ static node *waiting(waiters *q)
 	if (last == 0) {
 		last = (zend_long)1 << 62;
 	}
-	node *n = ecalloc(1, sizeof(node));
+	OWN_MEM(node, made);
+	mem_new_zeroed(made, 1);
+	node *n = mem_give(made);  // the fiber that waits frees it when it runs again
 	n->id = ++last;
 	enqueue(q, n);
 	return n;
 }
 
-// select() with the one case, a receive when value is NULL, into result:
-// false with an exception thrown.
+// select() with the one case, a receive when value is NULL, into result, a
+// place that is empty: false with an exception thrown.
 static bool select_one(zval *this, zval *value, zval *result)
 {
 	zend_function *select = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("cairo\\select"));
@@ -521,23 +527,23 @@ static bool select_one(zval *this, zval *value, zval *result)
 		zend_throw_error(NULL, "Cairo\\select() is not declared");
 		return false;
 	}
-	zval cases, pair;
-	array_init_size(&cases, 1);
-	Z_ADDREF_P(this);
+	OWN_ARGS(cases, 1);
+	OWN_VAL(self);
+	array_init_size(arg(cases, 0), 1);
+	val_share(&self, this);
 	if (value == NULL) {
-		add_next_index_zval(&cases, this);
+		arr_push(arg(cases, 0), &self);
 	} else {
-		array_init_size(&pair, 2);
-		add_next_index_zval(&pair, this);
-		Z_TRY_ADDREF_P(value);
-		add_next_index_zval(&pair, value);
-		add_next_index_zval(&cases, &pair);
+		OWN_VAL(pair);
+		OWN_VAL(sent);
+		array_init_size(val_of(&pair), 2);
+		val_share(&sent, value);
+		arr_push(val_of(&pair), &self);
+		arr_push(val_of(&pair), &sent);
+		arr_push(arg(cases, 0), &pair);
 	}
-	ZVAL_UNDEF(result);
-	zend_call_known_function(select, NULL, NULL, result, 1, &cases, NULL);
-	zval_ptr_dtor(&cases);
-	if (EG(exception) != NULL || Z_TYPE_P(result) != IS_ARRAY) {
-		zval_ptr_dtor(result);
+	if (!own_call_known(select, NULL, cases, result) || Z_TYPE_P(result) != IS_ARRAY) {
+		val_drop(result);
 		return false;
 	}
 	return true;
@@ -551,18 +557,17 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 	under u;
 	int where = where_to_wait(c, &u);
 	if (where == ELSEWHERE) {
-		zval got, *value, *ok;
-		if (!select_one(this, NULL, &got)) {
+		OWN_VAL(got);
+		if (!select_one(this, NULL, val_of(&got))) {
 			return;
 		}
-		value = zend_hash_index_find(Z_ARRVAL(got), 1);
-		ok = zend_hash_index_find(Z_ARRVAL(got), 2);
+		zval *value = zend_hash_index_find(Z_ARRVAL_P(val_of(&got)), 1);
+		const zval *ok = zend_hash_index_find(Z_ARRVAL_P(val_of(&got)), 2);
 		if (value != NULL && ok != NULL && Z_TYPE_P(ok) == IS_TRUE) {
-			ZVAL_COPY(return_value, value);
+			val_share(return_value, value);
 		} else {
 			throw_closed();
 		}
-		zval_ptr_dtor(&got);
 		return;
 	}
 	if (where == ENDED) {
@@ -574,13 +579,14 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 		dequeue(&c->receivers, n);
 	}
 	int state = n->state;
-	zval value;
-	ZVAL_COPY_VALUE(&value, &n->value);
-	efree(n);
+	OWN_VAL(value);
+	val_move(&value, &n->value);
+	mem_drop(n);
 	if (EG(exception) != NULL) {  // the fiber could not suspend, or is being destroyed
-		zval_ptr_dtor(&value);
-	} else if (state == DONE) {
-		ZVAL_COPY_VALUE(return_value, &value);
+		return;
+	}
+	if (state == DONE) {
+		val_move(return_value, &value);
 	} else if (state == CLOSED || !throw_ended(u.context)) {
 		throw_closed();  // also for a fiber that other code resumed, as recv() always had it
 	}
@@ -592,24 +598,22 @@ static void send_waits(channel *c, zval *this, zval *value)
 	under u;
 	int where = where_to_wait(c, &u);
 	if (where == ELSEWHERE) {
-		zval got;
-		if (select_one(this, value, &got)) {
-			zval_ptr_dtor(&got);
-		}
+		OWN_VAL(got);
+		select_one(this, value, val_of(&got));
 		return;
 	}
 	if (where == ENDED) {
 		return;
 	}
 	node *n = waiting(&c->senders);
-	ZVAL_COPY(&n->value, value);
+	val_share(&n->value, value);
 	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED);
 	if (n->state == WAITING) {
 		dequeue(&c->senders, n);
 	}
 	int state = n->state;
-	zval_ptr_dtor(&n->value);  // not taken; a receiver that took it left nothing here
-	efree(n);
+	val_drop(&n->value);  // not taken; a receiver that took it left nothing here
+	mem_drop(n);
 	if (EG(exception) != NULL) {
 		return;
 	}
@@ -670,16 +674,16 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, recv)
 static ZEND_METHOD(Cairo_Internal_ChannelCore, pollRecv)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	zval value;
-	ZVAL_NULL(&value);
-	int took = take(THIS_CHANNEL, &value);
+	OWN_VAL(value);
+	ZVAL_NULL(val_of(&value));
+	int took = take(THIS_CHANNEL, val_of(&value));
 	if (took == THREW) {
 		return;
 	}
 	array_init_size(return_value, 3);
 	add_next_index_bool(return_value, took != WAIT);
 	if (took != WAIT) {
-		add_next_index_zval(return_value, &value);
+		arr_push(return_value, &value);
 		add_next_index_bool(return_value, took == GONE);
 	}
 }
@@ -745,8 +749,7 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, ofContext)
 		zend_argument_type_error(1, "must be the one Cairo\\Context of this channel");
 		return;
 	}
-	GC_ADDREF(context);
-	c->context = context;
+	obj_share(&c->context, context);
 }
 
 // context(): ?object
@@ -779,28 +782,26 @@ static void add_case(waiters *q, zend_object *waiter, zval *key, zval *value)
 		return;
 	}
 	if (q->cases == NULL) {
-		ALLOC_HASHTABLE(q->cases);
-		zend_hash_init(q->cases, 8, NULL, NULL, 0);
+		table_new(&q->cases, 8, NULL);
 	}
 	node *n = zend_hash_index_find_ptr(q->cases, waiter->handle);
 	if (n == NULL) {
-		n = ecalloc(1, sizeof(node));
-		zend_hash_index_add_new_ptr(q->cases, waiter->handle, n);
-		GC_ADDREF(waiter);
-		n->waiter = waiter;
+		OWN_MEM(node, made);
+		mem_new_zeroed(made, 1);
+		n = zend_hash_index_add_new_ptr(q->cases, waiter->handle, mem_give(made));
+		obj_share(&n->waiter, waiter);
 		enqueue(q, n);
 	}
-	zval old_key, old_value;
-	ZVAL_COPY_VALUE(&old_key, &n->key);
-	ZVAL_COPY_VALUE(&old_value, &n->value);
-	ZVAL_COPY(&n->key, key);
+	// What the case had goes once it has all of the new: both owners end
+	// with this function.
+	OWN_VAL(old_key);
+	OWN_VAL(old_value);
+	val_move(&old_key, &n->key);
+	val_move(&old_value, &n->value);
+	val_share(&n->key, key);
 	if (value != NULL) {
-		ZVAL_COPY(&n->value, value);
-	} else {
-		ZVAL_UNDEF(&n->value);
+		val_share(&n->value, value);
 	}
-	zval_ptr_dtor(&old_key);
-	zval_ptr_dtor(&old_value);
 }
 
 // addReceiver(Waiter $waiter, int|string $key): void
@@ -871,10 +872,7 @@ static void free_waiters(waiters *q)
 			discard(n);
 		}
 	}
-	if (q->cases != NULL) {
-		zend_hash_destroy(q->cases);
-		FREE_HASHTABLE(q->cases);
-	}
+	table_drop(&q->cases);
 }
 
 static void channel_free(zend_object *obj)
@@ -885,18 +883,13 @@ static void channel_free(zend_object *obj)
 	// get a channel through one that is freed when this returns.
 	zend_object_std_dtor(obj);
 	while (c->len > 0) {
-		zval value;
-		shift(c, &value);
-		zval_ptr_dtor(&value);
+		OWN_VAL(value);
+		shift(c, val_of(&value));
 	}
-	if (c->ring != NULL) {
-		efree(c->ring);
-	}
+	list_drop(&c->ring);
 	free_waiters(&c->receivers);
 	free_waiters(&c->senders);
-	if (c->context != NULL) {
-		OBJ_RELEASE(c->context);
-	}
+	obj_drop(&c->context);
 }
 
 static void gc_waiters(zend_get_gc_buffer *buffer, const waiters *q)
@@ -915,9 +908,9 @@ static HashTable *channel_gc(zend_object *obj, zval **table, int *n)
 {
 	channel *c = channel_of(obj);
 	zend_get_gc_buffer *buffer = zend_get_gc_buffer_create();
-	for (size_t i = 0; i < c->len; i++) {
+	for (size_t i = 0, size = list_count(&c->ring); i < c->len; i++) {
 		size_t at = c->head + i;
-		zend_get_gc_buffer_add_zval(buffer, &c->ring[at >= c->size ? at - c->size : at]);
+		zend_get_gc_buffer_add_zval(buffer, &list_at(&c->ring, at >= size ? at - size : at));
 	}
 	gc_waiters(buffer, &c->receivers);
 	gc_waiters(buffer, &c->senders);

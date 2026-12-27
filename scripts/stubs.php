@@ -15,7 +15,7 @@ declare(strict_types=1);
 // The files with public classes or functions, in the order the stubs list
 // them. A new one goes here.
 $sources = array_slice($argv, 1) ?: array_map(static fn (string $file): string => __DIR__ . "/../$file.php", [
-    'internal/core/php/configured', 'internal/core/php/app_limits', 'internal/core/php/app_servers', 'internal/core/php/app', 'internal/core/php/context', 'internal/core/php/channel', 'internal/core/php/async',
+    'internal/core/php/configured', 'internal/core/php/app_limits', 'internal/core/php/app_servers', 'internal/core/php/app', 'internal/core/php/context', 'internal/core/php/context_errors', 'internal/core/php/channel', 'internal/core/php/async', 'internal/core/php/tasks', 'internal/core/php/waitgroup',
     'internal/core/php/offload', 'php/hooks', 'php/middleware', 'php/http', 'php/http_request', 'php/uploaded_file', 'php/http_response', 'php/http_stream', 'php/websocket', 'php/http_adapter', 'php/native_route',
     'php/grpc', 'php/grpc_client', 'php/net', 'php/cache', 'php/pool', 'php/native', 'internal/core/php/request_local', 'internal/core/php/world',
 ]);
@@ -94,9 +94,9 @@ final class Stubs
                     $open++;
                 }
                 $close = $this->match($open);
-                // A parent in Cairo\Internal is left out as that namespace is:
-                // what a class has from it is in its docblock (@method).
-                $this->out .= preg_replace('/ extends Internal\\\\\w+/', '', $this->text($chunk, $open + 1));
+                // A parent or an interface in Cairo\Internal is left out as that
+                // namespace is: what a class has from it is in its docblock (@method).
+                $this->out .= preg_replace('/ (?:extends|implements) \\\\?(?:Cairo\\\\)?Internal\\\\\w+/', '', $this->text($chunk, $open + 1));
                 $this->i = $open + 1;
                 $this->block($close, true);
                 $this->out .= '}';

@@ -209,7 +209,7 @@ namespace Cairo {
                 if (($ready = Channel::firstReady($cases)) !== null) {
                     return $ready;
                 }
-                throw $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
+                throw $ctx->errorOf($ended);
             }
             if (!$forDone) {
                 return [null, null, false];   // timeout

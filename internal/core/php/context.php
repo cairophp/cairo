@@ -61,11 +61,7 @@ namespace Cairo {
         /** @internal the request has been answered; its code is no longer stopped at the deadline */
         public function markAnswered(): void
         {
-            $root = $this;
-            while ($root->parent !== null) {
-                $root = $root->parent;
-            }
-            $root->answered = true;
+            $this->root()->answered = true;
         }
 
         /** @internal */
@@ -266,14 +262,21 @@ namespace Cairo {
         /** Why the context ended (it, or a context it derives from), or null while it is live. */
         public function err(): ?Context\ContextException
         {
-            return match ($this->endedAs()) {
-                null => null,
-                'canceled' => new Context\Canceled(),
-                default => new Context\DeadlineExceeded(),
-            };
+            return ($ended = $this->endedAs()) === null ? null : $this->errorOf($ended);
         }
 
-        /** @internal how the context ended ('canceled' or 'deadline_exceeded'), or null while it is live */
+        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
+        public function errorOf(string $ended): Context\ContextException
+        {
+            if ($ended !== 'task_failed') {
+                return $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
+            }
+            for ($ctx = $this; $ctx->cause === null && $ctx->parent !== null; $ctx = $ctx->parent) {
+            }
+            return new Context\TaskFailed($ctx->cause);
+        }
+
+        /** @internal how the context ended ('canceled', 'deadline_exceeded' or 'task_failed'), or null while it is live */
         public function endedAs(): ?string
         {
             for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
@@ -330,10 +333,7 @@ namespace Cairo {
          */
         public function value(string $key, mixed $default = null): mixed
         {
-            $root = $this;
-            while ($root->parent !== null) {
-                $root = $root->parent;
-            }
+            $root = $this->root();
             return array_key_exists($key, $root->goValues) ? $root->goValues[$key] : $default;
         }
 
@@ -463,6 +463,12 @@ namespace Cairo {
             foreach ($this->goOps as $id => $_) {
                 \cairo_op_cancel($id);   // what waits in Go under it
             }
+            $this->wake();
+        }
+
+        /** This context has ended, here and now: wakes what waits under it on the thread. */
+        private function wake(): void
+        {
             if (\cairo_parked() !== 0) {
                 Internal\Scheduler::instance()->waits->end($this);
             }
@@ -471,6 +477,31 @@ namespace Cairo {
                     $ch->contextEnded();
                 }
             }
+        }
+
+        private ?\Throwable $cause = null;   // what left a task of go() and ended this context
+
+        /**
+         * @internal A task under this context let $cause out (tasks.php): the
+         * context whose end is the task's ends, the request's own or the one
+         * of withoutCancel() above the task, and each wait under that one
+         * throws Context\TaskFailed. False where it has ended or been answered.
+         */
+        public function fail(\Throwable $cause): bool
+        {
+            for ($ctx = $this; !$ctx->detached && $ctx->parent !== null;) {
+                $ctx = $ctx->parent;
+            }
+            if ($ctx->ended !== null || $ctx->finished || $ctx->answered) {
+                return false;
+            }
+            $ctx->ended = 'task_failed';
+            $ctx->cause = $cause;
+            if (!$ctx->detached) {
+                Internal\Scheduler::instance()->failedRequests[$ctx->requestId] = true;   // Go asks no scope of it
+            }
+            $ctx->wake();
+            return true;
         }
 
         /**
@@ -520,7 +551,7 @@ namespace Cairo {
             return $this->cut;
         }
 
-        /** @var ?string how this context ended, once that is known: 'canceled' or 'deadline_exceeded' */
+        /** @var ?string how this context ended, once that is known: 'canceled', 'deadline_exceeded' or 'task_failed' */
         private ?string $ended = null;
         private ?Channel $done = null;
 
@@ -546,14 +577,12 @@ namespace Cairo {
          */
         public function ended(string $why): void
         {
-            for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
+            // Not 'task_failed': the request's own context says so already (fail()).
+            for ($ctx = $why === 'task_failed' ? null : $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($why === 'canceled' && $ctx->canceledHere) {
                     return;   // the cancel came from here: what it derives from goes on
                 }
-                if ($ctx->ended !== null) {
-                    continue;
-                }
-                if ($why === 'canceled' || ($ctx->tick !== null && $this->tick !== null && $ctx->tick <= $this->tick)) {
+                if ($ctx->ended === null && ($why === 'canceled' || ($ctx->tick !== null && $this->tick !== null && $ctx->tick <= $this->tick))) {
                     $ctx->ended = $why;
                 }
             }
@@ -561,33 +590,9 @@ namespace Cairo {
 
         public function throwIfDone(): void
         {
-            $err = $this->err();
-            if ($err !== null) {
-                throw $err;
+            if (($ended = $this->endedAs()) !== null) {
+                throw $this->errorOf($ended);
             }
-        }
-    }
-}
-
-namespace Cairo\Context {
-
-    abstract class ContextException extends \RuntimeException
-    {
-    }
-
-    final class DeadlineExceeded extends ContextException
-    {
-        public function __construct()
-        {
-            parent::__construct('context deadline exceeded');
-        }
-    }
-
-    final class Canceled extends ContextException
-    {
-        public function __construct()
-        {
-            parent::__construct('context canceled');
         }
     }
 }

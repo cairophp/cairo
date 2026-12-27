@@ -3,7 +3,7 @@
 // Datadog's tracer (the ddtrace extension) in fiber mode: with the extension
 // loaded, each request has its own trace and the tasks it starts are in it,
 // with nothing written here for that. /who says what the tracer has for the
-// request and for two of its tasks, which wait side by side with those of
+// request and for three of its tasks, which wait side by side with those of
 // the other requests on the thread. A gRPC call has its own trace the same
 // way (SayHello of the greeter's proto answers with what /who does, as
 // JSON text), and so does a call of the handler datadog.who from Go
@@ -17,12 +17,14 @@
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Channel;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
 use function Cairo\async;
 use function Cairo\await;
+use function Cairo\go;
 use function Cairo\sleep;
 
 if (!extension_loaded('ddtrace')) {
@@ -38,7 +40,7 @@ function traced(): array
 
 /**
  * What the tracer has for the code that runs, before and after a wait, and
- * for two tasks that it starts.
+ * for three tasks that it starts.
  *
  * @return array<string, mixed>
  */
@@ -57,13 +59,23 @@ function who(string $id): array
             return $seen;
         });
     }
+    // And a task of go(), which answers on a channel.
+    $seen = new Channel(1);
+    go(static function () use ($seen): void {
+        sleep(0.05);
+        $span = \DDTrace\start_span();
+        $span->name = 'task.go';
+        sleep(0.05);
+        $seen->send(traced());
+        \DDTrace\close_span();
+    });
     sleep(0.1);
     return [
         'id' => $id,
         'before' => $before,
         'after' => traced(),
         'resource' => \DDTrace\root_span()?->resource,
-        'tasks' => array_map(static fn ($task) => await($task), $tasks),
+        'tasks' => [...array_map(static fn ($task) => await($task), $tasks), $seen->recv()],
     ];
 }
 

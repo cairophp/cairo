@@ -39,7 +39,7 @@ cairo_go_call	Cairo\Grpc\ClientStream, Cairo\Internal\Go, Cairo\Net\Net
 cairo_go_file	Cairo\Grpc\Client, php/net.php
 cairo_grpc_client_send	Cairo\Grpc\ClientStream
 cairo_grpc_send	Cairo\Grpc\ServerStream
-cairo_guard	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Task
+cairo_guard	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Spawned, Cairo\Task
 cairo_hold_calls	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_http_capture	Cairo\Internal\HttpOutput
 cairo_http_captured	Cairo\Internal\HttpOutput
@@ -53,7 +53,7 @@ cairo_local_end	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_local_ini	php/request_state.php
 cairo_local_register	Cairo\RequestLocal, php/env.php
 cairo_locale_reset	php/request_state.php
-cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Scheduler, Cairo\Internal\Transactions, Cairo\Pool, php/blocking.php, php/request_state.php
+cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, php/blocking.php, php/request_state.php
 cairo_next_event	Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, internal/core/php/runtime.php
 cairo_nonblocking	php/nonblocking.php
 cairo_offload_done	Cairo\Internal\OffloadWorker

@@ -206,7 +206,7 @@ namespace Cairo\Internal {
         public static function exceptionOf(Context $ctx, string $ended): \Throwable
         {
             $ctx->ended($ended);
-            return $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
+            return $ctx->errorOf($ended);
         }
 
         /**

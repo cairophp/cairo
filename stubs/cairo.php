@@ -693,7 +693,12 @@ namespace Cairo {
         {
         }
 
-        /** @internal how the context ended ('canceled' or 'deadline_exceeded'), or null while it is live */
+        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
+        public function errorOf(string $ended): Context\ContextException
+        {
+        }
+
+        /** @internal how the context ended ('canceled', 'deadline_exceeded' or 'task_failed'), or null while it is live */
         public function endedAs(): ?string
         {
         }
@@ -799,6 +804,16 @@ namespace Cairo {
          */
         public function cancel(): void
         {
+        }   // what left a task of go() and ended this context
+
+        /**
+         * @internal A task under this context let $cause out (tasks.php): the
+         * context whose end is the task's ends, the request's own or the one
+         * of withoutCancel() above the task, and each wait under that one
+         * throws Context\TaskFailed. False where it has ended or been answered.
+         */
+        public function fail(\Throwable $cause): bool
+        {
         }
 
         /**
@@ -853,6 +868,20 @@ namespace Cairo\Context {
     final class Canceled extends ContextException
     {
         public function __construct()
+        {
+        }
+    }
+
+    /**
+     * A task that the request started with go() let an exception out,
+     * which getPrevious() returns. Cairo has logged it, and the request's
+     * context has ended: this wait and every later one of the request
+     * throws. A handler can catch it and still answer; what must wait on
+     * the way out runs under Context::withoutCancel().
+     */
+    final class TaskFailed extends ContextException
+    {
+        public function __construct(\Throwable $cause)
         {
         }
     }
@@ -1035,6 +1064,164 @@ namespace Cairo {
      */
     function keepTurn(): void
     {
+    }
+}
+
+namespace Cairo {
+    /**
+     * Start $fn(...$args) as a task: it runs in a fiber of its own on this
+     * thread, under a child of the current context, until its first wait,
+     * and then go() returns. Nothing is returned, as in Go: a task sends
+     * its result on a Channel, and code waits for tasks with a
+     * Sync\WaitGroup or a Sync\Group.
+     *
+     *     $prices = new Channel(count($ids));
+     *     $wg = new WaitGroup();
+     *     foreach ($ids as $id) {
+     *         $wg->go(fn () => $prices->send([$id, fetchPrice($id)]));
+     *     }
+     *     $wg->wait();
+     *
+     * A task belongs to its request: when the request ends, what the task
+     * waits for is canceled. An error that the code expects is caught in
+     * the task and sent on the channel. An exception that leaves the task
+     * is written to the log and ends the request's context: the wait that
+     * the request is in (a channel, a WaitGroup, a query) and every later
+     * one throws Context\TaskFailed, whose getPrevious() is the exception.
+     * A handler can catch it and still answer; uncaught, it is a 500. A
+     * task that ends with its own context (canceled, past its deadline)
+     * has not failed. Under Context::withoutCancel() the context that ends
+     * is that one, and not the request's; and the failure of a task that
+     * still runs after its request was answered is only logged.
+     *
+     * Where no scheduler runs (an offload() job, a shutdown function of a
+     * script), $fn runs to its end before go() returns, and what it throws
+     * leaves go().
+     */
+    function go(callable $fn, mixed ...$args): void
+    {
+    }
+}
+
+namespace Cairo\Sync {
+    use Cairo\Channel;
+    use Cairo\Context;
+
+    /**
+     * Waits for a set of tasks, as Go's sync.WaitGroup: go() starts a task
+     * that the group counts, and wait() returns when every counted task
+     * has ended. The tasks' results travel on a Channel.
+     *
+     *     $wg = new WaitGroup();
+     *     foreach ($urls as $url) {
+     *         $wg->go(fn () => $pages->send(fetch($url)));
+     *     }
+     *     $wg->wait();
+     *
+     * A group belongs to the PHP thread that made it, as its tasks do.
+     */
+    final class WaitGroup
+    {
+        /**
+         * Start $fn(...$args) as a task that the group counts: add(1),
+         * Cairo\go() and done() when the task has ended, however it ended.
+         */
+        public function go(callable $fn, mixed ...$args): void
+        {
+        }
+
+        /** Count $n more tasks, for a task that calls done() itself. Call it before the task starts. */
+        public function add(int $n = 1): void
+        {
+        }
+
+        /** One counted task has ended. */
+        public function done(): void
+        {
+        }
+
+        /**
+         * Wait until every counted task has ended. Only the fiber waits.
+         * Throws Context\DeadlineExceeded, Context\Canceled or
+         * Context\TaskFailed when the current context ends first, and
+         * after a task of the group failed also when no task is left to
+         * wait for.
+         */
+        public function wait(): void
+        {
+        }
+
+        /** @internal A task of go() let an exception out: it is its request's. */
+        public function taskFailed(\Throwable $error): bool
+        {
+        }
+
+        /** @internal A task of go() has ended. */
+        public function taskEnded(): void
+        {
+        }
+    }
+
+    /**
+     * Tasks that succeed or fail together, as Go's errgroup.Group: the
+     * first exception that leaves one of its tasks cancels the others, and
+     * wait() throws it. The group takes the exceptions of its tasks: they
+     * end the group and not the request, so code that wants to go on after
+     * a failure runs its tasks in a group.
+     *
+     *     $g = new Group();
+     *     $g->go(fn () => $users->send(loadUsers()));
+     *     $g->go(fn () => $orders->send(loadOrders()));
+     *     $g->wait();   // throws what the first failed task threw
+     *
+     * Its tasks run under a context of the group's (context()), derived
+     * from the one that was current when the group was made. A group
+     * belongs to the PHP thread that made it.
+     */
+    final class Group
+    {
+        public function __construct()
+        {
+        }
+
+        /** The context the group's tasks run under: canceled at the first failure, and when wait() returns. */
+        public function context(): Context
+        {
+        }
+
+        /** At most $n tasks of the group run at a time: go() waits for a place. Call it before the first go(). */
+        public function limit(int $n): static
+        {
+        }
+
+        /**
+         * Start $fn(...$args) as a task of the group, under the group's
+         * context. With a limit, waits for a place first, and throws when
+         * the current context ends before there is one.
+         */
+        public function go(callable $fn, mixed ...$args): void
+        {
+        }
+
+        /**
+         * Wait until every task of the group has ended, then cancel the
+         * group's context. Throws the first exception that left a task.
+         * Only the fiber waits; throws the current context's exception
+         * when that ends first.
+         */
+        public function wait(): void
+        {
+        }
+
+        /** @internal A task of go() let an exception out: the first one is the group's, and cancels the others. */
+        public function taskFailed(\Throwable $error): bool
+        {
+        }
+
+        /** @internal A task of go() has ended. */
+        public function taskEnded(): void
+        {
+        }
     }
 }
 

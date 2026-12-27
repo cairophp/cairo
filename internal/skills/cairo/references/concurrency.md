@@ -2,32 +2,78 @@
 
 All of this works in every mode (fibers, isolated, classic, `cairo php`):
 it is the scheduler of a PHP thread. Where no scheduler runs (inside an
-`offload()` job, a script's shutdown functions) `async()` runs its task to
-the end, `offload()` runs in place, `sleep()` blocks, and a `Channel` that
+`offload()` job, a script's shutdown functions) `go()` and `async()` run
+their task to the end, `offload()` runs in place, `sleep()` blocks, and a `Channel` that
 must wait throws `LogicException`.
 
 ```php
 use Cairo\{Channel, Context};
-use function Cairo\{async, await, all, select, sleep, offload};
+use Cairo\Sync\{WaitGroup, Group};
+use function Cairo\{go, async, await, all, select, sleep, offload};
 ```
 
 ## Tasks
 
+A task is a fiber of its own on this thread, as a goroutine is in Go.
+`go()` starts one and returns nothing: the task sends what it found on a
+`Channel`, and a `WaitGroup` or a `Group` waits for tasks.
+
 ```php
-[$user, $orders] = await(all([
-    async(fn () => fetchUser($id)),        // a fiber of its own on this thread
-    async(fn () => fetchOrders($id)),
-]));                                        // keys are kept; total time = the slowest
+$found = new Channel(count($ids));          // room for every result
+$wg = new WaitGroup();
+foreach ($ids as $id) {
+    $wg->go(function (int $id) use ($found) {
+        try {
+            $found->send([$id, fetchPrice($id)]);
+        } catch (NotFound $e) {             // an error you expect: send it on
+            $found->send([$id, null]);
+        }
+    }, $id);
+}
+$wg->wait();                                // total time = the slowest task
+$found->close();
+foreach ($found as [$id, $price]) { /* ... */ }
 ```
 
-- `async($fn)` runs `$fn` until its first suspension, then returns a
-  `Task`. It runs under the current context (deadline, values).
-- `await($task)` returns the result or rethrows the task's exception.
-  `all($tasks)` is a task for all of them.
+- `go($fn, ...$args)` runs `$fn` until its first suspension, then returns.
+  The task runs under a child of the current context (deadline, values)
+  and is canceled when its request ends.
+- `WaitGroup`: `go($fn, ...$args)` starts a counted task, `wait()` returns
+  when all have ended. `add($n)` and `done()` count by hand, as in Go.
+- `Group` (Go's errgroup): the first exception that leaves one of its
+  tasks cancels the others (they run under `$group->context()`) and
+  `wait()` throws it. `(new Group())->limit(8)` runs at most 8 at a time.
+  Use a `Group` when the caller wants to handle the failure and go on.
+- **An exception that leaves a task of `go()` or of a `WaitGroup` ends the
+  request.** It is logged, and the wait the request is in (a channel, a
+  `wait()`, a query), and every later one, throws `Context\TaskFailed`,
+  whose `getPrevious()` is the exception. Uncaught, the answer is a 500. A
+  handler can catch it and still answer, with waits for cleanup under
+  `$ctx->withoutCancel($s)`. So catch what you expect inside the task and
+  send it on the channel. A task that was canceled has not failed; under
+  `withoutCancel()` the context that ends is that one, not the request's;
+  a task whose request was already answered is only logged. A call into Go that is under way (`Grpc\Client`, a native
+  function that waits) ends first, and in classic mode PHP's own blocking
+  functions are not told.
+- Size the channel for every result, or receive while the tasks run:
+  a task that sends on a full channel waits for a receiver.
 - Each task that does I/O needs its **own connection** (a `Pool::get()`
   inside the task gives it one).
 - `Cairo\sleep($s)` suspends the fiber and throws when the context ends.
   PHP's own `sleep()`/`usleep()` are hooked too.
+
+`async()` and `await()` are the older way and still work: a `Task` that
+holds its result.
+
+```php
+[$user, $orders] = await(all([
+    async(fn () => fetchUser($id)),
+    async(fn () => fetchOrders($id)),
+]));                                        // keys are kept
+```
+
+- `await($task)` returns the result or rethrows the task's exception, which
+  ends no request. `all($tasks)` is a task for all of them.
 
 ## Channels and select
 

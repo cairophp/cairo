@@ -229,7 +229,7 @@ type Options struct {
 
 // Start boots PHP, runs server.php once to collect its declaration (the
 // declare phase), then starts the request threads and the offload threads.
-func Start(opts Options) (*Engine, error) {
+func Start(opts Options) (_ *Engine, failed error) {
 	engineMu.Lock()
 	defer engineMu.Unlock()
 	if engine != nil {
@@ -246,6 +246,13 @@ func Start(opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if failed != nil {
+			// The boot thread removes the files when PHP shuts down, which
+			// a start that failed never asks for.
+			os.RemoveAll(filepath.Dir(runtimeFile))
+		}
+	}()
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()

@@ -84,6 +84,11 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A start that fails leaves no folder behind.** The server writes its
+  own PHP files into a folder of the temporary directory
+  (`cairo-runtime-*`) and removes it when it stops. A start that failed, on
+  a server file that throws or an address that is in use, left the folder
+  there, one for each try.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

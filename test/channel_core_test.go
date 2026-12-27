@@ -20,13 +20,13 @@ func TestChannelSharedByWorkers(t *testing.T) {
 }
 
 // A select() that went with one case leaves nothing on the channels of the
-// others, and one that names a channel twice waits once on it.
+// others, and one that names a channel twice takes one value from it.
 func TestSelectLeavesNoCaseBehind(t *testing.T) {
 	got := getJSON(t, "/chan/edges/select")
 	want := map[string]any{
 		"took":              []any{"b", "to b", true},
 		"a_has_no_receiver": true,
-		"twice":             []any{[]any{"second", "once", true}, false},
+		"twice":             []any{[]any{"first", "once", true}, false},
 		"both_ways":         []any{"mine", []any{"send", nil, true}, false, false},
 		"timeout":           []any{[]any{nil, nil, false}, false, false},
 		"sent":              []any{map[string]any{"k": "v"}, []any{"out", nil, true}},
@@ -91,11 +91,16 @@ func TestChannelAsAnObject(t *testing.T) {
 	}
 }
 
-// A channel lets go of a value only once it is in order again: the value's
-// destructor may send on that very channel.
+// A channel passes over the case of a select() that went with another case
+// and has not run since, and the value of that case goes only once the
+// select() is off every channel: its destructor may send on that very
+// channel.
 func TestChannelIsInOrderBeforeADestructorRuns(t *testing.T) {
 	got := getJSON(t, "/chan/edges/destructor")
-	want := map[string]any{"took": "first", "then_holds": 1.0, "next": "second", "left": []any{0.0, false}}
+	want := map[string]any{
+		"took": "first", "then_holds": 1.0, "selected": []any{"other", "goes", true},
+		"next": "second", "left": []any{0.0, false},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("/chan/edges/destructor = %v, want %v", got, want)
 	}
@@ -106,7 +111,7 @@ func TestChannelIsInOrderBeforeADestructorRuns(t *testing.T) {
 // finds none, where it once got a channel whose memory was freed next.
 func TestChannelIsGoneBeforeItsValuesAre(t *testing.T) {
 	got := getJSON(t, "/chan/edges/freed")
-	want := map[string]any{"found": []any{false, false}}
+	want := map[string]any{"found": []any{false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("/chan/edges/freed = %v, want %v", got, want)
 	}

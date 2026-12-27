@@ -9,6 +9,24 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- **`go()`, `Sync\WaitGroup` and `Sync\Group`: tasks as Go has goroutines.**
+  `Cairo\go($fn, ...$args)` starts a task of the request and returns
+  nothing. What the task found goes on a `Channel`, and code waits for
+  tasks with a `Cairo\Sync\WaitGroup` (`go()`, `add()`, `done()`,
+  `wait()`) or a `Cairo\Sync\Group`, whose tasks succeed or fail together:
+  the first exception cancels the others and leaves `wait()`, and
+  `limit($n)` bounds how many run at a time. An error that the code
+  expects is caught in the task and sent on the channel. An exception that
+  leaves a task is written to the log and ends its request: the wait the
+  request is in, and every later one, throws `Cairo\Context\TaskFailed`,
+  whose `getPrevious()` is the exception. A handler can catch it and still
+  answer, and uncaught it is a 500. A task that was canceled has not
+  failed. Under `withoutCancel()` the context that ends is that one and
+  not the request's, and the failure of a task whose request was already
+  answered is only logged. A call into Go that is under way when a task
+  fails runs to its end first. `async()`,
+  `await()` and `all()` work as before. `examples/tasks` has each.
+
 - **A server names the functions of `disable_functions` that its own PHP
   code calls.** PHP takes a function that the setting names away before
   any PHP code runs, Cairo's own included, and its error comes only with
@@ -54,6 +72,18 @@ change the PHP API; patch versions do not.
   channel takes the wait's memory from the wait before it where it made
   and freed some each time (a round trip between two fibers: 3,857
   instructions to 3,662).
+
+- **`select()` costs a third of what it did.** `Cairo\select()` checks its
+  cases, takes the one that can go and waits in C now, with a place for
+  each case on its channel and no object or table made for the wait: a
+  round trip between two fibers through `select()` with two cases on each
+  side measured 2.7 µs and measures 0.9 (Go: 0.63). Three things are
+  another answer than before. Of two cases on the same channel, the first
+  one in the array is first in line while both wait (it was the last). A
+  send is `[Channel, value]` with the indexes 0 and 1, and an array with
+  other keys is refused. And `select()` no longer draws from `mt_rand()`'s
+  sequence, so a script that seeds it gets the same numbers with a
+  `select()` in between.
 
 - **A `publicDir()` costs a route's request half of what it did.** The
   folder is asked about every GET of the app before its routes, and nearly

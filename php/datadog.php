@@ -5,8 +5,9 @@
  * root span for a PHP request, which here is the thread's, so each span of
  * a request came as a trace of its own. With the extension loaded, every
  * HTTP request, gRPC call and call of a handler from Go gets its root span
- * on a stack of its own, and a task of async() starts on a stack below the
- * span that started it, so its spans are in its request's trace. The fibers of a thread are used again, so the
+ * on a stack of its own, and a task of async() or go() starts on a stack
+ * below the span that started it, so its spans are in its request's trace.
+ * The fibers of a thread are used again, so the
  * tracer's own tie between a fiber and the one that made it is not the
  * request's.
  *
@@ -43,6 +44,7 @@ namespace Cairo\Internal {
             \DDTrace\install_hook(HandlerAnswer::class . '::answer', self::handled(...));
             \DDTrace\install_hook('cairo_respond_grpc', self::replied(...));
             \DDTrace\install_hook(__NAMESPACE__ . '\spawnTask', self::task(...));
+            \DDTrace\install_hook(Spawned::class . '::start', self::spawned(...));
         }
 
         /** The root span of a request, open for as long as HttpAnswer::answer() runs. */
@@ -129,20 +131,37 @@ namespace Cairo\Internal {
         private static function task(HookData $hook): void
         {
             $span = \DDTrace\active_span();
-            if ($span === null) {
-                return;
+            if ($span !== null) {
+                $fn = $hook->args[1];
+                $hook->overrideArguments([$hook->args[0], static fn (): mixed => self::below($span, $fn, [])]);
             }
-            $fn = $hook->args[1];
-            $hook->overrideArguments([$hook->args[0], static function () use ($fn, $span): mixed {
-                $before = \DDTrace\active_stack();
-                \DDTrace\switch_stack($span);
-                \DDTrace\create_stack();
-                try {
-                    return $fn();
-                } finally {
-                    \DDTrace\switch_stack($before);
-                }
-            }]);
+        }
+
+        /** Spawned::start($parent, $fn, $args, $group): a task of go() begins there too. */
+        private static function spawned(HookData $hook): void
+        {
+            $span = \DDTrace\active_span();
+            if ($span !== null) {
+                [$parent, $fn, $args, $group] = $hook->args;
+                $hook->overrideArguments([$parent, static fn (): mixed => self::below($span, $fn, $args), [], $group]);
+            }
+        }
+
+        /**
+         * Runs $fn(...$args) on a new stack below $span.
+         *
+         * @param array<int|string, mixed> $args
+         */
+        private static function below(object $span, callable $fn, array $args): mixed
+        {
+            $before = \DDTrace\active_stack();
+            \DDTrace\switch_stack($span);
+            \DDTrace\create_stack();
+            try {
+                return $fn(...$args);
+            } finally {
+                \DDTrace\switch_stack($before);
+            }
         }
     }
 }

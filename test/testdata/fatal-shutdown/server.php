@@ -17,6 +17,7 @@ use Cairo\Http\Response;
 
 use function Cairo\async;
 use function Cairo\await;
+use function Cairo\select;
 
 /** What the requests of a thread share here, as the statics of a booted app are shared. */
 final class Kept
@@ -126,6 +127,13 @@ $http->get('/wait/channel', static function (): Response {
     Kept::$channel = new Channel();
     Kept::$waiting++;
     return Response::text('got ' . var_export(Kept::$channel->recv(), true));
+});
+
+// In a select() with that channel among its cases.
+$http->get('/wait/select', static function (): Response {
+    Kept::$channel = new Channel();
+    Kept::$waiting++;
+    return Response::text('got ' . var_export(select(['never' => new Channel(), 'kept' => Kept::$channel]), true));
 });
 
 // In the connect of a persistent connection, to a server that never greets.

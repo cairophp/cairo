@@ -66,7 +66,9 @@ namespace Cairo\Internal {
                 // The client went away; nobody reads this, and it is not an error.
                 $response = Http\Response::text("Client Closed Request\n", 499);
             } catch (\Throwable $e) {
-                \cairo_log('cairo: ' . $e);
+                if (!$e instanceof Context\TaskFailed) {
+                    \cairo_log('cairo: ' . $e);   // a task's failure was logged when it happened
+                }
                 $response = Http\Response::text("Internal Server Error\n", 500);
             }
             if (isset($event['files'])) {

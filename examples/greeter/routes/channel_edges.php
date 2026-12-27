@@ -72,7 +72,8 @@ return function ($http): void {
         $out['took'] = await($task);
         $out['a_has_no_receiver'] = !$a->trySend('x');
 
-        // One channel in two cases: the later case is the one that waits.
+        // One channel in two cases: both wait, the earlier is first in line,
+        // and the other is taken off with it.
         $task = async(static fn (): array => select(['first' => $a, 'second' => $a]));
         sleep(0);
         $a->send('once');
@@ -169,16 +170,15 @@ return function ($http): void {
         return Response::json($out);
     });
 
-    // A value that a channel lets go of in the middle of a hand-over, whose
-    // destructor uses that channel: the channel is in order first. A case
-    // whose select() is over stays listed until its fiber runs, so the test
-    // lists one itself.
+    // A select() that went with one case still has its other cases on
+    // their channels until its fiber runs: a channel passes such a case
+    // over. The value of that case goes once the select() is off every
+    // channel, so its destructor may send on the channel it waited on.
     $http->get('/chan/edges/destructor', function (): Response {
         $ch = new Channel(1);
         $ch->send('first');
-        $over = new Cairo\Internal\Waiter();
-        $over->done = true;
-        $ch->addSender($over, 'over', new class ($ch) {
+        $other = new Channel();
+        $selected = async(static fn (): array => select(['over' => [$ch, new class ($ch) {
             public function __construct(private Channel $ch)
             {
             }
@@ -187,9 +187,12 @@ return function ($http): void {
             {
                 $this->ch->trySend('from the destructor');
             }
-        });
+        }], 'other' => $other]));
+        sleep(0.001);            // the select() waits on both channels
+        $other->send('goes');    // it went with this case, and has not run since
         $second = async(static fn () => $ch->send('second'));
         $got = ['took' => $ch->recv(), 'then_holds' => count($ch)];
+        $got['selected'] = await($selected);
         await($second);
         $got['next'] = $ch->recv();
         $got['left'] = [count($ch), $ch->tryRecv()];
@@ -217,9 +220,6 @@ return function ($http): void {
         $buffered = new Channel(2);
         $buffered->send($leaves($buffered));
         unset($buffered);
-        $listed = new Channel();
-        $listed->addSender(new Cairo\Internal\Waiter(), 'case', $leaves($listed));
-        unset($listed);
         return Response::json(['found' => $found]);
     });
 

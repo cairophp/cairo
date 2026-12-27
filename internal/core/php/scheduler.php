@@ -61,6 +61,8 @@ namespace Cairo\Internal {
         public readonly Jobs $jobs;
         /** @var array<int, Context> request id => its context, until the request ends */
         private array $requests = [];
+        /** @internal @var array<int, true> the requests that a task of go() ended (Context::fail()), until each is over */
+        public array $failedRequests = [];
         /**
          * How many ready fibers, and then how many events, one turn of the
          * loop takes: fibers that keep waking each other must not keep the
@@ -106,9 +108,9 @@ namespace Cairo\Internal {
         public function __construct(private readonly App $app)
         {
             $this->waits = new Waits();
-            $this->work = function (\Closure|array|Task $job): void {
+            $this->work = function (\Closure|array|Task|Spawned $job): void {
                 do {
-                    $job instanceof Task ? $job->run() : ($job instanceof \Closure ? $job() : $this->serve($job));
+                    is_array($job) ? $this->serve($job) : ($job instanceof \Closure ? $job() : $job->run());
                     unset($job);   // an idle fiber must not keep the last job's captures alive
                 } while (($job = \cairo_fiber_idle()) !== null);
             };
@@ -188,13 +190,13 @@ namespace Cairo\Internal {
 
         /**
          * Run $job in a fiber bound to $context: a closure, a task of
-         * async(), or the event of a request to serve. A fiber whose job is
+         * async() or of go(), or the event of a request to serve. A fiber whose job is
          * done waits for the next one (cairo_fiber_idle() in fibers.c), and a
          * new fiber is made only when none waits.
          *
-         * @param \Closure|Task|array<string, mixed> $job
+         * @param \Closure|Task|Spawned|array<string, mixed> $job
          */
-        public function startFiber(\Closure|array|Task $job, Context $context): void
+        public function startFiber(\Closure|array|Task|Spawned $job, Context $context): void
         {
             if (!\cairo_fiber_reuse($context, $context->requestId, $job)) {
                 $fiber = new \Fiber($this->work);
@@ -233,6 +235,9 @@ namespace Cairo\Internal {
             // runs on after it (defer()) says so with the sign. So does what
             // runs under withoutCancel(), which Go's context must not end.
             $request = $ctx->free || $ctx->answered() ? -$ctx->requestId : $ctx->requestId;
+            if ($this->failedRequests !== [] && isset($this->failedRequests[$ctx->requestId])) {
+                $ctx->throwIfDone();   // Go knows nothing of a request that a task ended
+            }
             return $this->waitIO($ctx, \cairo_fiber_call($request, $ctx->scoped ? $ctx->goScope() : 0.0, $op, $payload));
         }
 
@@ -554,7 +559,7 @@ namespace Cairo\Internal {
                 $context->finish();
                 // The request's context ends with it, as it does in Go: what
                 // the request left waiting on this thread ends too.
-                unset($this->requests[$id]);
+                unset($this->requests[$id], $this->failedRequests[$id]);
                 $context->ended('canceled');
                 if (\cairo_parked() !== 0) {
                     $this->waits->end($context);

@@ -7,7 +7,6 @@ internal/core/cairo.c
 internal/core/fiber_data.c
 internal/core/fiber_local.c
 internal/core/fiber_output.c
-internal/core/fibers.c
 internal/core/fixedmap.c
 internal/core/isolated.c
 internal/core/stackbound.c

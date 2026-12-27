@@ -12,16 +12,17 @@
 #include <php_network.h>
 #include "hooks.h"
 #include "upload_move.h"
+#include "umask_hook.h"
 #include "own.h"
 
 enum {
 	HOOK_SLEEP, HOOK_USLEEP, HOOK_NANOSLEEP, HOOK_GETHOSTBYNAME, HOOK_GETHOSTBYNAMEL,
-	HOOK_IS_UPLOADED_FILE, HOOK_MOVE_UPLOADED_FILE, HOOK_COUNT
+	HOOK_IS_UPLOADED_FILE, HOOK_MOVE_UPLOADED_FILE, HOOK_UMASK, HOOK_COUNT
 };
 
 static const char *hook_names[HOOK_COUNT] = {
 	"sleep", "usleep", "time_nanosleep", "gethostbyname", "gethostbynamel",
-	"is_uploaded_file", "move_uploaded_file",
+	"is_uploaded_file", "move_uploaded_file", "umask",
 };
 static zif_handler hook_originals[HOOK_COUNT];
 
@@ -223,25 +224,32 @@ static ZEND_NAMED_FUNCTION(cairo_hook_is_uploaded_file)
 	hook_originals[HOOK_IS_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
+// A request with no upload of either kind gets PHP's own answer, which is
+// false before it reads its arguments. An upload that PHP read itself is
+// moved here too (cairo_upload_move_own()): PHP's function reads the umask by
+// setting another for a moment.
 static ZEND_NAMED_FUNCTION(cairo_hook_move_uploaded_file)
 {
-	if (cairo_parsed_uploads()) {
-		zend_string *from, *to;
-		ZEND_PARSE_PARAMETERS_START(2, 2)
-			Z_PARAM_UPLOADED_STR(from)
-			Z_PARAM_PATH_STR(to)
-		ZEND_PARSE_PARAMETERS_END();
-		if (cairo_upload_move(from, to, return_value)) {
-			return;
-		}
+	bool parsed = cairo_parsed_uploads();
+	if (!parsed && SG(rfc1867_uploaded_files) == NULL) {
+		hook_originals[HOOK_MOVE_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		return;
 	}
-	hook_originals[HOOK_MOVE_UPLOADED_FILE](INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	zend_string *from, *to;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_UPLOADED_STR(from)
+		Z_PARAM_PATH_STR(to)
+	ZEND_PARSE_PARAMETERS_END();
+	if (parsed && cairo_upload_move(from, to, return_value)) {
+		return;
+	}
+	cairo_upload_move_own(from, to, return_value);
 }
 
 static const zif_handler hook_handlers[HOOK_COUNT] = {
 	cairo_hook_sleep, cairo_hook_usleep, cairo_hook_nanosleep,
 	cairo_hook_gethostbyname, cairo_hook_gethostbynamel,
-	cairo_hook_is_uploaded_file, cairo_hook_move_uploaded_file,
+	cairo_hook_is_uploaded_file, cairo_hook_move_uploaded_file, cairo_hook_umask,
 };
 
 // Installs the hooks at module startup, before any worker thread copies the

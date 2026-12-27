@@ -84,6 +84,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **Reading the umask sets nothing.** The umask is the process's, so every
+  PHP thread has the same one, and the system has no call that only reads
+  it. `umask()` with no argument, and the mode that `move_uploaded_file()`
+  gives the file it moved, now read it where the kernel tells it (the
+  thread's status in `/proc`), so threads that read it at the same time
+  leave the process with the umask it had. `umask()` with an argument is
+  one call, which sets the umask and returns the one before, and PHP puts
+  that one back when its request ends, as it always has.
 - **A shutdown function of `cairo php` reads the script's globals after a
   fatal error.** A script's global variables are kept with the code that
   runs, and a fatal error ends that code where it is: the command now

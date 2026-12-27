@@ -24,6 +24,7 @@
 #include <php.h>
 #include <ext/standard/file.h>
 #include "upload_move.h"
+#include "umask_hook.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -45,31 +46,6 @@ static void moved(zend_string *from)
 	own_call("Cairo\\Internal\\Form::moved", args, &nothing);
 }
 
-// The umask of the process, read and not set. PHP reads it by setting
-// another for a moment (umask(077), then the one that was), which is every
-// thread's meanwhile. The kernel tells it, since Linux 4.7, on the second
-// line of the thread's status; only where it does not is it read PHP's way.
-static mode_t umask_now(void)
-{
-	char status[256];
-	int fd = open("/proc/thread-self/status", O_RDONLY | O_CLOEXEC);
-	ssize_t n = fd < 0 ? -1 : read(fd, status, sizeof(status) - 1);
-	if (fd >= 0) {
-		close(fd);
-	}
-	if (n > 0) {
-		status[n] = '\0';
-		const char *line = strstr(status, "\nUmask:");
-		unsigned int mask;
-		if (line != NULL && sscanf(line + sizeof("\nUmask:") - 1, "%o", &mask) == 1) {
-			return (mode_t)(mask & 0777);
-		}
-	}
-	mode_t mask = umask(077);
-	umask(mask);
-	return mask;
-}
-
 // PHP's own steps: a rename, and a copy where the two places are on
 // different file systems, whose source is opened without the check. The
 // server wrote the file for itself alone: moved, it has the mode of a file
@@ -86,8 +62,18 @@ static bool move(const char *from, const char *to)
 		}
 		VCWD_UNLINK(from);
 	}
-	(void)VCWD_CHMOD(to, 0666 & ~umask_now());
+	(void)VCWD_CHMOD(to, 0666 & ~cairo_umask_now());
 	return true;
+}
+
+void cairo_upload_move_own(zend_string *from, zend_string *to, zval *return_value)
+{
+	HashTable *uploads = SG(rfc1867_uploaded_files);
+	bool done = uploads != NULL && zend_hash_exists(uploads, from) && move(ZSTR_VAL(from), ZSTR_VAL(to));
+	if (done) {
+		zend_hash_del(uploads, from);
+	}
+	ZVAL_BOOL(return_value, done);
 }
 
 bool cairo_upload_move(zend_string *from, zend_string *to, zval *return_value)

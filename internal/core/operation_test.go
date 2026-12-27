@@ -3,6 +3,8 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"runtime"
@@ -146,6 +148,30 @@ func TestAnOperationThatPanicsFailsAlone(t *testing.T) {
 		if !strings.Contains(logged.String(), "op="+name) || !strings.Contains(logged.String(), "operation_test.go") {
 			t.Errorf("%s: the log has no panic with its stack: %s", name, logged.String())
 		}
+	}
+}
+
+// overdue is a context past its deadline whose own timer has not said so
+// yet.
+type overdue struct{ context.Context }
+
+func (overdue) Deadline() (time.Time, bool) { return time.Now().Add(-time.Millisecond), true }
+
+// An operation that fails past its context's deadline is told as the
+// deadline's, also when another timer of the same deadline failed it before
+// the context's own: PHP then throws the context's exception either way.
+func TestAnOperationFailedPastItsDeadlineIsTheDeadlines(t *testing.T) {
+	RegisterOp("test.late", func(context.Context, []byte) (any, error) { return nil, errors.New("i/o timeout") })
+	t.Cleanup(func() { delete(ops, "test.late") })
+	e := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	late := operation{op: op{handler: ops["test.late"]}, ctx: overdue{context.Background()}}
+	if _, failed := e.perform(late); failed != "deadline_exceeded" {
+		t.Errorf("past its deadline the fiber is told %q", failed)
+	}
+	inTime, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if _, failed := e.perform(operation{op: op{handler: ops["test.late"]}, ctx: inTime}); failed != "i/o timeout" {
+		t.Errorf("before its deadline the fiber is told %q", failed)
 	}
 }
 

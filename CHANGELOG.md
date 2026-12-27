@@ -84,6 +84,13 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A call that fails once its deadline has passed throws the deadline's
+  exception.** A deadline is kept by more than one timer: the context's
+  own in Go, a connection's, and PHP's for a handler that Go or Rust
+  called. When one of the others failed a call a moment before the
+  context's own timer, PHP got the call's error (a `Cairo\NativeException`
+  for a native function whose handler was ended) where it now gets
+  `Cairo\Context\DeadlineExceeded` whichever timer was first.
 - **A fiber of the app's own writes into its handler's output buffers after
   it started a task.** A fiber that a handler makes itself (`new Fiber`)
   echoes into the buffers of the code that resumed it. In fiber mode that

@@ -278,6 +278,20 @@ OWN_FN_ void own_libc_end_(void *owner) { free(*(void **)owner); }
 // nothing here raises PHP's error for it.
 
 OWN_FN_ void *own_libc_zeroed_(size_t count, size_t size) { return calloc(count, size); }
+// A copy of `count` elements: NULL when there is no memory for them, or
+// more is asked for than memory can be.
+OWN_FN_ void *own_libc_copy_(const void *from, size_t count, size_t size)
+{
+	size_t bytes;
+	if (__builtin_mul_overflow(count, size, &bytes)) {
+		return NULL;
+	}
+	void *made = malloc(bytes);
+	if (made != NULL) {
+		memcpy(made, from, bytes);
+	}
+	return made;
+}
 OWN_FN_ void own_libc_free_(void *memory) { free(memory); }
 // NULL when there is no memory for `count` elements, and the old memory
 // stays. Never asked for none, which realloc() may answer by freeing.
@@ -438,7 +452,9 @@ OWN_FN_ void *own_libc_tailed_(size_t head, size_t bytes)
 	})
 // The element leaves, with its count gone, for a place that this code does
 // not own and that frees it with libc's free(): a queue to another thread.
-// Nothing here reads it afterwards: it may be freed by then.
+// Nothing here reads it afterwards, as it may be freed by then, but where a
+// function that was said to hand it back did (MAKES_LIBC: a call that a
+// goroutine made while its fiber waited).
 #define libc_tailed_give(name) \
 	({ \
 		__typeof__((name).own_ct_) own_given_ = (name).own_ct_; \
@@ -466,6 +482,21 @@ OWN_FN_ void *own_libc_tailed_(size_t head, size_t bytes)
 			own_m_->own_cm_ = own_libc_zeroed_(own_c_new_, sizeof(*own_m_->own_cm_)); \
 		} \
 		own_m_->own_n_ = own_m_->own_cm_ != NULL ? own_c_new_ : 0; \
+		own_c_new_ == 0 || own_m_->own_cm_ != NULL; \
+	})
+// The memory is made as a copy of `count` elements at `from`: every byte
+// of it is written, so none is zeroed first (an answer that is copied
+// whole). What the place held is freed after the copy, which may be of a
+// part of it. True when the place has them, or count is 0.
+#define libc_mem_copy(m, from, count) \
+	({ \
+		__typeof__(&(m)) own_m_ = &(m); \
+		size_t own_c_new_ = (count); \
+		const void *own_from_ = (from); \
+		void *own_gone_ = own_m_->own_cm_; \
+		own_m_->own_cm_ = own_c_new_ > 0 ? own_libc_copy_(own_from_, own_c_new_, sizeof(*own_m_->own_cm_)) : NULL; \
+		own_m_->own_n_ = own_m_->own_cm_ != NULL ? own_c_new_ : 0; \
+		own_libc_free_(own_gone_); \
 		own_c_new_ == 0 || own_m_->own_cm_ != NULL; \
 	})
 #define libc_mem_count(m) ((m).own_n_ + (size_t)0)
@@ -505,6 +536,24 @@ OWN_FN_ void *own_libc_tailed_(size_t head, size_t bytes)
 		own_m_->own_cm_ = NULL; \
 		own_m_->own_n_ = 0; \
 		own_libc_free_(own_gone_); \
+	})
+// From one place to another of the same elements, with its count: the first
+// has none then, and what the second had is freed (a table that grew takes
+// the place of the one it grew from).
+#define libc_mem_move(to, from) \
+	({ \
+		__typeof__(&(to)) own_to_ = &(to); \
+		__typeof__(&(from)) own_from_ = &(from); \
+		_Static_assert(__builtin_types_compatible_p(__typeof__(own_to_->own_cm_), __typeof__(own_from_->own_cm_)), \
+			"own.h: libc_mem_move() moves memory to a place of the same elements"); \
+		if ((void *)own_to_ != (void *)own_from_) { \
+			void *own_gone_ = own_to_->own_cm_; \
+			own_to_->own_cm_ = own_from_->own_cm_; \
+			own_to_->own_n_ = own_from_->own_n_; \
+			own_from_->own_cm_ = NULL; \
+			own_from_->own_n_ = 0; \
+			own_libc_free_(own_gone_); \
+		} \
 	})
 
 // LIBC_LIST(type): the type of a field or a variable that owns a list in

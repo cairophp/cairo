@@ -1,16 +1,16 @@
-# The C files that still free and count by hand: not on internal/core/own.h.
-# test/own_test.go fails for a C file that is neither on the layer nor here,
-# and for a file here that is on it. A line leaves when its file moves; a new
-# file comes here only with a reason in its pull request (C with no PHP in it).
+# The C files that are not on internal/core/own.h: C with no PHP in it,
+# which allocates nothing. Each defines a function of libc's or runs where
+# nothing may be called (a constructor before Go starts, a copy of the code
+# that runs), so it includes no header of PHP's, and it has no memory of
+# libc's to free: test/own_test.go fails for a file here that includes one
+# or calls libc's allocator, for a C file that is neither on the layer nor
+# here, and for a file here that is on it. A new file comes here only with
+# that reason in its pull request.
 internal/core/alloc_trim.c
 internal/core/fixedmap.c
-internal/core/isolated.c
 internal/core/stackbound.c
 internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c
 internal/sapi/memmove.c
-internal/sapi/native_rust.c
-internal/sapi/nonblock_libc.c
-internal/sapi/nonblock_popen.c
 internal/sapi/sched_batch.c

@@ -69,6 +69,19 @@ func (f *File) appCalls() [][]any {
 	if l.TimeSlice != nil {
 		add("limits.time_slice", "timeSlice", l.TimeSlice.Seconds())
 	}
+	if s := f.Shared; s != nil {
+		var names, value, memory any
+		if s.Names != nil {
+			names = *s.Names
+		}
+		if s.Value != nil {
+			value = int64(*s.Value)
+		}
+		if s.Memory != nil {
+			memory = int64(*s.Memory)
+		}
+		add("shared", "sharedLimits", names, value, memory)
+	}
 	d := f.Diagnostics
 	if d.SlowRequests != nil {
 		add("diagnostics.slow_requests", "slowRequests", d.SlowRequests.Seconds())

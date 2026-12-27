@@ -26,6 +26,11 @@ limits:
   max_memory: 256M
   grace: 10s
 
+# How much the PHP threads may share by a name (Cairo\Sync\Atomic, Map):
+# memory outside PHP's memory_limit.
+shared:
+  memory: 128M
+
 http:
   - listen: ${CAIRO_HTTP:-:8080}
     public_dir: public

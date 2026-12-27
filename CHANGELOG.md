@@ -27,6 +27,24 @@ change the PHP API; patch versions do not.
   fails runs to its end first. `async()`,
   `await()` and `all()` work as before. `examples/tasks` has each.
 
+- **`Cairo\Sync\Atomic` and `Cairo\Sync\Map`: values that every PHP
+  thread shares.** `Atomic::named('hits')` is an integer and
+  `Map::named('rates')` a map that are the same on every thread of the
+  server, as Go's `atomic.Int64` and `sync.Map`: `load()`, `store()`,
+  `add()`, `swap()`, `compareAndSwap()`, and for a map also
+  `loadOrStore()`, `loadAndDelete()`, `delete()`, `compareAndDelete()`,
+  `range()`, `clear()` and `count()`. Each call is one step, and none
+  waits. A value is copied in and out (anything PHP can serialize), a key
+  is an int or a string, and what is shared lives for the process: a
+  reload of the code keeps it. It is memory outside PHP's `memory_limit`,
+  so it is bounded: 1,024 names of a kind, 1 MiB for a value with its key
+  and 64 MiB in all, each an exception (`\LengthException`,
+  `\OverflowException`). `$app->sharedLimits(names:, value:, memory:)`, or
+  `shared:` in cairo.yml, names other limits. An `add()` costs about
+  105 ns and a map's `load()` about 217. `examples/shared` has a counter,
+  a cache that one thread fills for all, and a value changed with
+  `compareAndSwap()`.
+
 - **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
   tasks of a thread.** The tasks of a thread run one at a time and change
   places at a wait, so a lock is for a step that waits in the middle: read

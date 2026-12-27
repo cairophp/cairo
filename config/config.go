@@ -40,6 +40,7 @@ type File struct {
 	Threads        *Count            `yaml:"threads"`
 	OffloadThreads *Count            `yaml:"offload_threads"`
 	Limits         Limits            `yaml:"limits"`
+	Shared         *Shared           `yaml:"shared"`
 	HTTP           []HTTP            `yaml:"http"`
 	GRPC           []GRPC            `yaml:"grpc"`
 	Diagnostics    Diagnostics       `yaml:"diagnostics"`
@@ -69,6 +70,15 @@ type Limits struct {
 	TimeSlice        *Duration `yaml:"time_slice"`
 	Grace            *Duration `yaml:"grace"` // for the requests in flight at a stop
 	Drain            *Duration `yaml:"drain"` // serving on after a stop signal, not ready
+}
+
+// Shared is App::sharedLimits(): the bounds of what the PHP threads share
+// by a name (Cairo\Sync\Atomic, Cairo\Sync\Map). A missing one is Cairo's
+// default.
+type Shared struct {
+	Names  *int  `yaml:"names"`  // names of one kind
+	Value  *Size `yaml:"value"`  // bytes of one value, with its key
+	Memory *Size `yaml:"memory"` // bytes of all values
 }
 
 // HTTP is an HTTP server. Its routes are server.php's.

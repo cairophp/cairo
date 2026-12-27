@@ -145,8 +145,57 @@ $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
 - **One thread only.** Each PHP thread has its own object: a lock made in
   server.php does not hold back a request on another thread. For a rule
   that must hold for the whole server, use the database (a row lock, a
-  unique key).
+  unique key), or `Atomic::compareAndSwap()` for a flag (below).
 - Not a lock around a connection: use `Pool` for that.
+
+## Shared by every thread: Atomic, Map
+
+```php
+use Cairo\Sync\{Atomic, Map};
+
+$hits = Atomic::named('hits');                 // the same integer on every PHP thread
+$rates = Map::named('rates');                  // the same map on every PHP thread
+
+$http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
+    $hits->add(1);
+    $of = $req->param('of');
+    // one thread fetches, every thread reads it from then on
+    $rate = $rates->load($of) ?? $rates->loadOrStore($of, fetchRate($of));
+    return Response::json(['rate' => $rate, 'hits' => $hits->load()]);
+});
+```
+
+- A name makes it shared: `Atomic::named($name, $initial = 0)` and
+  `Map::named($name)` are one for the whole server. There is no `new`.
+- `Atomic`: `load()`, `store($n)`, `add($delta)` (the new value),
+  `swap($n)` (the one before), `compareAndSwap($old, $new)`.
+- `Map`: `load($key, $default = null)`, `store($key, $value)`,
+  `loadOrStore($key, $value, &$loaded)`, `loadAndDelete($key)`,
+  `delete($key)`, `swap($key, $value)`, `compareAndSwap($key, $old, $new)`,
+  `compareAndDelete($key, $old)`, `range(fn ($key, $value) => ...)`
+  (return `false` to stop; it walks a copy), `clear()`, `count()`.
+- Each call is one step, and none waits. Two calls are two steps: to change
+  a value by what it is now, loop on `compareAndSwap()`, or use an
+  `Atomic` for a number.
+- **A value is a copy.** What `load()` returns is yours; changing it
+  changes nothing in the map until you `store()` it. Values are anything
+  PHP can serialize (no closure, no resource); an object's class must be
+  loadable on every thread. Keys are ints and strings, as in a PHP array.
+- **It lives for the process**, not for a request: a reload keeps it, a
+  restart empties it, and another server of a cluster has its own. Nothing
+  leaves a map by itself: `delete()` what is no longer needed. For data
+  that must outlive the process or be shared by several servers, use the
+  database or Redis.
+- **It is bounded**, because it is memory outside `memory_limit`: 1,024
+  names of a kind (`\OverflowException`), 1 MiB for a value with its key
+  (`\LengthException`), 64 MiB in all (`\OverflowException`). Other limits:
+  `$app->sharedLimits(names: 4096, value: '4M', memory: '256M')` before the
+  first value is shared, or `shared:` in cairo.yml. Never make a name from
+  request data (`Atomic::named("user:$id")`): use one `Map` with the id as
+  the key.
+- A call costs about 0.1 µs for an `Atomic` and 0.2 to 0.7 µs for a `Map`:
+  cheap next to a query, but a plain PHP array is 50 times cheaper for what
+  one request needs alone.
 
 ## Context and deadlines
 

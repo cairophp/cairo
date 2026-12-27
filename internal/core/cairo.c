@@ -42,6 +42,7 @@
 #include "fixedmap.h"
 #include "forced_ini.h"
 #include "select.h"
+#include "shared_call.h"
 #include "sync_semaphore.h"
 #include "wire.h"
 #include "sockets.h"
@@ -298,6 +299,8 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_park, arginfo_cairo_park)
 	PHP_FE(cairo_sleep, arginfo_cairo_sleep)
 	PHP_FE(cairo_select, arginfo_cairo_select)
+	PHP_FE(cairo_atomic, arginfo_cairo_atomic)
+	PHP_FE(cairo_shared_map, arginfo_cairo_shared_map)
 	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
 	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)

@@ -139,6 +139,19 @@ func TestDeclaration(t *testing.T) {
 	}
 }
 
+// shared: is one call of App::sharedLimits(), with null for what the file
+// leaves to Cairo.
+func TestDeclarationOfSharedLimits(t *testing.T) {
+	f, err := Parse("/app/cairo.yml", []byte("shared:\n  names: 4096\n  memory: 256M\n"), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(f.Declaration())
+	if want := `["sharedLimits",[4096,null,268435456],"/app/cairo.yml:1 (shared)"]`; !strings.Contains(string(data), want) {
+		t.Errorf("the declaration lacks %s:\n%s", want, data)
+	}
+}
+
 func TestDeclarationOfTheThreadsThatRun(t *testing.T) {
 	f, err := Parse("/app/cairo.yml", []byte("app:\n  mode: isolated\nthreads: 64\nlimits:\n  max_running: 4\n"), env(nil))
 	if err != nil {
@@ -160,6 +173,10 @@ func TestMistakes(t *testing.T) {
 		{"running", "limits:\n  max_running: -1\n", ":2: limits.max_running: want 0 (none) or more"},
 		{"duration", "limits:\n  grace: 30\n", ":2: limits.grace: want a time with its unit"},
 		{"size", "limits:\n  max_memory: 12X\n", ":2: limits.max_memory: want a size such as 8M"},
+		{"shared names", "shared:\n  names: 0\n", ":2: shared.names: want 1 to 65536"},
+		{"shared value", "shared:\n  value: 2G\n", ":2: shared.value: want 1K to 1G"},
+		{"shared memory", "shared:\n  memory: 4K\n", ":2: shared.memory: want 1M or more"},
+		{"shared key", "shared:\n  maps: 4\n", ":2: shared.maps: no such setting"},
 		{"mode", "app:\n  mode: threads\n", ":2: app.mode: want fibers, isolated or classic"},
 		{"listen", "http:\n  - public_dir: public\n", ":2: http[0]: name the address to listen on"},
 		{"section", "http:\n  - listen: \":80\"\n    compress: yes\n", ":3: http[0].compress: want true, false or the section's settings"},

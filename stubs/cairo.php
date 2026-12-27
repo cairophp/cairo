@@ -127,6 +127,25 @@ namespace Cairo {
         {
         }
 
+        /**
+         * The limits of what the PHP threads share by a name
+         * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's
+         * memory_limit, so it is bounded, and a call that would pass a
+         * limit throws: $names of each kind (1,024 unless set, 65,536 at
+         * most; \OverflowException), $value bytes for one value with its
+         * key (1 MiB unless set, 1 KiB to 1 GiB; \LengthException) and
+         * $memory bytes for all values together (64 MiB unless set, 1 MiB
+         * at least; \OverflowException). A size is bytes, or a string
+         * such as '256M'. Call it before the first value is shared: the
+         * limits are the process's, set once, and a reload that names
+         * others is another declaration.
+         *
+         *     $app->sharedLimits(memory: '256M');
+         */
+        public function sharedLimits(?int $names = null, int|string|null $value = null, int|string|null $memory = null): static
+        {
+        }
+
         /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
         public function recycleLimits(): array
         {
@@ -1354,6 +1373,175 @@ namespace Cairo\Sync {
 
         /** @internal a wait is over */
         public function forget(int $id): void
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * An integer that every PHP thread of the server reads and writes, as
+     * Go's atomic.Int64: a counter, a flag, a number that must not lose an
+     * update. The same name is the same integer on every thread, and each
+     * call is one step: no other thread's call happens in the middle of it.
+     *
+     *     $hits = Atomic::named('hits');
+     *     $http->get('/', fn () => Response::text('visit ' . $hits->add(1)));
+     *
+     * It lives as long as the process does: a reload of the code keeps its
+     * value, and a restart begins again. No call waits. A server has at most
+     * 1,024 of them unless App::sharedLimits() names another number
+     * (\OverflowException), under names of 1 to 255 bytes (\LengthException).
+     */
+    final class Atomic
+    {
+        /**
+         * The integer called $name. The first thread to ask for a name
+         * makes it, with $initial as its value; after that $initial is
+         * not looked at.
+         */
+        public static function named(string $name, int $initial = 0): self
+        {
+        }
+
+        /** The value now. */
+        public function load(): int
+        {
+        }
+
+        /** Set the value. */
+        public function store(int $value): void
+        {
+        }
+
+        /** Add $delta, which may be negative: the new value. Past the largest integer it wraps around, as in Go. */
+        public function add(int $delta): int
+        {
+        }
+
+        /** Set the value: the one before. */
+        public function swap(int $value): int
+        {
+        }
+
+        /** Set the value to $new if it is $old now: whether it was. */
+        public function compareAndSwap(int $old, int $new): bool
+        {
+        }
+    }
+
+    /**
+     * A map that every PHP thread of the server reads and writes, as Go's
+     * sync.Map: a cache that one thread fills for all, a registry, what is
+     * known of each user or key. The same name is the same map on every
+     * thread, and each call is one step.
+     *
+     *     $rates = Map::named('rates');
+     *     $rate = $rates->load('EUR') ?? $rates->loadOrStore('EUR', fetchRate('EUR'));
+     *
+     * A value is copied in and copied out: what load() returns is the
+     * caller's own, and changing it changes nothing in the map until it is
+     * stored again. To change a value by what it is now, without losing
+     * another thread's change, use compareAndSwap() in a loop, or an Atomic
+     * for a number. Anything PHP can serialize can be a value (a closure
+     * and a resource cannot); an object comes out as a copy made by
+     * unserialize(), so its class must be loadable on every thread. Two
+     * values are the same, for compareAndSwap() and compareAndDelete(),
+     * when they are of the same type and their copies are the same: 1 is
+     * not 1.0 or '1', and an array is itself only with its keys in the
+     * same order.
+     *
+     * A key is an int or a string, and the same key as it would be in a PHP
+     * array: '5' is 5.
+     *
+     * The map lives as long as the process does, and nothing leaves it by
+     * itself: delete what is no longer needed. It is memory outside PHP's
+     * memory_limit, so it is bounded: a value with its key is at most 1 MiB
+     * (\LengthException), everything the server shares is at most 64 MiB
+     * (\OverflowException), and a server has at most 1,024 maps. Those are
+     * the limits unless the app names others (App::sharedLimits(), or
+     * `shared:` in cairo.yml). No call waits.
+     */
+    final class Map
+    {
+        /** The map called $name: the first thread to ask for a name makes it. */
+        public static function named(string $name): self
+        {
+        }
+
+        // A value crosses as it is when it is null or a scalar, and as
+        // PHP's serialized text in a list otherwise, which no scalar is
+        // (Go keeps the bytes and never reads them). What Go found comes
+        // back as a list of the one value, and null for nothing. Each
+        // method says so itself: a call of a helper for it was a tenth of
+        // a load.
+
+        /** The value of $key, or $default where the map has none. */
+        public function load(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key. */
+        public function store(int|string $key, mixed $value): void
+        {
+        }
+
+        /**
+         * The value of $key if the map has one, and otherwise $value, which
+         * is then stored: of the threads that call this at once for a new
+         * key, one stores and all get its value. $loaded says whether the
+         * value was there.
+         *
+         * @param-out bool $loaded
+         */
+        public function loadOrStore(int|string $key, mixed $value, ?bool &$loaded = null): mixed
+        {
+        }
+
+        /** Take $key out: its value, or $default where the map had none. */
+        public function loadAndDelete(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Take $key out. */
+        public function delete(int|string $key): void
+        {
+        }
+
+        /** Set the value of $key: the one before, or $default where the map had none. */
+        public function swap(int|string $key, mixed $value, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key to $new if it is $old now: whether it was. A key with no value is never swapped. */
+        public function compareAndSwap(int|string $key, mixed $old, mixed $new): bool
+        {
+        }
+
+        /** Take $key out if its value is $old now: whether it was. */
+        public function compareAndDelete(int|string $key, mixed $old): bool
+        {
+        }
+
+        /**
+         * Call $each with every key and its value, until it returns false.
+         * It walks a copy of the map taken when the call began, all of it
+         * in this thread's memory: what other threads store meanwhile is
+         * not in it.
+         *
+         * @param callable(int|string, mixed): mixed $each
+         */
+        public function range(callable $each): void
+        {
+        }
+
+        /** Take every key out. */
+        public function clear(): void
+        {
+        }
+
+        /** How many keys the map has. */
+        public function count(): int
         {
         }
     }

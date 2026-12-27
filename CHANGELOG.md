@@ -107,6 +107,13 @@ change the PHP API; patch versions do not.
   same for a script that a folder or a declaration of scripts serves, and
   for a native function in Rust, whose `Context::deadline()` and
   `remaining()` follow the clock as it is when they are called.
+- **A pool retires a connection on time when the system's clock is set
+  back.** `Cairo\Pool` counted `maxLifetime` and `maxIdleTime` by the time
+  of day alone, so a connection lived that much longer than its limit when
+  the clock was set back, past the timeout of its server that the limit is
+  there for. An age is now counted by the time of day and by the clock that
+  nobody sets, and the older of the two counts, so the time a machine was
+  suspended still counts as well.
 - **The blocking detector and the choice of a thread no longer follow the
   time of day.** Since when a PHP thread runs was a time of day, which the
   thread wrote and Go read. A thread that ran PHP while the clock was set

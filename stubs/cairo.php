@@ -2661,7 +2661,10 @@ namespace Cairo {
      * `fn (PDO $pdo) => $pdo->exec('DISCARD ALL')`. A connection whose reset
      * throws, or leaves a transaction open, is dropped. $maxLifetime and
      * $maxIdleTime (seconds, 0: no limit) retire connections before the
-     * server or a firewall cuts them.
+     * server or a firewall cuts them. An age is counted by the time of day
+     * and by the clock that nobody sets, and the older of the two counts:
+     * the first is off by what the system's clock was set by meanwhile, and
+     * the second leaves out the time a machine was suspended.
      */
     final class Pool
     {

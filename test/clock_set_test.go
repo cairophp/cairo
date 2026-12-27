@@ -151,6 +151,24 @@ func TestBusyThreadsWhenTheClockIsSet(t *testing.T) {
 	}
 }
 
+// A pool counts how old a connection is to retire it before its server
+// cuts it. By the time of day alone, a clock that was set back kept a
+// connection for that much longer than the pool was told; by the clock that
+// nobody sets alone, the time a machine was suspended would not count. The
+// older of the two counts: a connection idle for 0.3 s of a limit of 0.2 s
+// goes although the clock went back 35 s meanwhile, and one goes at once
+// when the clock is set forward by more than the limit.
+func TestAPoolsAgesWhenTheClockIsSet(t *testing.T) {
+	s := serveOnOneThread(t, "testdata/clock-set/server.php", clockSet(t, 0)...)
+	got, err := s.fetch("/pool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "[1,2,3]" {
+		t.Errorf("the connections taken, each after the one before was idle past the limit: %s, want [1,2,3]", got)
+	}
+}
+
 // A script that C serves has its deadline on the stack of its thread,
 // which C made of the same time of day: with the clock set forward its
 // request was over as it began, and with the clock set back a script that

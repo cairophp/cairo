@@ -38,7 +38,10 @@ namespace Cairo {
      * `fn (PDO $pdo) => $pdo->exec('DISCARD ALL')`. A connection whose reset
      * throws, or leaves a transaction open, is dropped. $maxLifetime and
      * $maxIdleTime (seconds, 0: no limit) retire connections before the
-     * server or a firewall cuts them.
+     * server or a firewall cuts them. An age is counted by the time of day
+     * and by the clock that nobody sets, and the older of the two counts:
+     * the first is off by what the system's clock was set by meanwhile, and
+     * the second leaves out the time a machine was suspended.
      */
     final class Pool
     {
@@ -170,8 +173,9 @@ namespace Cairo {
         {
             while (true) {
                 $now = $this->ages ? microtime(true) : 0.0;
+                $tick = $this->ages ? hrtime(true) : 0;
                 while (($entry = array_pop($this->idle)) !== null) {
-                    if (!$this->ages || !$this->expired($entry, $now)) {
+                    if (!$this->ages || !$this->expired($entry, $now, $tick)) {
                         $entry->from = $this;
                         return $entry;
                     }
@@ -181,7 +185,7 @@ namespace Cairo {
                     // Counted before it is made: a factory that throws, or
                     // is unwound at the deadline, takes $entry with it.
                     $this->open++;
-                    $entry = new PoolEntry($this, $now);
+                    $entry = new PoolEntry($this, $now, $tick);
                     $entry->conn = ($this->factory)();
                     return $entry;
                 }
@@ -236,10 +240,13 @@ namespace Cairo {
             ));
         }
 
-        private function expired(PoolEntry $entry, float $now): bool
+        /** Whether $entry is too old at the time of day $now, which is $tick on the clock that nobody sets. */
+        private function expired(PoolEntry $entry, float $now, int $tick): bool
         {
-            return ($this->maxLifetime > 0 && $now - $entry->opened >= $this->maxLifetime)
-                || ($this->maxIdleTime > 0 && $now - $entry->idleSince >= $this->maxIdleTime);
+            $age = max($now - $entry->opened, ($tick - $entry->openedTick) / 1e9);
+            $idle = max($now - $entry->idleSince, ($tick - $entry->idleTick) / 1e9);
+            return ($this->maxLifetime > 0 && $age >= $this->maxLifetime)
+                || ($this->maxIdleTime > 0 && $idle >= $this->maxIdleTime);
         }
 
         private function release(Context $own, bool $ended = false): void
@@ -284,7 +291,8 @@ namespace Cairo {
             }
             if ($this->ages) {
                 $entry->idleSince = microtime(true);
-                if ($this->expired($entry, $entry->idleSince)) {
+                $entry->idleTick = hrtime(true);
+                if ($this->expired($entry, $entry->idleSince, $entry->idleTick)) {
                     $this->drop($entry);
                     return;
                 }
@@ -349,12 +357,15 @@ namespace Cairo\Internal {
     {
         public mixed $conn = null;
         public float $idleSince;
+        public int $idleTick;
         /** Context::cut() of the fiber that has it, when it took it. */
         public int $cut = 0;
 
-        public function __construct(public ?Pool $from, public readonly float $opened)
+        /** @param float $opened the time of day it was opened at, and $openedTick the same in hrtime() nanoseconds */
+        public function __construct(public ?Pool $from, public readonly float $opened, public readonly int $openedTick)
         {
             $this->idleSince = $opened;
+            $this->idleTick = $openedTick;
         }
 
         public function __destruct()

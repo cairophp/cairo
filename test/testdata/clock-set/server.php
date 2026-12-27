@@ -12,6 +12,7 @@ use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Middleware;
+use Cairo\Pool;
 
 use function Cairo\sleep;
 
@@ -80,6 +81,23 @@ $http->get('/keep', function (Request $req): Response {
         return $a <=> $b;
     });
     return Response::text('kept');
+});
+
+// A pool retires a connection that was idle for 0.2 s. The clock is set
+// back while the first one is idle, and forward while the second is.
+$http->get('/pool', function (): Response {
+    $opened = 0;
+    $pool = new Pool(function () use (&$opened): int {
+        return ++$opened;
+    }, maxIdleTime: 0.2);
+    $taken = [];
+    foreach ([[-35.0, 0.3], [0.0, 0.0]] as [$ahead, $wait]) {
+        $taken[] = $pool->with(fn (int $connection): int => $connection);
+        cairo_test_set_clock($ahead);
+        sleep($wait);
+    }
+    $taken[] = $pool->with(fn (int $connection): int => $connection);
+    return Response::json($taken);
 });
 
 return $app;

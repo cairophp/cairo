@@ -5,7 +5,6 @@
 // (ts_resource) and runs the Cairo runtime script, which loops on
 // cairo_next_event() and runs every request in its own Fiber.
 
-#include <pthread.h>
 #include <sched.h>
 #include <limits.h>
 #include <stdatomic.h>
@@ -33,7 +32,6 @@
 #include <time.h>
 #include <ext/standard/php_fopen_wrappers.h>
 
-#include "alloc_trim.h"
 #include "cairo.h"
 #include "channel.h"
 #include "classic.h"
@@ -43,7 +41,6 @@
 #include "extra_modules.h"
 #include "fixedmap.h"
 #include "forced_ini.h"
-#include "outbox.h"
 #include "wire.h"
 #include "sockets.h"
 #include "offload.h"
@@ -64,6 +61,23 @@
 #include "startgate.h"
 #include "switch_guard.h"
 #include "_cgo_export.h"
+#include "own.h"
+
+// unsafe: each returns C memory for its caller to free: goCairoInfo a
+// C.CString(), goCairoSpec one or NULL for a declaration that was taken
+// (engine.go), goCall an answer that did not fit the caller's room, or NULL
+// (goops.go).
+MAKES_LIBC(goCairoInfo);
+MAKES_LIBC(goCairoSpec);
+MAKES_LIBC(goCall);
+
+// Bytes of PHP's for an argument of Go's, which cgo has no const for.
+static char *for_go(const char *bytes)
+{
+	// unsafe: Go reads an operation's name (goCall in goops.go) and copies a
+	// log line (goPHPLog in engine.go), and writes neither.
+	return unsafe_not_const(bytes);
+}
 
 // -1 is the boot thread (declare phase); 0..n-1 are worker threads.
 static __thread int cairo_tid = -1;
@@ -94,9 +108,9 @@ ZEND_END_ARG_INFO()
 PHP_FUNCTION(cairo_info)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	char *s = goCairoInfo(cairo_tid);
-	RETVAL_STRING(s);
-	free(s);
+	OWN_LIBC(char, s);
+	libc_new(s, goCairoInfo, cairo_tid);
+	RETVAL_STRING(libc_of(s));
 }
 
 // cairo_spec(string $json): void. Declare phase: records the spec.
@@ -108,19 +122,19 @@ PHP_FUNCTION(cairo_spec)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_STRING(json, len)
 	ZEND_PARSE_PARAMETERS_END();
-	char *err = goCairoSpec(cairo_tid, json, (int)len);
-	if (err == NULL) {
+	OWN_LIBC(char, err);
+	libc_new(err, goCairoSpec, cairo_tid, json, (int)len);
+	if (libc_of(err) == NULL) {
 		return;
 	}
 	// An empty error is the thread that tries a reload: its declaration is not
 	// the server's, which Go has noted, so it ends as exit() would, with no
 	// error of PHP's in the log.
-	if (err[0] == '\0') {
+	if (libc_of(err)[0] == '\0') {
 		zend_throw_unwind_exit();
 	} else {
-		zend_throw_exception(NULL, err, 0);
+		zend_throw_exception(NULL, libc_of(err), 0);
 	}
-	free(err);
 }
 
 // cairo_respond(int $id, string $json, string $body = ''): void. $json is
@@ -175,13 +189,11 @@ PHP_FUNCTION(cairo_go_call)
 		Z_PARAM_STR(name)
 		Z_PARAM_ARRAY_HT(args)
 	ZEND_PARSE_PARAMETERS_END();
-	smart_str encoded = {0};
-	if (cairo_wire_encode(args, &encoded) == FAILURE) {
-		smart_str_free(&encoded);
+	OWN_TEXT(encoded);
+	if (cairo_wire_encode(args, text_of(&encoded)) == FAILURE) {
 		RETURN_THROWS();
 	}
-	if (ZSTR_LEN(encoded.s) > INT_MAX || ZSTR_LEN(name) > INT_MAX) {
-		smart_str_free(&encoded);
+	if (text_len(&encoded) > INT_MAX || ZSTR_LEN(name) > INT_MAX) {
 		zend_value_error("cairo_go_call(): the arguments are larger than 2 GB");
 		RETURN_THROWS();
 	}
@@ -189,11 +201,11 @@ PHP_FUNCTION(cairo_go_call)
 	// memory of its own (goCall in goops.go).
 	char small[256];
 	int n = 0;
-	char *res = goCall(ZSTR_VAL(name), (int)ZSTR_LEN(name), ZSTR_VAL(encoded.s), (int)ZSTR_LEN(encoded.s),
+	OWN_LIBC(char, res);
+	libc_new(res, goCall, for_go(ZSTR_VAL(name)), (int)ZSTR_LEN(name), text_span_int(&encoded),
 		small, (int)sizeof(small), &n);
-	smart_str_free(&encoded);
-	int ok = cairo_wire_decode(res != NULL ? res : small, n < 0 ? 0 : (size_t)n, return_value);
-	free(res);
+	text_drop(&encoded);
+	int ok = cairo_wire_decode(libc_of(res) != NULL ? libc_of(res) : small, n < 0 ? 0 : (size_t)n, return_value);
 	if (ok == FAILURE) {
 		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
 		RETURN_THROWS();
@@ -488,20 +500,17 @@ static int64_t cairo_should_stop(void)
 		return at != 0 && cairo_monotonic() >= at ? at : 0;
 	}
 	zend_string *file = zend_get_executed_filename_ex();
-	zval fn, ret, arg;
-	ZVAL_STRING(&fn, "Cairo\\Internal\\interrupt");
+	OWN_VAL(fn);
+	OWN_VAL(ret);
+	OWN_VAL(arg);
+	ZVAL_STRING(val_of(&fn), "Cairo\\Internal\\interrupt");
 	if (file != NULL) {
-		ZVAL_STR_COPY(&arg, file);
+		val_set_str_shared(&arg, file);
 	} else {
-		ZVAL_NULL(&arg);
+		ZVAL_NULL(val_of(&arg));
 	}
-	ZVAL_UNDEF(&ret);
-	int64_t deadline = call_user_function(NULL, NULL, &fn, &ret, 1, &arg) == SUCCESS
-		&& EG(exception) == NULL && Z_TYPE(ret) == IS_LONG ? Z_LVAL(ret) : 0;
-	zval_ptr_dtor(&fn);
-	zval_ptr_dtor(&arg);
-	zval_ptr_dtor(&ret);
-	return deadline;
+	return call_user_function(NULL, NULL, val_of(&fn), val_of(&ret), 1, val_of(&arg)) == SUCCESS
+		&& EG(exception) == NULL && Z_TYPE_P(val_of(&ret)) == IS_LONG ? Z_LVAL_P(val_of(&ret)) : 0;
 }
 
 // PHP calls this for every exception that is thrown. The fiber notes when
@@ -587,7 +596,7 @@ PHP_FUNCTION(cairo_guard)
 		if (st->guards == 0 && st->unwound && EG(exception) != NULL && zend_is_unwind_exit(EG(exception))) {
 			st->unwound = false;
 			zend_clear_exception();
-			zval_ptr_dtor(return_value);
+			val_drop(return_value);
 			ZVAL_NULL(return_value);
 			cairo_throw_deadline();
 		}
@@ -682,6 +691,18 @@ zend_module_entry cairo_module_entry = {
 // thread runs one long PHP request (cairo_thread_run). Requests never reach
 // PHP through the SAPI; Go hands them to the runtime script.
 
+// One of php.ini's defaults: a string for the life of the process, which is
+// the table's once it is in.
+static void cairo_ini_default(HashTable *configuration_hash, const char *name, const char *value, size_t len)
+{
+	OWN_STR(text);
+	str_new(&text, zend_string_init, value, len, 1);
+	zval v;
+	ZVAL_UNDEF(&v);
+	val_set_str(&v, &text);
+	zend_hash_str_update(configuration_hash, name, strlen(name), &v);
+}
+
 void cairo_shared_ini_defaults(HashTable *configuration_hash)
 {
 #if PHP_VERSION_ID >= 80600
@@ -691,9 +712,7 @@ void cairo_shared_ini_defaults(HashTable *configuration_hash)
 	// error_reporting() is 0). Its default is E_ALL, so say so.
 	char all[16];
 	int n = snprintf(all, sizeof(all), "%d", E_ALL);
-	zval v;
-	ZVAL_NEW_STR(&v, zend_string_init(all, (size_t)n, 1));
-	zend_hash_str_update(configuration_hash, "error_reporting", sizeof("error_reporting") - 1, &v);
+	cairo_ini_default(configuration_hash, "error_reporting", all, (size_t)n);
 #else
 	(void)configuration_hash;
 #endif
@@ -733,9 +752,7 @@ static void cairo_ini_defaults(HashTable *configuration_hash)
 #endif
 	};
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
-		zval v;
-		ZVAL_NEW_STR(&v, zend_string_init(defaults[i][1], strlen(defaults[i][1]), 1));
-		zend_hash_str_update(configuration_hash, defaults[i][0], strlen(defaults[i][0]), &v);
+		cairo_ini_default(configuration_hash, defaults[i][0], defaults[i][1], strlen(defaults[i][1]));
 	}
 }
 
@@ -826,7 +843,7 @@ static void cairo_register_variables(zval *track_vars_array)
 // unless the error_log setting names a file.
 static void cairo_log_message(const char *message, int syslog_type)
 {
-	goPHPLog(cairo_tid, (char *)message, syslog_type);
+	goPHPLog(cairo_tid, for_go(message), syslog_type);
 }
 
 // ---- Opcache ------------------------------------------------------------------
@@ -843,8 +860,8 @@ static void cairo_log_message(const char *message, int syslog_type)
 #define CAIRO_OPCACHE_BUILT_IN 1
 #endif
 
-static const char *cairo_sapi_name;
-static char *cairo_ini_entries;
+static char *cairo_sapi_name;
+static bool cairo_opcache_asked;   // the INI entries ask for opcache
 
 static bool cairo_opcache_wanted(void)
 {
@@ -861,7 +878,7 @@ static bool cairo_opcache_wanted(void)
 
 static void cairo_opcache_disguise(void)
 {
-	if (cairo_sapi_name == NULL && cairo_ini_entries != NULL) {
+	if (cairo_sapi_name == NULL && cairo_opcache_asked) {
 		cairo_sapi_name = sapi_module.name;
 		sapi_module.name = "cli-server";
 	}
@@ -870,7 +887,7 @@ static void cairo_opcache_disguise(void)
 static void cairo_opcache_restore(void)
 {
 	if (cairo_sapi_name != NULL) {
-		sapi_module.name = (char *)cairo_sapi_name;
+		sapi_module.name = cairo_sapi_name;
 		cairo_sapi_name = NULL;
 	}
 }
@@ -889,11 +906,13 @@ static int cairo_sapi_startup(sapi_module_struct *sapi)
 #else
 		const char *add = "zend_extension=" PHP_EXTENSION_DIR "/opcache.so\n";
 #endif
-		cairo_ini_entries = malloc(strlen(base) + strlen(add) + 1);
-		if (cairo_ini_entries != NULL) {
-			strcpy(cairo_ini_entries, base);
-			strcat(cairo_ini_entries, add);
-			sapi->ini_entries = cairo_ini_entries;
+		size_t n = strlen(base), m = strlen(add) + 1;
+		OWN_LIBC_MEM(char, entries);
+		if (libc_mem_new(entries, n + m)) {
+			libc_mem_write(entries, 0, base, n);
+			libc_mem_write(entries, n, add, m);
+			sapi->ini_entries = libc_mem_give(entries);   // for the life of the process
+			cairo_opcache_asked = true;
 		}
 	}
 	cairo_extra_modules_hook();
@@ -962,7 +981,12 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	cairo_sapi_module.php_ini_ignore_cwd = 1;
 	cairo_sapi_module.php_ini_ignore = no_ini;
 	if (php_ini != NULL && php_ini[0] != '\0') {
-		cairo_sapi_module.php_ini_path_override = strdup(php_ini);
+		size_t n = strlen(php_ini) + 1;
+		OWN_LIBC_MEM(char, path);
+		if (libc_mem_new(path, n)) {
+			libc_mem_write(path, 0, php_ini, n);
+			cairo_sapi_module.php_ini_path_override = libc_mem_give(path);   // for the life of the process
+		}
 	}
 	cairo_sapi_module.executable_location = argv[0];
 
@@ -1067,134 +1091,4 @@ int cairo_thread_run(int tid, const char *runtime_file)
 #endif
 	ts_free_thread();
 	return status;
-}
-
-// PHP's threads are created here in C, not by Go: the request threads, the
-// thread that boots PHP and runs server.php (cairo_boot_start()), and
-// `cairo php`'s (cli.c). PHP runs each fiber on its own C stack, and Go
-// accepts a call from a stack it does not know only on a thread it did not
-// create: on one of its own it keeps the stack bounds it made, and a call
-// from a fiber's stack fails Go's stack check and ends the process. So
-// cairo_* functions and the log called inside a fiber work on each of them.
-int cairo_php_thread(pthread_t *th, void *(*fn)(void *), void *arg, bool detached)
-{
-	pthread_attr_t attr;
-	pthread_attr_init(&attr);
-	pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-	if (detached) {
-		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-	}
-	int rc = pthread_create(th, &attr, fn, arg);
-	pthread_attr_destroy(&attr);
-	return rc;
-}
-
-// SIGPROF (Go's CPU profiler, a process-wide timer) goes to Go's own
-// threads: Go's handler aborts when it lands on a C thread while that runs
-// Go code from a callback. Cairo sets max_execution_time=0 and stops PHP at
-// deadlines itself, so PHP has no use for it here.
-static void cairo_php_thread_signals(void)
-{
-	sigset_t prof;
-	sigemptyset(&prof);
-	sigaddset(&prof, SIGPROF);
-	pthread_sigmask(SIG_BLOCK, &prof, NULL);
-}
-
-struct cairo_thread_arg {
-	int tid;
-	char *file;
-};
-
-static void *cairo_thread_main(void *p)
-{
-	struct cairo_thread_arg *arg = p;
-	cairo_php_thread_signals();
-	int status = cairo_thread_run(arg->tid, arg->file);
-	int tid = arg->tid;
-	free(arg->file);
-	free(arg);
-	// The thread's PHP freed its memory as it ended; the allocator gives it
-	// back to the system only when asked (alloc_trim.c).
-	cairo_alloc_trim(true);
-	cairo_outbox_exit(tid, status);
-	return NULL;
-}
-
-int cairo_thread_start(int tid, const char *runtime_file)
-{
-	struct cairo_thread_arg *arg = malloc(sizeof(*arg));
-	if (arg == NULL) {
-		return -1;
-	}
-	arg->tid = tid;
-	arg->file = strdup(runtime_file);
-	pthread_t th;
-	if (cairo_php_thread(&th, cairo_thread_main, arg, true) != 0) {
-		free(arg->file);
-		free(arg);
-		return -1;
-	}
-	return 0;
-}
-
-// The thread that boots PHP, runs server.php and, at the end, shuts PHP
-// down: PHP wants both on the same thread. Made in C as the request
-// threads are (cairo_php_thread()), it boots while cairo_boot_start()
-// waits, then waits for cairo_boot_stop().
-static struct {
-	pthread_t th;
-	pthread_mutex_t mu;
-	pthread_cond_t cv;
-	const char *file, *php_ini, *ini;
-	bool no_ini, booted, stop;
-	int status;
-} cairo_booting = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
-
-static void *cairo_boot_main(void *p)
-{
-	(void)p;
-	cairo_php_thread_signals();
-	int status = cairo_boot(cairo_booting.file, cairo_booting.php_ini, cairo_booting.no_ini, cairo_booting.ini);
-	pthread_mutex_lock(&cairo_booting.mu);
-	cairo_booting.status = status;
-	cairo_booting.booted = true;
-	pthread_cond_broadcast(&cairo_booting.cv);
-	while (!cairo_booting.stop) {
-		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
-	}
-	pthread_mutex_unlock(&cairo_booting.mu);
-	cairo_shutdown();
-	return NULL;
-}
-
-// Runs cairo_boot() on the boot thread and returns its status; -1 when the
-// thread could not be made. The strings stay the caller's until
-// cairo_boot_stop() has returned.
-int cairo_boot_start(const char *runtime_file, const char *php_ini, bool no_ini, const char *ini)
-{
-	cairo_booting.file = runtime_file;
-	cairo_booting.php_ini = php_ini;
-	cairo_booting.no_ini = no_ini;
-	cairo_booting.ini = ini;
-	if (cairo_php_thread(&cairo_booting.th, cairo_boot_main, NULL, false) != 0) {
-		return -1;
-	}
-	pthread_mutex_lock(&cairo_booting.mu);
-	while (!cairo_booting.booted) {
-		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
-	}
-	int status = cairo_booting.status;
-	pthread_mutex_unlock(&cairo_booting.mu);
-	return status;
-}
-
-// Has the boot thread shut PHP down, and waits until it has.
-void cairo_boot_stop(void)
-{
-	pthread_mutex_lock(&cairo_booting.mu);
-	cairo_booting.stop = true;
-	pthread_cond_broadcast(&cairo_booting.cv);
-	pthread_mutex_unlock(&cairo_booting.mu);
-	pthread_join(cairo_booting.th, NULL);
 }

@@ -3,7 +3,6 @@
 # and for a file here that is on it. A line leaves when its file moves; a new
 # file comes here only with a reason in its pull request (C with no PHP in it).
 internal/core/alloc_trim.c
-internal/core/cairo.c
 internal/core/fixedmap.c
 internal/core/isolated.c
 internal/core/stackbound.c

@@ -415,10 +415,11 @@ Cairo is a server: per-request code runs millions of times.
 - **Errors to clients are generic.** Return a status and a short message;
   log the detail (stack, SQL, internal error) server side. Never send PHP
   stack traces or Go error chains in responses.
-- **C and cgo.** Check every allocation and length; use `snprintf`/sized
-  copies, never `strcpy`/`sprintf` into fixed buffers; free on every path;
-  never keep a Go pointer in C memory past the call. Run new C under
-  `-fsanitize=address` locally when it handles input.
+- **C and cgo.** Write C on the layer (`own.h`; see C below): it frees on
+  every path and checks every index and length for you, and refuses what
+  does not. Use `snprintf`/sized copies, never `strcpy`/`sprintf` into
+  fixed buffers; never keep a Go pointer in C memory past the call. Run new
+  C under `-fsanitize=address` locally when it handles input.
 - **Concurrency safety.** Shared Go state is guarded (mutex, `sync.Map` or
   atomics) and tests pass under `go test -race` where the package builds.
   PHP state shared by fibers (statics, globals) is a bug in fiber mode.
@@ -514,8 +515,47 @@ Cairo is a server: per-request code runs millions of times.
 
 - Add no compiler warnings, and match the existing style in
   `internal/core/*.c` and `internal/sapi/*.c`.
-- Use Zend's allocators (`emalloc`/`efree` for request memory,
-  `pemalloc` for persistent) and `zend_string` APIs for PHP strings.
+- **C is written on the layer** (`internal/core/own.h`, `own_mem.h`,
+  `own_walk.h`; the rows "Who frees what, said in the code" and "A loop over
+  a PHP array" of the map have every word). A file is on the layer when
+  `own.h` is its last include, and every C file that includes a header of
+  PHP's or asks for memory is: a new file starts there, and a change to an
+  old one stays there. On the layer a value has one owner. It is a local
+  owner (`OWN_STR`, `OWN_VAL`, `OWN_ARR`, `OWN_OBJ`, `OWN_MEM`, `OWN_LIBC`,
+  `OWN_TEXT`, `OWN_ARGS`), which lets go at every way out of its function,
+  or a slot that its container owns, and only the four verbs change who
+  owns it: drop, move, share, swap. So:
+  - Do not free, count, grow or copy by hand (`efree`, `zval_ptr_dtor`,
+    `zend_string_release`, `Z_ADDREF`, `erealloc`, `free`, and the rest of
+    `own_forbid.h`): the compiler refuses each and names the word to write
+    instead. An owner takes a pointer that is its own to free only from a
+    function that was said to return one (`str_new()`, `libc_new()`, with
+    `MAKES_STR(fn)` and its kin).
+  - Reach memory that an owner holds through the words that check
+    (`mem_at()`, `list_at()`, `mem_write()`, `buf_write()`), not through a
+    pointer and an index of your own. A list that grows is a `LIST`, and a loop over a PHP array is
+    `EACH_VAL()` and its kin, which hold the array until the loop is left.
+  - A pointer of the thread into the request's memory is a `REQUEST_PTR`
+    (a list: `REQUEST_LIST`), which the request's end forgets by itself;
+    the rule about such state below is then kept without a line to
+    remember.
+  - What is borrowed (`str_of()`, the address of an element) is not kept
+    past its owner's hold on it: no compiler sees that, and the analyzer
+    sees it inside one file only.
+  - What the layer has no word for is PHP's call under `unsafe_`, with a
+    comment above it that begins `// unsafe:` and says why it is right
+    there. Prefer a new word of the layer, which then comes with a file in
+    `test/testdata/own-ext/refused/` for what it must refuse and a use in
+    `own.c`, over a second unsafe call of the same kind.
+  - `test/testdata/own-ext/by_hand.txt` is for C with no PHP and no memory
+    to free (a function of libc's that the binary defines). Nothing else
+    is added to it.
+  - After changing C, run the layer's tests (`go test ./test -run
+    'TestOwn|TestALoop|TestAPush|TestAReach|TestALastCount|TestEveryUnsafe|TestNewCIsOnTheLayer|TestTheAnalyzer|TestAWalk'`,
+    the analyzer with GCC 13 or newer) and the tests of what you changed on
+    a build under the address sanitizer. A fatal error's jump skips an
+    owner as it skips a free by hand, so the rules below about a fatal
+    error hold on the layer too.
 - Every function that can fail returns a status the caller checks; no
   silent truncation.
 - ZTS rules: no mutable C globals shared between PHP threads without a lock.
@@ -650,6 +690,8 @@ Cairo is a server: per-request code runs millions of times.
 - [ ] New waits suspend only the fiber, with a test that proves it.
 - [ ] Input is validated, SQL is parameterised, paths are confined, no
       secrets.
+- [ ] New and changed C is on the layer (`own.h`), nothing was added to
+      `by_hand.txt`, and every `unsafe_` call says why.
 - [ ] `gofmt`, `go vet`, stubs and generated code are fresh; PHPStan is clean
       on new PHP.
 - [ ] Tests cover the change, and you listed which tests ran and which

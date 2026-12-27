@@ -119,6 +119,8 @@ $same('known for the request', own_t_known(), true);
 $same('a known call', own_t_call_known(3), ['known', 'host', 3.0, 0]);
 own_t_keep(42);
 $same('values and a flag of the thread for the request', own_t_keep(), [42, 42, true]);
+own_t_forget_flag();
+$same('the flag alone forgotten ahead of the request\'s end', own_t_keep(), [42, 42, false]);
 $same('text of the thread, and a piece of it', own_t_text('abcdef', 2, 3), [6, 'cde']);
 $same('the text grows on', own_t_text('gh', 6, 2), [8, 'gh']);
 $same('a piece of no length at its end', own_t_text('', 8, 0), [8, '']);

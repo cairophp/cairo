@@ -18,6 +18,7 @@
 #include "loop.h"
 #include "parked.h"
 #include "sockets.h"
+#include "own.h"
 
 // epoll_pwait2 (Linux 5.11) takes its timeout in nanoseconds, which the
 // thread's timers need; it has one number on every architecture.
@@ -90,7 +91,7 @@ void cairo_sockets_shutdown(void)
 		return;
 	}
 	if (epfd >= 0) {
-		zend_hash_destroy(&watched);
+		table_end(&watched);
 	}
 	cairo_sockets_request_end();
 }
@@ -304,13 +305,15 @@ static bool arm_and_park(waiting *me, zend_object *context, zend_long request, i
 	wait_begins(me);
 	zend_try {
 		zend_ulong fd;
+		zend_string *name;
 		zval *events;
-		ZEND_HASH_FOREACH_NUM_KEY_VAL(me->fds, fd, events) {
+		EACH_KEY_VAL(me->fds, fd, name, events) {
+			(void)name;
 			*error = Z_TYPE_P(events) == IS_LONG ? arm((zend_long)fd, Z_LVAL_P(events), me->id) : "not a socket to wait on";
 			if (*error != NULL) {
 				break;
 			}
-		} ZEND_HASH_FOREACH_END();
+		}
 		if (*error == NULL) {
 			cairo_park_fiber(me->id, context, request, at, CAIRO_WAIT_SOCKETS);
 		}
@@ -373,12 +376,16 @@ PHP_FUNCTION(cairo_wait_sockets)
 	ZEND_PARSE_PARAMETERS_END();
 	const char *error = NULL;
 	zend_ulong fd;
+	zend_string *name;
+	zval *events;
 	waiting me = {.id = id, .fd = -1, .fds = sockets};
 	bool whole = arm_and_park(&me, context, request, at, &error);
 	bool ready = false;
-	ZEND_HASH_FOREACH_NUM_KEY(sockets, fd) {
+	EACH_KEY_VAL(sockets, fd, name, events) {
+		(void)name;
+		(void)events;
 		ready = !disarm((zend_long)fd, id) || ready;
-	} ZEND_HASH_FOREACH_END();
+	}
 	if (UNEXPECTED(!whole)) {
 		zend_bailout();
 	}

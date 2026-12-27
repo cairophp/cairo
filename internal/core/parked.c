@@ -9,6 +9,7 @@
 #include "fibers.h"
 #include "loop.h"
 #include "parked.h"
+#include "own.h"
 
 // One wait. It lives on the stack of the fiber that waits, inside
 // cairo_park(), and is listed in the tables below from before the fiber
@@ -17,7 +18,7 @@
 typedef struct parked {
 	zend_long id;
 	zend_long request;
-	zend_fiber *fiber;            // with a reference
+	zend_fiber *fiber;            // which the function that parks it holds, in an owner
 	zend_object *context;         // what it waits under; the fiber's own frame holds it
 	int64_t at;                   // when its time is up, on the monotonic clock; INT64_MAX: never
 	bool listed;
@@ -31,16 +32,15 @@ typedef struct {
 	zend_long id;
 } timer;
 
-// All per thread, in the memory of its PHP request (cairo_parked_request_end()
-// forgets them once it has ended): timers left behind count against its
-// memory limits.
-static __thread bool tables;         // the two below are initialized
+// All per thread, in the memory of its PHP request, whose end forgets them:
+// timers left behind count against its memory limits.
+REQUEST_FLAG(tables);                // the two below are initialized
 static __thread HashTable waits;     // wait id => its parked
 static __thread HashTable requests;  // request id => the request's first parked
-static __thread timer *timers;       // a heap, the first one due on top
-static __thread uint32_t ntimers, timers_cap;
-static __thread uint32_t timed;      // listed waits that have a timer: the other timers are of waits that ended early
-static __thread parked *behind, *last_behind;  // the waits of the fibers that gave way, the first of them first
+REQUEST_LIST(timer, timers);         // a heap, the first one due on top
+REQUEST_PTR(uint32_t, timed);        // listed waits that have a timer: the other timers are of waits that ended early
+REQUEST_PTR(parked *, behind);       // the waits of the fibers that gave way, the first of them first
+REQUEST_PTR(parked *, last_behind);
 
 static int64_t mono_ns(void)
 {
@@ -55,19 +55,28 @@ static bool sooner(timer a, timer b)
 	return a.at < b.at || (a.at == b.at && a.id < b.id);
 }
 
+// The timer at i goes down to its place. The place it leaves is followed by
+// its address, which nothing here moves: each index is then checked by the
+// comparison that the heap makes anyway.
 static void sift_down(uint32_t i)
 {
-	timer t = timers[i];
-	for (uint32_t child; (child = 2 * i + 1) < ntimers; i = child) {
-		if (child + 1 < ntimers && sooner(timers[child + 1], timers[child])) {
-			child++;
+	uint32_t n = list_count(&timers);
+	timer *hole = &list_at(&timers, i);
+	timer t = *hole;
+	for (uint32_t left; (left = 2 * i + 1) < n;) {
+		timer *child = &list_at(&timers, left);
+		i = left;
+		if (left + 1 < n && sooner(list_at(&timers, left + 1), *child)) {
+			child = &list_at(&timers, left + 1);
+			i = left + 1;
 		}
-		if (!sooner(timers[child], t)) {
+		if (!sooner(*child, t)) {
 			break;
 		}
-		timers[i] = timers[child];
+		*hole = *child;
+		hole = child;
 	}
-	timers[i] = t;
+	*hole = t;
 }
 
 // A wait that ended early leaves its timer behind until it is due: drop
@@ -75,13 +84,14 @@ static void sift_down(uint32_t i)
 static void drop_stale_timers(void)
 {
 	uint32_t kept = 0;
-	for (uint32_t i = 0; i < ntimers; i++) {
-		if (zend_hash_index_exists(&waits, (zend_ulong)timers[i].id)) {
-			timers[kept++] = timers[i];
+	for (uint32_t i = 0; i < list_count(&timers); i++) {
+		timer t = list_at(&timers, i);
+		if (zend_hash_index_exists(&waits, (zend_ulong)t.id)) {
+			list_at(&timers, kept++) = t;
 		}
 	}
-	ntimers = kept;
-	for (uint32_t i = ntimers / 2; i-- > 0;) {
+	list_cut(&timers, kept);
+	for (uint32_t i = kept / 2; i-- > 0;) {
 		sift_down(i);
 	}
 }
@@ -90,24 +100,29 @@ static void drop_stale_timers(void)
 // memory: add_timer() then only writes.
 static void room_for_timer(void)
 {
-	if (ntimers > 2 * (timed + 1) + 64) {
+	if (list_count(&timers) > 2 * (timed + 1) + 64) {
 		drop_stale_timers();
 	}
-	if (ntimers == timers_cap) {
-		uint32_t cap = timers_cap == 0 ? 64 : timers_cap * 2;
-		timers = safe_erealloc(timers, cap, sizeof(*timers), 0);
-		timers_cap = cap;
-	}
+	size_t least = (size_t)list_count(&timers) + 1;
+	list_reserve(&timers, least < 64 ? 64 : least);
 }
 
 static void add_timer(int64_t at, zend_long id)
 {
 	timer t = {.at = at, .id = id};
-	uint32_t i = ntimers++;
-	for (uint32_t up; i > 0 && sooner(t, timers[up = (i - 1) / 2]); i = up) {
-		timers[i] = timers[up];
+	list_push(&timers, t);
+	uint32_t i = list_count(&timers) - 1;
+	timer *hole = &list_at(&timers, i);
+	while (i > 0) {
+		i = (i - 1) / 2;
+		timer *parent = &list_at(&timers, i);
+		if (!sooner(t, *parent)) {
+			break;
+		}
+		*hole = *parent;
+		hole = parent;
 	}
-	timers[i] = t;
+	*hole = t;
 }
 
 // The place of a request's first wait, made when the request has none: the
@@ -178,22 +193,16 @@ void cairo_parked_shutdown(void)
 	// waits are forgotten all the same: they were on stacks that are freed.
 	if (!CG(unclean_shutdown)) {
 		if (tables) {
-			zend_hash_destroy(&waits);
-			zend_hash_destroy(&requests);
+			table_end(&waits);
+			table_end(&requests);
 		}
-		if (timers != NULL) {
-			efree(timers);
-		}
+		list_drop(&timers);
 	}
-	cairo_parked_request_end();
-}
-
-void cairo_parked_request_end(void)
-{
-	tables = false;
-	timers = NULL;
-	ntimers = timers_cap = timed = 0;
-	behind = last_behind = NULL;
+	request_forget(tables);
+	request_forget(timers);
+	request_forget(timed);
+	request_forget(behind);
+	request_forget(last_behind);
 }
 
 void cairo_parked_wake(zend_long id)
@@ -207,19 +216,20 @@ void cairo_parked_wake(zend_long id)
 
 int64_t cairo_parked_tick(void)
 {
-	if (ntimers == 0) {
+	if (list_count(&timers) == 0) {
 		return -1;
 	}
 	int64_t now = mono_ns();
-	while (ntimers > 0 && timers[0].at <= now) {
-		zend_long id = timers[0].id;
-		timers[0] = timers[--ntimers];
-		if (ntimers > 0) {
+	while (list_count(&timers) > 0 && list_at(&timers, 0).at <= now) {
+		zend_long id = list_at(&timers, 0).id;
+		timer last = list_pop(&timers);
+		if (list_count(&timers) > 0) {
+			list_at(&timers, 0) = last;
 			sift_down(0);
 		}
 		cairo_parked_wake(id);
 	}
-	return ntimers == 0 ? -1 : timers[0].at - now;
+	return list_count(&timers) == 0 ? -1 : list_at(&timers, 0).at - now;
 }
 
 // The tests' binary defines it (test/probe/park_fault.go) to raise a fatal
@@ -264,30 +274,29 @@ static bool begin(parked *p)
 		return false;
 	}
 	list(p, place);
-	GC_ADDREF(&p->fiber->std);
 	return true;
 }
 
-// The fiber of p runs again.
+// The fiber of p runs again. Its caller lets go of the fiber as it returns.
 static void end(parked *p)
 {
 	if (p->listed) {
 		unlist(p);  // not woken: the fiber is being destroyed, or was resumed by other code
 	}
-	OBJ_RELEASE(&p->fiber->std);
 }
 
 void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind)
 {
-	zval ret;
+	OWN_VAL(ret);
+	OWN_OBJ(self);
 	parked p = {.id = id, .request = request, .context = context, .at = at};
 	if (!begin(&p)) {
 		return;
 	}
+	obj_share(&self, &p.fiber->std);
 	int64_t began = cairo_wait_began(request);
-	cairo_fiber_suspend_asked(&ret);
+	cairo_fiber_suspend_asked(val_out(&ret));
 	end(&p);
-	zval_ptr_dtor(&ret);
 	if (began != 0) {
 		cairo_wait_ended(request, kind, began);
 	}
@@ -341,13 +350,14 @@ PHP_FUNCTION(cairo_give_way)
 		Z_PARAM_LONG(request)
 		Z_PARAM_LONG(at)
 	ZEND_PARSE_PARAMETERS_END();
-	zval ret;
+	OWN_VAL(ret);
+	OWN_OBJ(self);
 	parked p = {.id = id, .request = request, .context = context, .at = at, .behind = true};
 	if (begin(&p)) {
+		obj_share(&self, &p.fiber->std);
 		cairo_stretch stretch = cairo_loop_gave_way();
-		cairo_fiber_suspend_asked(&ret);
+		cairo_fiber_suspend_asked(val_out(&ret));
 		end(&p);
-		zval_ptr_dtor(&ret);
 		cairo_loop_went_on(request, stretch);
 	}
 }

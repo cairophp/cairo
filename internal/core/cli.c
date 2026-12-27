@@ -231,6 +231,32 @@ PHP_FUNCTION(cairo_cli_script_stack)
 	}
 }
 
+// The globals of a script that a fatal error ended go home to their table.
+// PHP keeps a global in the frame of the top-level code that runs (the
+// script's, a file's that it includes) and has the table point there. Code
+// that returns writes them back (zend_detach_symbol_table()); a fatal error
+// jumps past that. The frames are on the stack of the script's fiber, which
+// is freed with the fiber, and the shutdown functions and the destructors
+// read the globals after that: so what the table points to moves into it
+// while the stack is there, and a variable that was never set leaves it.
+static int cli_global_home(zval *global)
+{
+	if (Z_TYPE_P(global) != IS_INDIRECT) {
+		return ZEND_HASH_APPLY_KEEP;
+	}
+	zval *place = Z_INDIRECT_P(global);
+	if (Z_TYPE_P(place) == IS_UNDEF) {
+		return ZEND_HASH_APPLY_REMOVE;
+	}
+	val_move(global, place);
+	return ZEND_HASH_APPLY_KEEP;
+}
+
+static void cli_globals_home(void)
+{
+	zend_hash_apply(&EG(symbol_table), cli_global_home);
+}
+
 // cairo_cli_script(): void
 // Runs the script of the command line. The runtime calls it once: in the
 // fiber that its scheduler made for the script, or outside any when the run
@@ -255,16 +281,25 @@ PHP_FUNCTION(cairo_cli_script)
 	zend_execute_data *caller = EG(current_execute_data);
 	EG(current_execute_data) = NULL;
 	cli_running = true;
-	if (o->mode == CAIRO_CLI_CODE) {
-		zend_eval_string_ex(o->code, NULL, "Command line code", 1);
-	} else {
-		php_execute_script(cli_file);
-	}
+	// Code of the command line (-r) lets a fatal error through, and a file
+	// catches its own: either way it ends here, with the globals home, and
+	// then ends the fiber too.
+	bool fatal = false;
+	zend_try {
+		if (o->mode == CAIRO_CLI_CODE) {
+			zend_eval_string_ex(o->code, NULL, "Command line code", 1);
+		} else {
+			php_execute_script(cli_file);
+		}
+	} zend_catch {
+		fatal = true;
+	} zend_end_try();
 	cli_running = false;
 	EG(current_execute_data) = caller;
 	goCLIEnded();
-	if (CG(unclean_shutdown)) {
-		zend_bailout();   // a fatal error that php_execute_script() caught ends the fiber too
+	if (fatal || CG(unclean_shutdown)) {
+		cli_globals_home();
+		zend_bailout();
 	}
 }
 

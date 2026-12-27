@@ -11,7 +11,10 @@ TAGS ?=
 export CGO_ENABLED = 1
 # Go's build cache does not see PHP's headers change: the version in the
 # flags keeps it from linking code compiled against another PHP.
-export CGO_CFLAGS  = $(shell $(PHP_CONFIG) --includes) -DCAIRO_PHP_VERNUM=$(shell $(PHP_CONFIG) --vernum)
+# PHP is a library of its own here, so the binary reads the thread's PHP
+# globals through a pointer of its own, as a loaded extension does
+# (internal/core/tsrm_cache.c).
+export CGO_CFLAGS  = $(shell $(PHP_CONFIG) --includes) -DCAIRO_PHP_VERNUM=$(shell $(PHP_CONFIG) --vernum) -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1 -DZEND_COMPILE_DL_EXT=1
 # The binary's own PQexecParams(), PQfinish() and PQreset()
 # (internal/sapi/pgsql_kept.c) are for pdo_pgsql's calls. The linker lists a
 # symbol of the executable for other libraries only when one that it links

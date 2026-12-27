@@ -60,6 +60,7 @@
 #include "sighandlers.h"
 #include "startgate.h"
 #include "switch_guard.h"
+#include "tsrm_cache.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -969,6 +970,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	signal(SIGPIPE, SIG_IGN);
 #ifdef ZTS
 	php_tsrm_startup();
+	cairo_tsrm_cache_set();
 #endif
 	zend_signal_startup();
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
@@ -1017,6 +1019,7 @@ void cairo_shutdown(void)
 	sapi_shutdown();
 #ifdef ZTS
 	tsrm_shutdown();
+	cairo_tsrm_cache_forget();
 #endif
 }
 
@@ -1042,6 +1045,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 {
 	cairo_tid = tid;
 	(void)ts_resource(0);
+	cairo_tsrm_cache_set();
 	cairo_signals_leave();
 	// PHP sets what it knows of the locale (whether it is ASCII's, whether a
 	// character has one byte) for the thread that starts it. A new thread
@@ -1090,5 +1094,6 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	zend_shutdown_strtod();
 #endif
 	ts_free_thread();
+	cairo_tsrm_cache_forget();
 	return status;
 }

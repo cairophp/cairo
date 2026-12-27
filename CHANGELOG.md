@@ -21,6 +21,17 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **Cairo's own C code finds PHP's globals without a call.** PHP keeps its
+  globals once for each thread, and every read of one in Cairo's C code
+  (the scheduler, the waits, the channels, the hooks) was a call that asked
+  the C library for the thread's copy. It is a read of a thread-local
+  pointer now, as in PHP's own code: where PHP is linked into the binary
+  the pointer is PHP's, and where PHP is a library of its own (the native
+  image) the binary has one, as an extension that PHP loads has. A round
+  trip between two fibers over a channel is a fifth faster (5,639
+  instructions to 4,655), a task a tenth; a page of a framework, which
+  switches a few times a request, measures the same.
+
 - **A `publicDir()` costs a route's request half of what it did.** The
   folder is asked about every GET of the app before its routes, and nearly
   all of them are no file: the server now asks the kernel once about the

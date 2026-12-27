@@ -119,6 +119,14 @@ change the PHP API; patch versions do not.
   now made again for the time that is left, as under PHP, where those
   signals are ignored. A signal that the script handles and PHP's own
   timer (`max_execution_time`) end a wait as before.
+- **A script's answer has its status whether or not it streams.** An
+  answer that is sent as it is written (`flush()`, or more than 1 MiB of
+  output) took only a status from 200 to 599: with any other, a script
+  served as PHP-FPM serves it answered an empty 200, and `flush()` threw
+  in a declared app, where the same answer in one piece went out with its
+  status and body. A stream now has every status that an answer in one
+  piece has, `Response::stream()` too, and a number that is no status is
+  the same 500 either way.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

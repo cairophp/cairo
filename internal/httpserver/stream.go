@@ -167,8 +167,12 @@ func stopStreams() {
 // write timeout (defaultStall with none) bounds each of its writes instead
 // of the whole answer: a client that stops reading is dropped, and one
 // that reads may stay.
+//
+// A stream has every status that an answer in one piece has
+// (response.write): whatever net/http writes with a body after it. That
+// leaves out 101, which has none, and what is no status at all.
 func OpenStream(ctx context.Context, status int, header map[string][]string) (int64, error) {
-	if status < 200 || status > 599 {
+	if status < 100 || status > 999 || status == http.StatusSwitchingProtocols {
 		return 0, fmt.Errorf("a streamed answer cannot have status %d", status)
 	}
 	ev, err := writerOf(ctx)

@@ -80,6 +80,9 @@ $same('memory of libc', own_t_libc(5, ''), [25 + 100 * 40 + 10000 * 30, 5, 4, 4,
 $same('no memory of libc', own_t_libc(0, ''), [0, 0, 0, 0, 0]);
 // A full place frees what it had: the links 2, then 2 again, eight numbers and the last of them.
 $same('moves to a full place', own_t_moves(), [212187, 'second', true, 'built', true]);
+$same('an element with bytes behind it', own_t_tailed('a note', ''), '<a note>');
+$same('an element with no bytes of its maker', own_t_tailed('', ''), '<>');
+$same('an element that its owner frees', own_t_tailed('a note', 'kept'), true);
 $same('a list', own_t_list(5, ''), [3004010, 1, 5, 0]);
 $same('a list of the thread grows on', own_t_list(3, '')[2], 8);
 $same('structs of the thread, a list in each', own_t_gates(3), [3, 3]);
@@ -204,6 +207,8 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_memory(16, '');
     own_t_libc(6, '');
     own_t_moves();
+    own_t_tailed($piece, '');
+    own_t_tailed($piece, 'kept');
     own_t_list(12, '');
     own_t_list_forget();
     own_t_gates(12);

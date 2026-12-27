@@ -391,6 +391,14 @@ OWN_FN_ void *own_libc_again_(void *memory, size_t count, size_t size)
 #define libc_mem_at(m, i) ((m).own_cm_[own_at_((i), (m).own_n_)])
 // Borrowed for reading: good while its place holds it, and const.
 #define libc_mem_of(m) ((const __typeof__(*(m).own_cm_) *)(m).own_cm_)
+// Its first `len` elements, borrowed for reading: checked against the count
+// once, for a loop over them that then pays no check an element.
+#define libc_mem_first(m, len) \
+	({ \
+		__typeof__(&(m)) own_m_ = &(m); \
+		own_range_(0, (len), own_m_->own_n_); \
+		(const __typeof__(*own_m_->own_cm_) *)own_m_->own_cm_; \
+	})
 // The memory and its count, as the two arguments of a function that fills
 // elements.
 #define libc_mem_span(m) (m).own_cm_, own_count_((m).own_n_)

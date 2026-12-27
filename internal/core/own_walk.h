@@ -199,6 +199,23 @@ OWN_FN_ zend_ulong own_walk_table_num_(const own_table_walk *w)
 	return ((const Bucket *)w->own_tz_)->h;
 }
 
+// The name that the element of this step is under, or NULL for one under a
+// number.
+OWN_FN_ zend_string *own_walk_table_key_(const own_table_walk *w)
+{
+#if PHP_VERSION_ID >= 80200
+	if (HT_IS_PACKED(w->own_ta_)) {
+		return NULL;
+	}
+#endif
+	return ((const Bucket *)w->own_tz_)->key;
+}
+// The same walk with each element's name, which is borrowed for the step as
+// the element is: a body that takes the element out reads its name before.
+#define EACH_STR_KEY_PTR(table, key, item) \
+	for (own_table_walk own_w_ = own_walk_table_(table); \
+	     own_walk_table_next_(&own_w_) && \
+	     ((item) = Z_PTR_P(own_w_.own_tz_), (key) = own_walk_table_key_(&own_w_), true);)
 // The same walk with each element's number, for a body that takes elements
 // out of the table by it.
 #define EACH_NUM_PTR(table, h, item) \

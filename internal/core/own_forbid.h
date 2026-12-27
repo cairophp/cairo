@@ -522,7 +522,7 @@
 #pragma GCC poison own_libc_zeroed_ own_libc_free_ own_libc_again_ own_libc_list_room_ own_c1_ own_cm_ own_cl_
 #pragma GCC poison own_buf_grow_ own_buf_write_ own_buf_move_ own_text_end_ own_text_bytes_ own_text_len_ own_text_int_len_ own_text_piece_ own_text_drop_ own_text_move_ own_text_overwrite_ own_call_ own_call_known_ own_call_arg_
 #pragma GCC poison own_walk own_w_ own_wa_ own_wz_ own_wc_ own_wi_ own_ws_ own_walk_held_ own_walk_end_ own_walk_on_ own_walk_empty_
-#pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_ own_walk_table_num_ own_walk_no_property_
+#pragma GCC poison own_walk_key_ own_walk_str_key_ own_table_walk own_ta_ own_ti_ own_tn_ own_tz_ own_walk_table_ own_walk_table_next_ own_walk_table_num_ own_walk_table_key_ own_walk_no_property_
 // A copy of an owner needs its type, which has no name here: the words that
 // would take it from a variable are gone too.
 #pragma GCC poison typeof __typeof__ __typeof typeof_unqual __typeof_unqual__ __auto_type auto

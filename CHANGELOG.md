@@ -93,6 +93,12 @@ change the PHP API; patch versions do not.
   request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
   address's first colon (`[2001`). It is the Host header without its port:
   `[2001:db8::1]`.
+- **`getNotify()` in two fibers at once leaves no mark behind.** While a
+  fiber waits in `getNotify()` of pdo_pgsql, its wait is taken for libpq's
+  and suspends the fiber. Two fibers of a thread that waited at the same
+  time could leave that mark on one of them for good, and waits of that
+  fiber that have nothing to do with PostgreSQL were then treated as
+  libpq's. The thread now keeps a list of the fibers that are inside.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

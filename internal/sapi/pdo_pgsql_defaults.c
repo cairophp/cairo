@@ -47,25 +47,46 @@ static zif_handler orig_construct, orig_connect, orig_get_notify, orig_ext_get_n
 static zif_handler orig_begin, orig_commit, orig_rollback;
 static zend_result (*prev_post_startup)(void);
 
-// The fiber in getNotify(), whose poll() libpq_wait.c takes.
-static __thread void *notify_fiber;
+// The fibers in getNotify(), whose poll() libpq_wait.c takes. Each waits on
+// a connection of its own, and they come back in any order, so the thread
+// has a list of them and no single mark: the pointers are only compared. A
+// fiber that finds the list full is not on it, and its wait is the thread's.
+#define NOTIFY_FIBERS 16
+static __thread void *notify_fibers[NOTIFY_FIBERS];
+static __thread uint32_t notify_count;
+
+// Where fiber is on the list, or notify_count when it is not.
+static uint32_t notify_at(const void *fiber)
+{
+	uint32_t i = 0;
+	while (i < notify_count && notify_fibers[i] != fiber) {
+		i++;
+	}
+	return i;
+}
 
 int cairo_pgsql_notify_wait(void)
 {
-	return notify_fiber != NULL && notify_fiber == (void *)EG(active_fiber);
+	return notify_count > 0 && EG(active_fiber) != NULL && notify_at(EG(active_fiber)) < notify_count;
 }
 
 static void notify_request_end(void)
 {
-	notify_fiber = NULL;
+	notify_count = 0;
 }
 
 static void get_notify(INTERNAL_FUNCTION_PARAMETERS, zif_handler orig)
 {
-	void *outer = notify_fiber;
-	notify_fiber = EG(active_fiber);
+	void *fiber = EG(active_fiber);
+	bool listed = fiber != NULL && notify_count < NOTIFY_FIBERS && notify_at(fiber) == notify_count;
+	if (listed) {
+		notify_fibers[notify_count++] = fiber;
+	}
 	orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	notify_fiber = outer;
+	uint32_t i = listed ? notify_at(fiber) : notify_count;
+	if (i < notify_count) {
+		notify_fibers[i] = notify_fibers[--notify_count];
+	}
 }
 
 static ZEND_NAMED_FUNCTION(cairo_get_notify)

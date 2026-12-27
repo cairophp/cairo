@@ -89,6 +89,10 @@ change the PHP API; patch versions do not.
   (`cairo-runtime-*`) and removes it when it stops. A start that failed, on
   a server file that throws or an address that is in use, left the folder
   there, one for each try.
+- **`SERVER_NAME` of an IPv6 host is the address in its brackets.** For a
+  request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
+  address's first colon (`[2001`). It is the Host header without its port:
+  `[2001:db8::1]`.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

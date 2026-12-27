@@ -82,7 +82,7 @@ namespace Cairo\Internal {
             [$host, $port] = self::split((string) ($event['remote'] ?? ''));
             $server['REMOTE_ADDR'] = $host;
             $server['REMOTE_PORT'] = $port;
-            $server['SERVER_NAME'] = explode(':', (string) ($event['host'] ?? ''))[0];
+            $server['SERVER_NAME'] = self::hostName((string) ($event['host'] ?? ''));
             // Go keeps the Host header apart from the others.
             if (($event['host'] ?? '') !== '') {
                 $server['HTTP_HOST'] = (string) $event['host'];
@@ -109,6 +109,15 @@ namespace Cairo\Internal {
                 'server' => $server,
                 'files' => Form::superglobal($event['files'] ?? []),
             ];
+        }
+
+        /** A Host header without its port. An IPv6 address keeps its brackets. */
+        private static function hostName(string $host): string
+        {
+            if ($host !== '' && $host[0] === '[' && ($end = strpos($host, ']')) !== false) {
+                return substr($host, 0, $end + 1);
+            }
+            return explode(':', $host)[0];
         }
 
         /** @return array{string, string} */

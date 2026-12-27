@@ -56,6 +56,12 @@ $http->get('/legacy', function (): void {
     ]);
 });
 
+// The server's name as PHP has it: the Host header without its port.
+$http->get('/host', function (): void {
+    header('Content-Type: application/json');
+    echo json_encode(['name' => $_SERVER['SERVER_NAME'], 'host' => $_SERVER['HTTP_HOST'] ?? null]);
+});
+
 // Holds its thread for ?ms= milliseconds.
 $http->get('/hold', function (): void {
     usleep(1000 * max(0, min(5000, (int) ($_GET['ms'] ?? 0))));

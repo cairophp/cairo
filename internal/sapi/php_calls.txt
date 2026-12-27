@@ -173,7 +173,7 @@ strcasecmp	Cairo\Http\Request, Cairo\Http\Server, Cairo\Internal\Form
 strlen	Cairo\App, Cairo\Http\WebSocket, Cairo\Internal\Datadog, Cairo\Internal\Leaks, Cairo\Net\Conn
 strncasecmp	Cairo\Internal\Scripts
 strpbrk	Cairo\Http\Events
-strpos	Cairo\Internal\Form, Cairo\Native
+strpos	Cairo\Internal\Form, Cairo\Internal\Superglobals, Cairo\Native
 strrpos	Cairo\Internal\Superglobals
 strtolower	Cairo\App, Cairo\Grpc\Client, Cairo\Http\Server, Cairo\Internal\Form
 strtoupper	Cairo\AppLimits, Cairo\Http\Server, Cairo\Internal\Superglobals

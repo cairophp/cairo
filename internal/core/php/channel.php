@@ -164,20 +164,22 @@ namespace Cairo {
         }
 
         // done() channels of other contexts close at their deadline, which the
-        // wait below does not see: wake up then and look again.
-        $end = $timeout === null ? null : microtime(true) + $timeout;
+        // wait below does not see: wake up then and look again. All of it on
+        // hrtime()'s clock, as the deadlines are: the time of day is set, and
+        // a wait counted by it ended early or late with the clock.
+        $end = $timeout === null ? null : hrtime(true) / 1e9 + $timeout;
         while (true) {
-            $now = microtime(true);
-            $doneAt = null;
+            $now = hrtime(true);
+            $doneAt = PHP_INT_MAX;
             foreach ($cases as $case) {
-                if ($case instanceof Channel && ($at = $case->context()?->deadlineAt()) !== null && $at > $now) {
-                    $doneAt = $doneAt === null ? $at : min($doneAt, $at);
+                if ($case instanceof Channel && ($at = $case->context()?->deadlineTick() ?? PHP_INT_MAX) > $now) {
+                    $doneAt = min($doneAt, $at);
                 }
             }
-            $wait = $end === null ? -1.0 : max(0.0, $end - microtime(true));
+            $wait = $end === null ? -1.0 : max(0.0, $end - $now / 1e9);
             $forDone = false;
-            if ($doneAt !== null && ($wait < 0 || $doneAt - microtime(true) < $wait)) {
-                $wait = max(0.0, $doneAt - microtime(true)) + 0.001;
+            if ($doneAt !== PHP_INT_MAX && ($wait < 0 || ($doneAt - $now) / 1e9 < $wait)) {
+                $wait = ($doneAt - $now) / 1e9 + 0.001;
                 $forDone = true;
             }
             $waiter = new Internal\Waiter();

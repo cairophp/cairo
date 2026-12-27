@@ -12,13 +12,13 @@ import (
 // thread left its loop or, with several fibers ready, when the one before it
 // paused.
 func TestEachBusyThread(t *testing.T) {
-	since := time.Date(2026, 11, 20, 1, 2, 3, 456, time.UTC)
+	since := time.Now() // a thread writes the tick of its clock (clock.go)
 	waiting, busy := &thread{id: 4, box: &mailbox{}}, &thread{id: 7, box: &mailbox{}}
-	busy.box.since.Store(since.UnixNano())
+	busy.box.since.Store(tickOf(since))
 	e := &Engine{workers: make([]atomic.Pointer[thread], 3)}
 	e.workers[0].Store(waiting)
-	e.workers[2].Store(busy)                  // and no thread in slot 1
-	waiting.box.fiber.Store(since.UnixNano()) // of a stretch that is over: the thread sleeps
+	e.workers[2].Store(busy)               // and no thread in slot 1
+	waiting.box.fiber.Store(tickOf(since)) // of a stretch that is over: the thread sleeps
 
 	for _, tc := range []struct {
 		name  string
@@ -32,11 +32,11 @@ func TestEachBusyThread(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			busy.box.fiber.Store(0)
 			if !tc.fiber.IsZero() {
-				busy.box.fiber.Store(tc.fiber.UnixNano())
+				busy.box.fiber.Store(tickOf(tc.fiber))
 			}
 			got := map[int]time.Time{}
 			e.EachBusyThread(func(tid int, since time.Time) { got[tid] = since })
-			if len(got) != 1 || !got[7].Equal(tc.want) {
+			if len(got) != 1 || got[7].Sub(tc.want) != 0 {
 				t.Fatalf("busy threads: %v, want only thread 7 since %s", got, tc.want)
 			}
 		})
@@ -91,7 +91,7 @@ func TestLeastBusyPrefersAwakeThread(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			asleep := &thread{id: 0, box: &mailbox{}}
 			awake := &thread{id: 1, box: &mailbox{}}
-			now := time.Now().UnixNano()
+			now := tickOf(time.Now())
 			awake.box.since.Store(now - tc.ran)
 			awake.box.stretch.Store(tc.stretch)
 			awake.inflight.Store(tc.inflight)
@@ -111,7 +111,7 @@ func TestLeastBusyPrefersAwakeThread(t *testing.T) {
 // thread, and a new call goes where it would go for a fiber that does not
 // give way.
 func TestLeastBusyKnowsAThreadThatAFiberKeeps(t *testing.T) {
-	now := time.Now().UnixNano()
+	now := tickOf(time.Now())
 	sliced := &thread{id: 0, box: &mailbox{}}
 	other := &thread{id: 1, box: &mailbox{}}
 	sliced.box.since.Store(now - int64(time.Millisecond))

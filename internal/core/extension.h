@@ -167,7 +167,7 @@ void cairo_fiber_keeps_turn(void);
 int64_t cairo_fiber_ran(void);
 
 // What Engine.EachBusyThread() tells of a thread, for C code: since when
-// PHP thread tid runs the fiber it is in, in nanoseconds of CLOCK_REALTIME,
+// PHP thread tid runs the fiber it is in, in nanoseconds of CLOCK_MONOTONIC,
 // and 0 while it is in its loop or is no thread. From any thread.
 int64_t cairo_thread_runs_since(int tid);
 

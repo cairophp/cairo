@@ -91,7 +91,7 @@ typedef struct cairo_rust_in {
 	size_t args_len;
 	char *room; // where an answer of up to size bytes is written
 	size_t size;
-	int64_t deadline_ns;  // when the call's context ends, 0 for never
+	int64_t deadline;     // the tick of CLOCK_MONOTONIC at which the call's context ends, 0 for never
 	const int32_t *done;  // set once the context has ended, or NULL
 	int64_t ctx;          // how Go finds the call's context again (rustContext), 0 for none
 	int scalars;          // the arguments are numbers alone, eight bytes each

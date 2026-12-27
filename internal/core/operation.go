@@ -147,8 +147,8 @@ func CtxError(ctx context.Context) string {
 // goroutine that runs the operation wakes it with the result. request is the request the
 // fiber belongs to, whose context the operation runs under. scope is what
 // PHP derived from that context for the code that asks (Context::goScope()):
-// 0 for nothing, a deadline as a Unix time, or +Inf for no deadline of its
-// own; an operation with a scope gets a context that PHP can end (goOpCancel).
+// 0 for nothing, the tick of the thread's clock at which its deadline
+// passes (clock.go), or +Inf for no deadline of its own; an operation with a scope gets a context that PHP can end (goOpCancel).
 // Returns -1 for a request that this thread does not hold: the caller is in
 // none. A request that PHP has answered comes with its sign turned
 // (-request): its fiber runs on (Context::defer(), work after
@@ -183,8 +183,7 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 		if math.IsInf(scope, 1) {
 			run.ctx, cancel = context.WithCancel(run.ctx)
 		} else {
-			sec, frac := math.Modf(scope)
-			run.ctx, cancel = context.WithDeadline(run.ctx, time.Unix(int64(sec), int64(frac*1e9)))
+			run.ctx, cancel = context.WithDeadline(run.ctx, atTick(int64(scope)))
 		}
 		run.scoped = true
 		t.scoped[run.ID] = cancel

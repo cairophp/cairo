@@ -65,7 +65,9 @@ func (e *Engine) probeOf(tid C.int, id int64) (*thread, Probe) {
 // goWaitBegan is a fiber of request id that starts a wait on its PHP thread,
 // which no goroutine sees: a sleep, a wait in select(), on a socket or for
 // an offloaded job. It
-// returns what goWaitEnded takes back, 0 when the request has no probe.
+// returns what goWaitEnded takes back, 0 when the request has no probe: the
+// tick at which the wait began, so that its length is counted on the clock
+// that nobody sets.
 //
 //export goWaitBegan
 func goWaitBegan(tid C.int, id C.longlong) C.longlong {
@@ -73,7 +75,7 @@ func goWaitBegan(tid C.int, id C.longlong) C.longlong {
 	if p == nil {
 		return 0
 	}
-	return C.longlong(p.WaitBegin().UnixNano())
+	return C.longlong(tickOf(p.WaitBegin()))
 }
 
 // What a fiber waits in on its thread, as a probe is told (WaitEnd): the
@@ -88,7 +90,7 @@ func goWaitEnded(tid C.int, id C.longlong, kind C.int, began C.longlong) {
 	if p == nil || kind < 0 || int(kind) >= len(threadWaits) {
 		return
 	}
-	p.WaitEnd(threadWaits[kind], time.Unix(0, int64(began)))
+	p.WaitEnd(threadWaits[kind], timeOf(int64(began)))
 	// A stretch of PHP that no event began is its request's.
 	if t.running == nil {
 		t.running = p

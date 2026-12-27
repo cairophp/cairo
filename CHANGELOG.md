@@ -84,6 +84,47 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A system clock that is set no longer ends the requests in flight.**
+  Go told a PHP thread a request's deadline as a time of day, and PHP read
+  the clock again to count what was left. When the system's clock was set
+  forward by the server's timeout or more while the server ran (a virtual
+  machine that was paused has its clock put right by its agent, as Colima,
+  Docker Desktop and WSL do after the host slept; a snapshot that is
+  resumed; an admin or a time daemon that steps the clock), every request
+  in flight and every one that waited for a thread was past its deadline at
+  once: a burst of 500s and 504s in one second, each a
+  `Cairo\Context\DeadlineExceeded` from wherever the request waited next (a
+  pool's connect, a `PDO::prepare()`, a write to the log), with the
+  connections of its pool dropped
+  ([#288](https://github.com/cairophp/cairo/issues/288)). With the clock
+  set back, a request and what it asked Go for under `withTimeout()` had
+  that much more time than they were given. A deadline is now a
+  time on the clock that nobody sets (`CLOCK_MONOTONIC`, PHP's `hrtime()`),
+  from the server's timeout to the context that PHP code derives and the
+  operation in Go under it: a request has the time it was given, whatever
+  the time of day does. `Context::deadline()` still answers a time of day,
+  the one that the clock has for the context's end when it is asked. The
+  same for a script that a folder or a declaration of scripts serves, and
+  for a native function in Rust, whose `Context::deadline()` and
+  `remaining()` follow the clock as it is when they are called.
+- **A pool retires a connection on time when the system's clock is set
+  back.** `Cairo\Pool` counted `maxLifetime` and `maxIdleTime` by the time
+  of day alone, so a connection lived that much longer than its limit when
+  the clock was set back, past the timeout of its server that the limit is
+  there for. An age is now counted by the time of day and by the clock that
+  nobody sets, and the older of the two counts, so the time a machine was
+  suspended still counts as well.
+- **The blocking detector and the choice of a thread no longer follow the
+  time of day.** Since when a PHP thread runs was a time of day, which the
+  thread wrote and Go read. A thread that ran PHP while the clock was set
+  forward looked like one that had run for as long as the clock was set
+  by: `detectBlocking()` reported it (`kept its PHP thread busy for
+  35001ms`), and new requests were passed to other threads as for one that
+  is stuck, until it next came to its loop. With the clock set back, a
+  thread that was kept was not reported, and it took new requests as one
+  that would be back in a moment. A wait that was under way then was timed
+  wrong for the slow log by as much. All of it is counted on the clock
+  that nobody sets.
 - **A destructor that PHP's collector runs can wait.** An object that only
   the collector frees has its destructor run wherever the collection
   happens. Before PHP 8.4, PHP lets no fiber switch meanwhile, and a

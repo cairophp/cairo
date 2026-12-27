@@ -21,9 +21,15 @@ func TestEventWithItsTailDecodes(t *testing.T) {
 			Port   int               `json:"port"`
 			Values map[string]string `json:"values"`
 			Body   []byte            `json:"body"`
+			// A tick of the thread's clock, whole nanoseconds.
+			Deadline int64 `json:"deadline"`
 		}
-		if err := wire.Unmarshal(append(ev.AppendWire(nil, 7, 1.5), ev.Tail()...), &got); err != nil {
+		const deadline = 1<<62 + 1 // which no float holds
+		if err := wire.Unmarshal(append(ev.AppendWire(nil, 7, deadline), ev.Tail()...), &got); err != nil {
 			t.Fatalf("body of %d bytes: %v", len(body), err)
+		}
+		if got.Deadline != deadline {
+			t.Fatalf("body of %d bytes: decoded the deadline %d, want %d", len(body), got.Deadline, int64(deadline))
 		}
 		if got.Route != 3 || got.Method != "POST" || got.Host != "h" || got.Port != 8443 || got.Values["request_id"] != "r1" || !bytes.Equal(got.Body, body) {
 			t.Fatalf("body of %d bytes: decoded route %d, %s, host %q, values %v, %d bytes of body", len(body), got.Route, got.Method, got.Host, got.Values, len(got.Body))

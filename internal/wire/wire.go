@@ -60,9 +60,12 @@ const MaxDepth = 64
 type Raw []byte
 
 // Event is what Engine.Dispatch sends to a PHP thread. It appends itself as
-// a map, with "id" and, when deadline > 0, "deadline" among its entries.
+// a map, with "id" and, when deadline > 0, "deadline" among its entries: the
+// tick of the thread's clock at which the call ends (CLOCK_MONOTONIC in
+// nanoseconds, hrtime() in PHP), as an integer. Not a time of day, which
+// the system's clock would have to stand still for.
 type Event interface {
-	AppendWire(b []byte, id int64, deadline float64) []byte
+	AppendWire(b []byte, id int64, deadline int64) []byte
 }
 
 // TailEvent is an Event whose last entry is raw bytes that AppendWire leaves

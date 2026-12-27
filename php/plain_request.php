@@ -43,7 +43,7 @@ namespace Cairo\Internal {
             require_once __DIR__ . '/loader.php';
             load($info);
             autoload($info);
-            /** @var array{id: int, deadline: ?float, values: array<string, mixed>} $call */
+            /** @var array{id: int, deadline: ?int, values: array<string, mixed>} $call */
             $call = \cairo_plain_call();
             self::$context = new Context($call['id'], $call['deadline']);
             if ($call['values'] !== []) {

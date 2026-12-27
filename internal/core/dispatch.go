@@ -177,13 +177,12 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 	// that a thread that frees up gets it at once.
 	id := e.nextID.Add(1)
 	r := requests.Get().(*request)
-	// PHP's clock counts nanoseconds: a deadline they do not count to is
-	// none for PHP, and Go's own context still ends the call at it.
-	var deadline float64
+	// The deadline as PHP counts to it, on its thread's clock (clock.go).
+	// One that this clock does not count to is none for PHP, and Go's own
+	// context still ends the call at it.
+	var deadline int64
 	if dl, ok := ctx.Deadline(); ok {
-		if ns, told := wire.UnixNano(dl); told {
-			deadline = float64(ns) / 1e9
-		}
+		deadline, _ = Tick(dl)
 	}
 	r.buf = ev.AppendWire(r.buf[:0], id, deadline)
 	var tail []byte
@@ -302,7 +301,7 @@ const awakeLead = 32
 // leastBusy returns the thread with the fewest calls in flight, among those
 // not stuck in one fiber; when every thread is stuck, among all of them. A
 // thread that is running PHP and will be back within awakeWait goes first.
-// now is the time in unix nanoseconds.
+// now is the tick of the threads' clock (tickOf).
 func leastBusy(ts []atomic.Pointer[thread], now int64) *thread {
 	stuck := now - int64(stuckAfter)
 	var best, free, awake *thread
@@ -371,7 +370,7 @@ func (e *Engine) EachBusyThread(fn func(tid int, since time.Time)) {
 			continue
 		}
 		if since := t.box.since.Load(); since != 0 {
-			fn(t.id, time.Unix(0, max(since, t.box.fiber.Load())))
+			fn(t.id, timeOf(max(since, t.box.fiber.Load())))
 		}
 	}
 }
@@ -395,7 +394,7 @@ func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) 
 		}
 	}()
 	for {
-		t := leastBusy(ts, time.Now().UnixNano())
+		t := leastBusy(ts, tickOf(time.Now()))
 		t.sendMu.RLock()
 		if !t.retired && t.queued() < inboxSize {
 			return t, nil

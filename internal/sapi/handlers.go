@@ -119,7 +119,7 @@ type handlerEvent struct {
 // RouteName is how the slow request log names the call.
 func (ev *handlerEvent) RouteName() string { return "handler:" + ev.name }
 
-func (ev *handlerEvent) AppendWire(b []byte, id int64, deadline float64) []byte {
+func (ev *handlerEvent) AppendWire(b []byte, id int64, deadline int64) []byte {
 	n := 4
 	if deadline > 0 {
 		n++
@@ -128,7 +128,7 @@ func (ev *handlerEvent) AppendWire(b []byte, id int64, deadline float64) []byte 
 	b = wire.AppendString(wire.AppendKey(b, "type"), "handler")
 	b = wire.AppendInt(wire.AppendKey(b, "id"), id)
 	if deadline > 0 {
-		b = wire.AppendFloat(wire.AppendKey(b, "deadline"), deadline)
+		b = wire.AppendInt(wire.AppendKey(b, "deadline"), deadline)
 	}
 	b = wire.AppendInt(wire.AppendKey(b, "handler"), int64(ev.id))
 	b = wire.AppendKey(b, "args")

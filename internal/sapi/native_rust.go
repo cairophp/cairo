@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/funcs"
 	"github.com/cairophp/cairo/internal/wire"
 )
@@ -160,7 +161,7 @@ var rustRooms = sync.Pool{New: func() any { return new([rustRoom]byte) }}
 type rustIn struct {
 	args     []byte
 	scalars  bool
-	deadline int64  // when the context ends, in nanoseconds since 1970: 0 for never
+	deadline int64  // the tick at which the context ends (core.Tick): 0 for never
 	done     *int32 // set once the context has ended
 	ctx      int64  // the context's number (rustContext), 0 for a call with none
 }
@@ -171,13 +172,13 @@ func rustRun(i int, in rustIn, out []byte) ([]byte, *funcs.Failure) {
 	room := rustRooms.Get().(*[rustRoom]byte)
 	defer rustRooms.Put(room)
 	call := C.cairo_rust_in{
-		args:        (*C.char)(unsafe.Pointer(unsafe.SliceData(in.args))),
-		args_len:    C.size_t(len(in.args)),
-		room:        (*C.char)(unsafe.Pointer(room)),
-		size:        rustRoom,
-		deadline_ns: C.int64_t(in.deadline),
-		done:        (*C.int32_t)(unsafe.Pointer(in.done)),
-		ctx:         C.int64_t(in.ctx),
+		args:     (*C.char)(unsafe.Pointer(unsafe.SliceData(in.args))),
+		args_len: C.size_t(len(in.args)),
+		room:     (*C.char)(unsafe.Pointer(room)),
+		size:     rustRoom,
+		deadline: C.int64_t(in.deadline),
+		done:     (*C.int32_t)(unsafe.Pointer(in.done)),
+		ctx:      C.int64_t(in.ctx),
 	}
 	if in.scalars {
 		call.scalars = 1
@@ -277,9 +278,7 @@ func rustUnder(ctx context.Context, i int, number int64, args, out []byte) ([]by
 	in := rustIn{args: args, done: new(int32), ctx: number}
 	if at, has := ctx.Deadline(); has {
 		// 0 is no deadline, which one that nanoseconds cannot tell is too.
-		if ns, told := wire.UnixNano(at); told {
-			in.deadline = max(ns, 1)
-		}
+		in.deadline, _ = core.Tick(at)
 	}
 	stop := context.AfterFunc(ctx, func() { atomic.StoreInt32(in.done, 1) })
 	defer stop()

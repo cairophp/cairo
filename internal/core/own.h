@@ -691,6 +691,11 @@ typedef void (*own_forget_fn)(void);
 	static void name##_forget_(void) { memset(&name, 0, sizeof(name)); } \
 	OWN_FORGOTTEN_(name)
 
+// What the request's end does for one of them, ahead of it: a request that
+// shuts down after a fatal error has its memory dropped as it is, and the
+// code that still runs then must find nothing of it.
+#define request_forget(name) name##_forget_()
+
 extern const own_forget_fn __start_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));
 extern const own_forget_fn __stop_cairo_request_ptrs[] __attribute__((weak, visibility("hidden")));
 

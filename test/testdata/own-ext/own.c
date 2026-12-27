@@ -913,6 +913,13 @@ PHP_FUNCTION(own_t_request_ended)
 	own_request_ended();
 }
 
+// parked.c: one of the thread's is forgotten ahead of the request's end.
+PHP_FUNCTION(own_t_forget_flag)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	request_forget(vals_given);
+}
+
 static const zend_function_entry functions[] = {
 	PHP_FE(own_t_dial, dial_args)
 	PHP_FE(own_t_dial_hand, dial_args)
@@ -958,6 +965,7 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_call_args, two_args)
 	PHP_FE(own_t_call_arg, two_args)
 	PHP_FE(own_t_request_ended, no_args)
+	PHP_FE(own_t_forget_flag, no_args)
 	PHP_FE_END
 };
 

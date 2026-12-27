@@ -9,7 +9,6 @@ internal/core/fiber_output.c
 internal/core/fixedmap.c
 internal/core/isolated.c
 internal/core/stackbound.c
-internal/core/worlds.c
 internal/sapi/deepbind.c
 internal/sapi/hugecode.c
 internal/sapi/hugepages.c

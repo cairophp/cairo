@@ -35,6 +35,7 @@
 #include "switch_guard.h"
 #include "world_repeats.h"
 #include "worlds.h"
+#include "own.h"
 
 // A world that does not run keeps only the values that are not the declared
 // ones, each with the number of its slot: a booted app changes a few dozen
@@ -42,35 +43,32 @@
 // freed every one (1,851 in a Laravel app) for each world it made.
 typedef struct cairo_world {
 	zend_long id;
-	uint32_t refs;      // its Cairo\World, and each fiber bound to it
-	uint32_t count;     // the values it keeps; 0 while it is live: they are in the slots
-	uint32_t room;      // what values and slot have room for
-	zval *values;       // those values
-	uint32_t *slot;     // the slot of each
+	uint32_t refs;        // its Cairo\World, and each fiber bound to it
+	uint32_t room;        // what both lists have room for, so a move grows neither halfway
+	LIST(zval) values;    // the values it keeps; none while it is live: they are in the slots
+	LIST(uint32_t) slot;  // the slot of each
 	struct cairo_world *next_dead;
 } cairo_world;
 
 // All per thread, in the memory of its PHP request, which makes its worlds
-// anew (cairo_worlds_request_end() forgets them).
-static __thread bool enabled;  // a world was made: the app's statics are slots
-static __thread zend_string *runtime_dir;  // Cairo's own classes are not an app's
-static __thread zval **slots;  // the static properties
-static __thread zend_property_info **infos;  // their declarations
-static __thread zval *declared;  // each one's value in a world that has not run with it
-static __thread uint32_t nslots, slots_cap;
-static __thread uint32_t *unevaluated;  // slots whose declared value is a constant expression still
-static __thread uint32_t nunevaluated, unevaluated_cap;
-static __thread zend_string **linked;  // names of the classes PHP linked since look()
-static __thread uint32_t nlinked, linked_cap;
+// anew: the request's end forgets them.
+REQUEST_FLAG(enabled);  // a world was made: the app's statics are slots
+REQUEST_PTR(zend_string *, runtime_dir);  // Cairo's own classes are not an app's
+// The static properties, their declarations, and each one's value in a
+// world that has not run with it: three lists of one length.
+REQUEST_LIST(zval *, slots);
+REQUEST_LIST(zend_property_info *, infos);
+REQUEST_LIST(zval, declared);
+REQUEST_LIST(uint32_t, unevaluated);  // slots whose declared value is a constant expression still
+REQUEST_LIST(zend_string *, linked);  // names of the classes PHP linked since look()
 static __thread HashTable known;  // the classes that look() has seen, and the objects kept
-static __thread zend_object **kept;  // objects whose properties are slots too: referenced, so the slots stay
-static __thread uint32_t nkept, kept_cap;
+REQUEST_LIST(zend_object *, kept);  // objects whose properties are slots too: referenced, so the slots stay
 static __thread HashTable worlds;  // id -> world, until cairo_world_free()
 static __thread HashTable bound;  // fiber context -> the world it runs in; not there: the base
-static __thread zend_long last_id;
-static __thread cairo_world base;
-static __thread cairo_world *live;  // whose values are in the slots; NULL: the base's
-static __thread cairo_world *dead;  // unreferenced, freed at the next safe point
+REQUEST_PTR(zend_long, last_id);
+REQUEST_STRUCTS(cairo_world, base, 1);
+REQUEST_PTR(cairo_world *, live);  // whose values are in the slots; NULL: the base's
+REQUEST_PTR(cairo_world *, dead);  // unreferenced, freed at the next safe point
 
 static zend_ulong key_of(const void *p)
 {
@@ -90,37 +88,39 @@ static bool cairo_own_class(const zend_class_entry *ce)
 // as a request starts with a registered static's boot value. A class that
 // came later starts as declared: the value in the slot is that of the world
 // that loaded it.
-static void add_slot(zval *slot, zend_property_info *info, const zval *declaration, bool boot)
+static void add_slot(zval *slot, zend_property_info *info, zval *declaration, bool boot)
 {
 	if (cairo_local_has(slot)) {
 		return;  // a value per request already
 	}
-	if (nslots == slots_cap) {
-		uint32_t room = slots_cap == 0 ? 256 : slots_cap * 2;
-		slots = safe_erealloc(slots, room, sizeof(*slots), 0);
-		infos = safe_erealloc(infos, room, sizeof(*infos), 0);
-		declared = safe_erealloc(declared, room, sizeof(*declared), 0);
-		slots_cap = room;
-	}
-	slots[nslots] = slot;
-	infos[nslots] = info;
+	// Room in every list first: one that cannot grow is a fatal error, which
+	// leaves the three of one length and no slot that is not listed.
+	uint32_t n = list_count(&declared);
+	list_reserve(&slots, (size_t)n + 1);
+	list_reserve(&infos, (size_t)n + 1);
+	list_reserve(&declared, (size_t)n + 1);
+	list_reserve(&unevaluated, (size_t)list_count(&unevaluated) + 1);
+	zval none;
+	ZVAL_UNDEF(&none);
+	list_push(&slots, slot);
+	list_push(&infos, info);
+	list_push(&declared, none);
+	zval *value = &list_at(&declared, n);
 	if (boot) {
-		ZVAL_COPY_DEREF(&declared[nslots], slot);
+		zval *from = slot;
+		ZVAL_DEREF(from);
+		val_share(value, from);
 	} else {
-		ZVAL_COPY_OR_DUP(&declared[nslots], declaration);
+		// Counted, never duplicated: PHP duplicates what the process keeps,
+		// which no class of an app declares.
+		val_share(value, declaration);
 	}
 	// An object's property has flags beside its value (uninitialized or
 	// unset), which move with the value.
-	Z_EXTRA(declared[nslots]) = Z_EXTRA_P(slot);
-	if (Z_TYPE(declared[nslots]) == IS_CONSTANT_AST) {
-		if (nunevaluated == unevaluated_cap) {
-			uint32_t room = unevaluated_cap == 0 ? 32 : unevaluated_cap * 2;
-			unevaluated = safe_erealloc(unevaluated, room, sizeof(*unevaluated), 0);
-			unevaluated_cap = room;
-		}
-		unevaluated[nunevaluated++] = nslots;
+	Z_EXTRA_P(value) = Z_EXTRA_P(slot);
+	if (Z_TYPE_P(value) == IS_CONSTANT_AST) {
+		list_push(&unevaluated, n);
 	}
-	nslots++;
 }
 
 static void add_class(zend_class_entry *ce, bool boot)
@@ -134,15 +134,15 @@ static void add_class(zend_class_entry *ce, bool boot)
 	zend_class_init_statics(ce);
 	zval *table = CE_STATIC_MEMBERS(ce);
 	zend_property_info *info;
-	ZEND_HASH_MAP_FOREACH_PTR(&ce->properties_info, info) {
+	EACH_PTR(&ce->properties_info, info) {
 		if (!(info->flags & ZEND_ACC_STATIC)) {
 			continue;
 		}
-		const zval *declaration = &ce->default_static_members_table[info->offset];
+		zval *declaration = &ce->default_static_members_table[info->offset];
 		if (Z_TYPE_P(declaration) != IS_INDIRECT) {  // an inherited one is its parent's slot
 			add_slot(&table[info->offset], info, declaration, boot);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 }
 
 // PHP linked a class. Its name is kept, not the class: opcache compiles a
@@ -152,27 +152,29 @@ static void class_linked(zend_class_entry *ce, zend_string *name)
 	if (!enabled || ce->default_static_members_count == 0) {
 		return;
 	}
-	if (nlinked == linked_cap) {
-		uint32_t room = linked_cap == 0 ? 64 : linked_cap * 2;
-		linked = safe_erealloc(linked, room, sizeof(*linked), 0);
-		linked_cap = room;
-	}
-	linked[nlinked++] = zend_string_copy(name);
+	zend_string *none = NULL;
+	list_push(&linked, none);
+	str_share(&list_at(&linked, list_count(&linked) - 1), name);
 }
 
 // The classes linked since the last look get their slots. Before any other
-// world runs: until then only the live one has seen them.
-static void look(void)
+// world runs: until then only the live one has seen them. A name leaves the
+// list before its class is looked at, so a look that a fatal error ended
+// left no name to let go of twice.
+static zend_never_inline void look(void)
 {
-	for (uint32_t i = 0; i < nlinked; i++) {
-		zend_class_entry *ce = zend_hash_find_ptr(EG(class_table), linked[i]);
+	for (uint32_t i = 0; i < list_count(&linked); i++) {
+		OWN_STR(name);
+		str_move(&name, &list_at(&linked, i));
+		zend_class_entry *ce = str_of(&name) != NULL ? zend_hash_find_ptr(EG(class_table), str_of(&name)) : NULL;
 		if (ce != NULL) {
 			add_class(ce, false);
 		}
-		zend_string_release(linked[i]);
 	}
-	nlinked = 0;
+	list_cut(&linked, 0);
 }
+
+static void set_aside(zval *value, uint32_t i);
 
 // The declared value of slot i is a constant expression, which PHP has
 // evaluated by now for the world that runs (the first use of the class):
@@ -182,19 +184,20 @@ static void look(void)
 // which the app has had, goes nowhere.
 static void evaluate(uint32_t i)
 {
-	zval value;
+	zend_property_info *info = list_at(&infos, i);
+	OWN_VAL(value);
 	bool ok = false;
-	ZVAL_COPY(&value, &declared[i]);
+	val_share(&value, &list_at(&declared, i));
 	if (EG(exception) == NULL) {
 		zval handler;
+		ZVAL_UNDEF(&handler);
 		int reporting = EG(error_reporting);
-		ZVAL_COPY_VALUE(&handler, &EG(user_error_handler));
-		ZVAL_UNDEF(&EG(user_error_handler));
+		val_swap(&handler, &EG(user_error_handler));
 		EG(error_reporting) = 0;
-		ok = zval_update_constant_ex(&value, infos[i]->ce) == SUCCESS
-			&& (!ZEND_TYPE_IS_SET(infos[i]->type) || zend_verify_property_type(infos[i], &value, true));
+		ok = zval_update_constant_ex(val_of(&value), info->ce) == SUCCESS
+			&& (!ZEND_TYPE_IS_SET(info->type) || zend_verify_property_type(info, val_of(&value), true));
 		EG(error_reporting) = reporting;
-		ZVAL_COPY_VALUE(&EG(user_error_handler), &handler);
+		val_swap(&handler, &EG(user_error_handler));
 		if (EG(exception) != NULL) {
 			zend_clear_exception();
 			ok = false;
@@ -202,39 +205,43 @@ static void evaluate(uint32_t i)
 	}
 	if (!ok) {
 		// What the world that runs has: a value of the property's type at least.
-		zval_ptr_dtor_nogc(&value);
-		ZVAL_COPY_DEREF(&value, slots[i]);
+		set_aside(val_of(&value), i);
+		zval *from = list_at(&slots, i);
+		ZVAL_DEREF(from);
+		val_share(&value, from);
 	}
-	zval_ptr_dtor_nogc(&declared[i]);
-	ZVAL_COPY_VALUE(&declared[i], &value);
+	// The expression leaves with `value`: it holds no object and is no root
+	// of the collector's, so letting go of it runs nothing.
+	val_swap(&value, &list_at(&declared, i));
 }
 
 // The world that runs has evaluated some: none is an expression in the slot
 // any more.
-static void settle(void)
+static zend_never_inline void settle(void)
 {
-	for (uint32_t n = 0; n < nunevaluated;) {
-		uint32_t i = unevaluated[n];
-		if (Z_TYPE_P(slots[i]) == IS_CONSTANT_AST) {
+	for (uint32_t n = 0; n < list_count(&unevaluated);) {
+		uint32_t i = list_at(&unevaluated, n);
+		if (Z_TYPE_P(list_at(&slots, i)) == IS_CONSTANT_AST) {
 			n++;
 			continue;
 		}
 		evaluate(i);
-		unevaluated[n] = unevaluated[--nunevaluated];
+		list_take(&unevaluated, n);
 	}
 }
 
-// The values a world keeps while it does not run, with its arrays.
+// The values a world keeps while it does not run, with its lists. By the
+// world's own count: nothing reaches a dead world, so a destructor that
+// runs here changes neither list.
 static void free_values(cairo_world *w)
 {
-	for (uint32_t k = 0; k < w->count; k++) {
-		cairo_leave_property(&w->values[k], infos[w->slot[k]]);
-		zval_ptr_dtor(&w->values[k]);
+	for (uint32_t k = 0; k < list_count(&w->values); k++) {
+		zval *value = &list_at(&w->values, k);
+		cairo_leave_property(value, list_at(&infos, list_at(&w->slot, k)));
+		val_drop(value);
 	}
-	if (w->values != NULL) {
-		efree(w->values);
-		efree(w->slot);
-	}
+	list_drop(&w->values);
+	list_drop(&w->slot);
 }
 
 // Values are freed only from PHP functions, never inside a fiber switch,
@@ -245,8 +252,30 @@ static void free_dead(void)
 		cairo_world *w = dead;
 		dead = w->next_dead;
 		free_values(w);
-		efree(w);
+		mem_drop(w);
 	}
+}
+
+// A value that leaves inside a fiber switch and that nothing else is known
+// to hold: letting go of it could run a destructor or the collector. It
+// waits in a world of its own, dead from the start, for the next
+// free_dead().
+static zend_never_inline void set_aside(zval *value, uint32_t i)
+{
+	if (!Z_REFCOUNTED_P(value)) {
+		val_drop(value);
+		return;
+	}
+	OWN_MEM(cairo_world, made);
+	mem_new_zeroed(made, 1);
+	cairo_world *w = &mem_at(made, 0);
+	zval none;
+	ZVAL_UNDEF(&none);
+	list_push(&w->slot, i);
+	list_push(&w->values, none);
+	val_move(&list_at(&w->values, 0), value);
+	w->next_dead = dead;
+	dead = mem_give(made);
 }
 
 static void release(cairo_world *w)
@@ -283,16 +312,16 @@ static void make_room(cairo_world *w)
 		zend_error_noreturn(E_ERROR, "a fatal error growing a world, made by a test");
 	}
 	uint32_t room = w->room == 0 ? 32 : w->room * 2;
-	w->values = safe_erealloc(w->values, room, sizeof(*w->values), 0);
-	w->slot = safe_erealloc(w->slot, room, sizeof(*w->slot), 0);
+	list_reserve(&w->values, room);
+	list_reserve(&w->slot, room);
 	w->room = room;
 }
 
 // make_room() in the middle of a move: an allocation past memory_limit
-// bails out, and then the n values already moved out of their slots go
-// back, so the move is undone rather than half done, before the bailout
-// goes on (to cairo_switch_guarded(), which raises it again).
-static void make_room_moving(cairo_world *out, uint32_t n)
+// bails out, and then the values already moved out of their slots go back,
+// so the move is undone rather than half done, before the bailout goes on
+// (to cairo_switch_guarded(), which raises it again).
+static zend_never_inline void make_room_moving(cairo_world *out)
 {
 	bool failed = false;
 	zend_try {
@@ -303,64 +332,90 @@ static void make_room_moving(cairo_world *out, uint32_t n)
 	if (!failed) {
 		return;
 	}
-	for (uint32_t k = 0; k < n; k++) {
-		zval *slot = slots[out->slot[k]];
-		zval_ptr_dtor_nogc(slot);   // the copy of the declared value
-		*slot = out->values[k];
+	for (uint32_t k = 0; k < list_count(&out->values); k++) {
+		zval *slot = list_at(&slots, list_at(&out->slot, k));
+		zval *value = &list_at(&out->values, k);
+		val_unshare(slot);  // the copy of the declared value, which the declared one holds too
+		val_move(slot, value);
+		Z_EXTRA_P(slot) = Z_EXTRA_P(value);
 	}
+	list_cut(&out->values, 0);
+	list_cut(&out->slot, 0);
 	zend_bailout();
 }
 
+// The values that are not the declared ones leave their slots for the world
+// that leaves, each with the number of its slot, and the declared ones take
+// their places, which is where the world that comes in starts from.
+static void values_out(zval *const *slot_of, size_t count, zval *declared_of, size_t declared_count, cairo_world *out)
+{
+	count = MIN(count, declared_count);
+	zval none;
+	ZVAL_UNDEF(&none);
+	for (size_t i = 0; i < count; i++) {
+		zval *slot = slot_of[i];
+		zval *declared_value = &declared_of[i];
+		if (as_declared(slot, declared_value)) {
+			continue;
+		}
+		uint32_t n = list_count(&out->values);
+		if (n == out->room) {
+			make_room_moving(out);
+		}
+		list_push(&out->slot, (uint32_t)i);
+		list_push(&out->values, none);
+		zval *value = &list_at(&out->values, n);
+		val_move(value, slot);
+		Z_EXTRA_P(value) = Z_EXTRA_P(slot);  // with the flags of an object's property
+		val_share(slot, declared_value);
+		Z_EXTRA_P(slot) = Z_EXTRA_P(declared_value);
+	}
+}
+
+// The world that comes in puts back the values it kept, each over the
+// declared one that waits in its slot.
+static void values_in(cairo_world *in)
+{
+	uint32_t count = list_count(&in->values);
+	for (uint32_t k = 0; k < count; k++) {
+		uint32_t i = list_at(&in->slot, k);
+		zval *slot = list_at(&slots, i);
+		zval *value = &list_at(&in->values, k);
+		// A copy of the declared value, which the declared one holds as
+		// well: nothing is freed, and no destructor runs here.
+		val_unshare(slot);
+		val_move(slot, value);
+		Z_EXTRA_P(slot) = Z_EXTRA_P(value);
+		// It left with the expression, and PHP has evaluated it since, for
+		// another world: PHP evaluates a class once. The expression that
+		// goes holds no object and is no root of the collector's.
+		if (UNEXPECTED(Z_TYPE_P(slot) == IS_CONSTANT_AST) && Z_TYPE(list_at(&declared, i)) != IS_CONSTANT_AST) {
+			val_share(slot, &list_at(&declared, i));
+		}
+	}
+	list_cut(&in->values, 0);  // its values are in the slots now
+	list_cut(&in->slot, 0);
+}
+
 // Moves the values of the world that runs out of the slots, and those of
-// next (NULL: the base) in. The world that leaves keeps the values that are
-// not the declared ones and leaves the declared ones in their slots, which
-// is where the world that comes in starts from: it then puts back the
-// values it kept.
+// next (NULL: the base) in.
 static void world_move(cairo_world *next)
 {
 	if (next == live) {
 		return;
 	}
-	if (nlinked > 0) {
+	if (list_count(&linked) > 0) {
 		look();
 	}
-	if (nunevaluated > 0) {
+	if (list_count(&unevaluated) > 0) {
 		settle();
 	}
-	cairo_world *out = live != NULL ? live : &base;
-	cairo_world *in = next != NULL ? next : &base;
-	uint32_t n = 0;
-	for (uint32_t i = 0; i < nslots; i++) {
-		zval *slot = slots[i];
-		if (as_declared(slot, &declared[i])) {
-			continue;
-		}
-		if (n == out->room) {
-			make_room_moving(out, n);
-		}
-		out->slot[n] = i;
-		out->values[n++] = *slot;  // with the flags of an object's property
-		ZVAL_COPY(slot, &declared[i]);
-		Z_EXTRA_P(slot) = Z_EXTRA(declared[i]);
-	}
-	out->count = n;
-	for (uint32_t k = 0; k < in->count; k++) {
-		uint32_t i = in->slot[k];
-		zval *slot = slots[i];
-		// A copy of the declared value, which declared[i] holds as well: no
-		// destructor runs here.
-		zval_ptr_dtor_nogc(slot);
-		*slot = in->values[k];
-		// It left with the expression, and PHP has evaluated it since, for
-		// another world: PHP evaluates a class once.
-		if (UNEXPECTED(Z_TYPE_P(slot) == IS_CONSTANT_AST) && Z_TYPE(declared[i]) != IS_CONSTANT_AST) {
-			zval_ptr_dtor_nogc(slot);
-			ZVAL_COPY(slot, &declared[i]);
-		}
-	}
-	in->count = 0;  // its values are in the slots now
+	cairo_world *out = live != NULL ? live : base;
+	cairo_world *in = next != NULL ? next : base;
+	values_out(list_span(&slots), list_span(&declared), out);
+	values_in(in);
 	live = next;
-	if (out != &base && out->refs == 0) {
+	if (out != base && out->refs == 0) {
 		out->next_dead = dead;
 		dead = out;
 	}
@@ -416,8 +471,8 @@ bool cairo_worlds_on(void)
 
 bool cairo_world_has(const zval *slot)
 {
-	for (uint32_t i = 0; i < nslots; i++) {
-		if (slots[i] == slot) {
+	for (uint32_t i = 0; i < list_count(&slots); i++) {
+		if (list_at(&slots, i) == slot) {
 			return true;
 		}
 	}
@@ -465,15 +520,18 @@ static void world_fiber_destroyed(zend_fiber_context *ctx)
 // base world's values.
 static void enable(zend_string *runtime)
 {
-	runtime_dir = zend_string_copy(runtime);
+	str_share(&runtime_dir, runtime);
 	zend_hash_init(&known, 512, NULL, NULL, 0);
 	zend_hash_init(&worlds, 16, NULL, NULL, 0);
 	zend_hash_init(&bound, 64, NULL, NULL, 0);
 	enabled = true;
+	list_reserve(&slots, 256);
+	list_reserve(&infos, 256);
+	list_reserve(&declared, 256);
 	zend_class_entry *ce;
-	ZEND_HASH_MAP_FOREACH_PTR(EG(class_table), ce) {
+	EACH_PTR(EG(class_table), ce) {
 		add_class(ce, true);
-	} ZEND_HASH_FOREACH_END();
+	}
 }
 
 // cairo_world_new(string $runtime): int
@@ -495,11 +553,13 @@ PHP_FUNCTION(cairo_world_new)
 		enable(runtime);
 	}
 	free_dead();
-	cairo_world *w = ecalloc(1, sizeof(*w));
-	w->id = ++last_id;
-	w->refs = 1;
-	zend_hash_index_add_new_ptr(&worlds, (zend_ulong)w->id, w);
-	RETURN_LONG(w->id);
+	OWN_MEM(cairo_world, made);
+	mem_new_zeroed(made, 1);
+	zend_long id = ++last_id;
+	mem_at(made, 0).id = id;
+	mem_at(made, 0).refs = 1;
+	zend_hash_index_add_new_ptr(&worlds, (zend_ulong)id, mem_give(made));
+	RETURN_LONG(id);
 #endif
 }
 
@@ -521,13 +581,9 @@ static void keep(zend_object *obj)
 			|| zend_hash_index_add_empty_element(&known, key_of(obj)) == NULL) {
 		return;
 	}
-	if (nkept == kept_cap) {
-		uint32_t room = kept_cap == 0 ? 256 : kept_cap * 2;
-		kept = safe_erealloc(kept, room, sizeof(*kept), 0);
-		kept_cap = room;
-	}
-	GC_ADDREF(obj);
-	kept[nkept++] = obj;
+	zend_object *none = NULL;
+	list_push(&kept, none);
+	obj_share(&list_at(&kept, list_count(&kept) - 1), obj);
 	for (int i = 0; i < ce->default_properties_count; i++) {
 		zend_property_info *info = ce->properties_info_table[i];
 		if (info != NULL) {
@@ -563,13 +619,13 @@ PHP_FUNCTION(cairo_world_keep)
 		RETURN_THROWS();
 	}
 	zval *object;
-	ZEND_HASH_FOREACH_VAL(objects, object) {
+	EACH_VAL(objects, object) {
 		ZVAL_DEREF(object);
 		if (Z_TYPE_P(object) == IS_OBJECT) {
 			keep(Z_OBJ_P(object));
 		}
-	} ZEND_HASH_FOREACH_END();
-	RETURN_LONG((zend_long)nslots);
+	}
+	RETURN_LONG((zend_long)list_count(&slots));
 #endif
 }
 
@@ -619,72 +675,55 @@ void cairo_worlds_shutdown(void)
 	// Every world but the live one is dead once nothing refers to it: its
 	// Cairo\World is PHP's to free after this, and no fiber is left.
 	cairo_world *w;
-	ZEND_HASH_FOREACH_PTR(&bound, w) {
+	EACH_PTR(&bound, w) {
 		release(w);
-	} ZEND_HASH_FOREACH_END();
-	ZEND_HASH_FOREACH_PTR(&worlds, w) {
+	}
+	EACH_PTR(&worlds, w) {
 		release(w);
-	} ZEND_HASH_FOREACH_END();
+	}
 	free_dead();
 	// The values of the world that runs are in the statics, PHP's to free
-	// with them: its arrays are only memory.
-	cairo_world *runs = live != NULL ? live : &base;
-	if (runs->values != NULL) {
-		efree(runs->values);
-		efree(runs->slot);
-	}
+	// with them: its lists are only memory.
+	cairo_world *runs = live != NULL ? live : base;
+	list_drop(&runs->values);
+	list_drop(&runs->slot);
 	if (live != NULL) {
-		efree(live);
-		free_values(&base);
+		mem_drop(live);
+		free_values(base);
 	}
-	for (uint32_t i = 0; i < nslots; i++) {
-		zval_ptr_dtor_nogc(&declared[i]);
+	for (uint32_t i = 0; i < list_count(&declared); i++) {
+		val_drop(&list_at(&declared, i));
 	}
-	for (uint32_t i = 0; i < nlinked; i++) {
-		zend_string_release(linked[i]);
+	for (uint32_t i = 0; i < list_count(&linked); i++) {
+		str_drop(&list_at(&linked, i));
 	}
-	for (uint32_t i = 0; i < nkept; i++) {
-		OBJ_RELEASE(kept[i]);
+	for (uint32_t i = 0; i < list_count(&kept); i++) {
+		obj_drop(&list_at(&kept, i));
 	}
-	if (kept != NULL) {
-		efree(kept);
-	}
-	if (slots != NULL) {
-		efree(slots);
-		efree(infos);
-		efree(declared);
-	}
-	if (unevaluated != NULL) {
-		efree(unevaluated);
-	}
-	if (linked != NULL) {
-		efree(linked);
-	}
-	zend_string_release(runtime_dir);
-	zend_hash_destroy(&known);
-	zend_hash_destroy(&worlds);
-	zend_hash_destroy(&bound);
+	list_drop(&kept);
+	list_drop(&slots);
+	list_drop(&infos);
+	list_drop(&declared);
+	list_drop(&unevaluated);
+	list_drop(&linked);
+	str_drop(&runtime_dir);
+	table_end(&known);
+	table_end(&worlds);
+	table_end(&bound);
 	cairo_world_repeats_shutdown();
-	cairo_worlds_request_end();
-}
-
-void cairo_worlds_request_end(void)
-{
-	enabled = false;
-	runtime_dir = NULL;
-	slots = NULL;
-	infos = NULL;
-	declared = NULL;
-	nslots = slots_cap = 0;
-	kept = NULL;
-	nkept = kept_cap = 0;
-	unevaluated = NULL;
-	nunevaluated = unevaluated_cap = 0;
-	linked = NULL;
-	nlinked = linked_cap = 0;
-	last_id = 0;
-	base = (cairo_world){0};
-	live = dead = NULL;
+	// PHP code still runs after this, and starts with no world.
+	request_forget(enabled);
+	request_forget(runtime_dir);
+	request_forget(slots);
+	request_forget(infos);
+	request_forget(declared);
+	request_forget(unevaluated);
+	request_forget(linked);
+	request_forget(kept);
+	request_forget(last_id);
+	request_forget(base);
+	request_forget(live);
+	request_forget(dead);
 }
 
 void cairo_worlds_startup(void)

@@ -61,6 +61,13 @@ $same('swapped', [$verbs['first'], $verbs['second']], [$b, $a]);
 $same('a moved value leaves an empty place', $verbs['emptied'], true);
 $same('a dropped value leaves an empty place', $verbs['dropped'], true);
 
+$same('a shared array leaves a place with one count less', own_t_unshare($a, false), [1, true]);
+$same('a shared object too', own_t_unshare($b, false), [1, true]);
+$same('a value that has no count', own_t_unshare(7, false), [0, true]);
+$same('a string that the process keeps', own_t_unshare('kept', false), [0, true]);
+$same('an array that the process keeps', own_t_unshare([], false), [0, true]);
+$same('and both are whole', [$a, get_object_vars($b)], [['one' => str_repeat('1', 30)], []]);
+
 $same('a host', own_t_host('tcp://db.internal:5432'), 'db.internal');
 $url = 'unix-socket-' . getmypid();
 $same('a shared string', own_t_host($url), $url);

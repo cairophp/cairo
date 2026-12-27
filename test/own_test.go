@@ -229,6 +229,22 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 	}
 }
 
+// val_unshare() is the drop for where nothing may be freed: the last count
+// of a value is not let go of that way, which is a fatal error of the PHP
+// request before the count is touched.
+func TestALastCountIsNotUnshared(t *testing.T) {
+	env := testExtension(t, "own")
+	code := "register_shutdown_function(function () { echo 'the process goes on'; }); own_t_unshare(0, true); echo 'the call returned';"
+	cmd := exec.Command(cairoBin, "php", "-r", code)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	got := string(out)
+	if err == nil || !strings.Contains(got, "cairo: C code let go of the last count of a value") ||
+		!strings.Contains(got, "the process goes on") || strings.Contains(got, "the call returned") {
+		t.Errorf("%v\n%s", err, got)
+	}
+}
+
 // Memory of libc's is also reached on threads that have no PHP, where no
 // request is there to end: the reach is stopped the same way, before a byte
 // is touched, and the process ends saying why.

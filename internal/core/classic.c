@@ -30,7 +30,6 @@ void cairo_request_ended(void)
 {
 	cairo_fibers_request_end();
 	cairo_local_request_end();
-	cairo_worlds_request_end();
 	cairo_switch_request_end();
 	cairo_fiber_output_request_end();
 	cairo_loop_request_end();

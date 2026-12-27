@@ -508,7 +508,7 @@
 // is not called by hand.
 #pragma GCC poison own_val own_str own_obj own_arr own_text
 #pragma GCC poison own_z_ own_s_ own_slot_ own_o_ own_a_ own_p_ own_c_ own_n_ own_cap_ own_t_ own_v_ own_no_copy_
-#pragma GCC poison own_val_end_ own_val_place_ own_zval_place_ own_val_drop_ own_val_move_ own_val_share_ own_val_swap_ own_val_out_
+#pragma GCC poison own_val_end_ own_val_place_ own_zval_place_ own_val_drop_ own_val_move_ own_val_share_ own_val_swap_ own_val_unshare_ own_fault_last_count_ own_val_out_
 #pragma GCC poison own_str_end_ own_str_place_ own_slot_place_ own_strp_place_ own_str_put_ own_str_out_ own_slot_out_ own_str_filled_
 #pragma GCC poison own_str_copy_ own_str_move_ own_str_give_ own_val_set_str_ own_val_set_str_shared_
 #pragma GCC poison own_arr_put_ own_arr_put_shared_ own_arr_put_shared_under_ own_arr_put_name_ own_arr_put_str_ own_arr_push_

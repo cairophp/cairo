@@ -126,6 +126,21 @@ void cairo_libpq_settle(void)
 
 static pthread_once_t found_poll = PTHREAD_ONCE_INIT;
 
+// The process's poll(), made again for the time that is left where a
+// signal of Go's ended it (nb_again()).
+static int poll_out(struct pollfd *fds, nfds_t nfds, int timeout)
+{
+	int64_t until = cairo_mono_ns() + (int64_t)timeout * 1000000;
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = real_poll(fds, nfds, timeout);
+		if (r >= 0 || !nb_again(signals)) {
+			return r;
+		}
+		timeout = nb_ms_left(timeout, until);
+	}
+}
+
 // Every poll() of the process that is not a listed extension's
 // (nonblock.c) comes here, with its caller's return address: libpq's calls,
 // and pdo_pgsql's wait in getNotify() (pdo_pgsql_defaults.c), go to
@@ -137,7 +152,7 @@ int cairo_libpq_route(struct pollfd *fds, nfds_t nfds, int timeout, uintptr_t ra
 		|| (tsrm_get_ls_cache() != NULL && cairo_pgsql_notify_wait())) {
 		return cairo_libpq_poll(fds, nfds, timeout);
 	}
-	return NB_WATCHED("poll", real_poll(fds, nfds, timeout));
+	return NB_WATCHED("poll", poll_out(fds, nfds, timeout));
 }
 
 int cairo_libpq_poll(struct pollfd *fds, nfds_t nfds, int timeout)

@@ -27,6 +27,17 @@
 #define real_msgrcv(id, msg, size, type, flags) ((ssize_t)syscall(SYS_msgrcv, id, msg, size, type, flags))
 #define real_msgsnd(id, msg, size, flags) ((int)syscall(SYS_msgsnd, id, msg, size, flags))
 
+// A call that has no time to count down, made again where a signal of Go's
+// ended it (nb_again()).
+#define NB_OUT(call) __extension__({ \
+	long nb_out_; \
+	sig_atomic_t nb_signals_; \
+	do { \
+		nb_signals_ = nb_script_signals; \
+		nb_out_ = (call); \
+	} while (nb_out_ < 0 && nb_again(nb_signals_)); \
+	nb_out_; })
+
 enum { ASK_AGAIN, ASK_WAITING, ASK_ENDED };
 
 // Parks the fiber before it asks again. Waiting: it cannot be parked, and
@@ -57,7 +68,7 @@ int semop(int id, struct sembuf *ops, size_t n)
 		waits = !(ops[i].sem_flg & IPC_NOWAIT);
 	}
 	if (!waits || nb_listed() == 0) {
-		return NB_WATCHED("semop", real_semop(id, ops, n));
+		return NB_WATCHED("semop", (int)NB_OUT(real_semop(id, ops, n)));
 	}
 	for (int ms = 1;;) {
 		int r = real_semop(id, asking, n);
@@ -74,7 +85,7 @@ int semop(int id, struct sembuf *ops, size_t n)
 ssize_t msgrcv(int id, void *msg, size_t size, long type, int flags)
 {
 	if ((flags & IPC_NOWAIT) || nb_listed() == 0) {
-		return NB_WATCHED("msgrcv", real_msgrcv(id, msg, size, type, flags));
+		return NB_WATCHED("msgrcv", (ssize_t)NB_OUT(real_msgrcv(id, msg, size, type, flags)));
 	}
 	for (int ms = 1;;) {
 		ssize_t r = real_msgrcv(id, msg, size, type, flags | IPC_NOWAIT);
@@ -91,7 +102,7 @@ ssize_t msgrcv(int id, void *msg, size_t size, long type, int flags)
 int msgsnd(int id, const void *msg, size_t size, int flags)
 {
 	if ((flags & IPC_NOWAIT) || nb_listed() == 0) {
-		return NB_WATCHED("msgsnd", real_msgsnd(id, msg, size, flags));
+		return NB_WATCHED("msgsnd", (int)NB_OUT(real_msgsnd(id, msg, size, flags)));
 	}
 	for (int ms = 1;;) {
 		int r = real_msgsnd(id, msg, size, flags | IPC_NOWAIT);

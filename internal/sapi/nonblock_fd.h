@@ -25,7 +25,15 @@ static inline int real_ppoll(struct pollfd *fds, nfds_t n, int ms)
 		ts.tv_nsec = (long)(ms % 1000) * 1000000;
 		at = &ts;
 	}
-	return (int)syscall(SYS_ppoll, fds, n, at, NULL, (size_t)(_NSIG / 8));
+	// The system call counts ts down, so a wait that is made again
+	// (nb_again()) has the time that is left.
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_ppoll, fds, n, at, NULL, (size_t)(_NSIG / 8));
+		if (r >= 0 || !nb_again(signals)) {
+			return r;
+		}
+	}
 }
 #define real_read(fd, b, n) ((ssize_t)syscall(SYS_read, fd, b, n))
 #define real_write(fd, b, n) ((ssize_t)syscall(SYS_write, fd, b, n))

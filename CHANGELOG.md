@@ -111,6 +111,14 @@ change the PHP API; patch versions do not.
   held the PHP thread: two tasks that talked over a pair waited for each
   other until the socket's timeout. They wait with the fiber now, as on a
   pipe, for as long as the stream's own timeout says.
+- **A wait that holds its thread lasts its whole time.** Go's runtime
+  handles nearly every signal and sends its threads one to preempt them,
+  and a handler that runs ends a sleep, a `poll()` or a `select()` of the
+  thread early: `sleep()` returned the seconds that were left,
+  `stream_select()` warned of an interrupted system call. Such a wait is
+  now made again for the time that is left, as under PHP, where those
+  signals are ignored. A signal that the script handles and PHP's own
+  timer (`max_execution_time`) end a wait as before.
 - **A task that is started after its request has the request's values.** A
   task that goes on after its request (`withoutCancel()`) and then starts a
   task with `async()` had that one run with the values `server.php` set, and

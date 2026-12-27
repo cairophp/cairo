@@ -35,6 +35,7 @@
 #include <SAPI.h>
 
 #include "signals.h"
+#include "nonblock.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -56,9 +57,11 @@ static void cairo_signal_handler(int signo, siginfo_t *info, void *context)
 {
 	int saved = errno;
 	if (raising == signo) {
+		nb_script_signals++;
 		php_handlers[signo](signo, info, context);
 	} else if ((atomic_load(&kicked) & BIT(signo)) && pthread_equal(pthread_self(), script_thread)) {
 		atomic_fetch_and(&kicked, ~BIT(signo));
+		nb_script_signals++;   // the wait this ends is not made again (nb_again())
 		// Under the scheduler the kick only ends a system call: a fiber raises the signal.
 		if (!atomic_load(&scheduled)) {
 			atomic_fetch_and(&pending, ~BIT(signo));

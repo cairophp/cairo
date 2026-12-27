@@ -39,7 +39,6 @@
 #define real_readv(fd, v, n) ((ssize_t)syscall(SYS_readv, fd, v, n))
 #define real_writev(fd, v, n) ((ssize_t)syscall(SYS_writev, fd, v, n))
 #define real_wait4(p, s, o, r) ((pid_t)syscall(SYS_wait4, p, s, o, r))
-#define real_nanosleep(req, rem) ((int)syscall(SYS_nanosleep, req, rem))
 
 // ---- what a descriptor is ----
 
@@ -268,18 +267,31 @@ static int timespec_ms(const struct timespec *ts)
 	return ms > INT_MAX ? INT_MAX : (int)ms;
 }
 
+// The system call, made again where a signal of Go's ended it (nb_again());
+// with a mask the caller waits for a signal of its own.
+static int ppoll_out(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *mask)
+{
+	struct timespec ts, *at = NULL;
+	if (timeout != NULL) {
+		ts = *timeout;   // the system call counts it down
+		at = &ts;
+	}
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_ppoll, fds, nfds, at, mask, (size_t)(_NSIG / 8));
+		if (r >= 0 || mask != NULL || !nb_again(signals)) {
+			return r;
+		}
+	}
+}
+
 int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *mask)
 {
 	int fl = mask == NULL ? listed_all() : 0;
 	if (fl != 0) {
 		return nb_poll(fds, nfds, timespec_ms(timeout), fl);
 	}
-	struct timespec ts, *at = NULL;
-	if (timeout != NULL) {
-		ts = *timeout;   // the system call counts it down
-		at = &ts;
-	}
-	return NB_WATCHED("ppoll", (int)syscall(SYS_ppoll, fds, nfds, at, mask, (size_t)(_NSIG / 8)));
+	return NB_WATCHED("ppoll", ppoll_out(fds, nfds, timeout, mask));
 }
 
 static int real_pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const struct timespec *timeout, const sigset_t *mask)
@@ -290,7 +302,16 @@ static int real_pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const stru
 		at = &ts;
 	}
 	struct { const sigset_t *ss; size_t len; } with_mask = {mask, (size_t)(_NSIG / 8)};
-	return (int)syscall(SYS_pselect6, nfds, rd, wr, ex, at, &with_mask);
+	// The system call counts ts down and leaves the sets alone when it
+	// fails, so the wait can be made again (nb_again()); with a mask the
+	// caller waits for a signal of its own.
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_pselect6, nfds, rd, wr, ex, at, &with_mask);
+		if (r >= 0 || mask != NULL || !nb_again(signals)) {
+			return r;
+		}
+	}
 }
 
 // select() for a listed call, through poll().
@@ -360,12 +381,28 @@ int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
 	return pselect(nfds, rd, wr, ex, at, NULL);
 }
 
+// The system call, made again for the time that is left where a signal of
+// Go's ended it (nb_again()); with a mask the caller waits for a signal of
+// its own.
+static int real_epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const sigset_t *mask)
+{
+	int64_t until = cairo_mono_ns() + (int64_t)timeout * 1000000;
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_epoll_pwait, epfd, ev, max, timeout, mask, (size_t)(_NSIG / 8));
+		if (r >= 0 || mask != NULL || !nb_again(signals)) {
+			return r;
+		}
+		timeout = nb_ms_left(timeout, until);
+	}
+}
+
 // A library that waits in an epoll of its own.
 int epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const sigset_t *mask)
 {
 	int fl = mask == NULL ? listed_all() : 0;
 	if (fl == 0) {
-		return NB_WATCHED("epoll_wait", (int)syscall(SYS_epoll_pwait, epfd, ev, max, timeout, mask, (size_t)(_NSIG / 8)));
+		return NB_WATCHED("epoll_wait", real_epoll_pwait(epfd, ev, max, timeout, mask));
 	}
 	int r = (int)syscall(SYS_epoll_pwait, epfd, ev, max, 0, NULL, (size_t)(_NSIG / 8));
 	if (r != 0 || timeout == 0) {
@@ -581,15 +618,38 @@ pid_t waitpid(pid_t pid, int *status, int options)
 	return wait4(pid, status, options, NULL);
 }
 
+// A sleep of the thread, made again for the time that is left where a
+// signal of Go's ended it (nb_again()).
+static int sleep_out(clockid_t clock, int flags, const struct timespec *req, struct timespec *rem)
+{
+	if (req == NULL) {
+		return (int)syscall(SYS_clock_nanosleep, clock, flags, req, rem);
+	}
+	struct timespec left = *req, more = left;
+	for (;;) {
+		sig_atomic_t signals = nb_script_signals;
+		int r = (int)syscall(SYS_clock_nanosleep, clock, flags, &left, &more);
+		if (r == 0 || !nb_again(signals)) {
+			if (r != 0 && errno == EINTR && rem != NULL && !(flags & TIMER_ABSTIME)) {
+				*rem = more;
+			}
+			return r;
+		}
+		if (!(flags & TIMER_ABSTIME)) {
+			left = more;
+		}
+	}
+}
+
 // A library's sleep (a retry, SQLite's busy wait): the fiber waits it out.
 int nanosleep(const struct timespec *req, struct timespec *rem)
 {
 	if (req == NULL || nb_listed() == 0) {
-		return NB_WATCHED("sleep", real_nanosleep(req, rem));
+		return NB_WATCHED("sleep", sleep_out(CLOCK_MONOTONIC, 0, req, rem));
 	}
 	int w = nb_park(NULL, 0, timespec_ms(req), NB_RAW);
 	if (w == NB_DECLINED) {
-		return real_nanosleep(req, rem);
+		return sleep_out(CLOCK_MONOTONIC, 0, req, rem);
 	}
 	if (rem != NULL) {
 		rem->tv_sec = 0;
@@ -620,7 +680,7 @@ int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, stru
 	int saved = errno;
 	int r = flags == 0 && (clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC)
 		? nanosleep(req, rem)
-		: (int)syscall(SYS_clock_nanosleep, clock, flags, req, rem);
+		: sleep_out(clock, flags, req, rem);
 	int err = r == 0 ? 0 : errno;
 	errno = saved;
 	return err;

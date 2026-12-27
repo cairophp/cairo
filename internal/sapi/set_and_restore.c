@@ -20,8 +20,8 @@
 // changed), 0 for any argument at all, -1 for every call.
 #define SETTERS(X) \
 	X(ini_set, 2) X(ini_alter, 2) X(set_include_path, 1) X(bcscale, 1) \
-	X(libxml_use_internal_errors, 1) X(libxml_disable_entity_loader, 1) \
-	X(ini_restore, 0) X(libxml_set_external_entity_loader, 0) \
+	X(libxml_use_internal_errors, 1) X(ini_restore, 0) \
+	X(libxml_disable_entity_loader, -1) X(libxml_set_external_entity_loader, 0) \
 	X(libxml_set_streams_context, 0) X(stream_context_set_default, 0) \
 	X(mb_internal_encoding, 0) X(mb_substitute_character, 0) \
 	X(mb_regex_encoding, 0) X(mb_regex_set_options, 0) X(mb_language, 0) \

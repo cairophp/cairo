@@ -9,6 +9,10 @@ use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 
+final class HandlersPair extends HandlersRewritten
+{
+}
+
 $app = new App();
 $app->threads(2);
 $app->nonBlocking(['handlers']);
@@ -20,6 +24,15 @@ $http->get('/ping', fn (): Response => Response::text('pong'));
 $http->get('/churn', function (Request $req): Response {
     for ($i = (int) $req->query('n'); $i > 0; $i--) {
         new HandlersRewritten();
+    }
+    return Response::json(handlers_counts());
+});
+
+// The same of a class that extends the extension's, each with an object of
+// the extension's class that its create_object makes beside it.
+$http->get('/pairs', function (Request $req): Response {
+    for ($i = (int) $req->query('n'); $i > 0; $i--) {
+        new HandlersPair();
     }
     return Response::json(handlers_counts());
 });

@@ -146,6 +146,12 @@ $same('numbers far apart', walk_t_numbers(1000003, false), [16, 0, 8]);
 $same('numbers in a row, grown in the walk', walk_t_numbers(1, true)[1], 0);
 $same('numbers far apart, grown in the walk', walk_t_numbers(1000003, true)[1], 0);
 
+// A table with each element's name: [steps, the lengths of the names,
+// elements under a number, names that were not the element's].
+$same('names, and a number among them', walk_t_table_names(0), [9, 48, 1, 0]);
+$same('names, grown in the walk', walk_t_table_names(1), [9, 48, 1, 0]);
+$same('numbers have no name', walk_t_table_names(2), [8, 0, 8, 0]);
+
 // An object's properties: a declared one is read where the object has it,
 // and one that has no value is passed.
 #[AllowDynamicProperties]
@@ -186,6 +192,7 @@ for ($i = 0; $i < 20000; $i++) {
     walk_t_out($counted, $i % 5);
     walk_t_table($i % 6, $i % 2 === 0);
     walk_t_numbers($i % 2 === 0 ? 1 : 1000003, $i % 3 === 0);
+    walk_t_table_names($i % 3);
     walk_t_props($props);
     walk_t_prop_texts($i % 2 === 0 ? $grown : $declared);
 }

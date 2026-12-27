@@ -210,7 +210,7 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 		"own_t_memory(4, 'index')", "own_t_memory(4, 'negative')", "own_t_memory(4, 'range')",
 		"own_t_list(5, 'index')", "own_t_list(5, 'pop')", "own_t_list(5, 'cut')",
 		"own_t_libc(4, 'index')", "own_t_libc(4, 'negative')", "own_t_libc(4, 'range')",
-		"own_t_libc(4, 'list')", "own_t_libc(4, 'take')", "own_t_libc(4, 'empty')",
+		"own_t_libc(4, 'list')", "own_t_libc(4, 'take')", "own_t_libc(4, 'empty')", "own_t_libc(4, 'first')",
 		"own_t_buffer('abcd', 16)", "own_t_buffer('abcd', -1)",
 		"own_t_text('abcd', 3, 2)", "own_t_text('abcd', 5, 0)", "own_t_text('abcd', 0, -1)",
 		"own_t_overwrite('abcd', 3, 'xy')", "own_t_overwrite('abcd', 5, '')", "own_t_overwrite('', 0, 'x')",
@@ -246,11 +246,12 @@ func TestAReachOnAThreadWithNoPHPEndsTheProcess(t *testing.T) {
 // What own.h has no word for is written with PHP's own call under a name
 // that begins with unsafe_, as `unsafe` is written in Rust, and so is what
 // the compiler has to take a file's word for: that a function of Go's hands
-// over memory for its caller to free (MAKES_LIBC and its kin). The comment
+// over memory for its caller to free (MAKES_LIBC and its kin), or that one
+// of the file's own returns an object with a count (MAKES_OBJ). The comment
 // above each begins "// unsafe:" and says why it is right. The log has their
 // number: it is the C that review has to read, and it should not grow.
 func TestEveryUnsafeCallSaysWhy(t *testing.T) {
-	call := regexp.MustCompile(`\bunsafe_\w+\(|^(MAKES|FILLS)_(STR|LIBC|MEM)\(`)
+	call := regexp.MustCompile(`\bunsafe_\w+\(|^\s*(MAKES|FILLS)_(STR|LIBC|MEM|OBJ)\(`)
 	uses := 0
 	for _, pattern := range []string{"../internal/core/*.[ch]", "../internal/sapi/*.[ch]"} {
 		files, err := filepath.Glob(pattern)

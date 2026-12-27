@@ -192,6 +192,23 @@ REQUEST_FLAG(vals_given);
 // of a script is.
 REQUEST_TEXT(text_kept);
 
+// Structs of the thread's with a list in the request's memory each, as the
+// gates of the listed extensions are.
+typedef struct {
+	LIST(zend_long) in;
+	uint16_t places;
+} gate_kept;
+REQUEST_STRUCTS(gate_kept, gates_kept, 3);
+
+// A function that returns a new object with its one count, as a class's
+// create_object does, or none.
+static zend_object *made_object(zend_class_entry *ce)
+{
+	return ce != NULL ? zend_objects_new(ce) : NULL;
+}
+// unsafe: zend_objects_new() gives its caller the new object's one count.
+MAKES_OBJ(made_object);
+
 // A function that returns memory of the request for its caller to free, as
 // PHP's compiler returns an op array, or none.
 static zend_long *made_number(zend_long n)
@@ -466,9 +483,13 @@ PHP_FUNCTION(own_t_libc)
 		} else if (zend_string_equals_literal(past, "empty")) {
 			OWN_LIBC_ONE(chain_link, none);
 			libc_at(none).number = n;
+		} else if (zend_string_equals_literal(past, "first")) {
+			total += libc_mem_first(numbers, n + 1)[0];
 		}
+		// Checked once for all of them, and read with no check an element.
+		const zend_long *all = libc_mem_first(numbers, libc_mem_count(numbers));
 		for (size_t i = 0; i < libc_mem_count(numbers); i++) {
-			total += libc_mem_of(numbers)[i];
+			total += all[i];
 		}
 		for (const chain_link *l = libc_in(chain); l != NULL; l = libc_in(l->next)) {
 			total += 100 * (l->number + (zend_long)strlen(libc_mem_of(l->label)));
@@ -706,6 +727,52 @@ PHP_FUNCTION(own_t_object)
 		RETURN_FALSE;
 	}
 	val_set_obj(return_value, &field);
+}
+
+// An object that a function made: the place owns its one count, lets go of
+// it for the next one, and gives it to a value.
+PHP_FUNCTION(own_t_object_new)
+{
+	bool keep;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "b", &keep) == FAILURE) {
+		RETURN_THROWS();
+	}
+	OWN_OBJ(made);
+	obj_new(&made, made_object, zend_standard_class_def);
+	obj_new(&made, made_object, zend_standard_class_def);   // the first one goes
+	if (!keep) {
+		obj_new(&made, made_object, NULL);                  // and so does the second, for none
+		RETURN_BOOL(obj_of(&made) == NULL);
+	}
+	val_set_obj(return_value, &made);
+}
+
+// Structs of the thread's: n numbers more in the list of each. [the count
+// of the first one's list, the places of the last].
+PHP_FUNCTION(own_t_gates)
+{
+	zend_long n;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) {
+		RETURN_THROWS();
+	}
+	for (int g = 0; g < 3; g++) {
+		for (zend_long i = 0; i < n; i++) {
+			list_push(&gates_kept[g].in, i);
+		}
+		gates_kept[g].places += (uint16_t)n;
+	}
+	array_init(return_value);
+	add_next_index_long(return_value, list_count(&gates_kept[0].in));
+	add_next_index_long(return_value, gates_kept[2].places);
+}
+
+PHP_FUNCTION(own_t_gates_forget)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	for (int g = 0; g < 3; g++) {
+		list_drop(&gates_kept[g].in);
+		gates_kept[g].places = 0;
+	}
 }
 
 PHP_FUNCTION(own_t_array)
@@ -1097,6 +1164,9 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_libc_held, no_args)
 	PHP_FE(own_t_list, two_args)
 	PHP_FE(own_t_list_forget, no_args)
+	PHP_FE(own_t_object_new, one_arg)
+	PHP_FE(own_t_gates, one_arg)
+	PHP_FE(own_t_gates_forget, no_args)
 	PHP_FE(own_t_buffer, two_args)
 	PHP_FE(own_t_object, one_arg)
 	PHP_FE(own_t_array, one_arg)

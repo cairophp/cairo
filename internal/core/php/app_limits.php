@@ -71,7 +71,10 @@ namespace Cairo {
          * waited $seconds (0.1 by default), the newest goes first instead,
          * until the oldest is younger again: under overload the oldest is the
          * one closest to its client's own timeout, and a server that serves
-         * them in order answers nobody in time. 0 keeps the order of arrival.
+         * them in order answers nobody in time. Every fourth turn stays the
+         * oldest's, for the clients that wait for their answer, unless
+         * requests leave the queue because their clients gave up. 0 keeps the
+         * order of arrival.
          */
         public function newestFirstAfter(float $seconds): static
         {

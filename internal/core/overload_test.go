@@ -50,8 +50,8 @@ func next(t *testing.T, got <-chan int) int {
 	}
 }
 
-// A place goes to the oldest waiter, and to the newest once the oldest has
-// waited past the policy's time.
+// A place goes to the oldest waiter, and once that one has waited past the
+// policy's time to the newest, but for every fourth, which is the oldest's.
 func TestGateOrder(t *testing.T) {
 	for name, c := range map[string]struct {
 		policy queuePolicy
@@ -61,13 +61,14 @@ func TestGateOrder(t *testing.T) {
 		"oldest first":                   {queuePolicy{}, 0, []int{0, 1, 2}},
 		"oldest first while it is young": {queuePolicy{newestAfter: time.Hour}, 0, []int{0, 1, 2}},
 		"newest first once it is old":    {queuePolicy{newestAfter: 20 * time.Millisecond}, 40 * time.Millisecond, []int{2, 1, 0}},
+		"with a share for the oldest":    {queuePolicy{newestAfter: 20 * time.Millisecond}, 40 * time.Millisecond, []int{8, 7, 6, 0, 5, 4, 3, 1, 2}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newGate(1, c.policy)
 			if err := g.acquire(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			got := startWaiters(t, g, 3)
+			got := startWaiters(t, g, len(c.want))
 			time.Sleep(c.wait) // the oldest waiter grows old
 			for _, want := range c.want {
 				g.release()
@@ -80,6 +81,36 @@ func TestGateOrder(t *testing.T) {
 				t.Errorf("%d places free and %d waiters at the end, want 1 and 0", g.free, g.waits())
 			}
 		})
+	}
+}
+
+// A waiter that leaves without a place takes one turn from the oldest: where
+// clients give up, the oldest is the one that is about to. However many
+// left, the oldest has its share again soon after.
+func TestGateWaiterThatLeftTakesATurnFromTheOldest(t *testing.T) {
+	g := newGate(1, queuePolicy{newestAfter: time.Millisecond})
+	if err := g.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 10 * leftMost {
+		if err := g.acquire(ended); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a waiter whose context ended got %v, want context.Canceled", err)
+		}
+	}
+	const waiting = (leftMost + 2) * oldestEvery
+	got := startWaiters(t, g, waiting)
+	time.Sleep(5 * time.Millisecond) // the oldest waiter grows old
+	for turn := 1; turn <= (leftMost+1)*oldestEvery; turn++ {
+		want := waiting - turn
+		if turn == (leftMost+1)*oldestEvery {
+			want = 0 // the first of the oldest's turns that nobody took
+		}
+		g.release()
+		if i := next(t, got); i != want {
+			t.Fatalf("turn %d was waiter %d's, want %d", turn, i, want)
+		}
 	}
 }
 

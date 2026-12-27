@@ -134,6 +134,17 @@ change the PHP API; patch versions do not.
   what it got. Measured in a server under load: 2.5 µs of a Symfony page's
   request before and 1.2 now.
 
+- **A client that waits under overload gets its answer.** While the newest
+  waiting request goes first (`newestFirstAfter()`, on by default), every
+  fourth turn is now the oldest's. Before, clients that wait however long
+  it takes, as most load tests and many services do, left the requests at
+  the old end of the queue waiting until their timeout: a few of them were
+  answered with a 504 after 30 s, beside a median of milliseconds. Where
+  clients give up while they wait, the oldest is the one that is about to,
+  so each request that leaves the queue takes one turn from the oldest, and
+  a server that gets more than it can run gives as many good answers as
+  before.
+
 ### Removed
 
 - **The Mercure hub.** `$http->mercure()`, the class `Cairo\Http\Mercure`

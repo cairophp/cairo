@@ -146,16 +146,17 @@ undefined function".
   thread (isolated/classic) or for a place of `maxInFlight()` (fiber mode).
   `$app->newestFirstAfter(0.1)` (the default): once the oldest has waited
   that long, the newest goes first, so the clients that are still there get
-  answers; `0` keeps arrival order. `$app->maxQueueWait(2.0)` (off by
+  answers, and every fourth turn stays the oldest's as long as no client
+  gives up; `0` keeps arrival order. `$app->maxQueueWait(2.0)` (off by
   default): a request that waited that long gets a 503 with `Retry-After`
   (gRPC: UNAVAILABLE) and is not run. In fiber mode set `maxInFlight()` for
   both to apply. A request whose client left while it waited is never run.
   **Set `maxQueueWait()` in production**: 1 to 3 s for pages and APIs,
   below the shortest timeout in front of the server (client, load balancer,
-  proxy), not below about ten times a usual request. Without it the few
-  requests that lose their place under overload wait as long as the
-  overload lasts (a p99 of many seconds beside a fine median); with it they
-  get a 503 in time. Do not turn newest-first off to fix a p99: with
+  proxy), not below about ten times a usual request. Without it a
+  request that loses its place under overload waits for one of the oldest's
+  turns (a p99 of seconds beside a fine median), and as long as the
+  overload lasts where many clients give up; with it it gets a 503 in time. Do not turn newest-first off to fix a p99: with
   clients that keep coming, arrival order answers almost nobody.
 - `$app->maxRequests(10_000)->maxMemory('256M')`: recycle a thread after n
   requests or when `memory_get_usage()` passes the limit; no request is

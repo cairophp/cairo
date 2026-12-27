@@ -81,9 +81,9 @@ func startIsolated(n, running int) error {
 }
 
 // setIsolatedPolicy tells C's queue from when on the newest request goes
-// first. Before the PHP threads start.
+// first, and the oldest's share then. Before the PHP threads start.
 func setIsolatedPolicy(p queuePolicy) {
-	C.cairo_isolated_policy(C.int64_t(p.newestAfter))
+	C.cairo_isolated_policy(C.int64_t(p.newestAfter), oldestEvery, leftMost)
 }
 
 // placeIsolated tells C which slot thread t answers for, before it starts.

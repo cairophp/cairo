@@ -79,6 +79,7 @@ cairo_session_begin	Cairo\Internal\HttpOutput
 cairo_session_refuse	php/request_state.php
 cairo_signals_raise	Cairo\Internal\Signals
 cairo_signals_watch	Cairo\Internal\Signals
+cairo_sleep	Cairo\Internal\Waits, internal/core/php/async.php
 cairo_spec	internal/core/php/runtime.php
 cairo_stuck	Cairo\Internal\Scheduler
 cairo_suspend	Cairo\Internal\Scheduler, Cairo\Internal\Waits, internal/core/php/async.php

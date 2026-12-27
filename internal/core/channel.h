@@ -17,4 +17,8 @@
 // At module startup: declares Cairo\Internal\ChannelCore.
 void cairo_channel_startup(void);
 
+// At request shutdown: frees the wait node that the thread kept for its
+// next wait. A wait after that keeps one again, which the next call frees.
+void cairo_channel_shutdown(void);
+
 #endif

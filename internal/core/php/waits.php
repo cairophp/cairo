@@ -90,6 +90,9 @@ namespace Cairo\Internal {
          */
         public function sleep(float $seconds): void
         {
+            if (\cairo_sleep($seconds)) {
+                return;   // a fiber of a request: parked from C, with no call of PHP's (under.c)
+            }
             $ctx = Context::current();
             if (($ended = $this->park($ctx, $seconds > 0 ? $seconds : 0.0, null, self::SLEEP)) !== null) {
                 throw self::exceptionOf($ctx, $ended);

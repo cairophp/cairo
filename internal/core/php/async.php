@@ -100,6 +100,9 @@ namespace Cairo {
      */
     function sleep(float $seconds): void
     {
+        if (\cairo_sleep($seconds)) {
+            return;   // a fiber of a request: parked from C (under.c)
+        }
         if (\Fiber::getCurrent() === null) {
             if (Scheduler::onStack()) {
                 await(async(static fn () => sleep($seconds)));

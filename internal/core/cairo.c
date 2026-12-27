@@ -61,6 +61,7 @@
 #include "startgate.h"
 #include "switch_guard.h"
 #include "tsrm_cache.h"
+#include "under.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -293,6 +294,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
+	PHP_FE(cairo_sleep, arginfo_cairo_sleep)
 	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
 	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)
@@ -673,6 +675,7 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	cairo_local_shutdown();
 	cairo_worlds_shutdown();
 	cairo_parked_shutdown();   // the tables of a wait since then: a destructor can wait
+	cairo_channel_shutdown();
 	cairo_sockets_shutdown();
 	return SUCCESS;
 }

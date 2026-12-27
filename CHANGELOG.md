@@ -44,6 +44,17 @@ change the PHP API; patch versions do not.
   switched to from the loop as before. A round trip between two fibers
   over a channel is another fifth faster (4,655 instructions to 3,642).
 
+- **A sleep costs a third of what it did.** `Cairo\sleep()`, and PHP's own
+  `sleep()` and `usleep()` in a fiber, asked the fiber's context in PHP
+  for its request, whether it had ended and its deadline before the C
+  function that parks the fiber was called, and again afterwards. For a
+  fiber of a request that is now one function in C, which reads the
+  context itself, as a channel's `recv()` and `send()` do (a sleep among
+  64 fibers: 5,512 instructions to 1,762). And a fiber that waits on a
+  channel takes the wait's memory from the wait before it where it made
+  and freed some each time (a round trip between two fibers: 3,857
+  instructions to 3,662).
+
 - **A `publicDir()` costs a route's request half of what it did.** The
   folder is asked about every GET of the app before its routes, and nearly
   all of them are no file: the server now asks the kernel once about the

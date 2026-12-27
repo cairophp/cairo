@@ -5,16 +5,12 @@
 internal/core/alloc_trim.c
 internal/core/cairo.c
 internal/core/channel.c
-internal/core/cserve.c
 internal/core/fiber_data.c
 internal/core/fiber_local.c
 internal/core/fiber_output.c
 internal/core/fibers.c
 internal/core/fixedmap.c
 internal/core/isolated.c
-internal/core/loop.c
-internal/core/offload.c
-internal/core/outbox.c
 internal/core/parked.c
 internal/core/sockets.c
 internal/core/stackbound.c

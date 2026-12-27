@@ -24,6 +24,7 @@
 #include "sockets.h"
 #include "wire.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 static _Alignas(64) cairo_mailbox boxes[CAIRO_MAX_THREADS];
 static int32_t probed;
@@ -62,8 +63,9 @@ static long futex(int32_t *word, int op, int32_t val, const struct timespec *tim
 // kind and length say, and its room is the one declared here: a sender
 // writes SHORT_EVENT bytes at most into it, and only after it took the
 // message with an exchange, so no two write into it. Handing it to free()
-// is an error that the allocator ends the process for; cairo_inbox_drain()
-// is the other place that an event of the inbox comes to, and takes it out.
+// is an error that the allocator ends the process for: event_done() is
+// where an event of the inbox comes to its end, and cairo_inbox_drain(),
+// the other place that one comes to, takes it out.
 // Before the next sender has it, what it held is wiped: nothing of a
 // request stays in it past its reading.
 typedef union {
@@ -75,24 +77,50 @@ enum { SHORT_EVENT = sizeof(own_event) - sizeof(cairo_msg) };
 
 static _Alignas(64) own_event owns[CAIRO_MAX_THREADS];
 
-// A message for an event of n bytes for thread tid, which the caller fills,
-// or NULL.
-static cairo_msg *new_event(int tid, int kind, int64_t id, size_t n)
+// Bytes of a caller's, which an event is made of.
+typedef struct {
+	const char *at;
+	size_t n;
+} piece;
+
+// Queues for thread tid the event of kind that is head and, behind it, tail.
+// -1 when it is longer than a message can say, or there is no memory for it.
+static zend_always_inline int queue_event(int tid, int kind, int64_t id, piece head, piece tail)
 {
-	cairo_msg *m = NULL;
-	if (kind == CAIRO_EVENT && n <= SHORT_EVENT && __atomic_load_n(&boxes[tid].lent, __ATOMIC_RELAXED) == 0
+	const char *data = head.at;
+	size_t n = head.n, tn = tail.n;
+	if (n > INT32_MAX || tn > INT32_MAX - n) {
+		return -1;
+	}
+	if (kind == CAIRO_EVENT && n + tn <= SHORT_EVENT && __atomic_load_n(&boxes[tid].lent, __ATOMIC_RELAXED) == 0
 		&& __atomic_exchange_n(&boxes[tid].lent, 1, __ATOMIC_SEQ_CST) == 0) {
-		m = &owns[tid].m;
-	} else if (n <= INT32_MAX) {
-		m = malloc(sizeof(*m) + n);
+		// The mailbox's own message, which no owner has: lent says whose it
+		// is, and its room is SHORT_EVENT bytes, which the event fits.
+		cairo_msg *own = &owns[tid].m;
+		own->id = id;
+		own->kind = kind;
+		own->len = (uint32_t)(n + tn);
+		own->blen = 0;
+		if (n > 0) {
+			memcpy(own->data, data, n);
+		}
+		if (tn > 0) {
+			memcpy(own->data + n, tail.at, tn);
+		}
+		cairo_inbox_queue(tid, own);
+		return 0;
 	}
-	if (m != NULL) {
-		m->id = id;
-		m->kind = kind;
-		m->len = (uint32_t)n;
-		m->blen = 0;
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (!libc_tailed_new(m, n + tn)) {
+		return -1;
 	}
-	return m;
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, kind, kind);
+	libc_tailed_set(m, len, (uint32_t)(n + tn));
+	libc_tailed_write(m, data, 0, data, n);
+	libc_tailed_write(m, data, n, tail.at, tn);
+	cairo_inbox_queue(tid, libc_tailed_give(m));
+	return 0;
 }
 
 // The thread tid has read m, or will not: the mailbox's own message is its
@@ -100,36 +128,26 @@ static cairo_msg *new_event(int tid, int kind, int64_t id, size_t n)
 static void event_done(int tid, cairo_msg *m)
 {
 	if (m != &owns[tid].m) {
-		free(m);
+		cairo_msg_end(m);
 		return;
 	}
 	memset(m->data, 0, m->len);
 	__atomic_store_n(&boxes[tid].lent, 0, __ATOMIC_SEQ_CST);
 }
 
+void cairo_loop_call_done(int tid, cairo_msg *m)
+{
+	event_done(tid, m);
+}
+
 int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n)
 {
-	cairo_msg *m = new_event(tid, kind, id, n);
-	if (m == NULL) {
-		return -1;
-	}
-	memcpy(m->data, data, n);
-	cairo_inbox_queue(tid, m);
-	return 0;
+	return queue_event(tid, kind, id, (piece){data, n}, (piece){NULL, 0});
 }
 
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn)
 {
-	cairo_msg *m = tn > INT32_MAX ? NULL : new_event(tid, CAIRO_EVENT_CALL, id, n + tn);
-	if (m == NULL) {
-		return -1;
-	}
-	memcpy(m->data, data, n);
-	if (tn > 0) {
-		memcpy(m->data + n, tail, tn);
-	}
-	cairo_inbox_queue(tid, m);
-	return 0;
+	return queue_event(tid, CAIRO_EVENT_CALL, id, (piece){data, n}, (piece){tail, tn});
 }
 
 void cairo_inbox_queue(int tid, cairo_msg *m)

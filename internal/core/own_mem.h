@@ -365,6 +365,72 @@ OWN_FN_ void *own_libc_again_(void *memory, size_t count, size_t size)
 		own_libc_free_(own_gone_); \
 	})
 
+// OWN_LIBC_TAILED(type, m): a local that owns one `type` this code made with
+// bytes behind it, and knows how many: a message, whose last member is a
+// `char x[]`. Its head is zeroed, and its fields are set by their names. The
+// bytes are not zeroed: their maker writes each of them, with the checked
+// copy, before the element leaves. No word hands out the element to write
+// through, so nothing reaches the bytes but that copy.
+#define OWN_LIBC_TAILED(type, name) \
+	struct { type *own_ct_; size_t own_n_; OWN_NO_COPY_; } name OWN_AT_END_(own_libc_end_) = {0}
+OWN_FN_ void *own_libc_tailed_(size_t head, size_t bytes)
+{
+	size_t all;
+	void *made = __builtin_add_overflow(head, bytes, &all) ? NULL : malloc(all);
+	if (made != NULL) {
+		memset(made, 0, head);
+	}
+	return made;
+}
+// One element with `bytes` behind it, what the owner had dropped. False, and
+// empty, when there is no memory for it.
+#define libc_tailed_new(name, bytes) \
+	({ \
+		size_t own_b_new_ = (bytes); \
+		own_libc_end_(&(name)); \
+		(name).own_ct_ = NULL; \
+		(name).own_n_ = 0; \
+		(name).own_ct_ = own_libc_tailed_(sizeof(*(name).own_ct_), own_b_new_); \
+		(name).own_n_ = (name).own_ct_ != NULL ? own_b_new_ : 0; \
+		(name).own_ct_ != NULL; \
+	})
+// Sets a field of the head. An owner that has no element (it was given on,
+// or never made) is a reach past the end. The bytes are no field: an array
+// is not assigned, and what `member` names lies inside the head, so no byte
+// behind it is written by its index either.
+#define libc_tailed_set(name, member, value) \
+	({ \
+		_Static_assert(offsetof(__typeof__(*(name).own_ct_), member) + sizeof((name).own_ct_->member) \
+				<= sizeof(*(name).own_ct_), \
+			"own.h: libc_tailed_set() writes a field of the head, and libc_tailed_write() the bytes behind it"); \
+		__typeof__((name).own_ct_) own_e_ = (name).own_ct_; \
+		if (UNEXPECTED(own_e_ == NULL)) { \
+			own_fault_past_(0, 0); \
+		} \
+		own_e_->member = (value); \
+		(void)0; \
+	})
+// Copies `len` bytes in behind the head, from byte `at` on: checked against
+// the count. `member` is the head's last one, the bytes.
+#define libc_tailed_write(name, member, at, from, len) \
+	({ \
+		_Static_assert(__builtin_types_compatible_p(__typeof__((name).own_ct_->member), char[]) \
+			&& offsetof(__typeof__(*(name).own_ct_), member) + _Alignof(__typeof__(*(name).own_ct_)) \
+				> sizeof(*(name).own_ct_), \
+			"own.h: the bytes behind an element are its last member, a char x[]"); \
+		own_mem_write_((name).own_n_ > 0 ? (name).own_ct_->member : NULL, 1, (name).own_n_, at, from, len); \
+	})
+// The element leaves, with its count gone, for a place that this code does
+// not own and that frees it with libc's free(): a queue to another thread.
+// Nothing here reads it afterwards: it may be freed by then.
+#define libc_tailed_give(name) \
+	({ \
+		__typeof__((name).own_ct_) own_given_ = (name).own_ct_; \
+		(name).own_ct_ = NULL; \
+		(name).own_n_ = 0; \
+		own_given_; \
+	})
+
 // LIBC_MEM(type): the type of a field or a variable of the thread that owns
 // `count` elements of libc's memory, or none. OWN_LIBC_MEM(type, m): a local
 // that does, and frees them at every way out of its function.

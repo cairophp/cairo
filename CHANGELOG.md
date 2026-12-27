@@ -32,8 +32,9 @@ change the PHP API; patch versions do not.
   transactions, the last errors of a call, the time slices, the encoder
   of what PHP hands to Go, a native function's call and the PHP function
   of each, the waits of listed extensions, their gates and the free
-  handlers of their objects, and PHP's command line are on it; an app
-  sees no change.
+  handlers of their objects, PHP's command line, and the messages between
+  Go and the PHP threads (a thread's loop, the answers, offloaded jobs and
+  the requests that C serves) are on it; an app sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The
   middleware gave every request a timer and a context of the standard

@@ -211,6 +211,7 @@ func TestAReachPastOwnedMemoryEndsTheRequest(t *testing.T) {
 		"own_t_list(5, 'index')", "own_t_list(5, 'pop')", "own_t_list(5, 'cut')",
 		"own_t_libc(4, 'index')", "own_t_libc(4, 'negative')", "own_t_libc(4, 'range')",
 		"own_t_libc(4, 'list')", "own_t_libc(4, 'take')", "own_t_libc(4, 'empty')", "own_t_libc(4, 'first')",
+		"own_t_tailed('abcd', 'range')", "own_t_tailed('abcd', 'at')", "own_t_tailed('abcd', 'set')", "own_t_tailed('abcd', 'write')",
 		"own_t_buffer('abcd', 16)", "own_t_buffer('abcd', -1)",
 		"own_t_text('abcd', 3, 2)", "own_t_text('abcd', 5, 0)", "own_t_text('abcd', 0, -1)",
 		"own_t_overwrite('abcd', 3, 'xy')", "own_t_overwrite('abcd', 5, '')", "own_t_overwrite('', 0, 'x')",

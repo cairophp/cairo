@@ -98,8 +98,8 @@ int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n);
 // which may be none).
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn);
 
-// The same for a message that its sender allocated and filled (malloc; the
-// thread frees it).
+// The same for a message that its sender made and filled, and gives away
+// here (libc_tailed_give(); the thread frees it).
 void cairo_inbox_queue(int tid, cairo_msg *m);
 
 // Takes what is queued for thread tid and it has not read out of its
@@ -112,6 +112,10 @@ cairo_msg *cairo_inbox_drain(int tid);
 // extension serves in C (cserve.h). NULL when it is another event, which
 // stays first in the inbox for the runtime's loop to take.
 cairo_msg *cairo_loop_take_call(int tid);
+
+// The thread tid has served the call that cairo_loop_take_call() returned:
+// its event comes to its end.
+void cairo_loop_call_done(int tid, cairo_msg *m);
 
 // After request shutdown: the next PHP request of the thread holds no calls.
 void cairo_loop_request_end(void);

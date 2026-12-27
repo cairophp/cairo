@@ -9,6 +9,7 @@
 #include "extension.h"
 #include "loop.h"
 #include "outbox.h"
+#include "own.h"
 
 static cairo_msg *outbox;
 static int32_t waited;   // 1 while the collecting goroutine waits on fd
@@ -47,11 +48,25 @@ int cairo_outbox_wait(void)
 	return 0;
 }
 
+static cairo_msg *given(cairo_msg *m)
+{
+	return m;
+}
+// unsafe: a message that its maker gave to a queue (libc_tailed_give()) is
+// its receiver's to free, once: the callers have it from a queue.
+MAKES_LIBC(given);
+
+void cairo_msg_end(cairo_msg *m)
+{
+	OWN_LIBC(cairo_msg, gone);
+	libc_new(gone, given, m);
+}
+
 void cairo_msg_free(cairo_msg *list)
 {
 	while (list != NULL) {
 		cairo_msg *next = list->next;
-		free(list);
+		cairo_msg_end(list);
 		list = next;
 	}
 }
@@ -62,36 +77,33 @@ int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_
 	if (tid < 0) {
 		return 0;   // the declare phase takes no calls
 	}
-	cairo_msg *m = n > INT32_MAX || bn > INT32_MAX ? NULL : malloc(sizeof(*m) + n + bn);
-	if (m == NULL) {
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (n > INT32_MAX || bn > INT32_MAX || !libc_tailed_new(m, n + bn)) {
 		return -1;
 	}
-	m->id = id;
-	m->tid = tid;
-	m->kind = CAIRO_MSG_ANSWER;
-	m->len = (uint32_t)n;
-	m->blen = (uint32_t)bn;
-	memcpy(m->data, meta, n);
-	if (bn > 0) {
-		memcpy(m->data + n, body, bn);
-	}
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, tid, tid);
+	libc_tailed_set(m, kind, CAIRO_MSG_ANSWER);
+	libc_tailed_set(m, len, (uint32_t)n);
+	libc_tailed_set(m, blen, (uint32_t)bn);
+	libc_tailed_write(m, data, 0, meta, n);
+	libc_tailed_write(m, data, n, body, bn);
 	cairo_loop_answered(tid);
-	push(m);
+	push(libc_tailed_give(m));
 	return 0;
 }
 
 // A message of the thread about itself.
 static void tell(int tid, int kind, int64_t id)
 {
-	cairo_msg *m = malloc(sizeof(*m));
-	if (m == NULL) {
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (!libc_tailed_new(m, 0)) {
 		abort();   // Go would wait for this thread for ever
 	}
-	m->id = id;
-	m->tid = tid;
-	m->kind = kind;
-	m->len = m->blen = 0;
-	push(m);
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, tid, tid);
+	libc_tailed_set(m, kind, kind);
+	push(libc_tailed_give(m));
 }
 
 void cairo_outbox_ready(int tid)

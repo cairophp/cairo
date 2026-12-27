@@ -45,6 +45,7 @@
 #include "nonblock_roots.h"
 #include "pending.h"
 #include "_cgo_export.h"
+#include "own.h"
 
 // ---- the entries of the process, and the mark of a listed function ----
 
@@ -61,12 +62,13 @@ typedef struct {
 // A function is under the entry that names it when the thread has that
 // one on its list, and else under its extension's: which of the two an app
 // listed first makes no difference, and each thread goes by its own list.
+LIBC_SLOT(struct nb_fn, nb_fn_slot);
 typedef struct nb_fn {
 	zif_handler orig;   // the function's own handler once nb_turn stands in for it
 	uint16_t own;       // the entry that names the function
 	uint16_t module;    // the entry of its whole extension
 	bool pdo;           // one of PDO's: the entry of its connection's driver comes first
-	struct nb_fn *next; // in marks
+	nb_fn_slot next;    // in marks
 } nb_fn;
 
 // What an entry is of the functions it marks.
@@ -79,7 +81,7 @@ static int nb_entry_count;
 // Every mark, for the life of the process (under nb_mu). PHP frees its
 // function tables when it shuts down, and a mark that only a function
 // pointed to would be memory that nothing knows of any more.
-static nb_fn *marks;
+static nb_fn_slot marks;
 static bool nb_methods;   // a marked function is a method: classes of an app may have copies of it
 
 // ---- the calling thread ----
@@ -94,8 +96,8 @@ typedef struct {
 
 // The gate of an entry that takes turns (one place) or has a limit.
 typedef struct {
-	nb_inside *in;       // the fibers inside, n of places; NULL: no gate
-	uint16_t places, n;
+	LIST(nb_inside) in;  // the fibers inside, of places at most
+	uint16_t places;     // 0: no gate
 	uint32_t waiting;    // fibers at the gate
 } nb_gate;
 
@@ -104,18 +106,28 @@ static __thread bool nb_any;
 static __thread bool nb_settled;         // this PHP request has its list
 static __thread uint8_t nb_pdo[16];      // its PDO entries
 static __thread int nb_pdo_count;
-static __thread nb_gate nb_gates[NB_MAX];
+REQUEST_STRUCTS(nb_gate, nb_gates, NB_MAX);
 static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off
-static __thread zend_function *turn_wait_fn, *turn_next_fn;   // Turns::wait and next of this PHP request
+REQUEST_PTR(zend_function *, turn_wait_fn);   // Turns::wait and next of this PHP request
+REQUEST_PTR(zend_function *, turn_next_fn);
 
-static nb_inside *inside(const nb_gate *g, const zend_fiber *fiber)
+// A name of a report, as Go's functions take one.
+static char *for_go(const char *text)
 {
-	for (int i = 0; i < g->n; i++) {
-		if (g->in[i].fiber == fiber) {
-			return &g->in[i];
+	// unsafe: Go copies the names of a report into strings of its own
+	// (goNonblockBlocked and goNonblockShared in nonblock.go) and writes none.
+	return unsafe_not_const(text);
+}
+
+// The place of a fiber inside gate g, or -1.
+static int inside(const nb_gate *g, const zend_fiber *fiber)
+{
+	for (uint32_t i = 0; i < list_count(&g->in); i++) {
+		if (list_at(&g->in, i).fiber == fiber) {
+			return (int)i;
 		}
 	}
-	return NULL;
+	return -1;
 }
 
 static int lower_eq(const char *a, size_t an, const char *b)
@@ -142,10 +154,10 @@ static int connects_with(const zend_execute_data *ex, const char *driver)
 	if (!zend_string_equals_literal(fn, "__construct") && !zend_string_equals_literal(fn, "connect")) {
 		return 0;
 	}
-	if (ZEND_CALL_NUM_ARGS(ex) < 1 || Z_TYPE_P(ZEND_CALL_ARG(ex, 1)) != IS_STRING) {
+	if (ZEND_CALL_NUM_ARGS(ex) < 1 || Z_TYPE_P(call_arg(ex, 1)) != IS_STRING) {
 		return 0;
 	}
-	const zend_string *dsn = Z_STR_P(ZEND_CALL_ARG(ex, 1));
+	const zend_string *dsn = Z_STR_P(call_arg(ex, 1));
 	size_t n = strlen(driver);
 	return ZSTR_LEN(dsn) > n && ZSTR_VAL(dsn)[n] == ':' && memcmp(ZSTR_VAL(dsn), driver, n) == 0;
 }
@@ -258,7 +270,7 @@ int nb_listed_under(int *entry)
 	}
 	// A call that came in past the gate (a copy of the function made before
 	// it was wrapped) blocks as usual.
-	if (nb_gates[e].in != NULL && inside(&nb_gates[e], EG(active_fiber)) == NULL) {
+	if (nb_gates[e].places > 0 && inside(&nb_gates[e], EG(active_fiber)) < 0) {
 		return 0;
 	}
 	if ((nb_on[e] & NB_EACH) && !nb_each_inside(nb_each_key(ex, __atomic_load_n(&f->pdo, __ATOMIC_RELAXED)))) {
@@ -273,9 +285,9 @@ int nb_listed_under(int *entry)
 static zend_function *turns_method(zend_function **cache, const char *name, size_t len)
 {
 	if (*cache == NULL) {
-		zend_string *cls = zend_string_init(ZEND_STRL("Cairo\\Internal\\Turns"), 0);
-		zend_class_entry *ce = zend_lookup_class(cls);
-		zend_string_release(cls);
+		OWN_STR(cls);
+		str_set_lit(&cls, "Cairo\\Internal\\Turns");
+		zend_class_entry *ce = zend_lookup_class(str_of(&cls));
 		*cache = ce == NULL ? NULL : zend_hash_str_find_ptr(&ce->function_table, name, len);
 	}
 	return *cache;
@@ -294,12 +306,10 @@ bool nb_gate_wait(zend_long gate)
 		zend_throw_error(NULL, "cairo: no way to wait for a turn in an extension that takes turns");
 		return false;
 	}
-	zval arg, ret;
-	ZVAL_LONG(&arg, gate);
-	ZVAL_UNDEF(&ret);
-	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
-	zval_ptr_dtor(&ret);
-	return EG(exception) == NULL;
+	OWN_ARGS(args, 1);
+	OWN_VAL(ret);
+	ZVAL_LONG(arg(args, 0), gate);
+	return own_call_known(fn, NULL, args, &ret);
 }
 
 // Wakes the first fiber at a gate. The call that just returned may have
@@ -311,11 +321,11 @@ void nb_gate_next(zend_long gate)
 		return;
 	}
 	cairo_pending pending = cairo_pending_aside();
-	zval arg, ret;
-	ZVAL_LONG(&arg, gate);
-	ZVAL_UNDEF(&ret);
-	zend_call_known_function(fn, NULL, fn->common.scope, &ret, 1, &arg, NULL);
-	zval_ptr_dtor(&ret);
+	OWN_ARGS(args, 1);
+	OWN_VAL(ret);
+	ZVAL_LONG(arg(args, 0), gate);
+	own_call_known(fn, NULL, args, &ret);
+	val_drop(&ret);
 	cairo_pending_back(pending);
 }
 
@@ -326,7 +336,7 @@ int nb_flags_of(int e)
 
 bool nb_gated(int e)
 {
-	return nb_any && nb_gates[e].in != NULL;
+	return nb_any && nb_gates[e].places > 0;
 }
 
 // A classic request runs on the thread's own stack, beside the fibers of
@@ -378,12 +388,12 @@ bool nb_calls_back(const zend_fiber *fiber, const zend_execute_data *frame)
 // Whether every fiber inside gate g is calling PHP back.
 static bool all_call_back(const nb_gate *g)
 {
-	for (int i = 0; i < g->n; i++) {
-		if (!nb_calls_back(g->in[i].fiber, g->in[i].frame)) {
+	for (uint32_t i = 0; i < list_count(&g->in); i++) {
+		if (!nb_calls_back(list_at(&g->in, i).fiber, list_at(&g->in, i).frame)) {
 			return false;
 		}
 	}
-	return g->n > 0;
+	return list_count(&g->in) > 0;
 }
 
 // False with an exception thrown: the context ended at the gate. False
@@ -395,34 +405,34 @@ bool nb_enter(int e)
 {
 	zend_fiber *fiber = nb_running_fiber();
 	nb_gate *g = &nb_gates[e];
-	nb_inside *me = inside(g, fiber);
-	while (me == NULL && g->n == g->places) {
+	int me = inside(g, fiber);
+	while (me < 0 && list_count(&g->in) >= g->places) {
 		if (all_call_back(g)) {
 			return false;
 		}
 		g->waiting++;
-		bool free = nb_gate_wait(e);
+		bool turn = nb_gate_wait(e);
 		g->waiting--;
-		if (!free) {
+		if (!turn) {
 			return false;
 		}
 	}
-	if (me == NULL) {
-		me = &g->in[g->n++];
-		*me = (nb_inside){.fiber = fiber, .frame = EG(current_execute_data)};
+	if (me < 0) {
+		me = (int)list_count(&g->in);
+		list_push(&g->in, ((nb_inside){.fiber = fiber, .frame = EG(current_execute_data)}));
 	}
-	me->depth++;
+	list_at(&g->in, me).depth++;
 	return true;
 }
 
 void nb_leave(int e)
 {
 	nb_gate *g = &nb_gates[e];
-	nb_inside *me = inside(g, nb_running_fiber());
-	if (me == NULL || --me->depth > 0) {
+	int me = inside(g, nb_running_fiber());
+	if (me < 0 || --list_at(&g->in, me).depth > 0) {
 		return;
 	}
-	*me = g->in[--g->n];
+	list_take(&g->in, me);
 	if (g->waiting > 0) {
 		nb_gate_next(e);
 	}
@@ -460,7 +470,7 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 		}
 		return;
 	}
-	if (nb_gates[e].in == NULL) {
+	if (nb_gates[e].places == 0) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}
@@ -475,7 +485,9 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 // ---- marking the functions of an entry (under nb_mu) ----
 
 // Other threads call fn meanwhile: its mark is whole before they can see
-// it, and the wrapper stands in only once the mark has the handler.
+// it, and the wrapper stands in only once the mark has the handler. No
+// memory for a mark ends the process, as it always has: unmarked, the
+// function would pass no gate while other fibers are inside its extension.
 static void mark(zend_function *fn, int entry, nb_kind kind, bool wrap)
 {
 	if (fn->type != ZEND_INTERNAL_FUNCTION) {
@@ -484,10 +496,15 @@ static void mark(zend_function *fn, int entry, nb_kind kind, bool wrap)
 	nb_fn *f = fn->internal_function.reserved[nb_slot];
 	bool is_new = f == NULL;
 	if (is_new) {
-		f = pecalloc(1, sizeof(*f), 1);
-		f->own = f->module = NB_NONE;
-		f->next = marks;
-		marks = f;
+		OWN_LIBC_ONE(nb_fn, made);
+		if (!libc_one(made)) {
+			fputs("cairo: no memory for the mark of a listed function\n", stderr);
+			abort();
+		}
+		libc_at(made).own = libc_at(made).module = NB_NONE;
+		libc_move(libc_at(made).next, marks);
+		libc_keep(marks, made);
+		f = libc_in(marks);
 	}
 	if (kind == NB_DRIVER) {
 		__atomic_store_n(&f->pdo, true, __ATOMIC_RELAXED);
@@ -509,24 +526,24 @@ static void mark(zend_function *fn, int entry, nb_kind kind, bool wrap)
 static void mark_module(const zend_module_entry *m, int entry, nb_kind kind, bool wrap)
 {
 	zend_function *fn;
-	ZEND_HASH_MAP_FOREACH_PTR(CG(function_table), fn) {
+	EACH_PTR(CG(function_table), fn) {
 		if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
 			mark(fn, entry, kind, wrap);
 		}
-	} ZEND_HASH_FOREACH_END();
+	}
 	// The classes of extensions: an app's class has copies of the methods
 	// it inherits, which each thread marks for itself (mark_copies()).
 	zend_class_entry *ce;
-	ZEND_HASH_MAP_FOREACH_PTR(CG(class_table), ce) {
+	EACH_PTR(CG(class_table), ce) {
 		if (ce->type != ZEND_INTERNAL_CLASS) {
 			continue;
 		}
-		ZEND_HASH_MAP_FOREACH_PTR(&ce->function_table, fn) {
+		EACH_PTR(&ce->function_table, fn) {
 			if (fn->type == ZEND_INTERNAL_FUNCTION && fn->internal_function.module == m) {
 				mark(fn, entry, kind, wrap);
 			}
-		} ZEND_HASH_FOREACH_END();
-	} ZEND_HASH_FOREACH_END();
+		}
+	}
 	nb_free_mark(m, kind == NB_MODULE ? entry : NB_BY_DRIVER);
 }
 
@@ -643,7 +660,7 @@ static void mark_copies(void)
 	bool write_protected = zend_ini_long(ZEND_STRL("opcache.protect_memory"), 0) != 0;
 	zend_class_entry *ce;
 	pthread_mutex_lock(&nb_mu);
-	ZEND_HASH_MAP_FOREACH_PTR(EG(class_table), ce) {
+	EACH_PTR(EG(class_table), ce) {
 		if (ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)
 			|| ((ce->ce_flags & ZEND_ACC_IMMUTABLE) && write_protected)) {
 			continue;
@@ -651,13 +668,13 @@ static void mark_copies(void)
 		nb_free_copy(ce);
 		zend_string *key;
 		zend_function *fn;
-		ZEND_HASH_MAP_FOREACH_STR_KEY_PTR(&ce->function_table, key, fn) {
+		EACH_STR_KEY_PTR(&ce->function_table, key, fn) {
 			if (fn->type == ZEND_INTERNAL_FUNCTION && key != NULL && fn->common.scope != NULL
 				&& fn->common.scope != ce && fn->internal_function.module != NULL) {
 				mark_copy(fn, key);
 			}
-		} ZEND_HASH_FOREACH_END();
-	} ZEND_HASH_FOREACH_END();
+		}
+	}
 	pthread_mutex_unlock(&nb_mu);
 }
 
@@ -666,12 +683,11 @@ static void mark_copies(void)
 static void gate(int e, zend_long places)
 {
 	nb_gate *g = &nb_gates[e];
-	if (g->in != NULL) {
-		efree(g->in);
-	}
-	*g = (nb_gate){0};
+	list_drop(&g->in);
+	g->places = 0;
+	g->waiting = 0;
 	if (places > 0) {
-		g->in = ecalloc((size_t)places, sizeof(*g->in));
+		list_reserve(&g->in, (size_t)places);
 		g->places = (uint16_t)places;
 	}
 }
@@ -708,7 +724,7 @@ PHP_FUNCTION(cairo_nonblocking)
 	zend_long kept = 0;
 	zend_string *key;
 	zval *v;
-	ZEND_HASH_FOREACH_STR_KEY_VAL(entries, key, v) {
+	EACH_STR_KEY_VAL(entries, key, v) {
 		if (key == NULL || Z_TYPE_P(v) != IS_LONG || ZSTR_LEN(key) == 0 || ZSTR_LEN(key) >= sizeof(nb_entries[0].name)) {
 			continue;
 		}
@@ -734,7 +750,7 @@ PHP_FUNCTION(cairo_nonblocking)
 			nb_pdo[nb_pdo_count++] = (uint8_t)e;
 		}
 		kept++;
-	} ZEND_HASH_FOREACH_END();
+	}
 	nb_any = kept > 0;
 	if (__atomic_load_n(&nb_methods, __ATOMIC_ACQUIRE)) {
 		mark_copies();
@@ -777,7 +793,7 @@ void nb_watch_end(int64_t began, const char *call)
 	int saved = errno;
 	char name[160];
 	const zend_function *fn = running(name, sizeof(name));
-	goNonblockBlocked((char *)fn->internal_function.module->name, name, (char *)call, (long)(ns / 1000000));
+	goNonblockBlocked(for_go(fn->internal_function.module->name), name, for_go(call), (long)(ns / 1000000));
 	errno = saved;
 }
 
@@ -786,7 +802,7 @@ void nb_report_shared(void)
 	int saved = errno;
 	char name[160];
 	const zend_function *fn = running(name, sizeof(name));
-	goNonblockShared((char *)fn->internal_function.module->name, name);
+	goNonblockShared(for_go(fn->internal_function.module->name), name);
 	errno = saved;
 }
 
@@ -837,9 +853,7 @@ static void nb_request_end(void)
 	nb_settled = nb_any = false;
 	nb_watch_ns = 0;
 	memset(nb_on, 0, sizeof(nb_on));
-	memset(nb_gates, 0, sizeof(nb_gates));
 	nb_pdo_count = 0;
-	turn_wait_fn = turn_next_fn = NULL;
 	nb_free_stacks_freed();   // of the fibers that waited since the shutdown
 	nb_wait_request_end();
 }

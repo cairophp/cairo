@@ -318,6 +318,58 @@ PHP_FUNCTION(walk_t_numbers)
 	table_drop(&table);
 }
 
+// A table walked with each element's name. how 0: eight names and one
+// number; 1: the same, and the first step adds seven times as many, which
+// moves the table's memory; 2: numbers alone, in a row. [steps, the lengths
+// of the names, elements with no name, names that were not the element's].
+PHP_FUNCTION(walk_t_table_names)
+{
+	zend_long how;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &how) == FAILURE) {
+		RETURN_THROWS();
+	}
+	int numbers[64];
+	char name[16];
+	HashTable *table = NULL;
+	table_new(&table, 8, NULL);
+	for (int i = 0; i < 64; i++) {
+		numbers[i] = i;
+	}
+	for (int i = 0; i < 8; i++) {
+		if (how == 2) {
+			zend_hash_index_add_ptr(table, (zend_ulong)i, &numbers[i]);
+		} else {
+			zend_hash_str_add_ptr(table, name, (size_t)snprintf(name, sizeof(name), "name-%d", i), &numbers[i]);
+		}
+	}
+	if (how != 2) {
+		zend_hash_index_add_ptr(table, 99, &numbers[0]);
+	}
+	zend_long steps = 0, lengths = 0, unnamed = 0, wrong = 0;
+	const zend_string *key;
+	const int *n;
+	EACH_STR_KEY_PTR(table, key, n) {
+		steps++;
+		if (key == NULL) {
+			unnamed++;
+			continue;
+		}
+		lengths += (zend_long)ZSTR_LEN(key);
+		wrong += ZEND_STRTOL(ZSTR_VAL(key) + 5, NULL, 10) != *n;
+		if (how == 1 && steps == 1) {
+			for (int i = 8; i < 64; i++) {
+				zend_hash_str_add_ptr(table, name, (size_t)snprintf(name, sizeof(name), "name-%d", i), &numbers[i]);
+			}
+		}
+	}
+	array_init(return_value);
+	add_next_index_long(return_value, steps);
+	add_next_index_long(return_value, lengths);
+	add_next_index_long(return_value, unnamed);
+	add_next_index_long(return_value, wrong);
+	table_drop(&table);
+}
+
 // The properties of an object, each with its name: a declared property is
 // read where the object has it, and one with no value is passed.
 PHP_FUNCTION(walk_t_props)
@@ -394,6 +446,7 @@ static const zend_function_entry functions[] = {
 	PHP_FE(walk_t_texts, one_arg)
 	PHP_FE(walk_t_table, two_args)
 	PHP_FE(walk_t_numbers, two_args)
+	PHP_FE(walk_t_table_names, one_arg)
 	PHP_FE(walk_t_props, one_arg)
 	PHP_FE(walk_t_prop_texts, one_arg)
 	PHP_FE_END

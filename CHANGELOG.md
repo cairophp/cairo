@@ -30,8 +30,9 @@ change the PHP API; patch versions do not.
   what a thread keeps of a request's session, the curl hook, the
   statements a pgsql connection keeps, PDO's persistent connections and
   transactions, the last errors of a call, the time slices, the encoder
-  of what PHP hands to Go, a native function's call, the waits of listed
-  extensions and their gates, and PHP's command line are on it; an app
+  of what PHP hands to Go, a native function's call and the PHP function
+  of each, the waits of listed extensions, their gates and the free
+  handlers of their objects, and PHP's command line are on it; an app
   sees no change.
 
 - **A route's `timeout()` costs a request half of what it did.** The

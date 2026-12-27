@@ -56,16 +56,18 @@
 #define OWN_NO_COPY_ const char own_no_copy_[0]
 
 // A place takes a pointer that is its own to free only from a function that
-// was said to return one. MAKES_STR(fn), FILLS_STR(fn), MAKES_LIBC(fn) and
-// FILLS_LIBC(fn) say it, once for a function, and the words that take such a
-// pointer name the function: with no such line for it, the name below is
-// not declared and the compiler stops there. PHP's own are said here; a file
-// says it of a function of Go's it calls, under a comment that begins
-// "// unsafe:" (the claim is all the compiler has).
+// was said to return one. MAKES_STR(fn), FILLS_STR(fn), MAKES_LIBC(fn),
+// FILLS_LIBC(fn), MAKES_MEM(fn) and MAKES_OBJ(fn) say it, once for a
+// function, and the words that take such a pointer name the function: with
+// no such line for it, the name below is not declared and the compiler stops
+// there. PHP's own are said here; a file says it of a function of Go's it
+// calls or of one of its own, under a comment that begins "// unsafe:" (the
+// claim is all the compiler has).
 #define OWN_SAID_(what, fn) ((void)sizeof(what##_was_not_said_of_##fn))
 #define MAKES_STR(fn) enum { MAKES_STR_was_not_said_of_##fn = 1 }
 #define FILLS_STR(fn) enum { FILLS_STR_was_not_said_of_##fn = 1 }
 #define MAKES_LIBC(fn) enum { MAKES_LIBC_was_not_said_of_##fn = 1 }
+#define MAKES_OBJ(fn) enum { MAKES_OBJ_was_not_said_of_##fn = 1 }
 #define MAKES_MEM(fn) enum { MAKES_MEM_was_not_said_of_##fn = 1 }
 #define FILLS_LIBC(fn) enum { FILLS_LIBC_was_not_said_of_##fn = 1 }
 
@@ -364,6 +366,10 @@ OWN_FN_ zend_object *own_obj_counted_(zend_object *object)
 	return object;
 }
 #define obj_share(place, object) own_obj_put_(OWN_OBJ_PLACE_(place), own_obj_counted_(object))
+// The place owns what maker(...) returns: a function that was said to return
+// an object with a count for its caller (MAKES_OBJ), or NULL.
+#define obj_new(place, maker, ...) \
+	(OWN_SAID_(MAKES_OBJ, maker), own_obj_put_(OWN_OBJ_PLACE_(place), maker(__VA_ARGS__)))
 
 OWN_FN_ void own_obj_move_(zend_object **to, zend_object **from)
 {
@@ -657,8 +663,10 @@ OWN_FN_ const zval *own_call_arg_(const zend_execute_data *call, uint32_t n)
 // thread's that hold what is in that memory (each is a place for the verbs,
 // and empty again then: not dropped, the memory is gone), REQUEST_TEXT(name)
 // is text of the thread's that is built in that memory (a text_slot, empty
-// again then), and REQUEST_FLAG(name) is a bool that says something of that
-// request, false again then.
+// again then), REQUEST_FLAG(name) is a bool that says something of that
+// request, false again then, and REQUEST_STRUCTS(type, name, count) are
+// structs of the thread's whose fields are lists and pointers in that memory
+// and what goes with them, all zero again then.
 
 typedef void (*own_forget_fn)(void);
 #define OWN_FORGOTTEN_(name) \
@@ -672,11 +680,12 @@ typedef void (*own_forget_fn)(void);
 	static __thread LIST(type) name; \
 	static void name##_forget_(void) { memset(&name, 0, sizeof(name)); } \
 	OWN_FORGOTTEN_(name)
-#define REQUEST_VALS(name, count) \
-	static __thread zval name[count]; \
+#define REQUEST_VALS(name, count) REQUEST_STRUCTS(zval, name, count)
+#define REQUEST_FLAG(name) REQUEST_PTR(bool, name)
+#define REQUEST_STRUCTS(type, name, count) \
+	static __thread type name[count]; \
 	static void name##_forget_(void) { memset(name, 0, sizeof(name)); } \
 	OWN_FORGOTTEN_(name)
-#define REQUEST_FLAG(name) REQUEST_PTR(bool, name)
 #define REQUEST_TEXT(name) \
 	static __thread text_slot name; \
 	static void name##_forget_(void) { memset(&name, 0, sizeof(name)); } \

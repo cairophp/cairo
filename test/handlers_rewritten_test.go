@@ -19,6 +19,42 @@ import (
 // such a class have a table that the binary owns, so every object that was
 // made is freed by its extension, whatever the other threads make meanwhile.
 func TestHandlersWrittenForEveryObject(t *testing.T) {
+	get := rewrittenServer(t)
+
+	// Eight requests at a time keep both threads making and freeing.
+	const requests, each = 8, 400
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := get(fmt.Sprintf("/churn?n=%d", each)); err != nil {
+				t.Errorf("the server did not answer: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	rewrittenCounts(t, get, requests*each)
+}
+
+// The first object of such a class can be one whose create_object makes
+// another object of the class on its way: the class has one table of the
+// binary's all the same, which every object of it keeps until it is freed.
+func TestHandlersWrittenByACreateThatMakesAnother(t *testing.T) {
+	get := rewrittenServer(t)
+	const pairs = 200
+	if _, err := get(fmt.Sprintf("/pairs?n=%d", pairs)); err != nil {
+		t.Fatalf("the server did not answer: %v", err)
+	}
+	if _, err := get("/churn?n=50"); err != nil {
+		t.Fatalf("the server did not answer: %v", err)
+	}
+	rewrittenCounts(t, get, 2*pairs+50)
+}
+
+// A server of the extension beside the test's server file, and how to ask it.
+func rewrittenServer(t *testing.T) func(path string) (string, error) {
+	t.Helper()
 	env := testExtension(t, "handlers")
 	addr := freeAddr()
 	cmd := exec.Command(cairoBin, "serve", "testdata/handlers-ext/server.php", "--offload-threads", "1")
@@ -40,27 +76,20 @@ func TestHandlersWrittenForEveryObject(t *testing.T) {
 	if err := waitFor(addr, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
+	return get
+}
 
-	// Eight requests at a time keep both threads making and freeing.
-	const requests, each = 8, 400
-	var wg sync.WaitGroup
-	for i := 0; i < requests; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := get(fmt.Sprintf("/churn?n=%d", each)); err != nil {
-				t.Errorf("the server did not answer: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
+// Every object that was made, at least `atLeast` of them, was freed by its
+// extension.
+func rewrittenCounts(t *testing.T, get func(string) (string, error), atLeast int) {
+	t.Helper()
 	body, err := get("/counts")
 	if err != nil {
 		t.Fatalf("the server did not answer: %v", err)
 	}
 	var counts struct{ Made, Freed int }
 	decode(t, body, &counts)
-	if counts.Made < requests*each || counts.Freed != counts.Made {
+	if counts.Made < atLeast || counts.Freed != counts.Made {
 		t.Errorf("%d objects were made and %d were freed by their extension", counts.Made, counts.Freed)
 	}
 }

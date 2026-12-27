@@ -84,6 +84,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A task that is started after its request has the request's values.** A
+  task that goes on after its request (`withoutCancel()`) and then starts a
+  task with `async()` had that one run with the values `server.php` set, and
+  each such task left a set of values in the thread's memory until the
+  thread ended. The new task now runs with the request-local statics and
+  ini settings of its request, which go when the last of its tasks has.
 - **A request-local static that is registered from a destructor after a
   request is refused.** `RequestLocal::register()` and a request-local ini
   setting are for before the thread's first request. A registration is now

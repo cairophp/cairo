@@ -41,6 +41,8 @@
 
 typedef struct cairo_local_store {
 	uint32_t refs;
+	bool ended;         // its request is over: fibers alone hold it, and the last takes it out of cairo_requests
+	zend_long request;  // its key there
 	LIST(zval) values;  // one per slot; UNDEF while its request runs
 	// What each registered ini setting was when the request last ran (NULL:
 	// what PHP started the thread with), read when another request ran next.
@@ -54,7 +56,7 @@ typedef struct cairo_local_store {
 // of every store: a store is made once the slots are.
 REQUEST_LIST(zval *, cairo_slots);  // the static properties
 REQUEST_LIST(zend_property_info *, cairo_slot_infos);  // their declarations, for their types
-static __thread HashTable cairo_requests;  // request id -> its store, until cairo_local_end()
+static __thread HashTable cairo_requests;  // request id -> its store, until the request is over and no fiber has it
 REQUEST_FLAG(cairo_requests_init);
 REQUEST_STRUCTS(cairo_local_store, cairo_boot, 1);
 REQUEST_PTR(cairo_local_store *, cairo_live);  // whose values are in the slots; NULL: the boot store
@@ -434,6 +436,9 @@ static void cairo_release(cairo_local_store *s)
 	if (s == NULL || --s->refs > 0) {
 		return;
 	}
+	if (s->ended) {
+		zend_hash_index_del(&cairo_requests, (zend_ulong)s->request);  // the last fiber of a request that is over
+	}
 	if (s == cairo_live) {
 		return;  // its values are in the slots: queued when the switch moves them out
 	}
@@ -710,6 +715,7 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 		s = zend_hash_index_find_ptr(&cairo_requests, (zend_ulong)request);
 		if (s == NULL) {
 			s = cairo_new_store();  // the request's reference
+			s->request = request;
 			zend_hash_index_add_new_ptr(&cairo_requests, (zend_ulong)request, s);
 		}
 		s->refs++;  // the fiber's
@@ -746,9 +752,12 @@ PHP_FUNCTION(cairo_local_end)
 	if (!cairo_requests_init) {
 		return;
 	}
+	// The request's reference goes. A task that runs on has its own, and
+	// the store stays the request's for the fibers that such a task binds
+	// to it later (a task it starts), until the last of them lets go.
 	cairo_local_store *s = zend_hash_index_find_ptr(&cairo_requests, (zend_ulong)request);
-	if (s != NULL) {
-		zend_hash_index_del(&cairo_requests, (zend_ulong)request);
+	if (s != NULL && !s->ended) {
+		s->ended = true;
 		cairo_release(s);
 	}
 	cairo_free_dead();
@@ -791,7 +800,9 @@ void cairo_local_shutdown(void)
 	}
 	cairo_local_store *s;
 	EACH_PTR(&cairo_requests, s) {
-		cairo_release(s);  // a request that did not end
+		if (!s->ended) {
+			cairo_release(s);  // a request that did not end
+		}
 	}
 	table_end(&cairo_requests);
 	cairo_free_dead();

@@ -19,6 +19,9 @@ typedef struct cairo_msg {
 	char data[];
 } cairo_msg;
 
+// Go reads what follows a message from the end of the struct (outbox.go).
+_Static_assert(offsetof(cairo_msg, data) == sizeof(cairo_msg), "a message's bytes begin where its head ends");
+
 static inline void cairo_queue_push(cairo_msg **queue, cairo_msg *m)
 {
 	m->next = __atomic_load_n(queue, __ATOMIC_RELAXED);

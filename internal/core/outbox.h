@@ -16,6 +16,10 @@ int cairo_outbox_open(void);
 
 // All that is queued, oldest first, or NULL. The caller frees it.
 cairo_msg *cairo_outbox_take(void);
+
+// Frees a message that a queue handed over, and a list of them. The one
+// place that does: no file frees a message itself.
+void cairo_msg_end(cairo_msg *m);
 void cairo_msg_free(cairo_msg *list);
 
 // Go is about to wait on the descriptor. Returns 0 when a message came in

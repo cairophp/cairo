@@ -9,6 +9,7 @@
 #include "extension.h"
 #include "loop.h"
 #include "offload.h"
+#include "own.h"
 
 // An offload thread and the job it runs. The thread writes it, the threads
 // that send jobs read job as a hint, and Go takes it once the thread has
@@ -27,31 +28,27 @@ typedef struct {
 	int32_t from;
 } job_head;
 
-static worker *pool;      // set before the PHP threads start
-static int npool;
+static LIBC_MEM(worker) pool;   // set before the PHP threads start
 static int64_t last_job;  // job ids are the process's, so that a thread never takes another's result for its own
 static __thread worker *me;
 
 int cairo_offload_pool(const int *tids, int n)
 {
-	worker *w = n > 0 ? calloc((size_t)n, sizeof(*w)) : NULL;
-	if (n > 0 && w == NULL) {
+	if (!libc_mem_new(pool, n > 0 ? (size_t)n : 0)) {
 		return -1;
 	}
 	for (int i = 0; i < n; i++) {
-		w[i].tid = tids[i];
+		libc_mem_at(pool, i).tid = tids[i];
 	}
-	free(pool);
-	pool = w;
-	npool = n;
 	return 0;
 }
 
 static worker *worker_of(int tid)
 {
-	for (int i = 0; i < npool; i++) {
-		if (pool[i].tid == tid) {
-			return &pool[i];
+	for (size_t i = 0; i < libc_mem_count(pool); i++) {
+		worker *w = &libc_mem_at(pool, i);
+		if (w->tid == tid) {
+			return w;
 		}
 	}
 	return NULL;
@@ -63,34 +60,40 @@ static worker *least_busy(void)
 {
 	worker *best = NULL;
 	int64_t min = CAIRO_OFFLOAD_QUEUE;
-	for (int i = 0; i < npool; i++) {
-		cairo_mailbox *box = cairo_mailbox_of(pool[i].tid);
+	for (size_t i = 0; i < libc_mem_count(pool); i++) {
+		worker *w = &libc_mem_at(pool, i);
+		cairo_mailbox *box = cairo_mailbox_of(w->tid);
 		int64_t n = __atomic_load_n(&box->pushed, __ATOMIC_RELAXED) - __atomic_load_n(&box->took, __ATOMIC_RELAXED)
-			+ (__atomic_load_n(&pool[i].job, __ATOMIC_RELAXED) != 0);
+			+ (__atomic_load_n(&w->job, __ATOMIC_RELAXED) != 0);
 		if (n < min) {
-			best = &pool[i];
+			best = w;
 			min = n;
 		}
 	}
 	return best;
 }
 
-// A message of kind with head and bytes, or NULL: it would pass 2 GB, or
-// there is no memory for it.
-static cairo_msg *message(int kind, int64_t id, const job_head *head, const zend_string *bytes)
+// Queues for thread tid a message of kind with head and bytes. False when
+// it would pass 2 GB, or there is no memory for it. The result of a job
+// ends the job of the calling thread first: its sender may ask for the next
+// as soon as it has the result.
+static bool queue(int tid, int kind, int64_t id, const job_head *head, const zend_string *bytes)
 {
 	size_t n = sizeof(*head) + ZSTR_LEN(bytes);
-	cairo_msg *m = ZSTR_LEN(bytes) > INT32_MAX - sizeof(*head) ? NULL : malloc(sizeof(*m) + n);
-	if (m == NULL) {
-		return NULL;
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (ZSTR_LEN(bytes) > INT32_MAX - sizeof(*head) || !libc_tailed_new(m, n)) {
+		return false;
 	}
-	m->id = id;
-	m->kind = kind;
-	m->len = (uint32_t)n;
-	m->blen = 0;
-	memcpy(m->data, head, sizeof(*head));
-	memcpy(m->data + sizeof(*head), ZSTR_VAL(bytes), ZSTR_LEN(bytes));
-	return m;
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, kind, kind);
+	libc_tailed_set(m, len, (uint32_t)n);
+	libc_tailed_write(m, data, 0, head, sizeof(*head));
+	libc_tailed_write(m, data, sizeof(*head), ZSTR_VAL(bytes), ZSTR_LEN(bytes));
+	if (kind == CAIRO_EVENT_DONE) {
+		__atomic_store_n(&me->job, 0, __ATOMIC_SEQ_CST);
+	}
+	cairo_inbox_queue(tid, libc_tailed_give(m));
+	return true;
 }
 
 int cairo_offload_event(int tid, const cairo_msg *m, zval *event)
@@ -120,7 +123,7 @@ int cairo_offload_event(int tid, const cairo_msg *m, zval *event)
 		add_assoc_stringl(event, "result", bytes, n);
 		return SUCCESS;
 	}
-	zval_ptr_dtor(event);
+	val_drop(event);
 	ZVAL_NULL(event);   // its owner may free it again
 	return FAILURE;
 }
@@ -151,7 +154,7 @@ PHP_FUNCTION(cairo_offload_send)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
 	int tid = cairo_thread_id();
-	if (tid < 0 || npool == 0) {
+	if (tid < 0 || libc_mem_count(pool) == 0) {
 		zend_throw_error(NULL, "cairo_offload_send(): this thread has no offload threads to send to");
 		RETURN_THROWS();
 	}
@@ -160,12 +163,10 @@ PHP_FUNCTION(cairo_offload_send)
 		RETURN_LONG(0);
 	}
 	job_head head = {.job = __atomic_add_fetch(&last_job, 1, __ATOMIC_SEQ_CST), .request = request, .from = tid};
-	cairo_msg *m = message(CAIRO_EVENT_JOB, head.job, &head, job);
-	if (m == NULL) {
+	if (!queue(w->tid, CAIRO_EVENT_JOB, head.job, &head, job)) {
 		zend_throw_error(NULL, "cairo_offload_send(): the job is larger than 2 GB, or there is no memory for it");
 		RETURN_THROWS();
 	}
-	cairo_inbox_queue(w->tid, m);
 	RETURN_LONG((zend_long)head.job);
 }
 
@@ -185,12 +186,9 @@ PHP_FUNCTION(cairo_offload_done)
 	}
 	// The event is the request's, as the result of a Go operation is.
 	job_head head = {.job = me->job, .request = me->request, .from = me->from};
-	cairo_msg *m = message(CAIRO_EVENT_DONE, head.request, &head, result);
-	if (m == NULL) {
+	if (!queue(head.from, CAIRO_EVENT_DONE, head.request, &head, result)) {
 		// The job stays the thread's: ending with it is what tells the sender.
 		zend_throw_error(NULL, "cairo_offload_done(): the result is larger than 2 GB, or there is no memory for it");
 		RETURN_THROWS();
 	}
-	__atomic_store_n(&me->job, 0, __ATOMIC_SEQ_CST);
-	cairo_inbox_queue(head.from, m);
 }

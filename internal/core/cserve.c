@@ -7,6 +7,7 @@
 #include "loop.h"
 #include "opcache_times.h"
 #include "queue.h"
+#include "own.h"
 
 static __thread bool on;          // outlives the PHP requests of the thread
 static __thread cairo_msg *call;  // of the PHP request that the server serves
@@ -63,8 +64,9 @@ void cairo_cserve_done(void)
 		return;
 	}
 	server->end();
-	free(call);
+	cairo_msg *served = call;
 	call = NULL;
+	cairo_loop_call_done(cairo_thread_id(), served);
 	server = NULL;
 	SG(server_context) = NULL;
 }

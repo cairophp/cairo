@@ -101,6 +101,14 @@ change the PHP API; patch versions do not.
   (`cairo-runtime-*`) and removes it when it stops. A start that failed, on
   a server file that throws or an address that is in use, left the folder
   there, one for each try.
+- **A start removes the folders of servers that ended without stopping.**
+  A server that is killed or crashes removes nothing, so each left its
+  `cairo-runtime-*` folder (51 files) in the temporary directory. A server
+  now holds a lock on its folder for as long as its process lives, and a
+  server that starts removes the folders of its own user whose lock is
+  free, and logs how many. The folder of a server that runs is never
+  touched, and neither is one that an older version left, which says
+  nothing of a lock.
 - **`SERVER_NAME` of an IPv6 host is the address in its brackets.** For a
   request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
   address's first colon (`[2001`). It is the Host header without its port:

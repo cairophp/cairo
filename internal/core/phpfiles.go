@@ -60,10 +60,11 @@ func RegisterPHP(files fs.FS, name string, classes ...string) {
 // in one directory of their own, since PHP runs files, and returns the path
 // of the one every PHP thread runs.
 func writeRuntime() (string, error) {
-	made, err := os.MkdirTemp("", "cairo-runtime-")
+	made, err := os.MkdirTemp("", runtimePrefix)
 	if err != nil {
 		return "", err
 	}
+	holdRuntime(made)
 	file, err := fillRuntime(made)
 	if err != nil {
 		os.RemoveAll(made)

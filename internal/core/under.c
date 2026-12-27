@@ -53,11 +53,20 @@ static bool readable(zend_object *context)
 	return at.known;
 }
 
-static int64_t now(void)
+int64_t cairo_under_now(void)
 {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);  // the clock of hrtime(), which a context's tick is on
 	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+int64_t cairo_under_deadline(zend_object *context)
+{
+	if (!readable(context)) {
+		return INT64_MAX;
+	}
+	const zval *tick = OBJ_PROP(context, at.tick);
+	return Z_TYPE_P(tick) == IS_LONG ? Z_LVAL_P(tick) : INT64_MAX;
 }
 
 bool cairo_under_throw_ended(zend_object *context)
@@ -98,7 +107,7 @@ static bool ended_by_now(zend_object *context, int64_t until)
 		zval *parent = OBJ_PROP(up, at.parent);
 		up = Z_TYPE_P(OBJ_PROP(up, at.detached)) != IS_TRUE && Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
 	}
-	return until != INT64_MAX && now() >= until;
+	return until != INT64_MAX && cairo_under_now() >= until;
 }
 
 int cairo_under_of(zend_object *context, cairo_under *u)
@@ -115,6 +124,11 @@ int cairo_under_of(zend_object *context, cairo_under *u)
 	zval *tick = OBJ_PROP(context, at.tick);
 	u->until = Z_TYPE_P(tick) == IS_LONG ? Z_LVAL_P(tick) : INT64_MAX;
 	return ended_by_now(context, u->until) && cairo_under_throw_ended(context) ? CAIRO_UNDER_ENDED : CAIRO_UNDER_PARK;
+}
+
+bool cairo_under_has_ended(const cairo_under *u)
+{
+	return ended_by_now(u->context, u->until);
 }
 
 bool cairo_under_ended(const cairo_under *u)
@@ -155,7 +169,7 @@ PHP_FUNCTION(cairo_sleep)
 	int64_t until = u.until;
 	double time = seconds > 0 ? seconds : 0.0;  // NAN is no time, by a comparison that it fails
 	if (time < 1e9) {
-		int64_t limit = now() + (int64_t)(time * 1e9);
+		int64_t limit = cairo_under_now() + (int64_t)(time * 1e9);
 		if (limit < until) {
 			until = limit;
 		}

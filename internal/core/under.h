@@ -34,6 +34,16 @@ int cairo_under_of(zend_object *context, cairo_under *u);
 // exception thrown then (Waits::exceptionOf()).
 bool cairo_under_ended(const cairo_under *u);
 
+// The same with nothing thrown, for a wait that has something to look at
+// before its context's exception goes on.
+bool cairo_under_has_ended(const cairo_under *u);
+
+// The clock that a wait's time is on, hrtime()'s, in nanoseconds, and the
+// deadline of a context on it: INT64_MAX with none, and for an object that
+// is no Cairo\Context.
+int64_t cairo_under_now(void);
+int64_t cairo_under_deadline(zend_object *context);
+
 // Throws what a wait under context throws when it has ended: false, with
 // nothing thrown, when it has not.
 bool cairo_under_throw_ended(zend_object *context);

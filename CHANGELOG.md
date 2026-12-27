@@ -73,6 +73,18 @@ change the PHP API; patch versions do not.
   and freed some each time (a round trip between two fibers: 3,857
   instructions to 3,662).
 
+- **`select()` costs a third of what it did.** `Cairo\select()` checks its
+  cases, takes the one that can go and waits in C now, with a place for
+  each case on its channel and no object or table made for the wait: a
+  round trip between two fibers through `select()` with two cases on each
+  side measured 2.7 µs and measures 0.9 (Go: 0.63). Three things are
+  another answer than before. Of two cases on the same channel, the first
+  one in the array is first in line while both wait (it was the last). A
+  send is `[Channel, value]` with the indexes 0 and 1, and an array with
+  other keys is refused. And `select()` no longer draws from `mt_rand()`'s
+  sequence, so a script that seeds it gets the same numbers with a
+  `select()` in between.
+
 - **A `publicDir()` costs a route's request half of what it did.** The
   folder is asked about every GET of the app before its routes, and nearly
   all of them are no file: the server now asks the kernel once about the

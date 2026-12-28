@@ -317,34 +317,6 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
-- **gRPC messages that a legal proto and PHP disagree about.**
-  - A `double` or `float` that is `NAN` or `INF` crosses both ways. It was
-    refused on the way out ("NaN and Inf have no JSON form"), and on the way
-    in a generated class made it `0.0` without a word.
-  - PHP's `[]` is an empty message, map or `google.protobuf.Struct` wherever
-    the proto has one, at any depth; an empty Struct was refused.
-  - A method whose request or reply is a `google.protobuf` type can be
-    implemented and called: `cairo gen` writes `mixed` for the types whose
-    value is no array (`StringValue`, `Timestamp`, `Value`), and
-    `Cairo\Grpc\Client`, `ClientStream` and `ServerStream` take and return
-    such a value. Everything said `array` before, and each call failed.
-- **`.proto` files of one name.** A gRPC server or client given
-  `eu/shop.proto` and `us/shop.proto`, or two files that each import a
-  `types.proto` of their own, did not start ("already registered") or used
-  the first one's types for both. Each file is now read from its own
-  directory, and the same file reached in two ways is one. A type that two
-  files define in two ways is an error with the type's name.
-- **`cairo gen` writes classes that PHP can load, for more protos.**
-  - An enum with `allow_alias` reads every name of a number; the first of
-    two was "unknown", and a request with it ended with INTERNAL.
-  - A field named `this` is the property `$PBthis`; the class was a fatal
-    error.
-  - Two messages, or two methods of a service, that differ only in case are
-    refused with both names, where one was written over the other or the
-    second to load was a fatal error.
-  - A message with the name of a service's client or interface
-    (`OrderClient` beside the service `Order`) keeps it, and the service's
-    class is `PBOrderClient`; the client was missing without a word.
 - **A request that passes PHP's hard memory limit no longer blocks the
   requests after it.** PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1 take a lock of
   the whole process before they exit there and never release it. Under
@@ -436,6 +408,34 @@ change the PHP API; patch versions do not.
   request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
   address's first colon (`[2001`). It is the Host header without its port:
   `[2001:db8::1]`.
+- **gRPC messages that a legal proto and PHP disagree about.**
+  - A `double` or `float` that is `NAN` or `INF` crosses both ways. It was
+    refused on the way out ("NaN and Inf have no JSON form"), and on the way
+    in a generated class made it `0.0` without a word.
+  - PHP's `[]` is an empty message, map or `google.protobuf.Struct` wherever
+    the proto has one, at any depth; an empty Struct was refused.
+  - A method whose request or reply is a `google.protobuf` type can be
+    implemented and called: `cairo gen` writes `mixed` for the types whose
+    value is no array (`StringValue`, `Timestamp`, `Value`), and
+    `Cairo\Grpc\Client`, `ClientStream` and `ServerStream` take and return
+    such a value. Everything said `array` before, and each call failed.
+- **`.proto` files of one name.** A gRPC server or client given
+  `eu/shop.proto` and `us/shop.proto`, or two files that each import a
+  `types.proto` of their own, did not start ("already registered") or used
+  the first one's types for both. Each file is now read from its own
+  directory, and the same file reached in two ways is one. A type that two
+  files define in two ways is an error with the type's name.
+- **`cairo gen` writes classes that PHP can load, for more protos.**
+  - An enum with `allow_alias` reads every name of a number; the first of
+    two was "unknown", and a request with it ended with INTERNAL.
+  - A field named `this` is the property `$PBthis`; the class was a fatal
+    error.
+  - Two messages, or two methods of a service, that differ only in case are
+    refused with both names, where one was written over the other or the
+    second to load was a fatal error.
+  - A message with the name of a service's client or interface
+    (`OrderClient` beside the service `Order`) keeps it, and the service's
+    class is `PBOrderClient`; the client was missing without a word.
 - **`getNotify()` in two fibers at once leaves no mark behind.** While a
   fiber waits in `getNotify()` of pdo_pgsql, its wait is taken for libpq's
   and suspends the fiber. Two fibers of a thread that waited at the same

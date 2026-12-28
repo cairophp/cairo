@@ -126,12 +126,18 @@ function wait(): int
 /**
  * A handler that throws is a command's way out of a loop that never waits.
  * The exception arrives wherever the code is: here before the next part of
- * a string, then before the next argument of a call, in turns.
+ * a string, then before the next argument of a call, in turns. A signal that
+ * comes while the loop is left has nobody to catch what the handler throws.
  */
 function throws(int $times): int
 {
     $caught = 0;
-    pcntl_signal(SIGUSR1, static function () use (&$caught, $times): void {
+    $inLoop = false;
+    pcntl_signal(SIGUSR1, static function () use (&$caught, &$inLoop, $times): void {
+        if (!$inLoop) {
+            return;
+        }
+        $inLoop = false;
         if (++$caught === $times) {
             pcntl_signal(SIGUSR1, SIG_IGN);
         }
@@ -143,6 +149,7 @@ function throws(int $times): int
     echo "ready\n";
     while ($caught < $times) {
         try {
+            $inLoop = true;
             if ($caught % 2 === 0) {
                 while (true) {
                     $s = "{$n} of {$name}";

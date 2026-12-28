@@ -215,6 +215,13 @@ func TestClassicWaitsOnItsOwnStack(t *testing.T) {
 		if got.SentAfter > 180 || got.Timeout != nil || got.Derived != "deadline" || got.Offload != "ABC" || got.Ms > 450 {
 			t.Errorf("together.php: %+v", got)
 		}
+		// go() and Cairo\Sync are there too, also where go() is the first of
+		// Cairo that the script uses: the three waits of 0.1 s take one.
+		var ms int
+		_, body = classicGet(t, http.DefaultClient, base+"/go.php")
+		if _, err := fmt.Sscanf(body, "hello 30 %dms\n", &ms); err != nil || ms < 95 || ms > 290 {
+			t.Errorf("go.php: %q", body)
+		}
 
 		start := time.Now()
 		resp, err := http.Get(base + "/stream.php")

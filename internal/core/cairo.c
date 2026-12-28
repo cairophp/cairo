@@ -290,7 +290,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_bind, arginfo_cairo_fiber_bind)
 	PHP_FE(cairo_fiber_reuse, arginfo_cairo_fiber_reuse)
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
-	PHP_FE(cairo_suspend, arginfo_cairo_fiber_idle)
+	PHP_FE(cairo_suspend, arginfo_cairo_suspend)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
 	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)

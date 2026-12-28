@@ -686,6 +686,10 @@ PHP_FUNCTION(cairo_next_event)
 		if (trim >= 0 && (wait < 0 || trim < wait)) {
 			wait = trim;
 		}
+		int64_t look = cairo_parked_look(now);
+		if (look >= 0 && (wait < 0 || look < wait)) {
+			wait = look;
+		}
 	}
 	if (!idle || cairo_fibers_queued() > 0 || cairo_parked_behind()) {
 		wait = 0;

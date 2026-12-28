@@ -5,6 +5,8 @@
 
 #include <php.h>
 
+#include "deadlock.h"
+
 // The fibers that wait on their PHP thread (parked.c): in a sleep, in
 // select(), on a socket, for an offload job. A parked fiber runs again when
 // its time is up, when cairo_wake() names its wait, or when PHP ends the
@@ -23,9 +25,17 @@ int64_t cairo_parked_tick(int64_t now);
 // What cairo_park() does, for a wait that begins in C: parks the running
 // fiber as wait id under context of request, until cairo_parked_wake(id) or
 // the monotonic clock is at at. kind is what it waits in (a constant of
-// Waits). Returns once the fiber runs again; with an exception thrown when
-// there is no fiber to park.
-void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind);
+// Waits). waited says what it waits for where only another task can end the
+// wait, for as long as the fiber is parked, and is NULL for every other wait
+// (deadlock.h). Returns once the fiber runs again; with an exception thrown
+// when there is no fiber to park.
+void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind, const cairo_waited *waited);
+
+// Looks for a request whose tasks are all asleep with nothing left that
+// could wake one, and ends it (deadlock.h). The loop asks at each turn, with
+// its reading of the clock, and is told in how many nanoseconds to ask
+// again at the latest; below 0 when no wait has to be looked at.
+int64_t cairo_parked_look(int64_t now);
 
 // Ends wait id of the calling thread if it still goes on: its fiber runs at
 // the loop's next turn.

@@ -1,7 +1,8 @@
 <?php
 /**
  * What a wait throws when its context has ended: the deadline passed, the
- * context was canceled, or a task of the request failed.
+ * context was canceled, a task of the request failed, or all of its tasks
+ * waited for one another.
  */
 
 declare(strict_types=1);
@@ -40,6 +41,22 @@ namespace Cairo\Context {
         public function __construct(\Throwable $cause)
         {
             parent::__construct('a task failed: ' . $cause->getMessage(), 0, $cause);
+        }
+    }
+
+    /**
+     * Every task of the request waited for another one of them (on a
+     * channel, a lock, a WaitGroup, in await()) and no other code had what
+     * they waited for, so nothing could ever wake them: Go's "all goroutines
+     * are asleep - deadlock!". Cairo has logged where each task waited, and
+     * the request's context has ended: this wait and every later one of the
+     * request throws. Uncaught it is a 500.
+     */
+    final class Deadlock extends ContextException
+    {
+        public function __construct()
+        {
+            parent::__construct('all tasks of the request are asleep, and nothing can wake them');
         }
     }
 }

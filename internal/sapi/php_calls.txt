@@ -13,7 +13,7 @@ array_merge	Cairo\Internal\Superglobals
 array_pad	Cairo\Internal\HttpOutput
 array_pop	Cairo\Context, Cairo\Pool
 array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
-array_slice	Cairo\Internal\Leaks
+array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks
 array_unique	internal/core/php/runtime.php
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
 array_values	Cairo\Cache, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket
@@ -55,7 +55,7 @@ cairo_local_ini	php/request_state.php
 cairo_local_register	Cairo\RequestLocal, php/env.php
 cairo_locale_reset	php/request_state.php
 cairo_locks_job_ended	Cairo\Internal\OffloadWorker
-cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, php/blocking.php, php/request_state.php
+cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\Deadlock, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, php/blocking.php, php/request_state.php
 cairo_next_event	Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, internal/core/php/runtime.php
 cairo_nonblocking	php/nonblocking.php
 cairo_offload_done	Cairo\Internal\OffloadWorker
@@ -106,7 +106,7 @@ cairo_ws_send	Cairo\Http\WebSocket
 cairo_ws_take	Cairo\Http\WebSocket
 class_exists	Cairo\Http\Adapter, Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, Cairo\Pool, internal/core/php/loader.php
 constant	Cairo\Internal\GrpcAnswer
-count	Cairo\App, Cairo\Internal\Hooks, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Scripts, Cairo\Internal\Superglobals, Cairo\Pool, Cairo\Sync\Map
+count	Cairo\App, Cairo\Internal\Deadlock, Cairo\Internal\Hooks, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Scripts, Cairo\Internal\Superglobals, Cairo\Pool, Cairo\Sync\Map
 ddtrace\active_span	Cairo\Internal\Datadog
 ddtrace\active_stack	Cairo\Internal\Datadog
 ddtrace\consume_distributed_tracing_headers	Cairo\Internal\Datadog
@@ -116,7 +116,7 @@ ddtrace\root_span	Cairo\Internal\Datadog
 ddtrace\switch_stack	Cairo\Internal\Datadog
 debug_backtrace	Cairo\Configured, php/blocking.php
 defined	Cairo\Internal\GrpcAnswer
-dirname	Cairo\Internal\Declares, Cairo\Internal\Leaks, Cairo\Internal\Plain, Cairo\Internal\Runtime
+dirname	Cairo\Internal\Deadlock, Cairo\Internal\Declares, Cairo\Internal\Leaks, Cairo\Internal\Plain, Cairo\Internal\Runtime
 explode	Cairo\Internal\Datadog, Cairo\Internal\HttpOutput, Cairo\Internal\NonBlocking, Cairo\Internal\OffloadWorker, Cairo\Internal\Scripts, Cairo\Internal\Superglobals
 extension_loaded	Cairo\Internal\NonBlocking, php/datadog.php
 file_get_contents	Cairo\Http\UploadedFile, Cairo\Internal\Declares
@@ -135,7 +135,7 @@ header_remove	Cairo\Internal\HttpOutput
 headers_list	Cairo\Internal\HttpOutput
 hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits, Cairo\Pool
 http_response_code	Cairo\Internal\HttpOutput
-implode	Cairo\Internal\Form, Cairo\Internal\Superglobals, php/blocking.php, php/net.php
+implode	Cairo\Internal\Deadlock, Cairo\Internal\Form, Cairo\Internal\Superglobals, php/blocking.php, php/net.php
 in_array	Cairo\Configured, Cairo\Http\WebSocket
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server

@@ -145,6 +145,23 @@ $http->get('/fail', function (): Response {
     return Response::text($never->recv());
 });
 
+// The same where the task that failed is the last that the group waits for.
+$http->get('/fail/last', function (): Response {
+    $wg = new WaitGroup();
+    $wg->go(broken(...));
+    $wg->wait();
+    return Response::text("not reached\n");
+});
+
+// The same for a group's tasks that were cut by the failure of another.
+$http->get('/fail/beside', function (): Response {
+    $group = new Group();
+    $group->go(fn () => sleep(5.0));
+    go(broken(...));
+    $group->wait();
+    return Response::text("not reached\n");
+});
+
 // The same for a task that failed before the request came to wait.
 $http->get('/fail/at-wait', function (): Response {
     $wg = new WaitGroup();
@@ -194,6 +211,19 @@ function connect()
     }
     return $conn;
 }
+
+// A mistake: the count says three tasks and only two were started, so
+// nothing can ever wake this request. Cairo sees that within two seconds,
+// logs where each task of it waits, and the wait throws Context\Deadlock.
+$http->get('/stuck', function (): Response {
+    $wg = new WaitGroup();
+    $wg->add(3);
+    foreach ([1, 2] as $_) {
+        go($wg->done(...));
+    }
+    $wg->wait();
+    return Response::text("never reached\n");
+});
 
 // A task whose context was canceled has not failed.
 $http->get('/canceled', function (Request $req, Context $ctx): Response {

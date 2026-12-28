@@ -48,6 +48,10 @@ int64_t cairo_under_deadline(zend_object *context);
 // and for an object that is no Cairo\Context.
 zend_object *cairo_under_above(zend_object *context);
 
+// Whether context goes on when the one it was derived from ends
+// (Context::withoutCancel()).
+bool cairo_under_detached(zend_object *context);
+
 // Throws what a wait under context throws when it has ended: false, with
 // nothing thrown, when it has not.
 bool cairo_under_throw_ended(zend_object *context);

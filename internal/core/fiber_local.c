@@ -90,6 +90,7 @@ LIBC_SLOT(cairo_request_entry, cairo_entry_slot);
 struct cairo_request_entry {
 	zend_long request;
 	uint32_t fibers;   // bound to the request
+	uint32_t joined;   // of those, the ones that wait for a task in await()
 	bool ended;
 	bool held;         // its states wait for it to run again
 	void *states[CAIRO_REQUEST_STATES_MAX];
@@ -182,6 +183,20 @@ static void cairo_entry_rebind(zend_long old, zend_long request)
 	cairo_request_entry *o = old != 0 ? cairo_entry(old) : NULL;
 	if (o != NULL && o->fibers > 0 && --o->fibers == 0 && o->ended) {
 		cairo_entry_remove(o);
+	}
+}
+
+cairo_request_fibers cairo_local_fibers(zend_long request)
+{
+	const cairo_request_entry *e = cairo_entry(request);
+	return e != NULL ? (cairo_request_fibers){e->fibers, e->joined, e->ended} : (cairo_request_fibers){.over = true};
+}
+
+void cairo_local_join(zend_long request, bool waits)
+{
+	cairo_request_entry *e = request != 0 ? cairo_entry(request) : NULL;
+	if (e != NULL && (waits || e->joined > 0)) {
+		e->joined += waits ? 1 : -1;
 	}
 }
 

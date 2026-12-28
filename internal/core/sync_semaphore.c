@@ -282,6 +282,21 @@ static bool elsewhere(zval *this, zend_long n)
 
 // The running fiber waits for n permits of s, which are *holder's then:
 // false with an exception thrown, and nothing taken.
+typedef struct {
+	semaphore *lock;
+	zend_object *holder;  // the context that wait_for() holds a count of, or NULL
+} lock_wait;
+
+// What a wait for a lock waits for (deadlock.h).
+static void waits_on(cairo_look *look, void *wait)
+{
+	const lock_wait *w = wait;
+	cairo_deadlock_on(look, &w->lock->std);
+	if (w->holder != NULL) {
+		cairo_deadlock_holds_object(look, w->holder);
+	}
+}
+
 static bool wait_for(semaphore *s, zval *this, zend_long n, zend_object **holder)
 {
 	cairo_under u;
@@ -304,10 +319,12 @@ static bool wait_for(semaphore *s, zval *this, zend_long n, zend_object **holder
 	w->n = n;
 	w->context = *holder;
 	enqueue(s, w);
+	lock_wait wait = {s, *holder};
+	const cairo_waited on = {waits_on, &wait};
 	// Until it has its permits or its context has ended: a fiber that other
 	// code resumed has neither, and waits on.
 	do {
-		cairo_park_fiber(w->id, u.context, u.request, u.until, PARKED);
+		cairo_park_fiber(w->id, u.context, u.request, u.until, PARKED, &on);
 	} while (!w->granted && EG(exception) == NULL && !cairo_under_ended(&u));
 	bool granted = w->granted;
 	if (!granted) {

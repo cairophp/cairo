@@ -79,6 +79,11 @@ zend_object *cairo_under_above(zend_object *context)
 	return Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
 }
 
+bool cairo_under_detached(zend_object *context)
+{
+	return readable(context) && Z_TYPE_P(OBJ_PROP(context, at.detached)) == IS_TRUE;
+}
+
 bool cairo_under_throw_ended(zend_object *context)
 {
 	OWN_VAL(how);
@@ -209,7 +214,7 @@ PHP_FUNCTION(cairo_sleep)
 			until = limit;
 		}
 	}
-	cairo_park_fiber(cairo_under_wait_id(), u.context, u.request, until, SLEEP);
+	cairo_park_fiber(cairo_under_wait_id(), u.context, u.request, until, SLEEP, NULL);
 	if (EG(exception) != NULL || cairo_under_ended(&u)) {
 		RETURN_THROWS();
 	}

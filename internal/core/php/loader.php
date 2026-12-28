@@ -72,7 +72,7 @@ namespace Cairo\Internal {
      */
     function load(array $info): void
     {
-        foreach (['configured', 'app_limits', 'app_servers', 'app', 'context_errors', 'context', 'channel', 'async', 'tasks', 'offload', 'waits', 'scheduler', 'go'] as $file) {
+        foreach (['configured', 'app_limits', 'app_servers', 'app', 'context_errors', 'context_end', 'context', 'channel', 'async', 'tasks', 'offload', 'waits', 'scheduler', 'go'] as $file) {
             require_once __DIR__ . '/' . $file . '.php';
         }
         foreach ($info['php'] as $file) {
@@ -90,7 +90,7 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php'];
+        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php', 'Cairo\\Internal\\Deadlock' => 'deadlock.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {
                 Runtime::loadOnUse($onUse[$class]);

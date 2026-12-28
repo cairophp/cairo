@@ -57,6 +57,14 @@ foreach ($found as [$id, $price]) { /* ... */ }
   functions are not told.
 - Size the channel for every result, or receive while the tasks run:
   a task that sends on a full channel waits for a receiver.
+- **A request whose tasks all wait for one another is ended**: every wait
+  throws `Context\Deadlock` after a second or two (a 500 when uncaught),
+  and the log says `deadlock: all tasks of GET /x are asleep` with each
+  place they wait at. The usual causes: `add()` with no `done()`, a full
+  channel that nobody receives from, a channel that is never closed under
+  a `foreach`, two locks taken in opposite orders. Fix the code; do not
+  catch it. Not seen: `Cond`, channels and locks by a name, and anything a
+  static still leads to, so waits on those need a timeout.
 - Each task that does I/O needs its **own connection** (a `Pool::get()`
   inside the task gives it one).
 - `Cairo\sleep($s)` suspends the fiber and throws when the context ends.

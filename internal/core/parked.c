@@ -5,8 +5,11 @@
 #include <php.h>
 #include <zend_fibers.h>
 
+#include "deadlock.h"
+#include "fiber_local.h"
 #include "fibers.h"
 #include "loop.h"
+#include "under.h"
 #include "parked.h"
 #include "own.h"
 
@@ -27,6 +30,12 @@ struct parked;
 typedef struct group {
 	zend_long request;
 	struct parked *first;
+	// How the request slept when it was last looked at (cairo_parked_look()):
+	// its newest wait and its number of fibers, which tell whether any of it
+	// ran since; when it is to be looked at again; and the pause after that.
+	zend_long newest;
+	uint32_t fibers;
+	int64_t due, pause;
 } group;
 
 typedef struct parked {
@@ -36,6 +45,7 @@ typedef struct parked {
 	zend_fiber *fiber;            // which the function that parks it holds, in an owner
 	zend_object *context;         // what it waits under; the fiber's own frame holds it
 	int64_t at;                   // when its time is up, on the monotonic clock; INT64_MAX: never
+	const cairo_waited *waited;   // what for, where only another task can end the wait
 	bool listed;
 	bool behind;                  // of a fiber that gave way: it also ends when the thread has nothing else to run
 	struct parked *prev, *next;   // the other waits of its request
@@ -58,6 +68,8 @@ REQUEST_LIST(timer, timers);         // a heap, the first one due on top
 REQUEST_PTR(uint32_t, timed);        // listed waits that have a timer: the other timers are of waits that ended early
 REQUEST_PTR(parked *, behind);       // the waits of the fibers that gave way, the first of them first
 REQUEST_PTR(parked *, last_behind);
+REQUEST_FLAG(asleep);                // a fiber waits for a task, or did at the last look (cairo_parked_look())
+REQUEST_PTR(int64_t, looked);        // when that was
 
 // Waits whose time is up at the same moment wake in the order they began.
 static bool sooner(timer a, timer b)
@@ -200,6 +212,9 @@ static void list(parked *p, group *g)
 		}
 		last_behind = p;
 	}
+	if (p->waited != NULL) {
+		asleep = true;
+	}
 }
 
 static void unlist(parked *p)
@@ -254,6 +269,8 @@ void cairo_parked_shutdown(void)
 	request_forget(timed);
 	request_forget(behind);
 	request_forget(last_behind);
+	request_forget(asleep);
+	request_forget(looked);
 }
 
 void cairo_parked_wake(zend_long id)
@@ -332,11 +349,11 @@ static void end(parked *p)
 	}
 }
 
-void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind)
+void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind, const cairo_waited *waited)
 {
 	OWN_VAL(ret);
 	OWN_OBJ(self);
-	parked p = {.id = id, .request = request, .context = context, .at = at};
+	parked p = {.id = id, .request = request, .context = context, .at = at, .waited = waited};
 	if (!begin(&p)) {
 		return;
 	}
@@ -347,6 +364,108 @@ void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int
 	if (began != 0) {
 		cairo_wait_ended(request, kind, began);
 	}
+}
+
+// How the request of g sleeps, when every wait of it on the thread is one
+// that only another task can end, with no limit nearer than its request's
+// own: false otherwise. In count how many waits are a task's to end, and in
+// newest the latest of them.
+static bool sleeps(const group *g, uint32_t *count, zend_long *newest)
+{
+	bool all = true;
+	*count = 0;
+	*newest = 0;
+	for (const parked *p = g->first; p != NULL; p = p->next) {
+		if (p->waited == NULL || p->at < cairo_deadlock_limit(p->context)) {
+			all = false;
+		}
+		if (p->waited != NULL) {
+			(*count)++;
+			*newest = p->id > *newest ? p->id : *newest;
+		}
+	}
+	return all;
+}
+
+// The request of g sleeps, in count waits that only a task can end: whether
+// nothing can end one, and then its waits are ended with an error.
+static bool deadlocked(const group *g, uint32_t count)
+{
+	OWN_LIBC_MEM(cairo_asleep, fibers);
+	if (!libc_mem_new(fibers, count)) {
+		return false;
+	}
+	uint32_t i = 0;
+	for (const parked *p = g->first; p != NULL && i < count; p = p->next) {
+		libc_mem_at(fibers, i++) = (cairo_asleep){.fiber = p->fiber, .context = p->context, .waited = p->waited};
+	}
+	return cairo_deadlock(g->request, libc_mem_of(fibers), count);
+}
+
+#define LOOK_EVERY 1000000000LL       // nanoseconds: a request has slept for one of these when it is checked
+#define LOOK_SELDOM (64 * LOOK_EVERY)  // between two checks of one that sleeps on, where something can still wake it
+#define LOOK_FOR 5000000LL            // the time that the checks of one look have; the others wait for the next
+
+// The request of g, asleep at this look too: checked when its time for that
+// has come and the look has some left. When to look again for its sake, or
+// INT64_MAX.
+static int64_t look_into(group *g, uint32_t count, zend_long newest, int64_t now)
+{
+	const cairo_request_fibers fibers = cairo_local_fibers(g->request);
+	if (g->newest != newest || g->fibers != fibers.bound) {
+		g->newest = newest;
+		g->fibers = fibers.bound;
+		g->pause = LOOK_EVERY;
+		g->due = now + LOOK_EVERY;
+	}
+	if (fibers.bound != count + fibers.joined) {
+		return INT64_MAX;  // one of its fibers waits for something else, and runs again before this can change
+	}
+	if (g->due <= now) {
+		if (cairo_under_now() > now + LOOK_FOR) {
+			return now + LOOK_EVERY;
+		}
+		if (deadlocked(g, count)) {
+			return INT64_MAX;
+		}
+		g->pause = g->pause < LOOK_SELDOM ? 2 * g->pause : LOOK_SELDOM;
+		g->due = now + g->pause;
+	}
+	return g->due;
+}
+
+// A request that slept through the last look, with none of its fibers run
+// since, is checked. A check follows what the request's fibers hold, which
+// takes from microseconds to some milliseconds, so one that can still be
+// woken (a channel in a static, which another request sends on) is checked
+// again after a pause that doubles. Only code that ran on the thread can
+// have changed anything, and it comes back to the loop, which asks here: a
+// thread that sleeps is woken for the checks that are due and nothing else.
+int64_t cairo_parked_look(int64_t now)
+{
+	if (!asleep) {
+		return -1;
+	}
+	if (now < looked + LOOK_EVERY) {
+		return looked + LOOK_EVERY - now;
+	}
+	looked = now;
+	asleep = false;
+	int64_t next = INT64_MAX;
+	group *g;
+	EACH_PTR(&requests, g) {
+		uint32_t count;
+		zend_long newest;
+		if (g->first == NULL) {
+			continue;
+		}
+		if (sleeps(g, &count, &newest)) {
+			int64_t again = look_into(g, count, newest, now);
+			next = again < next ? again : next;
+		}
+		asleep = asleep || count > 0;
+	}
+	return next == INT64_MAX ? -1 : next - now;
 }
 
 bool cairo_parked_behind(void)
@@ -378,7 +497,7 @@ PHP_FUNCTION(cairo_park)
 		Z_PARAM_LONG(at)
 		Z_PARAM_LONG(kind)
 	ZEND_PARSE_PARAMETERS_END();
-	cairo_park_fiber(id, context, request, at, (int)kind);
+	cairo_park_fiber(id, context, request, at, (int)kind, NULL);
 }
 
 // cairo_give_way(int $id, object $context, int $request, int $at): void

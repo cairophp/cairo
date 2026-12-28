@@ -200,6 +200,25 @@ static int64_t next_close(const pick *picks, size_t count, int64_t now, int64_t 
 	return at;
 }
 
+// What a wait of the select() waits for (deadlock.h): any of its channels,
+// and what C holds for it.
+typedef struct {
+	const pick *picks;
+	size_t count;
+} cases;
+
+static void waits_on(cairo_look *look, void *wait)
+{
+	const cases *all = wait;
+	for (size_t i = 0; i < all->count; i++) {
+		cairo_deadlock_on(look, Z_OBJ(all->picks[i].channel));
+		cairo_deadlock_holds(look, &all->picks[i].channel);
+		if (all->picks[i].sends) {
+			cairo_deadlock_holds(look, &all->picks[i].sent);
+		}
+	}
+}
+
 // One wait of the select(): a wait of each case on its channel, the fiber
 // parked until one went, its context ended or the clock is at `at`, and
 // the waits taken off again. The case that went, or NULL.
@@ -214,7 +233,9 @@ static pick *wait_once(pick *picks, size_t count, const cairo_under *u, int64_t 
 		}
 		cairo_channel_list(p->on, &p->wait, p->sends);
 	}
-	cairo_park_fiber(id, u->context, u->request, at, PARKED);
+	cases all = {picks, count};
+	const cairo_waited on = {waits_on, &all};
+	cairo_park_fiber(id, u->context, u->request, at, PARKED, &on);
 	pick *went = NULL;
 	for (size_t i = 0; i < count; i++) {
 		pick *p = &picks[i];

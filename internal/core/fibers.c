@@ -600,16 +600,26 @@ PHP_FUNCTION(cairo_fiber_idle)
 	}
 }
 
-// cairo_suspend(): mixed
+// cairo_suspend(?object $task = null): mixed
 // Fiber::suspend() for Cairo's own PHP: the running fiber waits until
 // something resumes it (cairo_ready(), Fiber::resume() with a value,
 // Fiber::throw()) and returns what it is resumed with. Unlike PHP's, it can
 // hand the thread straight to the next ready fiber, as a wait that begins
-// in C does.
+// in C does. $task: the one whose end alone wakes the fiber (await()),
+// which the look for deadlocks finds as this call's argument (deadlock.c).
 PHP_FUNCTION(cairo_suspend)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	if (cairo_fiber_suspend(return_value) == FAILURE) {
+	zend_object *task = NULL;
+	ZEND_PARSE_PARAMETERS_START(0, 1)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_OBJ(task)
+	ZEND_PARSE_PARAMETERS_END();
+	const cairo_fiber_data *d = task != NULL && EG(active_fiber) != NULL ? cairo_fiber_data_of(EG(current_fiber_context)) : NULL;
+	zend_long request = d != NULL ? d->request : 0;
+	cairo_local_join(request, true);
+	int suspended = cairo_fiber_suspend(return_value);
+	cairo_local_join(request, false);
+	if (suspended == FAILURE) {
 		RETURN_THROWS();
 	}
 }

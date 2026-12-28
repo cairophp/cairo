@@ -215,9 +215,12 @@ namespace Cairo\Grpc {
                 if (!empty($r['eof'])) {
                     $this->headers = $r['headers'] ?: [];
                     $this->trailers = $r['trailers'] ?: [];
+                }
+                // Another task may have brought some while this one waited.
+                array_push($this->ahead, ...$r['messages'] ?? []);
+                if ($this->ahead === []) {
                     return null;
                 }
-                $this->ahead = $r['messages'];
             }
             return Stream::decode(array_shift($this->ahead), $this->class);
         }

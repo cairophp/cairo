@@ -23,7 +23,7 @@ import (
 func init() {
 	registerPHP("http_stream.php")
 	registerC(&C.cairo_http_stream)
-	core.RegisterOp("http.stream.open", func(ctx context.Context, payload []byte) (any, error) {
+	core.RegisterTakingOp("http.stream.open", func(ctx context.Context, payload []byte) (any, error) {
 		var req struct {
 			Status  int                 `json:"status"`
 			Headers map[string][]string `json:"headers"`
@@ -44,7 +44,7 @@ func init() {
 		return nil, httpserver.Hint(ctx, req.Status, req.Headers)
 	})
 	// The next piece of a request's body, or null at its end.
-	core.RegisterOp("http.body.read", func(ctx context.Context, payload []byte) (any, error) {
+	core.RegisterTakingOp("http.body.read", func(ctx context.Context, payload []byte) (any, error) {
 		var req struct {
 			Max int `json:"max"`
 		}

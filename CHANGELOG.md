@@ -317,6 +317,19 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A gRPC stream's `recv()` under a time limit loses no message.** A
+  message that arrived in the moment its `withTimeout()` passed was taken
+  off the stream and dropped, with no error: the next `recv()` had the
+  message after it. The same moment dropped a connection that
+  `Listener::accept()` or `Cairo\Net\dial()` had just made and a datagram of
+  `readFrom()`. Two tasks that receive from one stream no longer drop each
+  other's messages either.
+- **An output buffer that may not be removed no longer stops a PHP thread.**
+  In isolated and classic mode a request that left such a buffer open
+  (`ob_start(null, 0, 0)`) kept its thread busy for ever. And a request
+  whose output callback threw at its end left what it had printed on its
+  thread, where a later request could send it: every buffer now ends with
+  its request, as under PHP-FPM.
 - **A request that passes PHP's hard memory limit no longer blocks the
   requests after it.** PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1 take a lock of
   the whole process before they exit there and never release it. Under

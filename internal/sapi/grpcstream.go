@@ -53,29 +53,30 @@ var (
 
 func init() {
 	registerPHP("grpc.php")
-	registerStreamOps(map[string]func(context.Context, grpcServerStreamRequest) map[string]any{
-		"grpc.server.recv": grpcServerRecv,
-		"grpc.server.send": grpcServerSend,
-	})
-	registerStreamOps(map[string]func(context.Context, grpcStreamRequest) map[string]any{
-		"grpc.stream.open":      grpcStreamOpen,
-		"grpc.stream.send":      grpcStreamSend,
-		"grpc.stream.closeSend": grpcStreamCloseSend,
-		"grpc.stream.recv":      grpcStreamRecv,
-		"grpc.stream.close":     grpcStreamClose,
-	})
+	registerStreamOp(core.RegisterTakingOp, "grpc.server.recv", grpcServerRecv)
+	registerStreamOp(core.RegisterOp, "grpc.server.send", grpcServerSend)
+	registerStreamOp(core.RegisterTakingOp, "grpc.stream.open", grpcStreamOpen)
+	registerStreamOp(core.RegisterOp, "grpc.stream.send", grpcStreamSend)
+	registerStreamOp(core.RegisterOp, "grpc.stream.closeSend", grpcStreamCloseSend)
+	registerStreamOp(core.RegisterTakingOp, "grpc.stream.recv", grpcStreamRecv)
+	registerStreamOp(core.RegisterOp, "grpc.stream.close", grpcStreamClose)
 }
 
-func registerStreamOps[Request any](ops map[string]func(context.Context, Request) map[string]any) {
-	for name, fn := range ops {
-		core.RegisterOp(name, func(ctx context.Context, payload []byte) (any, error) {
-			var req Request
-			if err := wire.Unmarshal(payload, &req); err != nil {
-				return nil, err
-			}
-			return fn(ctx, req), nil
-		})
-	}
+// registerStreamOp registers fn, whose answer says itself what failed. An
+// end of the caller's context is told as that and not as a status, but only
+// where fn has nothing for PHP: messages that a recv took are nowhere else.
+func registerStreamOp[Request any](register func(string, core.GoOp), name string, fn func(context.Context, Request) map[string]any) {
+	register(name, func(ctx context.Context, payload []byte) (any, error) {
+		var req Request
+		if err := wire.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		res := fn(ctx, req)
+		if err := ctx.Err(); err != nil && res["ok"] != true {
+			return nil, err
+		}
+		return res, nil
+	})
 }
 
 func grpcStatusFail(err error) map[string]any {

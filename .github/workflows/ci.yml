@@ -8,10 +8,13 @@ on:
   schedule:
     - cron: "23 5 * * 1"
 
-# A push to a pull request ends the run of the push before it, which nobody
-# reads any more and which held the runners that the new run waited for.
+# A push to a pull request ends the run of the push before it, and a push to
+# main the run of main before it: nobody reads those any more, and they held
+# the runners that the new run waited for. What several merges in a row leave
+# on main is tested as it is after the last one. The run of each Monday is no
+# push and ends none.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.event_name }}
   cancel-in-progress: true
 
 # The caches (PHP for the native build, the image layers with the libraries
@@ -25,12 +28,8 @@ env:
   WRITE_CACHE: ${{ github.event_name != 'pull_request' }}
   # The suite runs a copy of the binary that the kernel has no huge page of,
   # so its servers run code that moved onto huge pages, whatever the runner's
-  # kernel does with a file that was just written (test/e2e_test.go).
+  # kernel does with a file that was just written (test/suite_test.go).
   CAIRO_TEST_MOVED_CODE: "1"
-  # The end-to-end tests run one after another, because many of them measure
-  # time, and take about ten minutes here, which is where Go ends a test
-  # binary by default. The native job has the same limit from the Makefile.
-  SUITE_TIMEOUT: 20m
 
 # What every job needs is to read the code; a job that needs more says so.
 permissions:
@@ -161,7 +160,9 @@ jobs:
           persist-credentials: false
       - id: list
         run: |
-          echo "php=$(jq -c . .github/php-versions.json)" >> "$GITHUB_OUTPUT"
+          # The newest first: its jobs are the longest, and jobs start in
+          # this order when they wait for runners.
+          echo "php=$(jq -c reverse .github/php-versions.json)" >> "$GITHUB_OUTPUT"
           echo "newest=$(jq -r '.[-1]' .github/php-versions.json)" >> "$GITHUB_OUTPUT"
 
   # The native image (Dockerfile.native) of each PHP, on the official php
@@ -387,6 +388,17 @@ jobs:
           load: true
           tags: cairo-builder
           cache-from: type=gha,scope=static-${{ matrix.libc }}-${{ matrix.arch }}-php${{ needs.versions.outputs.newest }}
+      # cargo-audit is five minutes to compile and changes with its version
+      # alone. This leaves it in the build's cache for the next step: the one
+      # that main's last run compiled, or a new one.
+      - name: Build cargo-audit
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.libc == 'gnu' && 'Dockerfile.gnu' || 'Dockerfile.static' }}
+          target: cargo-audit
+          cache-from: type=gha,scope=cargo-audit-${{ matrix.libc }}-${{ matrix.arch }}
+          cache-to: ${{ env.WRITE_CACHE == 'true' && format('type=gha,scope=cargo-audit-{0}-{1}', matrix.libc, matrix.arch) || '' }}
       - name: Build the builder image with Rust
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -404,6 +416,44 @@ jobs:
           for image in cairo-builder cairo-builder-rust; do
             test "$(docker image inspect --format '{{index .Config.Labels "io.cairophp.cairo-build"}}' "$image")" = 2
           done
+      # Started as root (the image's own user, in the docker run form that
+      # cairo-build's header shows), the builder reads what the build made
+      # with the rights of the user builder: a build that left a process
+      # which puts a link to a file of root's alone at the binary's name
+      # (ext/leftover) writes nothing where -o says, and a build that left
+      # none writes its binary there, root's and 0755 (and the kit of a
+      # glibc build, 0644), in place of the file that was there. Here and not
+      # for each PHP of the static job: it is about cairo-build and the image's
+      # users, which are the same for all.
+      - name: The builder run as root copies out only what its user can read
+        run: |
+          app="$(mktemp -d)"
+          out="$(mktemp -d)"
+          cp -R test/testdata/ext/. "$app"
+          chmod 755 "$app"   # builder reads the app
+          for try in 1 2 3; do
+            if docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/leftover.lock -o /out/leftover 2> leftover.log; then
+              echo "the builder wrote what a build left at its binary's name" >&2
+              exit 1
+            fi
+            tail -3 leftover.log
+            if grep -q "leftover found no build" leftover.log; then
+              echo "ext/leftover found no build to stop: the step tried nothing" >&2
+              exit 1
+            fi
+            grep -q "cannot be read as the user builder: nothing was written to /out/leftover" leftover.log
+            test ! -e "$out/leftover"
+          done
+          # -o a directory: the binary is written there as cairo, in place
+          # of the file that is there, and a glibc build's kit beside it.
+          echo old > "$out/cairo"
+          docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/hello.lock -o /out
+          test "$(stat -c '%a %u' "$out/cairo")" = "755 0"
+          test "$("$out/cairo" php -r 'echo hello_world();')" = "hello 1"
+          if [ "${{ matrix.libc }}" = gnu ]; then
+            test "$(stat -c '%a %u' "$out/cairo-dev.tar.gz")" = "644 0"
+          fi
+          ls -l "$out"
       - name: What names no module is refused
         if: matrix.arch == 'amd64'
         run: |
@@ -484,7 +534,7 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
+        run: go test ./test -count=1 -v
 
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,
@@ -614,7 +664,7 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
+        run: go test ./test -count=1 -v
       # The builder of this PHP (its stage builder, from the layers above),
       # and the binary of test/testdata/ext/cairo.lock built by it the way
       # the cairo CLI builds one: one of PHP's own extensions, a PECL
@@ -655,43 +705,6 @@ jobs:
               fi
             done
             touch /work/probe && rm /work/probe'
-      # Started as root (the image's own user, in the docker run form that
-      # cairo-build's header shows), the builder reads what the build made
-      # with the rights of the user builder: a build that left a process
-      # which puts a link to a file of root's alone at the binary's name
-      # (ext/leftover) writes nothing where -o says, and a build that left
-      # none writes its binary there, root's and 0755 (and the kit of a
-      # glibc build, 0644), in place of the file that was there.
-      - name: The builder run as root copies out only what its user can read
-        if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
-        run: |
-          app="$(mktemp -d)"
-          out="$(mktemp -d)"
-          cp -R test/testdata/ext/. "$app"
-          chmod 755 "$app"   # builder reads the app
-          for try in 1 2 3; do
-            if docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/leftover.lock -o /out/leftover 2> leftover.log; then
-              echo "the builder wrote what a build left at its binary's name" >&2
-              exit 1
-            fi
-            tail -3 leftover.log
-            if grep -q "leftover found no build" leftover.log; then
-              echo "ext/leftover found no build to stop: the step tried nothing" >&2
-              exit 1
-            fi
-            grep -q "cannot be read as the user builder: nothing was written to /out/leftover" leftover.log
-            test ! -e "$out/leftover"
-          done
-          # -o a directory: the binary is written there as cairo, in place
-          # of the file that is there, and a glibc build's kit beside it.
-          echo old > "$out/cairo"
-          docker run --rm -v "$app:/app:ro" -v "$out:/out" cairo-builder --extensions /app/hello.lock -o /out
-          test "$(stat -c '%a %u' "$out/cairo")" = "755 0"
-          test "$("$out/cairo" php -r 'echo hello_world();')" = "hello 1"
-          if [ "${{ matrix.libc }}" = gnu ]; then
-            test "$(stat -c '%a %u' "$out/cairo-dev.tar.gz")" = "644 0"
-          fi
-          ls -l "$out"
       - name: Build a binary with extensions
         id: extensions
         if: ${{ !cancelled() && steps.builder.outcome == 'success' }}
@@ -768,7 +781,7 @@ jobs:
           PART: "^Test(HTTPRouteAnswersFromPHP|OneThreadServesThousand|OffloadKeeps|Hooked|PDOPgsql|GRPCUnaryFromPHP|TLSThroughGo|StaticBinary|StaticMemmove|PHPBuildHas|Classic|Isolated|Plain|Reload|TimeSlice|NonBlocking|SharedPhpredis|PHPCLI|World|ServerCode|Opcache|Transaction)"
         run: |
           if [ -n "$WHOLE" ]; then
-            go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
+            go test ./test -count=1 -v
           else
             go test ./test -count=1 -v -run "$PART"
           fi

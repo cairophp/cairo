@@ -104,6 +104,10 @@ namespace Cairo\Internal {
             }
             if ($out->stream !== null) {
                 $out->stream->write($output);
+                // One without a body can stand for the stream (Adapter::fromSymfony()).
+                if ($response !== null && !($response instanceof Http\Response && $response->body === '')) {
+                    \cairo_log('cairo: the Response of a handler was not sent: its answer had begun with what it wrote before (flush(), or a large output)');
+                }
                 return new Http\Response();
             }
             if ($response !== null) {

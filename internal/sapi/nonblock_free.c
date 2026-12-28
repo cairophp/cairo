@@ -324,18 +324,26 @@ static zend_object *first_object(nb_wrap *w, zend_class_entry *ce)
 		pthread_mutex_unlock(&first);
 		return NULL;
 	}
-	zend_object *obj = w->orig.create(ce);
+	zend_object *obj = NULL;
 	OWN_OBJ(second);
 	uint8_t made = NB_IN_PLACE;
-	if (obj != NULL && EG(exception) == NULL && frees_itself(obj)) {
-		const zend_object_handlers *theirs = obj->handlers;
-		wrap_handlers(theirs, w);
-		obj_new(&second, made_by, w, ce);
-		if (obj_of(&second) != NULL && obj_of(&second)->handlers == theirs && theirs->free_obj != nb_free && own_copy(w, theirs)) {
-			obj->handlers = libc_in(w->own);
-			made = NB_OWN_COPY;
+	zend_try {
+		obj = w->orig.create(ce);
+		if (obj != NULL && EG(exception) == NULL && frees_itself(obj)) {
+			const zend_object_handlers *theirs = obj->handlers;
+			wrap_handlers(theirs, w);
+			obj_new(&second, made_by, w, ce);
+			if (obj_of(&second) != NULL && obj_of(&second)->handlers == theirs && theirs->free_obj != nb_free && own_copy(w, theirs)) {
+				obj->handlers = libc_in(w->own);
+				made = NB_OWN_COPY;
+			}
 		}
-	}
+	} zend_catch {
+		// The extension ran out of memory: PHP's jump would leave every
+		// other thread waiting for the lock. The next object is the first.
+		pthread_mutex_unlock(&first);
+		zend_bailout();
+	} zend_end_try();
 	if (obj != NULL) {
 		__atomic_store_n(&w->made, made, __ATOMIC_RELEASE);
 	}

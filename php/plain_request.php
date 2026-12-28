@@ -41,7 +41,7 @@ namespace Cairo\Internal {
                 return;
             }
             self::$loaded = true;
-            $info = json_decode(\cairo_info(), true, 512, JSON_THROW_ON_ERROR);
+            $info = \cairo_info();
             require_once __DIR__ . '/loader.php';
             load($info);
             autoload($info);

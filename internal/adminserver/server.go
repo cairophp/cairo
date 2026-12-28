@@ -29,7 +29,6 @@ type Runtime interface {
 
 // Server is the API on its socket.
 type Server struct {
-	path string
 	http *http.Server
 	ln   net.Listener
 }
@@ -48,7 +47,7 @@ func Listen(path string, rt Runtime, logs *Logs, log *slog.Logger) (*Server, err
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) { rt.Drain(); act(w, nil) })
 	mux.HandleFunc("POST /v1/stop", func(w http.ResponseWriter, _ *http.Request) { act(w, nil); go rt.Stop() })
 	mux.HandleFunc("GET /v1/logs", logs.serve)
-	s := &Server{path: path, ln: ln, http: &http.Server{
+	s := &Server{ln: ln, http: &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
@@ -61,12 +60,12 @@ func Listen(path string, rt Runtime, logs *Logs, log *slog.Logger) (*Server, err
 	return s, nil
 }
 
-// Close stops serving and removes the socket.
+// Close stops serving, which removes the socket at once: by the time the last
+// client has left, another server's can be at the path.
 func (s *Server) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = s.http.Shutdown(ctx)
-	_ = os.Remove(s.path)
 }
 
 // listen makes the socket in a directory that is the user's alone, which is

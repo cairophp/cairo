@@ -239,8 +239,9 @@ type tlsSession struct {
 	conn     *tls.Conn
 	local    *net.UnixConn
 	stopping atomic.Bool
-	upDone   chan error // the PHP -> TLS pump handed over (nil) or failed
-	downDone chan error // the TLS -> PHP pump ended (nil: close_notify or EOF)
+	upDone   chan error    // the PHP -> TLS pump handed over (nil) or failed
+	downDone chan error    // the TLS -> PHP pump ended (nil: close_notify or EOF)
+	ended    chan struct{} // closed once all that PHP wrote was sent, or could not be (FinishTLS)
 }
 
 type tlsKey struct{ dev, ino uint64 }
@@ -284,7 +285,7 @@ func tlsPair(conn *tls.Conn) (int, error) {
 		conn.Close()
 		return -1, err
 	}
-	s := &tlsSession{key: key, conn: conn, local: local.(*net.UnixConn), upDone: make(chan error, 1), downDone: make(chan error, 1)}
+	s := &tlsSession{key: key, conn: conn, local: local.(*net.UnixConn), upDone: make(chan error, 1), downDone: make(chan error, 1), ended: make(chan struct{})}
 	tlsSessions.Store(key, s)
 	go s.pump()
 	return fds[0], nil
@@ -319,9 +320,10 @@ func (s *tlsSession) pump() {
 		}
 	}
 	if !s.stopping.Load() {
-		tlsSessions.Delete(s.key)
 		_ = s.conn.Close()
 		_ = s.local.Close()
+		tlsSessions.CompareAndDelete(s.key, s)
+		close(s.ended)
 	} else {
 		s.upDone <- errors.New("the connection failed while TLS was being turned off")
 	}

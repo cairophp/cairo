@@ -11,6 +11,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -198,15 +199,12 @@ func Parse(path string, data []byte, lookup func(string) (string, bool)) (*File,
 }
 
 func (f *File) parse(data []byte, lookup func(string) (string, bool)) error {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf(" %w", err)
-	}
-	if len(doc.Content) == 0 {
-		return errors.New(" empty: write at least the line cairo: \"x.y\"")
+	doc, err := document(data)
+	if err != nil {
+		return err
 	}
 	from := map[*yaml.Node]string{}
-	if err := expand(&doc, lookup, from); err != nil {
+	if err := expand(doc, lookup, from); err != nil {
 		return err
 	}
 	d := decoder{lines: map[string]int{}, from: from, fromEnv: map[string]bool{}, budget: maxValues}
@@ -216,6 +214,30 @@ func (f *File) parse(data []byte, lookup func(string) (string, bool)) error {
 	f.lines, f.fromEnv = d.lines, d.fromEnv
 	f.resolve(filepath.Dir(f.Path))
 	return f.check()
+}
+
+// document is the one document of the file. What follows a second "---" would
+// be settings that nobody reads.
+func document(data []byte) (*yaml.Node, error) {
+	in := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := in.Decode(&doc); err != nil && err != io.EOF {
+		return nil, fmt.Errorf(" %w", err)
+	}
+	if len(doc.Content) == 0 {
+		return nil, errors.New(" empty: write at least the line cairo: \"x.y\"")
+	}
+	for {
+		var more yaml.Node
+		switch err := in.Decode(&more); {
+		case err == io.EOF:
+			return &doc, nil
+		case err != nil:
+			return nil, fmt.Errorf(" %w", err)
+		case len(more.Content) > 0 && !isNull(more.Content[0]):
+			return nil, fmt.Errorf("%d: a second document: write all settings in one, with no --- between them", more.Content[0].Line)
+		}
+	}
 }
 
 // Line is the line that sets key ("limits.max_requests", "http[0].listen"),

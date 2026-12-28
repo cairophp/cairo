@@ -302,6 +302,20 @@ change the PHP API; patch versions do not.
   its handler returns as before, and anything that asks the context gets
   what it got. Measured in a server under load: 2.5 µs of a Symfony page's
   request before and 1.2 now.
+- **The servers of an app stop together.** On SIGTERM, and before a
+  restart, every server of a declaration stops taking connections at once,
+  and each has the whole `--grace` for the requests it has. They stopped
+  one after another: the second took new requests while the first waited
+  for its last one, and a request that took all of the grace time left the
+  requests of the next server none. A request in flight that calls another
+  server of the same app over the network is refused from then on.
+- **A cached answer keeps to its own `Vary`.** An answer of a route with
+  `cache()` whose `Vary` names a request header that the route's `vary:`
+  does not list is no longer kept, nor shared with the requests that waited
+  for it: the cache's key does not have that header, so the first client's
+  language went to everybody. The log says once for each route which header
+  to add to `cache(vary: [...])`. `Accept-Encoding` counts only where PHP
+  encoded the body itself.
 
 ### Removed
 
@@ -693,6 +707,62 @@ change the PHP API; patch versions do not.
   `$file->contents()` reads the upload with PHP's file functions, under
   the setting, as before: move the upload first, or keep the uploads in a
   folder that the setting lists.
+- **`cairo serve`, `cairo php` and `cairo.yml`.**
+  - A SIGTERM that comes while a server is starting anew (`--watch`) stops
+    it. The new process never heard of it and served on.
+  - `--watch` takes a file that changed and changed back within 100 ms for
+    one that did not change. The server crashed.
+  - `cairo php -l` of a file that is not there ends with status 1, as
+    PHP's command line does, and not 255.
+  - The admin API's socket is removed as the server stops taking its
+    clients and not once more when the last one has left, which could
+    remove the socket of the server that had taken its place.
+  - In `cairo.yml`, a default can hold a name of its own
+    (`${LISTEN:-${HOST:-0.0.0.0}:8000}`): the value kept a `}` too many. A
+    second document (after `---`) is an error with its line, where its
+    settings were passed over without a word, and so is a `sample` of
+    `.nan`.
+- **The last bytes of a `tls://` stream are sent before the process ends.**
+  A script of `cairo php`, or a server that stops, that wrote to a TLS
+  stream and closed it could end before Go had sent all of it: 2 MB to a
+  peer that reads slowly arrived cut off, with no error. The process now
+  waits for the streams that PHP closed, for 30 s at most.
+- **Work after an answer ends with its PHP thread.** What code waits for in
+  Go after the answer, or under `withoutCancel()` (a channel or a lock that
+  the threads share), had nothing that ended it when the thread died:
+  a `recv()` that nobody was left to hear took the channel's next message,
+  which was then lost.
+- **A pool's place goes to whoever waited the longest.** When a connection
+  of a `Cairo\Pool` was dropped, the longest waiting fiber was woken for its
+  place, and another that asked before it ran took it: the first waited
+  again, now behind all the others, up to its `acquireTimeout`.
+- **A PHP thread that runs out of memory as it makes the first object of a
+  listed extension's class keeps no lock.** Every other thread that made one
+  of that class waited for it for ever.
+- **`$app->detectLeaks()` on an app with a class that cannot be used.** A
+  static property whose value names a class or a constant that the app does
+  not have (of a package that is not installed) threw into the server after
+  the request, which ended the PHP thread. The detector leaves such a
+  property out.
+- **Smaller ones.**
+  - A server file whose path is not UTF-8 starts.
+  - The requests that wait for a PHP thread in isolated and classic mode
+    count in the metric `cairo_php_requests_in_flight` and in the admin
+    API's `in_flight`, as in fiber mode.
+  - A reload that meets an offload thread whose job ends it with a fatal
+    error logs one thread that stopped unexpectedly, and not a second one.
+  - The slow request log has the waits of `Cairo\Net` and of named channels
+    and locks under `connect`, `socket` and `wait`, which were `other`.
+  - A `Response` that a handler returns after it began to stream is not
+    sent, as before; the log now says so.
+  - A gRPC call whose PHP thread died ends with INTERNAL and "internal
+    error", and the log has the rest.
+  - `slowRequests()`, `heavyRoutes()`, `detectBlocking()` and `tracing()`
+    refuse a number that is none (`NAN`, `INF`), and `maxMemory()` a size of
+    more bytes than PHP can count, where they are called. The server failed
+    later, with an error that did not name the setting.
+  - On musl, `sendmsg()` and `recvmsg()` of an extension's library with
+    unset padding in its message's header work, as with libc's own.
 - **A folder's scripts have the time `php.ini` gives them under
   `open_basedir` too.** A folder or a file that is served with no
   declaration ends a script at php.ini's `max_execution_time`. The server

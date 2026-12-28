@@ -90,16 +90,16 @@ func TestAServerNamesTheDisabledFunctionsItsOwnPHPCalls(t *testing.T) {
 	t.Run("before a start that fails for one", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, cairoBin, "serve", app, "--threads", "1", "--offload-threads", "1", "--php-ini", ini(t, "json_decode"))
+		cmd := exec.CommandContext(ctx, cairoBin, "serve", app, "--threads", "1", "--offload-threads", "1", "--php-ini", ini(t, "json_encode"))
 		cmd.Env = append(os.Environ(), "CAIRO_HTTP="+freeAddr(), "TMPDIR="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		logs := string(out)
 		if err == nil || ctx.Err() != nil {
-			t.Fatalf("a server without json_decode(): %v, want a start that fails\n%s", err, logs)
+			t.Fatalf("a server without json_encode(): %v, want a start that fails\n%s", err, logs)
 		}
-		said, failed := strings.Index(logs, "function=json_decode"), strings.Index(logs, "PHP Fatal error")
-		if got := warnedOf(t, logs); len(got) != 1 || got["json_decode"] == "" || failed < 0 || said > failed {
-			t.Errorf("the server named %q, want json_decode() and who calls it before PHP's error\n%s", got, logs)
+		said, failed := strings.Index(logs, "function=json_encode"), strings.Index(logs, "PHP Fatal error")
+		if got := warnedOf(t, logs); len(got) != 1 || got["json_encode"] == "" || failed < 0 || said > failed {
+			t.Errorf("the server named %q, want json_encode() and who calls it before PHP's error\n%s", got, logs)
 		}
 	})
 

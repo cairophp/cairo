@@ -163,8 +163,8 @@ namespace Cairo {
         public function detectBlocking(float $seconds = 0.1): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('detectBlocking must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('detectBlocking must be a number of seconds, 0 or more');
             }
             $this->detectBlocking = $seconds;
             return $this;
@@ -255,8 +255,8 @@ namespace Cairo {
         public function slowRequests(float $seconds = 1.0): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('slowRequests must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('slowRequests must be a number of seconds, 0 or more');
             }
             $this->slowRequests = $seconds;
             return $this;
@@ -278,8 +278,8 @@ namespace Cairo {
         public function heavyRoutes(float $seconds = 0.05): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('heavyRoutes must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('heavyRoutes must be a number of seconds, 0 or more');
             }
             $this->heavyRoutes = $seconds;
             return $this;
@@ -308,7 +308,7 @@ namespace Cairo {
         public function tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static
         {
             $this->own(__FUNCTION__);
-            if ($sample !== null && ($sample < 0 || $sample > 1)) {
+            if ($sample !== null && ($sample < 0 || $sample > 1 || \is_nan($sample))) {
                 throw new \InvalidArgumentException('tracing: sample must be between 0 and 1');
             }
             $this->tracing = ['on' => true, 'service' => $service ?? '', 'endpoint' => $endpoint ?? '', 'sample' => $sample];
@@ -446,7 +446,7 @@ namespace Cairo {
         /** The name of an entry of nonBlocking() or blocking(), as the list has it. */
         private static function entry(string $method, mixed $name): string
         {
-            if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
+            if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/D', $name) !== 1) {
                 throw new \InvalidArgumentException($method . '(): not an extension name: ' . \var_export($name, true));
             }
             return \strtolower($name);

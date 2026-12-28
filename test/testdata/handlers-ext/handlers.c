@@ -52,6 +52,16 @@ static zend_object *rewritten_new(zend_class_entry *ce)
 	return &r->std;
 }
 
+// An extension that finds no memory for the first object of the process.
+static zend_object *failing_new(zend_class_entry *ce)
+{
+	static atomic_bool failed;
+	if (!atomic_exchange(&failed, true)) {
+		zend_error_noreturn(E_ERROR, "no memory for this object, says a test");
+	}
+	return rewritten_new(ce);
+}
+
 // handlers_counts(): array{made: int, freed: int}, of the process.
 PHP_FUNCTION(handlers_counts)
 {
@@ -86,6 +96,8 @@ static PHP_MINIT_FUNCTION(handlers)
 	INIT_CLASS_ENTRY(ce, "HandlersRewritten", rewritten_methods);
 	rewritten_ce = zend_register_internal_class(&ce);
 	rewritten_ce->create_object = rewritten_new;
+	INIT_CLASS_ENTRY(ce, "HandlersFailing", NULL);
+	zend_register_internal_class(&ce)->create_object = failing_new;
 	return SUCCESS;
 }
 

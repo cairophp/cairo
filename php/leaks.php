@@ -22,7 +22,7 @@ namespace Cairo\Internal {
         /** What a value that was never set reads as: setting it is not a change. */
         private const UNSET = ['N' => true, 'L0' => true, 'u' => true];
 
-        /** @var list<array{\ReflectionProperty, string}> declared, unregistered statics and their names */
+        /** @var array<int, array{\ReflectionProperty, string}> declared, unregistered statics and their names */
         private static array $statics = [];
         /** Classes looked at so far, in get_declared_classes() order. */
         private static int $classes = 0;
@@ -51,13 +51,21 @@ namespace Cairo\Internal {
         {
             self::discover();
             $leaked = [];
-            foreach (self::$statics as [$property, $name]) {
+            foreach (self::$statics as $i => [$property, $name]) {
                 $budget = self::BUDGET;
                 $now = [];
-                if ($property->isInitialized()) {
-                    self::read($property->getValue(), '', self::DEPTH, $budget, $now);
-                } else {
-                    $now[''] = 'u';
+                try {
+                    if ($property->isInitialized()) {
+                        self::read($property->getValue(), '', self::DEPTH, $budget, $now);
+                    } else {
+                        $now[''] = 'u';
+                    }
+                } catch (\Throwable) {
+                    // Its declared value names what this app does not have (a
+                    // class of a package that is not installed), which PHP
+                    // finds out at the first use of the class: here.
+                    unset(self::$statics[$i]);
+                    continue;
                 }
                 if (isset(self::$last[$name]) && self::changed(self::$last[$name], $now)) {
                     if (isset(self::$changedOnce[$name])) {

@@ -37,6 +37,12 @@ $http->get('/pairs', function (Request $req): Response {
     return Response::json(handlers_counts());
 });
 
+// An object of the class whose first object is a fatal error.
+$http->get('/failing', function (): Response {
+    new HandlersFailing();
+    return Response::text('made');
+});
+
 $http->get('/counts', fn (): Response => Response::json(handlers_counts()));
 
 return $app;

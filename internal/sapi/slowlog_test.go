@@ -11,6 +11,8 @@ func TestOpKind(t *testing.T) {
 		"dial": waitConnect, "lookup": waitConnect, "starttls": waitConnect,
 		"sleep": waitSleep, "park": waitChannel, "offload": waitOffload,
 		"grpc.call": waitGRPC, "cache.purge": waitOther,
+		"net.dial": waitConnect, "net.lookup": waitConnect, "net.read": waitSocket,
+		"sync.chan.recv": waitChannel, "sync.lock.acquire": waitChannel,
 	} {
 		if got := opKind(op); got != want {
 			t.Errorf("opKind(%q) = %s, want %s", op, waitKindNames[got], waitKindNames[want])

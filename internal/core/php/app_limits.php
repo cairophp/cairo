@@ -140,12 +140,16 @@ namespace Cairo {
             if (!preg_match('/^\s*(\d+)\s*([KMG]?)B?\s*$/i', $size, $m)) {
                 throw new \InvalidArgumentException("invalid memory size '$size'; use bytes or a number with K, M or G");
             }
-            return (int) $m[1] * match (strtoupper($m[2])) {
+            $bytes = (int) $m[1] * match (strtoupper($m[2])) {
                 'K' => 1024,
                 'M' => 1024 ** 2,
                 'G' => 1024 ** 3,
                 default => 1,
             };
+            if (!is_int($bytes)) {
+                throw new \InvalidArgumentException("the memory size '$size' is more than a number of bytes can be");
+            }
+            return $bytes;
         }
 
         /**

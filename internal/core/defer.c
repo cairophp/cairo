@@ -29,6 +29,7 @@
 #endif
 #include <zend_compile.h>
 #include <zend_exceptions.h>
+#include <zend_fibers.h>
 #include <zend_language_scanner.h>
 
 #include "defer.h"
@@ -203,7 +204,7 @@ static void walk_special(source *in, zend_ast *ast, uint32_t function)
 		case ZEND_AST_CLASS:
 			function = 0;
 			break;
-#if PHP_VERSION_ID >= 80500
+#if PHP_VERSION_ID >= 80600  // before, f(...) with nothing beside the dots
 		case ZEND_AST_CALLABLE_CONVERT:
 			walk(in, &((zend_ast_fcc *)ast)->args, function);
 			return;
@@ -337,12 +338,41 @@ static void log_failure(zval *failure)
 	php_log_err(ZSTR_VAL(text_of(&line)->s));
 }
 
-PHP_FUNCTION(cairo_run_deferred)
+// PHP before 8.4 lets no fiber switch while a destructor runs, because its
+// collector calls destructors with its buffer half done, and a deferred call
+// may wait. The block is a count of the thread, one for each destructor that
+// is under way, and the one of a Deferred that went with its function guards
+// nothing: it is lifted while the calls run. Every fiber that waits in one
+// has lifted its own, so the count is right for the others meanwhile. It
+// stays where PHP's collector or the end of the request runs the destructor
+// (others still hold the object then: more than the two counts that PHP has
+// on one that nobody holds) and where the function itself runs under another
+// destructor: there a wait is refused, as in any destructor. After a fatal
+// error nobody puts it back, as if the error had come in the function.
+static bool lift_block(const zend_execute_data *caller)
 {
-	zval *calls;
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_ARRAY_EX2(calls, 0, 1, 1)
-	ZEND_PARSE_PARAMETERS_END();
+#if PHP_VERSION_ID < 80400
+	if (caller == NULL || Z_TYPE(caller->This) != IS_OBJECT || !zend_fiber_switch_blocked()) {
+		return false;
+	}
+	const zend_object *deferred = Z_OBJ(caller->This);
+	if (caller->func != deferred->ce->destructor || !(OBJ_FLAGS(deferred) & IS_OBJ_DESTRUCTOR_CALLED)
+		|| GC_REFCOUNT(deferred) != 2) {
+		return false;
+	}
+	zend_fiber_switch_unblock();
+	if (!zend_fiber_switch_blocked()) {
+		return true;
+	}
+	zend_fiber_switch_block();
+#else
+	(void)caller;
+#endif
+	return false;
+}
+
+static void run_all(const zval *calls)
+{
 	bool stopped = cairo_unwinding(), exits = false, ends = false;
 	OWN_VAL(failure);
 	for (uint32_t n = zend_hash_num_elements(Z_ARRVAL_P(calls)); n-- > 0;) {
@@ -383,5 +413,18 @@ PHP_FUNCTION(cairo_run_deferred)
 		zend_throw_unwind_exit();
 	} else if (ends) {
 		zend_throw_graceful_exit();
+	}
+}
+
+PHP_FUNCTION(cairo_run_deferred)
+{
+	zval *calls;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_ARRAY_EX2(calls, 0, 1, 1)
+	ZEND_PARSE_PARAMETERS_END();
+	bool lifted = lift_block(EX(prev_execute_data));
+	run_all(calls);
+	if (lifted) {
+		zend_fiber_switch_block();
 	}
 }

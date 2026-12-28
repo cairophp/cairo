@@ -41,6 +41,25 @@ func TestDeferRunsWhenItsFunctionEnds(t *testing.T) {
 	}
 }
 
+// A deferred call runs in a destructor, where PHP before 8.4 refuses every
+// wait because of its collector. It waits all the same, with the collector at
+// work in other tasks meanwhile, and is refused only where the collector runs
+// it itself, or before 8.4 where the function runs under a destructor.
+func TestADeferredCallThatWaitsAndTheCollector(t *testing.T) {
+	under := "waited"
+	if phpVersionID(t) < 80400 {
+		under = "refused"
+	}
+	want := `collected while others waited: 400 of 400 right
+run by the collector: left, refused, ran
+under a destructor: ` + under + `, ran
+after it: waited
+`
+	if got := runCLI(t, cliRun{args: []string{"php", "testdata/defer/collector.php"}}); got.status != 0 || got.stdout != want {
+		t.Errorf("status %d, stdout:\n%s\nwant:\n%s\nstderr: %s", got.status, got.stdout, want, got.stderr)
+	}
+}
+
 // Only a call of Cairo\defer is Cairo's, by the imports and the namespace
 // it is written in: another library's function of that name is left alone.
 func TestDeferIsCairosByItsName(t *testing.T) {

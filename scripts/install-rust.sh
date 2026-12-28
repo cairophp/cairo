@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # Installs Rust into the builder image, for an app's library in Rust
 # (cairo-build --with-rust): the compiler, cargo and the standard library
-# of this machine, from Rust's own release, and cargo-audit, which looks up
-# the crates of a Cargo.lock among the known vulnerabilities.
+# of this machine, from Rust's own release.
 #
 #   scripts/install-rust.sh [prefix]     (default: /usr/local)
 #
 # The release is pinned as the C libraries of scripts/build-static.sh are,
 # with the SHA-256 of each archive: another version needs its own four.
-# cargo-audit is built from the lock file of its release.
 set -euo pipefail
 
 RUST_VERSION=1.100.1
-CARGO_AUDIT_VERSION=0.23.0
 PREFIX="${1:-/usr/local}"
 
 libc=musl
@@ -34,9 +31,4 @@ sum="$(sha256sum "$work/$name.tar.xz" | cut -d' ' -f1)"
 [ "$sum" = "$sha256" ] || { echo "$name.tar.xz has SHA-256 $sum, expected $sha256" >&2; exit 1; }
 tar -xf "$work/$name.tar.xz" -C "$work"
 "$work/$name/install.sh" --prefix="$PREFIX" --components="rustc,cargo,rust-std-$target" --disable-ldconfig
-
-# cargo runs the rustc that is first in the path.
-export PATH="$PREFIX/bin:$PATH"
-cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION" --root "$PREFIX" --target-dir "$work/audit"
-rustc --version
-cargo audit --version
+"$PREFIX/bin/rustc" --version

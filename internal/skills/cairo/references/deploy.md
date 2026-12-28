@@ -277,7 +277,7 @@ overlaps waits (each task its own connection).
 - [ ] `metrics()`/`health()` on a private address; gRPC `reflection()` off on public ports.
 - [ ] Threads sized for the mode; `memory_limit` × threads fits the machine.
 - [ ] `maxRequests()`/`maxMemory()` if anything leaks.
-- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production.
+- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production; `cairo serve --race` in CI only.
 - [ ] Secrets from the environment; `display_errors` off.
 - [ ] A supervisor restarts the process (one process, many threads; a C crash takes all).
 - [ ] Stop timeout ≥ drain + grace; `--drain` behind a load balancer.

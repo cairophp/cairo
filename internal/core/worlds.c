@@ -30,6 +30,7 @@
 #include <zend_fibers.h>
 #include <zend_observer.h>
 
+#include "extension.h"
 #include "fiber_local.h"
 #include "fibers.h"
 #include "switch_guard.h"

@@ -578,6 +578,11 @@ bool cairo_local_has(const zval *slot)
 	return false;
 }
 
+bool cairo_static_is_shared(const zval *slot)
+{
+	return !cairo_local_has(slot);
+}
+
 // Whether no request has a store: a slot or a setting that came later
 // would be missing in the stores there are. That is a request under way,
 // one that ended and whose task still runs, and one whose values are being

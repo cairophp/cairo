@@ -27,6 +27,7 @@ typedef struct cairo_fiber_data {
 	void *local;              // fiber_local.c: its request's store, or NULL
 	void *output;             // fiber_output.c: the output buffers it left open, or NULL
 	zend_long request;        // fiber_local.c: the request it runs for, 0 for none
+	uint64_t task;            // fibers.c: the number of the binding, which the thread gives once (cairo_running_task())
 	cairo_fiber_state state;  // cairo.c
 	struct cairo_fiber_data *orphan;  // fibers.c: the next whose fiber was destroyed while bound
 } cairo_fiber_data;

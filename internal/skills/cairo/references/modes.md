@@ -61,6 +61,10 @@ Tools for code you cannot change:
   static. See [concurrency.md](concurrency.md#request-state).
 - `$app->detectLeaks()` logs statics that a request changed (development
   only, it reads every static after each request).
+- `cairo serve --race` logs statics that two tasks race for, with the lines
+  that read, changed and wrote each (development and CI; the server exits
+  with status 66 when it found one). See
+  [concurrency.md](concurrency.md#finding-races).
 - `Cairo\World` gives each booted app its own statics (framework runtimes).
 - Or run the app in isolated mode.
 

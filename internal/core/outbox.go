@@ -29,45 +29,56 @@ func openOutbox() (*os.File, error) {
 func (e *Engine) collect(wake *os.File) {
 	var count [8]byte
 	for {
-		list := C.cairo_outbox_take()
-		if list == nil {
-			if C.cairo_outbox_wait() == 0 {
-				continue
-			}
-			// Waits as a goroutine, in Go's poller: a thread that queues a
-			// message meanwhile writes the descriptor.
-			if _, err := wake.Read(count[:]); err != nil {
-				return
-			}
+		if e.deliver() || C.cairo_outbox_wait() == 0 {
 			continue
 		}
-		// A message whose body is lent to its call leaves the list: the
-		// call frees it, perhaps before this loop reads the next one.
-		for m, link := list, &list; m != nil; {
-			next := m.next
-			t := e.table[int(m.tid)].Load()
-			lent := false
-			switch m.kind {
-			case C.CAIRO_MSG_ANSWER:
-				lent = t.answer(m)
-			case C.CAIRO_MSG_READY:
-				t.came.Store(true)
-				t.booted()
-			case C.CAIRO_MSG_EXIT:
-				t.refused.Store(m.id == C.CAIRO_START_REFUSED)
-				t.booted() // retire does not wait for a thread that ended before its loop
-				e.threadExited(t, int(m.id))
-				e.threadsWG.Done()
-			}
-			if lent {
-				*link = next
-			} else {
-				link = &m.next
-			}
-			m = next
+		// Waits as a goroutine, in Go's poller: a thread that queues a
+		// message meanwhile writes the descriptor.
+		if _, err := wake.Read(count[:]); err != nil {
+			return
 		}
-		C.cairo_msg_free(list)
 	}
+}
+
+// deliver takes what the threads have queued and hands each message on, and
+// reports whether there was any. The collecting goroutine calls it, and the
+// goroutine of a call that looks for its own answer (look.go): one of them
+// at a time, from the take to the last message, because a thread's end is
+// to come after its answers. What it does for a message waits for nothing.
+func (e *Engine) deliver() bool {
+	e.delivering.Lock()
+	defer e.delivering.Unlock()
+	list := C.cairo_outbox_take()
+	if list == nil {
+		return false
+	}
+	// A message whose body is lent to its call leaves the list: the
+	// call frees it, perhaps before this loop reads the next one.
+	for m, link := list, &list; m != nil; {
+		next := m.next
+		t := e.table[int(m.tid)].Load()
+		lent := false
+		switch m.kind {
+		case C.CAIRO_MSG_ANSWER:
+			lent = t.answer(m)
+		case C.CAIRO_MSG_READY:
+			t.came.Store(true)
+			t.booted()
+		case C.CAIRO_MSG_EXIT:
+			t.refused.Store(m.id == C.CAIRO_START_REFUSED)
+			t.booted() // retire does not wait for a thread that ended before its loop
+			e.threadExited(t, int(m.id))
+			e.threadsWG.Done()
+		}
+		if lent {
+			*link = next
+		} else {
+			link = &m.next
+		}
+		m = next
+	}
+	C.cairo_msg_free(list)
+	return true
 }
 
 // answer hands PHP's answer to a call that thread t took to the goroutine

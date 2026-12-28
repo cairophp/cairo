@@ -212,6 +212,7 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 		defer t.Stop()
 		limit = t.C
 	}
+	e.lookFor(c)
 	done, late := r.watch(ctx)
 	for {
 		select {

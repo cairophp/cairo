@@ -26,6 +26,20 @@ void cairo_msg_free(cairo_msg *list);
 // the meantime, and Go is to take it instead.
 int cairo_outbox_wait(void);
 
+// A goroutine that waits for an answer looks at the queue itself for a
+// moment (look.go). It first takes the place of the goroutine that waits on
+// the descriptor: 1 when that one waits and the place is the caller's, 0
+// when it is at work or another has its place. Until cairo_outbox_looked()
+// gives the place back, the caller takes what is queued: no thread writes
+// the descriptor meanwhile. A message that came just then wakes the
+// goroutine whose place it was.
+int cairo_outbox_look(void);
+void cairo_outbox_looked(void);
+
+// Where the queue begins: what is there is not NULL while a message waits.
+// For the goroutine that looks, which reads it with no call.
+const void *cairo_outbox_queue(void);
+
 // PHP thread tid has run server.php and come to its loop for the first time:
 // it takes requests from now on.
 void cairo_outbox_ready(int tid);

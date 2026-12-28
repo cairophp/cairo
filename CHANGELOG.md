@@ -160,6 +160,17 @@ change the PHP API; patch versions do not.
   gets the deadline's exception from the thread's next turn, a moment
   later than before.
 
+- **A request on a quiet server gets its answer without two thread
+  wake-ups.** A PHP thread queues its answer for one goroutine, which wakes
+  and hands it to the goroutine of the request, which wakes in turn. Where
+  a request is the only one in flight and the machine has two CPUs free,
+  its goroutine now takes what the threads queue itself for up to 50 µs
+  before it sleeps. On 4 CPUs a small page on one connection is answered
+  14,600 times a second where it was 10,000 (median 64 µs for 94, and
+  106 µs of CPU a request for 147), and 21,200 times for 18,700 on two
+  connections. From four connections on, on a page of 200 µs of PHP and on
+  a machine of one or two CPUs nothing looks and nothing changes.
+
 - **A sleep costs a third of what it did.** `Cairo\sleep()`, and PHP's own
   `sleep()` and `usleep()` in a fiber, asked the fiber's context in PHP
   for its request, whether it had ended and its deadline before the C

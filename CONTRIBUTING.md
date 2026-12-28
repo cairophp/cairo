@@ -35,7 +35,7 @@ With Docker and Go, and no PHP on your machine:
 
 ```sh
 make static     # dist/cairo; about 17 minutes the first time, seconds after that
-CAIRO_TEST_BIN=$PWD/dist/cairo CAIRO_TEST_STATIC=1 go test ./test -count=1 -timeout 20m
+CAIRO_TEST_BIN=$PWD/dist/cairo CAIRO_TEST_STATIC=1 go test ./test -count=1
 ```
 
 The database tests skip themselves when no database is named;

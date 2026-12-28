@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Cairo\Internal {
 
     use Cairo\Context;
+    use Cairo\Task;
 
     /** @internal */
     final class Deadlock
@@ -21,9 +22,10 @@ namespace Cairo\Internal {
          * throws Context\Deadlock.
          *
          * @param list<\Fiber> $fibers every one of the request
-         * @param list<Context> $contexts what those wait under that do not wait in await()
+         * @param list<Context> $contexts what those wait under
+         * @param list<Task> $tasks where all of them are in await(): what they wait for
          */
-        public static function end(array $fibers, array $contexts): void
+        public static function end(array $fibers, array $contexts, array $tasks): void
         {
             $request = 'a request';
             $places = [];
@@ -34,8 +36,8 @@ namespace Cairo\Internal {
                 $request = self::route($trace) ?? $request;
             }
             $shown = [];
-            foreach (array_slice($places, 0, self::PLACES) as $place => $tasks) {
-                $shown[] = $place . ($tasks > 1 ? " ($tasks tasks)" : '');
+            foreach (array_slice($places, 0, self::PLACES) as $place => $count) {
+                $shown[] = $place . ($count > 1 ? " ($count tasks)" : '');
             }
             $more = count($places) - count($shown);
             \cairo_log("cairo: deadlock: all tasks of $request are asleep, and nothing can wake them. They wait in "
@@ -43,6 +45,12 @@ namespace Cairo\Internal {
                 . '. Each wait throws Cairo\Context\Deadlock.');
             foreach ($contexts as $context) {
                 $context->deadlocked();
+            }
+            foreach ($tasks as $task) {   // no context ends an await(): each finds its task not done
+                foreach ($task->waiters as $waiter) {
+                    Scheduler::instance()->ready($waiter);
+                }
+                $task->waiters = [];
             }
         }
 

@@ -35,6 +35,24 @@ final class Shared
     public static ?Context $context = null;
     public static ?Context $cancelable = null;
     public static ?Task $task = null;
+    public static ?Channel $included = null;
+    public static ?Channel $nested = null;
+    public static ?Channel $template = null;
+    public static ?Channel $evaluated = null;
+    public static ?Channel $locks = null;
+}
+
+/** A view as template engines render one: a file with extracted variables. */
+final class Page
+{
+    /** @param array<string, mixed> $values */
+    public function render(array $values): string
+    {
+        extract($values);
+        ob_start();
+        include __DIR__ . '/page.php';
+        return (string) ob_get_clean();
+    }
 }
 
 /** Something of the app's that has a channel. */
@@ -97,6 +115,24 @@ $stuck = [
     },
     'select' => static fn (): mixed => select(['in' => new Channel(), 'out' => [new Channel(), 5]]),
     'await' => static fn (): mixed => await(async(fn () => (new Channel())->recv())),
+    'await-itself' => static function (): mixed {
+        $task = null;
+        $task = async(static function () use (&$task): mixed {
+            sleep(0.01);
+            return await($task);
+        });
+        return await($task);
+    },
+    'await-in-a-ring' => static function (): mixed {
+        $tasks = new ArrayObject();
+        foreach ([0, 1, 2] as $i) {
+            $tasks[$i] = async(static function () use ($tasks, $i): mixed {
+                sleep(0.01);
+                return await($tasks[($i + 1) % 3]);
+            });
+        }
+        return await($tasks[0]);
+    },
     'all' => static fn (): mixed => await(all([async(fn () => (new Channel())->recv()), async(fn () => 1)])),
     'scope' => static fn (Context $ctx): mixed => $ctx->withCancel()->run(fn () => (new Channel())->recv()),
     'value' => static function (): mixed {
@@ -118,6 +154,26 @@ $stuck = [
         })();
         return array_sum(iterator_to_array($values));
     },
+    // A file that a function includes has that function's variables.
+    'include' => static function (): mixed {
+        $messages = new Channel();
+        return include __DIR__ . '/wait.php';
+    },
+    'include-in-include' => static function (): mixed {
+        $messages = new Channel();
+        return include __DIR__ . '/nested.php';
+    },
+    'include-in-a-generator' => static function (): int {
+        $values = (function (): Generator {
+            $messages = new Channel();
+            yield include __DIR__ . '/wait.php';
+        })();
+        return array_sum(iterator_to_array($values));
+    },
+    'eval' => static function (): mixed {
+        $messages = new Channel();
+        return eval('return $messages->recv();');
+    },
 ];
 
 $waits = [
@@ -127,6 +183,37 @@ $waits = [
         Context::set('messages', new Channel());
         Shared::$context = $ctx;
         return Context::get('messages')->recv();
+    },
+    'include' => static function (): mixed {
+        $messages = Shared::$included = new Channel();
+        return include __DIR__ . '/wait.php';
+    },
+    'include-in-include' => static function (): mixed {
+        $messages = Shared::$nested = new Channel();
+        return include __DIR__ . '/nested.php';
+    },
+    'template' => static function (): string {
+        return (new Page())->render(['messages' => Shared::$template = new Channel()]);
+    },
+    'eval' => static function (): mixed {
+        $messages = Shared::$evaluated = new Channel();
+        return eval('return $messages->recv();');
+    },
+    // The task of another request holds the lock that this one waits for,
+    // and nothing leads to the lock any more: it is unlocked as that task ends.
+    'lock' => static function (): string {
+        $lock = new Mutex();
+        Shared::$locks = new Channel(1);
+        Shared::$locks->send($lock);
+        sleep(0.3);   // /waits/lock-holder has it by now
+        $lock->lock();
+        return 'unlocked';
+    },
+    'lock-holder' => static function (): string {
+        sleep(0.1);
+        (static fn () => Shared::$locks->recv()->lock())();
+        sleep(4.0);
+        return 'held it';
     },
     'canceled' => static function (Context $ctx): string {
         try {
@@ -181,6 +268,16 @@ $unseen = [
     'named' => static fn (): mixed => Channel::named('nobody sends')->recv(),
 ];
 
+if (getenv('CAIRO_LOADER') !== false) {
+    // A class loader that is asked first and refuses what it does not know,
+    // with an exception or with the end of the script.
+    spl_autoload_register(static function (string $class): void {
+        if (str_starts_with($class, 'Cairo\\Internal\\Deadlock')) {
+            getenv('CAIRO_LOADER') === 'exit' ? exit(1) : throw new RuntimeException("no class $class");
+        }
+    }, prepend: true);
+}
+
 $app = new App();
 $app->threads(1)->concurrency(getenv('CAIRO_MODE') ?: 'fibers');
 $http = $app->http(getenv('CAIRO_HTTP') ?: '127.0.0.1:8080');
@@ -206,7 +303,9 @@ $http->get('/stuck-later', function (Request $req, Context $ctx): Response {
 });
 
 $http->get('/wake', function (): Response {
-    Shared::$channel?->send('sent by another request');
+    foreach ([Shared::$channel, Shared::$included, Shared::$nested, Shared::$template, Shared::$evaluated] as $channel) {
+        $channel?->send('sent by another request');
+    }
     Shared::$context?->run(fn () => Context::get('messages')->send('sent by another request'));
     Shared::$cancelable?->cancel();
     return Response::text('woken');

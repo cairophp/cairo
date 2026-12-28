@@ -79,6 +79,12 @@ zend_object *cairo_under_above(zend_object *context)
 	return Z_TYPE_P(parent) == IS_OBJECT ? Z_OBJ_P(parent) : NULL;
 }
 
+zend_long cairo_under_request(zend_object *context)
+{
+	const zval *request = readable(context) ? OBJ_PROP(context, at.request) : NULL;
+	return request != NULL && Z_TYPE_P(request) == IS_LONG ? Z_LVAL_P(request) : 0;
+}
+
 bool cairo_under_detached(zend_object *context)
 {
 	return readable(context) && Z_TYPE_P(OBJ_PROP(context, at.detached)) == IS_TRUE;

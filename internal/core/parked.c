@@ -46,6 +46,7 @@ typedef struct parked {
 	zend_object *context;         // what it waits under; the fiber's own frame holds it
 	int64_t at;                   // when its time is up, on the monotonic clock; INT64_MAX: never
 	const cairo_waited *waited;   // what for, where only another task can end the wait
+	zend_object *task;            // the one that a fiber in await() waits for, or NULL: nothing here wakes such a wait
 	bool listed;
 	bool behind;                  // of a fiber that gave way: it also ends when the thread has nothing else to run
 	struct parked *prev, *next;   // the other waits of its request
@@ -219,7 +220,9 @@ static void list(parked *p, group *g)
 
 static void unlist(parked *p)
 {
-	zend_hash_index_del(&waits, (zend_ulong)p->id);
+	if (p->task == NULL) {
+		zend_hash_index_del(&waits, (zend_ulong)p->id);
+	}
 	if (p->next != NULL) {
 		p->next->prev = p->prev;
 	}
@@ -333,7 +336,7 @@ static bool begin(parked *p)
 		room_for_timer();
 	}
 	group *g = group_of(p->request);
-	if (zend_hash_index_add_ptr(&waits, (zend_ulong)p->id, p) == NULL) {
+	if (p->task == NULL && zend_hash_index_add_ptr(&waits, (zend_ulong)p->id, p) == NULL) {
 		zend_throw_error(NULL, "cairo_park(): wait " ZEND_LONG_FMT " is taken", p->id);
 		return false;
 	}
@@ -363,6 +366,24 @@ void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int
 	end(&p);
 	if (began != 0) {
 		cairo_wait_ended(request, kind, began);
+	}
+}
+
+// What a fiber in await() waits for (deadlock.h).
+static void joined_on(cairo_look *look, void *task)
+{
+	cairo_deadlock_on(look, task);
+}
+
+void cairo_park_joined(zend_object *task, zend_object *context, zend_long request, zval *ret)
+{
+	OWN_OBJ(self);
+	cairo_waited waited = {.on = joined_on, .wait = task};
+	parked p = {.id = cairo_under_wait_id(), .request = request, .context = context, .at = INT64_MAX, .waited = &waited, .task = task};
+	if (begin(&p)) {
+		obj_share(&self, &p.fiber->std);
+		cairo_fiber_suspend_asked(ret);
+		end(&p);
 	}
 }
 
@@ -397,7 +418,7 @@ static bool deadlocked(const group *g, uint32_t count)
 	}
 	uint32_t i = 0;
 	for (const parked *p = g->first; p != NULL && i < count; p = p->next) {
-		libc_mem_at(fibers, i++) = (cairo_asleep){.fiber = p->fiber, .context = p->context, .waited = p->waited};
+		libc_mem_at(fibers, i++) = (cairo_asleep){.fiber = p->fiber, .context = p->context, .waited = p->waited, .task = p->task};
 	}
 	return cairo_deadlock(g->request, libc_mem_of(fibers), count);
 }
@@ -418,7 +439,7 @@ static int64_t look_into(group *g, uint32_t count, zend_long newest, int64_t now
 		g->pause = LOOK_EVERY;
 		g->due = now + LOOK_EVERY;
 	}
-	if (fibers.bound != count + fibers.joined) {
+	if (fibers.bound != count) {
 		return INT64_MAX;  // one of its fibers waits for something else, and runs again before this can change
 	}
 	if (g->due <= now) {
@@ -548,8 +569,8 @@ PHP_FUNCTION(cairo_parked)
 }
 
 // cairo_parked_under(int $request): array
-// The waits of request $request that go on: wait id => the context it is
-// under.
+// The waits of request $request that go on and that the end of a context
+// ends: wait id => the context it is under.
 PHP_FUNCTION(cairo_parked_under)
 {
 	zend_long request;
@@ -562,8 +583,10 @@ PHP_FUNCTION(cairo_parked_under)
 	}
 	array_init(return_value);
 	for (const parked *p = g->first; p != NULL; p = p->next) {
-		zval context;
-		ZVAL_OBJ_COPY(&context, p->context);
-		zend_hash_index_add_new(Z_ARRVAL_P(return_value), (zend_ulong)p->id, &context);
+		if (p->task == NULL) {
+			zval context;
+			ZVAL_OBJ_COPY(&context, p->context);
+			zend_hash_index_add_new(Z_ARRVAL_P(return_value), (zend_ulong)p->id, &context);
+		}
 	}
 }

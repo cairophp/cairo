@@ -295,6 +295,13 @@ static void waits_on(cairo_look *look, void *wait)
 	if (w->holder != NULL) {
 		cairo_deadlock_holds_object(look, w->holder);
 	}
+	// A task that ends with permits has them released, and needs no
+	// reference to the lock for it (cairo_semaphore_task_ended()).
+	for (uint32_t i = 0, count = list_count(&w->lock->holds); i < count; i++) {
+		if (list_at(&w->lock->holds, i).context != NULL) {
+			cairo_deadlock_given_back(look, &w->lock->std, list_at(&w->lock->holds, i).context);
+		}
+	}
 }
 
 static bool wait_for(semaphore *s, zval *this, zend_long n, zend_object **holder)

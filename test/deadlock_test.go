@@ -26,10 +26,18 @@ var stuckRequests = map[string][]string{
 	"select":    {`Cairo\select() at `},
 	"await":     {`Cairo\await() at `, `Cairo\Channel->recv() at `},
 	"all":       {`Cairo\await() at `, `Cairo\Channel->recv() at `},
-	"scope":     {`Cairo\Channel->recv() at `},
-	"value":     {`Cairo\Channel->recv() at `},
-	"object":    {`Cairo\Sync\WaitGroup->wait() at `, `(50 tasks)`},
-	"generator": {`Cairo\Channel->recv() at `},
+	// No task of these waits for anything but the end of another.
+	"await-itself":    {`Cairo\await() at `, `, Cairo\await() at `},
+	"await-in-a-ring": {`Cairo\await() at `, `(3 tasks)`},
+	"scope":           {`Cairo\Channel->recv() at `},
+	"value":           {`Cairo\Channel->recv() at `},
+	"object":          {`Cairo\Sync\WaitGroup->wait() at `, `(50 tasks)`},
+	"generator":       {`Cairo\Channel->recv() at `},
+	// The function that includes the file and the file have one set of variables.
+	"include":                {`Cairo\Channel->recv() at `, `wait.php:3`},
+	"include-in-include":     {`Cairo\Channel->recv() at `, `wait.php:3`},
+	"include-in-a-generator": {`Cairo\Channel->recv() at `, `wait.php:3`},
+	"eval":                   {`Cairo\Channel->recv() at `},
 }
 
 // deadlocks is the log's lines about a deadlock of the request to path.
@@ -69,7 +77,7 @@ func (s nonblockingServer) wantDeadlock(t *testing.T, name string, calls []strin
 }
 
 // A request whose tasks all wait for one another is ended with an error, in
-// each way they can, 15 such requests at once on one PHP thread.
+// each way they can, all of these at once on one PHP thread.
 func TestDeadlockIsReported(t *testing.T) {
 	s := serveOnOneThread(t, deadlockApp)
 	var all sync.WaitGroup
@@ -113,6 +121,20 @@ func TestDeadlockInIsolatedMode(t *testing.T) {
 	}
 }
 
+// The app's class loaders are not asked for what ends a stuck request: one
+// that throws or exits would end the thread, and every request on it.
+func TestDeadlockBesideAnAppsClassLoader(t *testing.T) {
+	for _, loader := range []string{"throw", "exit"} {
+		t.Run(loader, func(t *testing.T) {
+			s := serveOnOneThread(t, deadlockApp, "CAIRO_LOADER="+loader)
+			s.wantDeadlock(t, "recv", stuckRequests["recv"])
+			if strings.Contains(s.logs.String(), "php thread stopped") {
+				t.Errorf("the thread was replaced:\n%s", s.logs.String())
+			}
+		})
+	}
+}
+
 // A request that something can still wake waits on: another request that has
 // what it waits for, a limit of its own, a task that sleeps.
 func TestDeadlockIsNotReportedWhereSomethingCanWake(t *testing.T) {
@@ -127,6 +149,13 @@ func TestDeadlockIsNotReportedWhereSomethingCanWake(t *testing.T) {
 		"/waits/sleeper":      `"late"`,
 		"/waits/task":         `"the task of another request"`,
 		"/waits/other-task":   `"the task of another request"`,
+
+		"/waits/include":            `"sent by another request"`,
+		"/waits/include-in-include": `"sent by another request"`,
+		"/waits/template":           `"<p>sent by another request<\/p>"`,
+		"/waits/eval":               `"sent by another request"`,
+		"/waits/lock":               `"unlocked"`,
+		"/waits/lock-holder":        `"held it"`,
 	} {
 		all.Go(func() {
 			if status, got := s.answer(t, path); status != 200 || got != want {

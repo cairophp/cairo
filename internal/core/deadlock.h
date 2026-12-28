@@ -32,6 +32,11 @@ void cairo_deadlock_on(cairo_look *look, zend_object *thing);
 void cairo_deadlock_holds(cairo_look *look, const zval *value);
 void cairo_deadlock_holds_object(cairo_look *look, zend_object *object);
 
+// The end of the task whose context is holder gives thing back to those that
+// wait for it, whoever has a reference to it by then: a lock that the task
+// holds.
+void cairo_deadlock_given_back(cairo_look *look, zend_object *thing, zend_object *holder);
+
 // on() of a wait for one object that its C code holds no count of: a
 // channel's, a lock's.
 void cairo_deadlock_on_object(cairo_look *look, void *object);
@@ -41,6 +46,7 @@ typedef struct {
 	zend_fiber *fiber;
 	zend_object *context;
 	const cairo_waited *waited;
+	zend_object *task;  // the one it waits for in await(), NULL in any other wait
 } cairo_asleep;
 
 // Until when a wait under context goes on that has no limit of its own: its
@@ -49,9 +55,8 @@ typedef struct {
 int64_t cairo_deadlock_limit(zend_object *context);
 
 // Ends the waits of request with an error where nothing can wake one of its
-// fibers any more, and says whether it did. All of its fibers sleep: the
-// `count` that are given, and the others in await(). What it does is
-// certain: see deadlock.c.
+// fibers any more, and says whether it did. All of its fibers sleep, and are
+// the `count` that are given. What it does is certain: see deadlock.c.
 bool cairo_deadlock(zend_long request, const cairo_asleep *fibers, size_t count);
 
 #endif

@@ -31,6 +31,13 @@ int64_t cairo_parked_tick(int64_t now);
 // when there is no fiber to park.
 void cairo_park_fiber(zend_long id, zend_object *context, zend_long request, int64_t at, int kind, const cairo_waited *waited);
 
+// The wait of the running fiber for task to end (await()), which a fiber of
+// request, bound to context, makes: it goes on when something resumes it,
+// with *ret what that is, and neither its time nor the end of a context
+// wakes it. It is known here for cairo_parked_look() alone. With an exception
+// thrown where the fiber may not suspend.
+void cairo_park_joined(zend_object *task, zend_object *context, zend_long request, zval *ret);
+
 // Looks for a request whose tasks are all asleep with nothing left that
 // could wake one, and ends it (deadlock.h). The loop asks at each turn, with
 // its reading of the clock, and is told in how many nanoseconds to ask

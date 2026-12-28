@@ -78,3 +78,23 @@ namespace Cairo {
         }
     }
 }
+
+namespace Cairo\Internal {
+
+    /**
+     * What the thread's loop calls when nothing can wake a request
+     * (deadlock.c), outside every request: a function, and here, where it is
+     * loaded, because a class that is not loaded yet is asked of the app's
+     * class loaders first, and what one of those throws would end the thread.
+     *
+     * @internal
+     * @param list<\Fiber> $fibers
+     * @param list<\Cairo\Context> $contexts
+     * @param list<\Cairo\Task> $tasks
+     */
+    function deadlock(array $fibers, array $contexts, array $tasks): void
+    {
+        Runtime::loadOnUse('deadlock.php');
+        Deadlock::end($fibers, $contexts, $tasks);
+    }
+}

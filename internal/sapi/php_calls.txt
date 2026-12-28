@@ -12,6 +12,7 @@ array_map	Cairo\App, Cairo\Grpc\Client, Cairo\Grpc\Server, Cairo\Http\Request, C
 array_merge	Cairo\Internal\Superglobals
 array_pad	Cairo\Internal\HttpOutput
 array_pop	Cairo\Context, Cairo\Pool
+array_push	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks
 array_unique	internal/core/php/runtime.php
@@ -61,7 +62,9 @@ cairo_nonblocking	php/nonblocking.php
 cairo_offload_done	Cairo\Internal\OffloadWorker
 cairo_offload_send	Cairo\Internal\Jobs
 cairo_op_cancel	Cairo\Context
-cairo_output_drop	Cairo\Internal\OffloadWorker
+cairo_output_drop	Cairo\Internal\HttpOutput, Cairo\Internal\OffloadWorker
+cairo_output_end	Cairo\Http\Adapter, Cairo\Internal\HttpOutput
+cairo_owner	Cairo\Grpc\Client, Cairo\Net\Listener, php/net.php
 cairo_park	Cairo\Internal\Waits
 cairo_parked	Cairo\Context, Cairo\Internal\Scheduler
 cairo_parked_under	Cairo\Internal\Waits
@@ -164,10 +167,8 @@ method_exists	Cairo\App, Cairo\Grpc\Stream, Cairo\Http\Adapter, Cairo\Internal\G
 microtime	Cairo\Context, Cairo\Internal\Superglobals, Cairo\Pool
 min	Cairo\Context, Cairo\Http\Server, Cairo\Internal\Waits, internal/core/php/async.php
 move_uploaded_file	Cairo\Http\UploadedFile
-ob_end_flush	Cairo\Internal\HttpOutput
 ob_flush	Cairo\Internal\HttpOutput
-ob_get_clean	Cairo\Http\Adapter, Cairo\Internal\HttpOutput
-ob_get_level	Cairo\Internal\HttpOutput, Cairo\Internal\OffloadWorker
+ob_get_level	Cairo\Http\Adapter, Cairo\Internal\HttpOutput, Cairo\Internal\OffloadWorker
 ob_start	Cairo\Http\Adapter, Cairo\Internal\HttpOutput
 parse_str	Cairo\Http\Request, Cairo\Internal\Form, Cairo\Internal\Superglobals
 pathinfo	Cairo\Http\Server

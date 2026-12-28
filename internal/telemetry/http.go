@@ -60,9 +60,8 @@ func spans(router http.Handler, tracer trace.Tracer, skip func(*http.Request) bo
 			router.ServeHTTP(w, inner)
 			return
 		}
-		c := counted{ResponseWriter: w}
-		router.ServeHTTP(&c, inner)
-		describe(span, inner, c.status)
+		a := middleware.Answered{ResponseWriter: w}
+		a.Serve(router, inner, func(status int) { describe(span, inner, status) })
 	})
 }
 
@@ -88,9 +87,6 @@ func spanName(r *http.Request) string {
 // header, which any client can set. The path and the user agent are the
 // client's too, and the tracer cuts them at its limit (startTracing).
 func describe(span trace.Span, r *http.Request, status int) {
-	if status == 0 {
-		status = http.StatusOK // what net/http sends for a handler that wrote nothing
-	}
 	m := method(r.Method)
 	if m == "other" {
 		m = "_OTHER"

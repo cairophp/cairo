@@ -369,7 +369,7 @@ func init() {
 	})
 	// The wait for permits that are not free: its fiber's, under the
 	// context that is current there.
-	waits("sync.lock.acquire", func(ctx context.Context, payload []byte) (any, string) {
+	RegisterTakingOp("sync.lock.acquire", func(ctx context.Context, payload []byte) (any, error) {
 		var in struct {
 			Kind   int    `json:"kind"`
 			ID     int    `json:"id"`
@@ -377,25 +377,25 @@ func init() {
 			Holder uint64 `json:"holder"`
 		}
 		if err := wire.Unmarshal(payload, &in); err != nil {
-			return nil, err.Error()
+			return nil, err
 		}
 		if in.Kind < 0 || in.Kind >= lockKinds {
-			return nil, errSharedID.Error()
+			return nil, errSharedID
 		}
 		l, err := locks[in.Kind].at(in.ID)
 		if err != nil {
-			return nil, err.Error()
+			return nil, err
 		}
 		h := lockHolderOf(in.Holder)
 		if h == nil || in.N < 1 || in.N > l.permits {
-			return nil, "no such holder of shared locks, or no such number of permits"
+			return nil, errors.New("no such holder of shared locks, or no such number of permits")
 		}
 		switch l.acquire(ctx, in.N, in.Holder, h) {
 		case lockTaken:
-			return true, ""
+			return true, nil
 		case lockEnded:
-			return nil, CtxError(ctx)
+			return nil, ctx.Err()
 		}
-		return false, ""
+		return false, nil
 	})
 }

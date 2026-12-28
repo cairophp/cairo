@@ -148,6 +148,33 @@ PHP_FUNCTION(cairo_output_drop)
 	OG(running) = NULL;
 }
 
+// Whether h only holds what is written, as ob_start() with no callback does.
+static bool plain(const php_output_handler *h)
+{
+	return zend_string_equals_literal(h->name, "default output handler");
+}
+
+PHP_FUNCTION(cairo_output_end)
+{
+	zend_long level;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(level)
+	ZEND_PARSE_PARAMETERS_END();
+	RETVAL_EMPTY_STRING();
+	while (php_output_get_level() > level && EG(exception) == NULL) {
+		// PHP ends such a buffer with its request, whatever ob_start() was told.
+		OG(active)->flags |= PHP_OUTPUT_HANDLER_REMOVABLE;
+		if (php_output_get_level() == level + 1 && plain(OG(active))) {
+			php_output_get_contents(return_value);
+			php_output_discard();
+			return;
+		}
+		if (php_output_end() == FAILURE) {
+			return;
+		}
+	}
+}
+
 void cairo_fiber_output_idle(void)
 {
 	if (apart && OG(active) != NULL) {

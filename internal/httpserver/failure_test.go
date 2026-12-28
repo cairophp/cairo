@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/cairophp/cairo/internal/wire"
 )
@@ -53,5 +55,30 @@ func TestAnswerOfAFailedRequest(t *testing.T) {
 				t.Errorf("the client was told %q", got)
 			}
 		})
+	}
+}
+
+// endedPHP is an engine whose request ends with its context, as one whose
+// client left does.
+type endedPHP struct{}
+
+func (endedPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+	<-ctx.Done()
+	return nil, nil, nil, ctx.Err()
+}
+
+// A request that ended with nobody to answer it is not answered: net/http
+// would send an empty 200 for a handler that returns without a word, and a
+// client that only closed its own side reads it.
+func TestNoAnswerForARequestThatEnded(t *testing.T) {
+	addr, returned := serveRoute(t, Route{}, endedPHP{}, served{})
+	conn := request(t, addr, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "the handler in Go to return", returned)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if got, err := io.ReadAll(conn); len(got) != 0 || err != nil {
+		t.Errorf("the client was sent %q, then %v", got, err)
 	}
 }

@@ -23,7 +23,8 @@ import (
 
 type grpcStreamRequest struct {
 	grpcCallRequest
-	ID int64 `json:"id"`
+	ID    int64  `json:"id"`
+	Owner uint64 `json:"owner"` // of the stream that is opened: see owned.go
 }
 
 // grpcServerStreamRequest is what a server's stream is asked: the reply to
@@ -34,9 +35,10 @@ type grpcServerStreamRequest struct {
 }
 
 type clientStream struct {
-	cs     grpc.ClientStream
-	method *grpcMethod
-	cancel context.CancelFunc
+	cs      grpc.ClientStream
+	method  *grpcMethod
+	cancel  context.CancelFunc
+	release func() // from its owner
 
 	// The requests wait here for their writer, in the order PHP sent them.
 	sends *duplex.SendQueue
@@ -53,29 +55,30 @@ var (
 
 func init() {
 	registerPHP("grpc.php")
-	registerStreamOps(map[string]func(context.Context, grpcServerStreamRequest) map[string]any{
-		"grpc.server.recv": grpcServerRecv,
-		"grpc.server.send": grpcServerSend,
-	})
-	registerStreamOps(map[string]func(context.Context, grpcStreamRequest) map[string]any{
-		"grpc.stream.open":      grpcStreamOpen,
-		"grpc.stream.send":      grpcStreamSend,
-		"grpc.stream.closeSend": grpcStreamCloseSend,
-		"grpc.stream.recv":      grpcStreamRecv,
-		"grpc.stream.close":     grpcStreamClose,
-	})
+	registerAnswering(core.RegisterTakingOp, "grpc.server.recv", grpcServerRecv)
+	registerAnswering(core.RegisterOp, "grpc.server.send", grpcServerSend)
+	registerAnswering(core.RegisterTakingOp, "grpc.stream.open", grpcStreamOpen)
+	registerAnswering(core.RegisterOp, "grpc.stream.send", grpcStreamSend)
+	registerAnswering(core.RegisterOp, "grpc.stream.closeSend", grpcStreamCloseSend)
+	registerAnswering(core.RegisterTakingOp, "grpc.stream.recv", grpcStreamRecv)
+	registerAnswering(core.RegisterOp, "grpc.stream.close", grpcStreamClose)
 }
 
-func registerStreamOps[Request any](ops map[string]func(context.Context, Request) map[string]any) {
-	for name, fn := range ops {
-		core.RegisterOp(name, func(ctx context.Context, payload []byte) (any, error) {
-			var req Request
-			if err := wire.Unmarshal(payload, &req); err != nil {
-				return nil, err
-			}
-			return fn(ctx, req), nil
-		})
-	}
+// registerAnswering registers fn, whose answer says itself what failed. An
+// end of the caller's context is told as that and not as a status, but only
+// where fn has nothing for PHP: messages that a recv took are nowhere else.
+func registerAnswering[Request any](register func(string, core.GoOp), name string, fn func(context.Context, Request) map[string]any) {
+	register(name, func(ctx context.Context, payload []byte) (any, error) {
+		var req Request
+		if err := wire.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		res := fn(ctx, req)
+		if err := ctx.Err(); err != nil && res["ok"] != true {
+			return nil, err
+		}
+		return res, nil
+	})
 }
 
 func grpcStatusFail(err error) map[string]any {
@@ -137,7 +140,12 @@ func grpcStreamOpen(ctx context.Context, req grpcStreamRequest) map[string]any {
 	}
 	id := clientNextID.Add(1)
 	sends := duplex.NewSendQueue(func(in []byte) error { return cs.SendMsg(&grpcserver.Frame{Data: in}) }, nil)
-	clientStreams.Store(id, &clientStream{cs: cs, method: m, cancel: cancel, sends: sends})
+	st := &clientStream{cs: cs, method: m, cancel: cancel, sends: sends}
+	clientStreams.Store(id, st)
+	var ok bool
+	if st.release, ok = own(req.Owner, func() { st.close(id) }); !ok {
+		return grpcFail(1, "the stream is closed") // CANCELLED
+	}
 	return map[string]any{"ok": true, "id": id}
 }
 
@@ -244,10 +252,16 @@ func (st *clientStream) recv() (wire.Raw, error) {
 }
 
 func grpcStreamClose(_ context.Context, req grpcStreamRequest) map[string]any {
-	if v, ok := clientStreams.LoadAndDelete(req.ID); ok {
+	if v, ok := clientStreams.Load(req.ID); ok {
 		st := v.(*clientStream)
-		st.cancel()
-		_ = st.sends.Close() // ends the writer; what it had left has no stream to go to
+		st.release()
+		st.close(req.ID)
 	}
 	return map[string]any{"ok": true}
+}
+
+func (st *clientStream) close(id int64) {
+	clientStreams.Delete(id)
+	st.cancel()
+	_ = st.sends.Close() // ends the writer; what it had left has no stream to go to
 }

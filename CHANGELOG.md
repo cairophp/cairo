@@ -317,6 +317,59 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A `streamBody()` route leaves its connection as it was.** A request of
+  such a route that had no body, and whose client took more than a second to
+  read the answer, left the connection with an ended context: its next
+  request was answered with an empty 200, because the server took it for one
+  whose client had left. No deadline is set any more for a body that has
+  ended, and a piece of a body that arrives in the moment its read is ended
+  is no longer dropped.
+- **A request with nobody to answer is not answered.** For a request whose
+  client left before PHP answered, Cairo wrote nothing, and Go's server then
+  sends an empty 200, which a client that had closed only its own side read.
+  The connection is closed instead, for a Rust route too.
+- **The access log, the metrics and the traces tell the status that a
+  request was answered with.** After `earlyHints()` the access log said
+  103, and an answer that broke off after its head (a stream whose handler
+  failed) was in neither the log nor the metrics, and its span had no
+  status. Such an answer counts with the status it began with, a request
+  that nobody answered with 499, and a WebSocket's handshake with 101 in
+  the metrics too, where it was 200. A file that is served under
+  `accessLog()` goes from the disk to the connection without a copy.
+- **A gRPC stream's `recv()` under a time limit loses no message.** A
+  message that arrived in the moment its `withTimeout()` passed was taken
+  off the stream and dropped, with no error: the next `recv()` had the
+  message after it. The same moment dropped a connection that
+  `Listener::accept()` or `Cairo\Net\dial()` had just made and a datagram of
+  `readFrom()`. Two tasks that receive from one stream no longer drop each
+  other's messages either.
+- **`Cairo\Net` reads no bytes at once.** `readExactly(0)` and `read(0)`
+  waited for the peer and then returned up to 64 KiB of what came next: a
+  protocol that sends a length and then so many bytes lost its place at the
+  first message with an empty body. Both return `''` now without touching
+  the connection.
+- **A `Cairo\Net` read whose time was up keeps what it had taken.** After a
+  `TimeoutException` the bytes that had arrived of the line or the message
+  were gone, and the next read began in the middle of it. They are the next
+  read's now.
+- **Tasks that wait on one `Cairo\Net` socket each have their own time
+  limit.** `Listener::accept()`, `readFrom()` and the reads of a connection
+  shared one deadline, the one that was set last: a task with no limit
+  could end with another's timeout, and one with a limit could wait for
+  ever.
+- **`PacketConn::writeTo()` reaches the path of a `unixgram` socket**,
+  where it answered `io` for every address, and its `$timeout` covers the
+  lookup of a name.
+- **What a PHP thread had open in `Cairo\Net` and `Grpc\Client` streams is
+  closed when a fatal error ends it.** PHP runs no destructors then, so a
+  connection, a listener or a stream that the thread's code held stayed
+  open for as long as the server ran.
+- **An output buffer that may not be removed no longer stops a PHP thread.**
+  In isolated and classic mode a request that left such a buffer open
+  (`ob_start(null, 0, 0)`) kept its thread busy for ever. And a request
+  whose output callback threw at its end left what it had printed on its
+  thread, where a later request could send it: every buffer now ends with
+  its request, as under PHP-FPM.
 - **A request that passes PHP's hard memory limit no longer blocks the
   requests after it.** PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1 take a lock of
   the whole process before they exit there and never release it. Under

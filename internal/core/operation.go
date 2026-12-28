@@ -99,6 +99,8 @@ func (e *Engine) perform(o operation) (res any, failed string) {
 	}
 	res, err := o.plain(o.ctx, o.Payload)
 	switch {
+	case err == nil && o.keeps:
+		return res, ""
 	case o.ctx.Err() != nil:
 		return nil, CtxError(o.ctx)
 	case err != nil && pastDeadline(o.ctx):

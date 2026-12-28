@@ -198,11 +198,12 @@ namespace Cairo\Http {
                 \Cairo\Internal\HttpOutput::send($status, $headers, static fn () => $response->sendContent());
                 return new Response($status);
             }
+            $level = ob_get_level();
             ob_start();
             try {
                 $response->sendContent();
             } finally {
-                $body = (string) ob_get_clean();
+                $body = \cairo_output_end($level);
             }
             return new Response($status, $headers, $body);
         }

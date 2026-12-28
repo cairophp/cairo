@@ -211,9 +211,9 @@ namespace Cairo\Internal {
          */
         public static function abandon(): void
         {
-            if (isset(self::$of[$key = self::key()])) {
-                unset(self::$of[$key]);
-                \cairo_http_capture(false);
+            $out = self::$of[self::key()] ?? null;
+            if ($out !== null) {
+                $out->leave();
             }
         }
 
@@ -242,18 +242,27 @@ namespace Cairo\Internal {
          */
         public function end(): string
         {
-            $rest = '';
-            if ($this->level !== 0) {
-                while (ob_get_level() > $this->level) {
-                    ob_end_flush();
-                }
-                if (ob_get_level() === $this->level) {
-                    $rest = (string) ob_get_clean();
-                }
+            $sent = '';
+            try {
+                $rest = $this->level === 0 ? '' : \cairo_output_end($this->level - 1);
+            } finally {
+                $sent = $this->leave();
             }
+            return $sent . $rest;   // what went down earlier (ob_flush(), a buffer the code closed) comes first
+        }
+
+        /**
+         * Nothing of the answer's output stays with the fiber: a buffer that is
+         * still open, because a callback of ob_start() threw or the handler was
+         * stopped, would have this request's page in it for the next one.
+         */
+        private function leave(): string
+        {
             unset(self::$of[self::key()]);
-            // What went down earlier (ob_flush(), a buffer the code closed) comes first.
-            return \cairo_http_capture(false) . $rest;
+            if ($this->level !== 0 && ob_get_level() >= $this->level) {
+                \cairo_output_drop($this->level - 1);
+            }
+            return \cairo_http_capture(false);
         }
 
         /**
@@ -271,13 +280,11 @@ namespace Cairo\Internal {
                 }
                 return false;
             }
-            while (ob_get_level() >= $out->level) {
-                ob_end_flush();
-            }
+            $rest = \cairo_output_end($out->level - 1);
             [$status, $headers] = self::head();
             self::$began[$id] = self::ANSWERED;
             Context::current()->markAnswered();
-            \cairo_respond_http($id, $status, $headers, \cairo_http_captured());
+            \cairo_respond_http($id, $status, $headers, \cairo_http_captured() . $rest);
             return true;
         }
 

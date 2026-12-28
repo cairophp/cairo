@@ -236,44 +236,28 @@ func sharedStep(out []byte, what, id int, key string, a, b []byte) ([]byte, int)
 
 // received is what an operation that waited for a value answers: a list
 // of the value, false for a closed channel, or the context's error.
-func received(ctx context.Context, value []byte, state int) (any, string) {
+func received(ctx context.Context, value []byte, state int) (any, error) {
 	switch state {
 	case chanWent:
-		return []wire.Raw{value}, ""
+		return []wire.Raw{value}, nil
 	case chanShut:
-		return false, ""
+		return false, nil
 	}
-	return nil, CtxError(ctx)
+	return nil, ctx.Err()
 }
 
 // sent is what an operation that waited to send answers: true, false for
 // a closed channel, the limit that was in the way, or the context's error.
-func sent(ctx context.Context, state, status int) (any, string) {
+func sent(ctx context.Context, state, status int) (any, error) {
 	switch {
 	case status == mapTooLarge:
-		return limited("value"), ""
+		return limited("value"), nil
 	case status != mapDone:
-		return limited("memory"), ""
+		return limited("memory"), nil
 	case state == chanEnded:
-		return nil, CtxError(ctx)
+		return nil, ctx.Err()
 	}
-	return state == chanWent, ""
-}
-
-// waits registers an operation that waits on a channel. A fiber's keeps
-// what it did whatever became of its context meanwhile (a FiberOp): the
-// result of a plain operation is dropped when its context has ended, and a
-// value that was taken off the channel would be gone with it. A thread
-// that waits itself (a script's one fiber, an offload job) asks with a
-// context that never ends.
-func waits(name string, fn FiberOp) {
-	ops[name] = &handler{name: name, fiber: fn, plain: func(ctx context.Context, payload []byte) (any, error) {
-		res, failed := fn(ctx, payload)
-		if failed != "" {
-			return nil, errors.New(failed)
-		}
-		return res, nil
-	}}
+	return state == chanWent, nil
 }
 
 func init() {
@@ -299,31 +283,31 @@ func init() {
 		}
 		return id, nil
 	})
-	waits("sync.chan.recv", func(ctx context.Context, payload []byte) (any, string) {
+	RegisterTakingOp("sync.chan.recv", func(ctx context.Context, payload []byte) (any, error) {
 		var in struct {
 			ID int `json:"id"`
 		}
 		if err := wire.Unmarshal(payload, &in); err != nil {
-			return nil, err.Error()
+			return nil, err
 		}
 		c, err := channels.at(in.ID)
 		if err != nil {
-			return nil, err.Error()
+			return nil, err
 		}
 		value, state := c.recv(ctx)
 		return received(ctx, value, state)
 	})
-	waits("sync.chan.send", func(ctx context.Context, payload []byte) (any, string) {
+	RegisterTakingOp("sync.chan.send", func(ctx context.Context, payload []byte) (any, error) {
 		var in struct {
 			ID    int      `json:"id"`
 			Value wire.Raw `json:"value"`
 		}
 		if err := wire.Unmarshal(payload, &in); err != nil {
-			return nil, err.Error()
+			return nil, err
 		}
 		c, err := channels.at(in.ID)
 		if err != nil || len(in.Value) == 0 {
-			return nil, errSharedID.Error()
+			return nil, errSharedID
 		}
 		// The payload is gone after the call: the channel keeps a copy.
 		state, status := c.send(ctx, bytes.Clone(in.Value))

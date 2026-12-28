@@ -303,6 +303,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
 	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)
+	PHP_FE(cairo_output_end, arginfo_cairo_output_drop)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)

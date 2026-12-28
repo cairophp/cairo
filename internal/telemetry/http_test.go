@@ -24,13 +24,20 @@ func traced(t *testing.T, sampler sdktrace.Sampler, requests ...*http.Request) (
 	router.HandleFunc("GET /users/{id}", func(w http.ResponseWriter, r *http.Request) {
 		value, _ := middleware.Values(r.Context())["traceparent"].(string)
 		seen = append(seen, value+" "+r.Header.Get("Traceparent"))
-		if r.PathValue("id") == "0" {
+		switch r.PathValue("id") {
+		case "0":
 			w.WriteHeader(http.StatusInternalServerError)
+		case "broken":
+			w.WriteHeader(http.StatusAccepted)
+			panic(http.ErrAbortHandler)
 		}
 	})
 	h := tel.HTTP(router, func(r *http.Request) bool { return r.URL.Path == "/skipped" })
 	for _, r := range requests {
-		h.ServeHTTP(httptest.NewRecorder(), r)
+		func() {
+			defer func() { _ = recover() }()
+			h.ServeHTTP(httptest.NewRecorder(), r)
+		}()
 	}
 	return rec, seen
 }
@@ -88,6 +95,15 @@ func TestHTTPSpan(t *testing.T) {
 				t.Errorf("%s = %q is the client's Host or method", k, v)
 			}
 		}
+	}
+}
+
+// The span of an answer that broke off says what the answer was.
+func TestHTTPSpanOfABrokenAnswer(t *testing.T) {
+	rec, _ := traced(t, sdktrace.AlwaysSample(), httptest.NewRequest("GET", "/users/broken", nil))
+	spans := rec.Ended()
+	if len(spans) != 1 || spans[0].Name() != "GET /users/{id}" || attrs(spans[0])["http.response.status_code"] != "202" {
+		t.Errorf("spans %v", spans)
 	}
 }
 

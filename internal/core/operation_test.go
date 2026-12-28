@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +174,33 @@ func TestAnOperationFailedPastItsDeadlineIsTheDeadlines(t *testing.T) {
 	defer cancel()
 	if _, failed := e.perform(operation{op: op{handler: ops["test.late"]}, ctx: inTime}); failed != "i/o timeout" {
 		t.Errorf("before its deadline the fiber is told %q", failed)
+	}
+}
+
+// An operation that takes something hands it to its fiber although its
+// context ended meanwhile: nobody else has it. One that took nothing, and
+// any other operation, is told as the end of the context.
+func TestWhatAnOperationTookReachesItsFiber(t *testing.T) {
+	took := func(context.Context, []byte) (any, error) { return "a message", nil }
+	RegisterOp("test.other", took)
+	RegisterTakingOp("test.takes", took)
+	RegisterTakingOp("test.takesnothing", func(ctx context.Context, _ []byte) (any, error) { return nil, ctx.Err() })
+	names := []string{"test.other", "test.takes", "test.takesnothing"}
+	t.Cleanup(func() {
+		for _, name := range names {
+			delete(ops, name)
+		}
+	})
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	e := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var got []string
+	for _, name := range names {
+		res, failed := e.perform(operation{op: op{handler: ops[name]}, ctx: ended})
+		got = append(got, fmt.Sprint(res, failed))
+	}
+	if want := []string{"<nil>canceled", "a message", "<nil>canceled"}; !slices.Equal(got, want) {
+		t.Errorf("the fibers are told %q, want %q", got, want)
 	}
 }
 

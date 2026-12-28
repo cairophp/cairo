@@ -27,6 +27,14 @@ PHP_FUNCTION(cairo_fiber_buffers);
 // the thread had before its first job (OffloadWorker).
 PHP_FUNCTION(cairo_output_drop);
 
+// cairo_output_end(int $level): string
+// Ends the output buffers above $level as PHP ends those of a request: one
+// that its ob_start() made not removable too, which ob_end_flush() leaves
+// there for ever, and each into the one below. The lowest one's text is the
+// result when it is a plain buffer; with a callback it goes through that and
+// on down, as the others do.
+PHP_FUNCTION(cairo_output_end);
+
 // The running fiber has done its job and waits for the next one, which
 // must not begin inside a buffer that this one left open: drops them, with
 // what they hold. Called from PHP functions only.

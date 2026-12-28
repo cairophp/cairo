@@ -179,8 +179,9 @@ namespace Cairo\Grpc {
         public function recv(): array|object|null
         {
             if ($this->ahead === []) {
-                // One operation brings all that has arrived.
-                $this->ahead = Stream::call('grpc.server.recv', ['id' => $this->id])['messages'] ?? [];
+                // One operation brings all that has arrived. Another task may
+                // have brought some while this one waited.
+                array_push($this->ahead, ...Stream::call('grpc.server.recv', ['id' => $this->id])['messages'] ?? []);
                 if ($this->ahead === []) {
                     return null;
                 }

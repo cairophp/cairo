@@ -93,15 +93,22 @@ func TestHTTPMetricsLabels(t *testing.T) {
 	t.Cleanup(func() { _ = tel.Shutdown(context.Background()) })
 	router := http.NewServeMux()
 	router.HandleFunc("GET /users/{id}", func(w http.ResponseWriter, r *http.Request) {})
+	router.HandleFunc("GET /broken", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		panic(http.ErrAbortHandler)
+	})
 	h := tel.HTTP(router, func(r *http.Request) bool { return r.URL.Path == "/skipped" })
 	for _, c := range []struct{ method, host, path string }{
 		{"GET", "a.example", "/users/1"},
 		{"GET", "b.example:81", "/users/2"},
 		{"MADEUP", "c.example", "/made/up"},
 		{"GET", "d.example", "/skipped"},
+		{"GET", "a.example", "/broken"},
 	} {
-		req := httptest.NewRequest(c.method, "http://"+c.host+c.path, nil)
-		h.ServeHTTP(httptest.NewRecorder(), req)
+		func() {
+			defer func() { _ = recover() }()
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(c.method, "http://"+c.host+c.path, nil))
+		}()
 	}
 	rec := httptest.NewRecorder()
 	tel.Scrape().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
@@ -110,6 +117,7 @@ func TestHTTPMetricsLabels(t *testing.T) {
 	for _, want := range []string{
 		`cairo_http_request_duration_seconds_count{method="GET",route="/users/{id}",status="200"} 2`,
 		`cairo_http_request_duration_seconds_count{method="other",route="",status="404"} 1`,
+		`cairo_http_request_duration_seconds_count{method="GET",route="/broken",status="202"} 1`,
 		`cairo_php_threads{pool="request"} 4`,
 		`cairo_php_threads{pool="offload"} 2`,
 		`cairo_php_threads_busy 1`,

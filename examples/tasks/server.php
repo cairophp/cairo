@@ -145,6 +145,23 @@ $http->get('/fail', function (): Response {
     return Response::text($never->recv());
 });
 
+// The same where the task that failed is the last that the group waits for.
+$http->get('/fail/last', function (): Response {
+    $wg = new WaitGroup();
+    $wg->go(broken(...));
+    $wg->wait();
+    return Response::text("not reached\n");
+});
+
+// The same for a group's tasks that were cut by the failure of another.
+$http->get('/fail/beside', function (): Response {
+    $group = new Group();
+    $group->go(fn () => sleep(5.0));
+    go(broken(...));
+    $group->wait();
+    return Response::text("not reached\n");
+});
+
 // The same for a task that failed before the request came to wait.
 $http->get('/fail/at-wait', function (): Response {
     $wg = new WaitGroup();

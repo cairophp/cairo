@@ -12,7 +12,7 @@ import (
 // client left. Nothing of it writes to the handler's ResponseWriter then.
 func TestNoWriteAfterTheHandlerReturned(t *testing.T) {
 	w := httptest.NewRecorder()
-	ev := &event{Context: context.Background(), w: w}
+	ev := &event{Context: context.Background(), w: w, stops: &stopping{}}
 	if err := Hint(ev, http.StatusEarlyHints, map[string][]string{"Link": {"</a.css>; rel=preload"}}); err != nil {
 		t.Fatalf("a hint while the handler runs: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestNoWriteAfterTheHandlerReturned(t *testing.T) {
 		t.Error("a stream opened for a context that is no request's")
 	}
 
-	ev = &event{Context: context.Background(), w: httptest.NewRecorder()}
+	ev = &event{Context: context.Background(), w: httptest.NewRecorder(), stops: &stopping{}}
 	id, err := OpenStream(ev, 200, map[string][]string{"content-type": {"text/plain"}})
 	if err != nil {
 		t.Fatal(err)
@@ -46,5 +46,28 @@ func TestNoWriteAfterTheHandlerReturned(t *testing.T) {
 	}
 	if _, err := TrySend(id, []byte("late")); !errors.Is(err, ErrStreamClosed) {
 		t.Errorf("a piece after the stream's end: %v", err)
+	}
+}
+
+// Middleware sets headers of its own (the id of a request) before PHP
+// answers. A streamed answer has them beside PHP's, as an answer in one
+// piece does, and an informational answer takes none of them away.
+func TestAStreamKeepsTheHeadersOfMiddleware(t *testing.T) {
+	w := httptest.NewRecorder()
+	w.Header().Set("Vary", "Origin")
+	w.Header().Set("Link", "</m>; rel=next")
+	ev := &event{Context: context.Background(), w: w, stops: &stopping{}}
+	if err := Hint(ev, http.StatusEarlyHints, map[string][]string{"link": {"</a.css>; rel=preload"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Header().Values("Link"); len(got) != 1 || got[0] != "</m>; rel=next" {
+		t.Errorf("after a hint the answer has Link %q, want the middleware's", got)
+	}
+	if _, err := OpenStream(ev, 200, map[string][]string{"vary": {"Accept"}}); err != nil {
+		t.Fatal(err)
+	}
+	ev.end().finish(false)
+	if got := w.Header().Values("Vary"); len(got) != 2 || got[0] != "Origin" || got[1] != "Accept" {
+		t.Errorf("Vary %q, want the middleware's and PHP's", got)
 	}
 }

@@ -106,6 +106,9 @@ func OpenSocket(ctx context.Context, opts SocketOptions, log *slog.Logger) (id i
 	}
 	ev.began = s
 	sockets.Store(s.id, s)
+	if ev.stops.now() { // stopSockets may not have seen it
+		go s.goAway()
+	}
 	return s.id, conn.Subprotocol(), nil
 }
 
@@ -302,10 +305,12 @@ func (s *socket) finish(failed bool) {
 // to go away, and each handler learns that its client has gone.
 func stopSockets() {
 	sockets.Range(func(_, v any) bool {
-		go func() { _ = v.(*socket).conn.Close(websocket.StatusGoingAway, "") }()
+		go v.(*socket).goAway()
 		return true
 	})
 }
+
+func (s *socket) goAway() { _ = s.conn.Close(websocket.StatusGoingAway, "") }
 
 // IsBinary reports whether msg, a message on its way, is a binary one.
 func IsBinary(msg []byte) bool { return msg[0] == byte(websocket.MessageBinary) }

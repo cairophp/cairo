@@ -317,6 +317,14 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A request that passes PHP's hard memory limit no longer blocks the
+  requests after it.** PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1 take a lock of
+  the whole process before they exit there and never release it. Under
+  Cairo the process goes on, so from then on every request that made a
+  temporary file, or passed the limit too, waited for ever with its PHP
+  thread, until no thread was left to answer. The temporary files of the
+  other requests in flight were removed as well. Both are left out now
+  where only the request ends. Cairo 0.19.0 and 0.20.0 have this bug.
 - **A system clock that is set no longer ends the requests in flight.**
   Go told a PHP thread a request's deadline as a time of day, and PHP read
   the clock again to count what was left. When the system's clock was set

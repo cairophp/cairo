@@ -955,6 +955,7 @@ static int cairo_sapi_startup(sapi_module_struct *sapi)
 	cairo_fixedmap_guard(0);
 	cairo_opcache_restore();
 	cairo_startgate_init();
+	cairo_hardlimit_init();
 	return rc;
 }
 

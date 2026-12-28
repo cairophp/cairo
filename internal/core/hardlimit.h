@@ -8,4 +8,8 @@
 // its last one (false).
 void cairo_hardlimit_request(bool on);
 
+// Once in a server, when PHP's modules have started: what PHP does before it
+// exits there is left out where the process goes on.
+void cairo_hardlimit_init(void);
+
 #endif

@@ -324,6 +324,27 @@ change the PHP API; patch versions do not.
   `Listener::accept()` or `Cairo\Net\dial()` had just made and a datagram of
   `readFrom()`. Two tasks that receive from one stream no longer drop each
   other's messages either.
+- **`Cairo\Net` reads no bytes at once.** `readExactly(0)` and `read(0)`
+  waited for the peer and then returned up to 64 KiB of what came next: a
+  protocol that sends a length and then so many bytes lost its place at the
+  first message with an empty body. Both return `''` now without touching
+  the connection.
+- **A `Cairo\Net` read whose time was up keeps what it had taken.** After a
+  `TimeoutException` the bytes that had arrived of the line or the message
+  were gone, and the next read began in the middle of it. They are the next
+  read's now.
+- **Tasks that wait on one `Cairo\Net` socket each have their own time
+  limit.** `Listener::accept()`, `readFrom()` and the reads of a connection
+  shared one deadline, the one that was set last: a task with no limit
+  could end with another's timeout, and one with a limit could wait for
+  ever.
+- **`PacketConn::writeTo()` reaches the path of a `unixgram` socket**,
+  where it answered `io` for every address, and its `$timeout` covers the
+  lookup of a name.
+- **What a PHP thread had open in `Cairo\Net` and `Grpc\Client` streams is
+  closed when a fatal error ends it.** PHP runs no destructors then, so a
+  connection, a listener or a stream that the thread's code held stayed
+  open for as long as the server ran.
 - **An output buffer that may not be removed no longer stops a PHP thread.**
   In isolated and classic mode a request that left such a buffer open
   (`ob_start(null, 0, 0)`) kept its thread busy for ever. And a request

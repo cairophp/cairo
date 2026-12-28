@@ -46,6 +46,7 @@ namespace Cairo\Net {
             'address' => $address,
             'timeout' => (float) ($options['timeout'] ?? 30),
             'tls' => $network === 'tls' ? \cairo_tls_paths($tls) : null,
+            'owner' => \cairo_owner(),
         ]);
         return new Conn((int) $r['id'], (string) $r['local'], (string) $r['remote']);
     }
@@ -68,14 +69,14 @@ namespace Cairo\Net {
                 throw new NetException($e->getMessage(), 'tls');
             }
         }
-        $r = Net::call('net.listen', ['network' => $network, 'address' => $address] + $files);
+        $r = Net::call('net.listen', ['network' => $network, 'address' => $address, 'owner' => \cairo_owner()] + $files);
         return new Listener((int) $r['id'], (string) $r['address']);
     }
 
     /** A datagram socket: udp, udp4, udp6 or unixgram. */
     function listenPacket(string $network, string $address): PacketConn
     {
-        $r = Net::call('net.listenPacket', ['network' => $network, 'address' => $address]);
+        $r = Net::call('net.listenPacket', ['network' => $network, 'address' => $address, 'owner' => \cairo_owner()]);
         return new PacketConn((int) $r['id'], (string) $r['address']);
     }
 
@@ -104,6 +105,7 @@ namespace Cairo\Net {
     /**
      * A stream connection. Reads and writes wait for at most the timeout set
      * with setTimeout() (none by default), and for the request's deadline.
+     * What a read had taken when that timeout ended it is the next read's.
      */
     final class Conn
     {
@@ -130,13 +132,16 @@ namespace Cairo\Net {
             return $this;
         }
 
-        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream. */
+        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream (and, at once, for a $max of 0). */
         public function read(int $max = 65536): string
         {
             return $this->readMode('some', $max)[0];
         }
 
-        /** Exactly $length bytes (16 MiB at most); throws NetException (kind "eof") if the peer closes first. */
+        /**
+         * Exactly $length bytes (16 MiB at most), none being there at once;
+         * throws NetException (kind "eof") if the peer closes first.
+         */
         public function readExactly(int $length): string
         {
             [$data, $eof] = $this->readMode('exact', $length);
@@ -199,10 +204,10 @@ namespace Cairo\Net {
             $this->close();
         }
 
-        /** The next connection; waits at most $timeout seconds (null: no limit). */
+        /** The next connection; waits at most $timeout seconds (null: no limit), whatever other tasks wait here. */
         public function accept(?float $timeout = null): Conn
         {
-            $r = Net::call('net.accept', ['id' => $this->id, 'timeout' => (float) $timeout]);
+            $r = Net::call('net.accept', ['id' => $this->id, 'timeout' => (float) $timeout, 'owner' => \cairo_owner()]);
             return new Conn((int) $r['id'], (string) $r['local'], (string) $r['remote']);
         }
 
@@ -236,6 +241,10 @@ namespace Cairo\Net {
             return [(string) $r['data'], (string) $r['from']];
         }
 
+        /**
+         * Sends one datagram to $address: a host and a port, or the path of a
+         * unix socket. $timeout covers the lookup of a name, too.
+         */
         public function writeTo(string $data, string $address, ?float $timeout = null): int
         {
             $r = Net::call('net.writeTo', ['id' => $this->id, 'data' => $data, 'address' => $address, 'timeout' => (float) $timeout]);

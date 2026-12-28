@@ -2,7 +2,7 @@ package sapi
 
 import (
 	"bufio"
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cairophp/cairo/internal/core"
-	"github.com/cairophp/cairo/internal/wire"
 )
 
 // Cairo\Net: connections, listeners and DNS from Go's net package. PHP holds
@@ -24,27 +23,31 @@ import (
 // a blocked read, write or accept.
 
 type netConn struct {
-	conn  net.Conn
-	rmu   sync.Mutex // one reader at a time (the buffered reader)
-	r     *bufio.Reader
-	wmu   sync.Mutex
-	close sync.Once
+	conn    net.Conn
+	reading turn
+	r       netReader // of whoever has the turn
+	writing turn
+	gone    atomic.Bool // see cut()
+	release func()
 }
 
 type netListener struct {
-	ln  net.Listener
-	raw deadliner // the TCP or unix listener, for accept deadlines
+	ln        net.Listener
+	raw       deadliner // the TCP or unix listener, for accept deadlines
+	accepting turn
+	release   func()
 }
 
 var (
 	netConns     sync.Map // int64 -> *netConn
 	netListeners sync.Map // int64 -> *netListener
-	netPackets   sync.Map // int64 -> net.PacketConn
+	netPackets   sync.Map // int64 -> *netPacket
 	netNextID    atomic.Int64
 )
 
 type netRequest struct {
 	ID      int64       `json:"id"`
+	Owner   uint64      `json:"owner"` // of what is opened: see owned.go
 	Network string      `json:"network"`
 	Address string      `json:"address"`
 	Timeout float64     `json:"timeout"` // seconds, 0 for none
@@ -64,7 +67,7 @@ type netRequest struct {
 
 func init() {
 	registerPHP("net.php")
-	ops := map[string]func(context.Context, netRequest) map[string]any{
+	for name, fn := range map[string]func(context.Context, netRequest) map[string]any{
 		"net.dial":         netDial,
 		"net.listen":       netListen,
 		"net.listenPacket": netListenPacket,
@@ -75,16 +78,8 @@ func init() {
 		"net.writeTo":      netWriteTo,
 		"net.close":        netClose,
 		"net.lookup":       netLookup,
-	}
-	for name, fn := range ops {
-		fn := fn
-		core.RegisterOp(name, func(ctx context.Context, payload []byte) (any, error) {
-			var req netRequest
-			if err := wire.Unmarshal(payload, &req); err != nil {
-				return nil, err
-			}
-			return fn(ctx, req), nil
-		})
+	} {
+		registerAnswering(core.RegisterTakingOp, name, fn)
 	}
 }
 
@@ -105,40 +100,32 @@ func netErr(err error) map[string]any {
 	}
 }
 
-func netTimeout(seconds float64) time.Duration {
-	if seconds <= 0 {
-		return 0
-	}
-	return wire.Seconds(seconds)
-}
-
-// withDeadline runs fn with set(deadline) applied: the op's own timeout, cut
-// short when ctx ends (the request's deadline or cancellation).
-func withDeadline(ctx context.Context, timeout float64, set func(time.Time) error, fn func() error) error {
-	var dl time.Time
-	if d := netTimeout(timeout); d > 0 {
-		dl = time.Now().Add(d)
-	}
-	_ = set(dl)
-	stop := context.AfterFunc(ctx, func() { _ = set(time.Unix(1, 0)) })
-	err := fn()
-	stop()
-	_ = set(time.Time{})
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return err
-}
-
 // netBuffered is what a connection reads ahead for readLine(), bufio's own
 // default: a connection is often made for one exchange, and the 64 KiB it
 // had were 14 µs of each one to allocate and wipe. A read of that many
 // bytes or more goes around the buffer, straight into its own memory.
 const netBuffered = 4096
 
-func addConn(c net.Conn) map[string]any {
-	id := netNextID.Add(1)
-	netConns.Store(id, &netConn{conn: c, r: bufio.NewReaderSize(c, netBuffered)})
+// netOwn keeps v, which PHP opened, under a new id until net.close or the
+// end of the PHP request that owns it. False, with c closed, when that
+// request is over already.
+func netOwn(all *sync.Map, owner uint64, v any, release *func(), c io.Closer) (id int64, ok bool) {
+	id = netNextID.Add(1)
+	all.Store(id, v)
+	*release, ok = own(owner, func() {
+		all.Delete(id)
+		_ = c.Close()
+	})
+	return id, ok
+}
+
+func addConn(owner uint64, c net.Conn) map[string]any {
+	nc := &netConn{conn: c, reading: newTurn(), writing: newTurn()}
+	nc.r.buf = bufio.NewReaderSize(c, netBuffered)
+	id, ok := netOwn(&netConns, owner, nc, &nc.release, c)
+	if !ok {
+		return netFail("closed", net.ErrClosed)
+	}
 	return map[string]any{"ok": true, "id": id, "local": c.LocalAddr().String(), "remote": c.RemoteAddr().String()}
 }
 
@@ -172,7 +159,7 @@ func netDial(ctx context.Context, req netRequest) map[string]any {
 			}
 			return netFail("dial", err)
 		}
-		return addConn(c)
+		return addConn(req.Owner, c)
 	}
 	var d net.Dialer
 	c, err := d.DialContext(ctx, network, req.Address)
@@ -182,54 +169,35 @@ func netDial(ctx context.Context, req netRequest) map[string]any {
 		}
 		return netFail("dial", err)
 	}
-	return addConn(c)
+	return addConn(req.Owner, c)
 }
 
 func netListen(_ context.Context, req netRequest) map[string]any {
 	network := req.Network
-	var ln net.Listener
-	var err error
+	var config *tls.Config
 	if network == "tls" {
-		key := req.Key
-		if key == "" {
-			key = req.Cert
+		cert, err := tls.LoadX509KeyPair(req.Cert, cmp.Or(req.Key, req.Cert))
+		if err != nil {
+			return netFail("tls", err)
 		}
-		cert, cerr := tls.LoadX509KeyPair(req.Cert, key)
-		if cerr != nil {
-			return netFail("tls", cerr)
-		}
-		network = "tcp"
-		ln, err = net.Listen(network, req.Address)
-		if err == nil {
-			raw := ln
-			ln = tls.NewListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}})
-			id := netNextID.Add(1)
-			netListeners.Store(id, &netListener{ln: ln, raw: raw.(deadliner)})
-			return map[string]any{"ok": true, "id": id, "address": ln.Addr().String()}
-		}
-	} else {
-		ln, err = net.Listen(network, req.Address)
+		network, config = "tcp", &tls.Config{Certificates: []tls.Certificate{cert}}
 	}
+	ln, err := net.Listen(network, req.Address)
 	if err != nil {
 		return netFail("listen", err)
 	}
-	var dl deadliner = deadlineNop{}
+	l := &netListener{ln: ln, raw: deadlineNop{}, accepting: newTurn()}
 	if d, ok := ln.(deadliner); ok {
-		dl = d
+		l.raw = d
 	}
-	id := netNextID.Add(1)
-	netListeners.Store(id, &netListener{ln: ln, raw: dl})
+	if config != nil {
+		l.ln = tls.NewListener(ln, config)
+	}
+	id, ok := netOwn(&netListeners, req.Owner, l, &l.release, ln)
+	if !ok {
+		return netFail("closed", net.ErrClosed)
+	}
 	return map[string]any{"ok": true, "id": id, "address": ln.Addr().String()}
-}
-
-func netListenPacket(_ context.Context, req netRequest) map[string]any {
-	pc, err := net.ListenPacket(req.Network, req.Address)
-	if err != nil {
-		return netFail("listen", err)
-	}
-	id := netNextID.Add(1)
-	netPackets.Store(id, pc)
-	return map[string]any{"ok": true, "id": id, "address": pc.LocalAddr().String()}
 }
 
 type deadliner interface{ SetDeadline(time.Time) error }
@@ -241,31 +209,42 @@ func netAccept(ctx context.Context, req netRequest) map[string]any {
 	}
 	l := v.(*netListener)
 	var c net.Conn
-	err := withDeadline(ctx, req.Timeout, l.raw.SetDeadline, func() error {
-		var err error
+	err := l.accepting.wait(ctx, netDeadline(req.Timeout), l.raw.SetDeadline, func() (err error) {
 		c, err = l.ln.Accept()
 		return err
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return map[string]any{"ctx": true}
-		}
 		return netErr(err)
 	}
-	return addConn(c)
+	return addConn(req.Owner, c)
 }
 
 type deadlineNop struct{}
 
 func (deadlineNop) SetDeadline(time.Time) error { return nil }
 
-// cut closes a connection whose read or write the request's context ended,
-// and says so. Its question is still open, or half a message is on its
-// way: whoever uses the Conn after would take the late answer for their
-// own. Its next use fails as closed.
-func (nc *netConn) cut() map[string]any {
+// cut closes a connection whose read or write the request's context ended.
+// Its question is still open, or half a message is on its way: whoever uses
+// the Conn after would take the late answer for their own. Its next use
+// fails as closed, also where bytes of it had been read ahead.
+func (nc *netConn) cut() {
+	nc.gone.Store(true)
 	_ = nc.conn.Close()
-	return map[string]any{"ctx": true}
+}
+
+// wait runs fn, which reads or writes, in turn t of the connection, and
+// cuts the connection when ctx ended it.
+func (nc *netConn) wait(ctx context.Context, t turn, timeout float64, set func(time.Time) error, fn func() error) error {
+	err := t.wait(ctx, netDeadline(timeout), set, func() error {
+		if nc.gone.Load() {
+			return net.ErrClosed
+		}
+		return fn()
+	})
+	if err != nil && ctx.Err() != nil {
+		nc.cut()
+	}
+	return err
 }
 
 func loadConn(id int64) (*netConn, bool) {
@@ -276,148 +255,17 @@ func loadConn(id int64) (*netConn, bool) {
 	return v.(*netConn), true
 }
 
-// netRead reads up to max bytes ("some"), exactly max ("exact"), or up to and
-// including eol, at most max bytes ("line"). EOF before any byte is
-// {"eof": true}; "exact" and "line" return what they got with "eof" set
-// when the peer closed early.
-func netRead(ctx context.Context, req netRequest) map[string]any {
-	nc, ok := loadConn(req.ID)
-	if !ok {
-		return netFail("closed", net.ErrClosed)
-	}
-	if req.Max <= 0 {
-		req.Max = 64 * 1024
-	}
-	if req.Max > netMaxRead {
-		return netFail("io", errReadTooLong)
-	}
-	nc.rmu.Lock()
-	defer nc.rmu.Unlock()
-	var out []byte
-	err := withDeadline(ctx, req.Timeout, nc.conn.SetReadDeadline, func() (err error) {
-		switch req.Mode {
-		case "exact":
-			out, err = readExact(nc.r, req.Max)
-			return err
-		case "line":
-			eol := []byte(req.EOL)
-			if len(eol) == 0 {
-				eol = []byte("\n")
-			}
-			for len(out) < req.Max {
-				b, err := nc.r.ReadByte()
-				if err != nil {
-					return err
-				}
-				out = append(out, b)
-				if bytes.HasSuffix(out, eol) {
-					return nil
-				}
-			}
-			return nil
-		default:
-			buf := make([]byte, min(req.Max, netReadSome))
-			n, err := nc.r.Read(buf)
-			out = buf[:n]
-			if n > 0 {
-				return nil
-			}
-			return err
-		}
-	})
-	res := map[string]any{"ok": true, "data": out}
-	switch {
-	case err == nil:
-	case ctx.Err() != nil:
-		nc.r.Reset(nc.conn)
-		return nc.cut()
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		res["eof"] = true
-	default:
-		if len(out) > 0 && req.Mode == "some" {
-			break
-		}
-		return netErr(err)
-	}
-	return res
-}
-
 func netWrite(ctx context.Context, req netRequest) map[string]any {
 	nc, ok := loadConn(req.ID)
 	if !ok {
 		return netFail("closed", net.ErrClosed)
 	}
-	nc.wmu.Lock()
-	defer nc.wmu.Unlock()
 	var n int
-	err := withDeadline(ctx, req.Timeout, nc.conn.SetWriteDeadline, func() error {
-		var err error
+	err := nc.wait(ctx, nc.writing, req.Timeout, nc.conn.SetWriteDeadline, func() (err error) {
 		n, err = nc.conn.Write(req.Data)
 		return err
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			return nc.cut()
-		}
-		return netErr(err)
-	}
-	return map[string]any{"ok": true, "written": n}
-}
-
-func netReadFrom(ctx context.Context, req netRequest) map[string]any {
-	v, ok := netPackets.Load(req.ID)
-	if !ok {
-		return netFail("closed", net.ErrClosed)
-	}
-	pc := v.(net.PacketConn)
-	if req.Max <= 0 {
-		req.Max = 64 * 1024
-	}
-	if req.Max > netMaxRead {
-		return netFail("io", errReadTooLong)
-	}
-	buf := make([]byte, req.Max)
-	var n int
-	var from net.Addr
-	err := withDeadline(ctx, req.Timeout, pc.SetReadDeadline, func() error {
-		var err error
-		n, from, err = pc.ReadFrom(buf)
-		return err
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return map[string]any{"ctx": true}
-		}
-		return netErr(err)
-	}
-	// A unix datagram from a socket with no name has no sender to tell of.
-	sender := ""
-	if from != nil {
-		sender = from.String()
-	}
-	return map[string]any{"ok": true, "data": buf[:n], "from": sender}
-}
-
-func netWriteTo(ctx context.Context, req netRequest) map[string]any {
-	v, ok := netPackets.Load(req.ID)
-	if !ok {
-		return netFail("closed", net.ErrClosed)
-	}
-	pc := v.(net.PacketConn)
-	addr, err := net.ResolveUDPAddr(pc.LocalAddr().Network(), req.Address)
-	if err != nil {
-		return netFail("io", err)
-	}
-	var n int
-	err = withDeadline(ctx, req.Timeout, pc.SetWriteDeadline, func() error {
-		var err error
-		n, err = pc.WriteTo(req.Data, addr)
-		return err
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return map[string]any{"ctx": true}
-		}
 		return netErr(err)
 	}
 	return map[string]any{"ok": true, "written": n}
@@ -438,13 +286,18 @@ func netClose(_ context.Context, req netRequest) map[string]any {
 			return map[string]any{"ok": true}
 		}
 		netConns.Delete(req.ID)
-		nc.close.Do(func() { _ = nc.conn.Close() })
+		nc.release()
+		_ = nc.conn.Close()
 	}
 	if v, ok := netListeners.LoadAndDelete(req.ID); ok {
-		_ = v.(*netListener).ln.Close()
+		l := v.(*netListener)
+		l.release()
+		_ = l.ln.Close()
 	}
 	if v, ok := netPackets.LoadAndDelete(req.ID); ok {
-		_ = v.(net.PacketConn).Close()
+		p := v.(*netPacket)
+		p.release()
+		_ = p.Close()
 	}
 	return map[string]any{"ok": true}
 }

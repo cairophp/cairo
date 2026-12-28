@@ -131,7 +131,7 @@ namespace Cairo\Grpc {
          */
         public function stream(string $method, array $options = [], ?string $class = null): ClientStream
         {
-            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0), true);
+            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0) + ['owner' => \cairo_owner()], true);
             return new ClientStream((int) $r['id'], $class);
         }
 

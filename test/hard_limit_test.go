@@ -23,13 +23,19 @@ func TestHardMemoryLimitLeavesTemporaryFilesAlone(t *testing.T) {
 			get := startHardLimit(t, mode)
 			dir := t.TempDir()
 			started, until := filepath.Join(dir, "started"), filepath.Join(dir, "until")
-			kept := make(chan string, 1)
+			over := make(chan struct{})
 			go func() {
-				_, body := get("/keeps?" + url.Values{"started": {started}, "until": {until}}.Encode())
-				kept <- body
+				defer close(over)
+				get("/keeps?" + url.Values{"started": {started}, "until": {until}}.Encode())
 			}()
-			waitUntil(t, "a request has a temporary file", func() bool {
-				_, err := os.Stat(started)
+			defer func() {
+				_ = os.WriteFile(until, nil, 0o600)
+				<-over
+			}()
+			var name []byte
+			waitUntil(t, "another thread has a temporary file", func() bool {
+				var err error
+				name, err = os.ReadFile(started)
 				return err == nil
 			})
 			for i := 0; i < 2; i++ {
@@ -40,11 +46,8 @@ func TestHardMemoryLimitLeavesTemporaryFilesAlone(t *testing.T) {
 					t.Fatalf("a temporary file after /hard #%d: %d %q, want 200 kept", i+1, code, body)
 				}
 			}
-			if err := os.WriteFile(until, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if body := <-kept; body != "there" { // /hard went to the other thread
-				t.Fatalf("the temporary file of another request is %q after /hard, want there", body)
+			if _, err := os.Stat(string(name)); err != nil {
+				t.Errorf("the temporary file of another thread after /hard: %v", err)
 			}
 		})
 	}

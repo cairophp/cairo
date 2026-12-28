@@ -8,6 +8,27 @@ declare(strict_types=1);
 use Cairo\App;
 use Cairo\Http\{Request, Response};
 
+use function Cairo\offload;
+
+final class Held
+{
+    /**
+     * Has a temporary file, whose name it writes to $started, for as long as
+     * there is no file $until.
+     */
+    public static function file(string $started, string $until): string
+    {
+        $file = tmpfile();
+        file_put_contents("$started.new", stream_get_meta_data($file)['uri']);
+        rename("$started.new", $started);
+        for ($i = 0; $i < 1000 && !file_exists($until); $i++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+        return 'done';
+    }
+}
+
 $app = new App();
 $app->threads(2)->concurrency((string) getenv('CAIRO_CONCURRENCY'));
 $http = $app->http((string) getenv('CAIRO_HTTP'));
@@ -23,17 +44,10 @@ $http->get('/temporary', function (): Response {
     return Response::text((string) file_get_contents(stream_get_meta_data($file)['uri']));
 });
 
-// Has a temporary file for as long as the file named in `until` is not there,
-// and says whether its own is there then.
-$http->get('/keeps', function (Request $req): Response {
-    $file = tmpfile();
-    $name = stream_get_meta_data($file)['uri'];
-    file_put_contents($req->query('started'), $name);
-    for ($i = 0; $i < 500 && !file_exists($req->query('until')); $i++) {
-        usleep(10_000);
-        clearstatcache();
-    }
-    return Response::text(file_exists($name) ? 'there' : 'gone');
-});
+// The file is an offload thread's: a request past the limit takes the other
+// requests of its thread with it, and any request thread may get the next one.
+$http->get('/keeps', fn (Request $req): Response => Response::text(
+    offload([Held::class, 'file'], $req->query('started'), $req->query('until'))
+));
 
 return $app;

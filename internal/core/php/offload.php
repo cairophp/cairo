@@ -251,6 +251,7 @@ namespace Cairo\Internal {
                 } catch (\Throwable $e) {
                     $out = serialize(['ok' => false, 'class' => $e::class, 'message' => $e->getMessage()]);
                 }
+                \cairo_locks_job_ended();   // a Cairo\Sync lock that the job left taken
                 \cairo_offload_done($out);
                 foreach ($this->afterJob as $after) {
                     $after();

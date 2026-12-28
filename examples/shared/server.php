@@ -1,13 +1,15 @@
 <?php
 
-// Cairo\Sync\Atomic, Cairo\Sync\Map and a Channel with a name: what every
-// PHP thread of the server shares. A static property is one thread's, and so
-// is `new Channel()`; these are the server's.
+// Cairo\Sync\Atomic, Cairo\Sync\Map, a Channel and the locks with a name:
+// what every PHP thread of the server shares. A static property is one
+// thread's, and so are `new Channel()` and `new Mutex()`; these are the
+// server's.
 //
 //     cairo serve examples/shared/server.php
 //     curl 'localhost:8080/hit'
 //     curl 'localhost:8080/rate?of=EUR'
 //     curl 'localhost:8080/job?n=7' 'localhost:8080/job/take'
+//     curl 'localhost:8080/rebuild' 'localhost:8080/settings'
 
 declare(strict_types=1);
 
@@ -18,6 +20,9 @@ use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Sync\Atomic;
 use Cairo\Sync\Map;
+use Cairo\Sync\Mutex;
+use Cairo\Sync\Once;
+use Cairo\Sync\Semaphore;
 
 use function Cairo\offload;
 use function Cairo\sleep;
@@ -50,6 +55,17 @@ $http->get('/hits', static fn (): Response => Response::json([
     'hits' => Atomic::named('hits')->load(),
     'threads' => Map::named('served')->count(),
 ]));
+
+// A sum and a flag of the server: an Atomic holds a float or a bool when
+// it is first asked for with one.
+$http->get('/sale', static function (Request $req): Response {
+    if (!Atomic::named('open', true)->load()) {
+        return Response::json(['closed' => true]);
+    }
+    return Response::json(['revenue' => Atomic::named('revenue', 0.0)->add((float) ($req->query('price') ?? 9.5))]);
+});
+
+$http->get('/close', static fn (): Response => Response::json(['was open' => Atomic::named('open', true)->swap(false)]));
 
 $http->get('/hit/offload', static fn (): Response => Response::json(['hits' => offload('countOnAnotherThread', 10)]));
 
@@ -124,6 +140,37 @@ $http->get('/handover', static function (Request $req) use ($thread): Response {
 $http->get('/jobs/close', static function (): Response {
     Channel::named('jobs', 64)->close();
     return Response::json(['closed' => Channel::named('jobs', 64)->isClosed()]);
+});
+
+/** Counts the tasks that are inside a section now, on every thread, and answers with how many it found. */
+function inside(string $section, float $for, int $thread): Response
+{
+    $inside = Atomic::named($section)->add(1);
+    sleep($for);   // the work, which waits
+    Atomic::named($section)->add(-1);
+    return Response::json(['inside' => $inside, 'thread' => $thread]);
+}
+
+// A section of the whole server: one task of one thread is inside at a
+// time, where `new Mutex()` would let one in on each thread. The wait for
+// it is the fiber's.
+$http->get('/rebuild', static fn (Request $req): Response => Mutex::named('rebuild')->with(
+    static fn (): Response => inside('rebuilding', (float) ($req->query('s') ?? 0.01), $thread),
+));
+
+// A limit of the whole server: so many at a time on all threads together.
+$http->get('/export', static fn (Request $req): Response => Semaphore::named('exports', (int) (getenv('EXPORTS') ?: 3))->with(
+    static fn (): Response => inside('exporting', (float) ($req->query('s') ?? 0.01), $thread),
+));
+
+// Once for the server: the thread that comes first loads the settings, the
+// tasks of every thread wait for it, and all of them have what it loaded.
+$http->get('/settings', static function () use ($thread): Response {
+    $settings = Once::named('settings')->value(static function () use ($thread): array {
+        sleep(0.05);   // a call to the service that has them
+        return ['loads' => Atomic::named('loads')->add(1), 'by' => $thread];
+    });
+    return Response::json($settings + ['asked' => $thread]);
 });
 
 $http->get('/ping', static fn (): Response => Response::text('pong'));

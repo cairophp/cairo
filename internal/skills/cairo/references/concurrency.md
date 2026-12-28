@@ -139,14 +139,50 @@ $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
   is held, throw `LogicException`. One task may unlock what another locked.
 - `Once`: `$once->do($fn)` runs `$fn` once for the thread; callers that
   come meanwhile wait for it. A function that threw has run.
+  `$once->value($fn)` is that for a result: the first call computes it and
+  every call returns it. There a function that threw has NOT run, and the
+  next call tries again.
 - `Cond`: `$cond = new Cond(new Mutex())`; with `$cond->mutex` locked,
   `while (!ready()) { $cond->wait(); }`; another task changes the state
   and calls `signal()` or `broadcast()`. When the context ends, `wait()`
   throws and the mutex is NOT held.
-- **One thread only.** Each PHP thread has its own object: a lock made in
-  server.php does not hold back a request on another thread. For a rule
-  that must hold for the whole server, use the database (a row lock, a
-  unique key), or `Atomic::compareAndSwap()` for a flag (below).
+- **`new` is one thread only.** Each PHP thread has its own object: a lock
+  made with `new` in server.php does not hold back a request on another
+  thread. For the whole server, ask for it by a name (next), and for
+  several servers use the database (a row lock, a unique key).
+
+### For the whole server: named locks
+
+```php
+// one task of ALL threads rebuilds at a time
+Mutex::named('rebuild')->with(fn () => rebuildIndex());
+
+// 3 exports at a time on the whole server
+Semaphore::named('exports', 3)->with(fn () => export($id));
+
+// loaded once for the server; every thread gets a copy
+$settings = Once::named('settings')->value(fn () => loadSettings());
+```
+
+- `Mutex::named($name)`, `Semaphore::named($name, $permits)` and
+  `Once::named($name)` are one for every PHP thread, with the methods
+  above. The first to ask for a semaphore's name decides its permits;
+  another number throws `LogicException`.
+- A wait suspends only its fiber, is served in the order it came (across
+  threads) and ends with its context: give it a timeout
+  (`$ctx->withTimeout(2)->run(fn () => $lock->lock())`), because a failed
+  task does not end this wait.
+- Never left taken: `with()` and a task's end give it back, and a request
+  that a fatal error ended has its locks released for every thread.
+- **Release on the thread that took it.** `unlock()` and `release()` from
+  another thread throw `LogicException`; any task of the same thread may.
+- What a named `Once::value()` returns is copied to the other threads: it
+  must be a value PHP can serialize, and it counts against the shared
+  limits (below). No `Cond` on a named mutex.
+- About 0.3 µs for lock and unlock (a thread's own: 0.03). Use a named
+  lock where the rule is the server's, and `new` where it is one thread's.
+- One server only: for a rule across several servers, lock in the
+  database or Redis.
 - Not a lock around a connection: use `Pool` for that.
 
 ## Shared by every thread: Atomic, Map, a named Channel
@@ -155,6 +191,7 @@ $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
 use Cairo\Sync\{Atomic, Map};
 
 $hits = Atomic::named('hits');                 // the same integer on every PHP thread
+$open = Atomic::named('open', true);           // a bool; Atomic::named('total', 0.0) is a float
 $rates = Map::named('rates');                  // the same map on every PHP thread
 
 $http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
@@ -166,10 +203,14 @@ $http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
 });
 ```
 
-- A name makes it shared: `Atomic::named($name, $initial = 0)` and
+- A name makes it shared: `Atomic::named($name, $initial)` and
   `Map::named($name)` are one for the whole server. There is no `new`.
-- `Atomic`: `load()`, `store($n)`, `add($delta)` (the new value),
-  `swap($n)` (the one before), `compareAndSwap($old, $new)`.
+- `Atomic`: `load()`, `store($v)`, `add($delta)` (the new value),
+  `swap($v)` (the one before), `compareAndSwap($old, $new)`. It holds an
+  int, a float or a bool: the type of the value it is FIRST asked for with
+  (an int with none). After that it takes only that type (`TypeError`; a
+  float also takes an int), and `named()` with a value of another type
+  throws `LogicException`. No `add()` on a bool.
 - `Map`: `load($key, $default = null)`, `store($key, $value)`,
   `loadOrStore($key, $value, &$loaded)`, `loadAndDelete($key)`,
   `delete($key)`, `swap($key, $value)`, `compareAndSwap($key, $old, $new)`,

@@ -54,6 +54,7 @@ cairo_local_end	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_local_ini	php/request_state.php
 cairo_local_register	Cairo\RequestLocal, php/env.php
 cairo_locale_reset	php/request_state.php
+cairo_locks_job_ended	Cairo\Internal\OffloadWorker
 cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, php/blocking.php, php/request_state.php
 cairo_next_event	Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, internal/core/php/runtime.php
 cairo_nonblocking	php/nonblocking.php
@@ -79,7 +80,7 @@ cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_session_begin	Cairo\Internal\HttpOutput
 cairo_session_refuse	php/request_state.php
-cairo_shared	Cairo\Sync\Map, internal/core/php/shared.php
+cairo_shared	Cairo\Sync\Map, Cairo\Sync\Once, internal/core/php/shared.php
 cairo_signals_raise	Cairo\Internal\Signals
 cairo_signals_watch	Cairo\Internal\Signals
 cairo_sleep	Cairo\Internal\Waits, internal/core/php/async.php
@@ -139,11 +140,13 @@ in_array	Cairo\Configured, Cairo\Http\WebSocket
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server
 ip2long	Cairo\Internal\Hooks
-is_array	Cairo\Grpc\Client, Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream, Cairo\Grpc\Stream, Cairo\Http\WebSocket, Cairo\Internal\Form, Cairo\Internal\HandlerAnswer, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Shared, Cairo\Internal\SharedChannel, Cairo\Net\Net, Cairo\Sync\Map
+is_array	Cairo\Grpc\Client, Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream, Cairo\Grpc\Stream, Cairo\Http\WebSocket, Cairo\Internal\Form, Cairo\Internal\HandlerAnswer, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Shared, Cairo\Internal\SharedChannel, Cairo\Internal\SharedLocks, Cairo\Net\Net, Cairo\Sync\Map
+is_bool	Cairo\Sync\Atomic
 is_callable	internal/core/php/offload.php
 is_dir	Cairo\Http\Server, Cairo\Internal\Plain
 is_file	Cairo\Internal\Declares, Cairo\Internal\Plain
 is_finite	Cairo\Context
+is_float	Cairo\Sync\Atomic
 is_int	Cairo\App, Cairo\AppLimits
 is_nan	Cairo\Pool
 is_object	Cairo\App, Cairo\Grpc\Stream, Cairo\Internal\GrpcAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Leaks

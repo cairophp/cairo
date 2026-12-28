@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -164,7 +165,7 @@ func TestSharedMapRefusesHalfACall(t *testing.T) {
 
 // An atomic does its steps, and a number or a step that names none is refused.
 func TestSharedAtomicSteps(t *testing.T) {
-	id, limit := atomics.named("TestSharedAtomicSteps", func() *atomic.Int64 { n := new(atomic.Int64); n.Store(5); return n })
+	id, limit := atomics.named("TestSharedAtomicSteps", func() *sharedAtomic { n := new(sharedAtomic); n.bits.Store(5); return n })
 	if limit != "" {
 		t.Fatal(limit)
 	}
@@ -178,10 +179,46 @@ func TestSharedAtomicSteps(t *testing.T) {
 			t.Errorf("step %d (%d, %d): %d, %v; want %d", step.what, step.a, step.b, got, ok, step.want)
 		}
 	}
-	for _, bad := range [][2]int{{atomicLoad, -1}, {atomicLoad, 1 << 30}, {atomicCompareAndSwap + 1, id}, {-1, id}} {
+	// What a caller takes for a float or a bool is refused, and so is a step that is none.
+	for _, bad := range [][2]int{{atomicLoad, -1}, {atomicLoad, 1 << 30}, {atomicCompareAndSwap + 1, id}, {-1, id}, {atomicLoad | atomicFloat<<4, id}, {atomicStore | atomicBool<<4, id}} {
 		if _, ok := atomicStep(bad[0], bad[1], 0, 0); ok {
 			t.Errorf("step %d on %d was done", bad[0], bad[1])
 		}
+	}
+}
+
+// A float is added to by many goroutines at once with no addition lost,
+// and a bool takes no addition.
+func TestSharedAtomicKinds(t *testing.T) {
+	bits := func(f float64) int64 { return int64(math.Float64bits(f)) }
+	float, _ := atomics.named("TestSharedAtomicKinds.float", func() *sharedAtomic {
+		n := &sharedAtomic{kind: atomicFloat}
+		n.bits.Store(bits(0.5))
+		return n
+	})
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 1000; i++ {
+				atomicStep(atomicAdd|atomicFloat<<4, float, bits(0.25), 0)
+			}
+		}()
+	}
+	wg.Wait()
+	if got, ok := atomicStep(atomicLoad|atomicFloat<<4, float, 0, 0); !ok || got != bits(2000.5) {
+		t.Errorf("0.5 and 8,000 times 0.25: %v, %v", math.Float64frombits(uint64(got)), ok)
+	}
+	if _, ok := atomicStep(atomicLoad, float, 0, 0); ok {
+		t.Error("a float was read as an int")
+	}
+	flag, _ := atomics.named("TestSharedAtomicKinds.bool", func() *sharedAtomic { return &sharedAtomic{kind: atomicBool} })
+	if _, ok := atomicStep(atomicAdd|atomicBool<<4, flag, 1, 0); ok {
+		t.Error("a bool was added to")
+	}
+	if got, ok := atomicStep(atomicSwap|atomicBool<<4, flag, 1, 0); !ok || got != 0 {
+		t.Errorf("a swap of a bool that was false: %d, %v", got, ok)
 	}
 }
 

@@ -40,6 +40,34 @@ func TestAnAtomicIsOneForEveryThread(t *testing.T) {
 	}
 }
 
+// An Atomic holds a float or a bool as it holds an int: 200 sales on four
+// threads lose no addition, and the flag that closes the shop is every
+// thread's.
+func TestAnAtomicHoldsAFloatOrABool(t *testing.T) {
+	for _, mode := range []string{"fibers", "isolated", "classic"} {
+		t.Run(mode, func(t *testing.T) {
+			s := sharedServer(t, mode)
+			for round := 0; round < 5; round++ {
+				if _, err := s.together(40, "/sale?price=0.25", `"revenue"`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if body := mustFetch(t, s, "/sale?price=0.5"); body != `{"revenue":50.5}` {
+				t.Errorf("200 sales of 0.25 and one of 0.5: %s", body)
+			}
+			if body := mustFetch(t, s, "/close"); body != `{"was open":true}` {
+				t.Errorf("closing: %s", body)
+			}
+			if _, err := s.together(20, "/sale", `{"closed":true}`); err != nil {
+				t.Error(err)
+			}
+			if body := mustFetch(t, s, "/close"); body != `{"was open":false}` {
+				t.Errorf("closing again: %s", body)
+			}
+		})
+	}
+}
+
 // A Map is one for the server: a value that one thread stored is what the
 // others load, and a value that requests on four threads change with
 // compareAndSwap() loses no change.
@@ -72,6 +100,8 @@ func TestAMapIsOneForEveryThread(t *testing.T) {
 func TestSharedValuesInAScript(t *testing.T) {
 	want := strings.Join([]string{
 		`atomic: [5,7,4,4,false,true,11,true,0,true]`,
+		`a float and a bool: [1.75,2.75,2.75,false,true,1,true,true,true,true,1,0,true]`,
+		`another type: {"a float for an int":"TypeError","a bool for an int":"TypeError","an int for a float":"allowed","an int for a bool":"TypeError","a bool added to":"LogicException","an int asked for as a float":"LogicException","a float asked for as an int":"LogicException","a bool asked for as it is":"allowed"}`,
 		`values: same, 12 keys`,
 		`keys: ["nine","nine","none",null,"none",null]`,
 		`loadOrStore: ["first",false,"first",true]`,

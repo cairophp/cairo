@@ -18,23 +18,87 @@ MAKES_LIBC(goShared);
 // numbers a channel's steps answer with too.
 enum { MAP_DONE = 0, MAP_UNKNOWN, MAP_TOO_LARGE, MAP_NO_ROOM };
 
-// cairo_atomic(int $what, int $id, int $a = 0, int $b = 0): int. One step
-// on the shared integer $id: what the step answers (the value, the one
-// before, 1 or 0 for a compare-and-swap), or 0 for a store.
+// The steps of an atomic, in the low four bits of what cairo_atomic() is
+// asked, and what the atomic holds, in the bits above. Keep in sync with
+// shared_atomic.go and Cairo\Sync\Atomic.
+enum { ATOMIC_LOAD, ATOMIC_STORE, ATOMIC_ADD, ATOMIC_SWAP, ATOMIC_COMPARE_AND_SWAP };
+enum { ATOMIC_INT, ATOMIC_FLOAT, ATOMIC_BOOL, ATOMIC_KINDS };
+
+static int64_t bits_of_float(double value)
+{
+	union { double value; int64_t bits; } as = {.value = value};
+	return as.bits;
+}
+
+static double float_of_bits(int64_t bits)
+{
+	union { int64_t bits; double value; } as = {.bits = bits};
+	return as.value;
+}
+
+// The bits that Go keeps for value in an atomic that holds kind: an int as
+// it is, a float's own bits (an int is a float there, as for a float
+// parameter), 1 or 0 for a bool. False with a TypeError for another type.
+static bool atomic_bits(zval *value, int kind, int64_t *bits)
+{
+	static const char *const holds[ATOMIC_KINDS] = {"an int", "a float", "a bool"};
+	ZVAL_DEREF(value);
+	zend_uchar type = Z_TYPE_P(value);
+	if (kind == ATOMIC_INT && type == IS_LONG) {
+		*bits = Z_LVAL_P(value);
+	} else if (kind == ATOMIC_FLOAT && type == IS_DOUBLE) {
+		*bits = bits_of_float(Z_DVAL_P(value));
+	} else if (kind == ATOMIC_FLOAT && type == IS_LONG) {
+		*bits = bits_of_float((double)Z_LVAL_P(value));
+	} else if (kind == ATOMIC_BOOL && (type == IS_TRUE || type == IS_FALSE)) {
+		*bits = type == IS_TRUE;
+	} else {
+		zend_type_error("an Atomic that holds %s was given %s", holds[kind], zend_zval_type_name(value));
+		return false;
+	}
+	return true;
+}
+
+// cairo_atomic(int $what, int $id, int|float|bool $a = 0, int|float|bool
+// $b = 0): int|float|bool|null. One step on the shared atomic $id: the
+// value or the one before, as what the atomic holds; whether a
+// compare-and-swap was made; null for a store.
 PHP_FUNCTION(cairo_atomic)
 {
-	zend_long what, id, a = 0, b = 0;
+	zend_long what, id;
+	zval *a = NULL, *b = NULL;
 	ZEND_PARSE_PARAMETERS_START(2, 4)
 		Z_PARAM_LONG(what)
 		Z_PARAM_LONG(id)
 		Z_PARAM_OPTIONAL
-		Z_PARAM_LONG(a)
-		Z_PARAM_LONG(b)
+		Z_PARAM_ZVAL(a)
+		Z_PARAM_ZVAL(b)
 	ZEND_PARSE_PARAMETERS_END();
-	int64_t out = 0;
-	if (what < 0 || what > INT_MAX || id < 0 || id > INT_MAX || !goAtomic((int)what, (int)id, a, b, &out)) {
+	if (what < 0 || (what >> 4) >= ATOMIC_KINDS || id < 0 || id > INT_MAX) {
 		zend_throw_error(NULL, "cairo_atomic(): no such atomic, or no such step");
 		RETURN_THROWS();
+	}
+	int step = (int)what & 15, kind = (int)(what >> 4);
+	if (step == ATOMIC_ADD && kind == ATOMIC_BOOL) {
+		zend_throw_exception(spl_ce_LogicException, "add() is for an Atomic that holds a number, and this one holds a bool", 0);
+		RETURN_THROWS();
+	}
+	int64_t x = 0, y = 0, out = 0;
+	if ((a != NULL && !atomic_bits(a, kind, &x)) || (b != NULL && !atomic_bits(b, kind, &y))) {
+		RETURN_THROWS();
+	}
+	if (!goAtomic((int)what, (int)id, x, y, &out)) {
+		zend_throw_error(NULL, "cairo_atomic(): no such atomic, or no such step");
+		RETURN_THROWS();
+	}
+	if (step == ATOMIC_STORE) {
+		RETURN_NULL();
+	}
+	if (step == ATOMIC_COMPARE_AND_SWAP || kind == ATOMIC_BOOL) {
+		RETURN_BOOL(out != 0);
+	}
+	if (kind == ATOMIC_FLOAT) {
+		RETURN_DOUBLE(float_of_bits(out));
 	}
 	RETURN_LONG(out);
 }

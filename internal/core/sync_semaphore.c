@@ -1,5 +1,6 @@
 // Cairo\Sync\Mutex and Cairo\Sync\Semaphore in C. See sync_semaphore.h.
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,9 +15,15 @@
 #include "fibers.h"
 #include "parked.h"
 #include "under.h"
+#include "_cgo_export.h"
 #include "own.h"
 
 #define PARKED 1  // Waits::PARKED: what the fiber waits in, for its request's probe
+
+// What goLock is asked to do, and how many kinds of shared lock there are.
+// Keep in sync with shared_lock.go.
+enum { LOCK_TRY, LOCK_RELEASE, LOCK_RELEASE_UP_TO, LOCK_AVAILABLE, LOCK_NEW_HOLDER, LOCK_END_HOLDER };
+enum { LOCK_KINDS = 3 };
 
 // What one task holds of a semaphore.
 typedef struct {
@@ -40,6 +47,12 @@ typedef struct semaphore {
 	LIST(hold) holds;             // who holds the permits that are not free
 	waiter *first, *last;         // the waits, the longest first
 	struct semaphore *next, *prev;  // among those of the thread that something is held of
+	// 1 + Go's number of the lock that the threads share by a name
+	// (share()), and its kind there: 0 for the thread's own. The free
+	// permits and the line of such a lock are Go's (shared_lock.go), and
+	// what is here is whose of this thread's tasks its permits are.
+	uint32_t shared;
+	int kind;
 	bool listed, mutex;
 	zend_object std;
 } semaphore;
@@ -143,6 +156,48 @@ static zend_long taken(semaphore *s, zend_object *of, bool anyones, zend_long mo
 	return got;
 }
 
+// This PHP request's number among those that hold permits of shared locks,
+// by which Go releases what it still holds once it is over: 0 before its
+// first shared lock.
+static __thread uint64_t holder_id;
+
+static uint64_t this_holder(void)
+{
+	if (holder_id == 0) {
+		int64_t made = 0;
+		goLock(LOCK_NEW_HOLDER, 0, 0, 0, 0, &made);
+		holder_id = (uint64_t)made;
+	}
+	return holder_id;
+}
+
+void cairo_semaphore_request_end(void)
+{
+	if (holder_id != 0) {
+		int64_t none = 0;
+		goLock(LOCK_END_HOLDER, 0, 0, 0, holder_id, &none);
+		holder_id = 0;
+	}
+}
+
+// One step on the shared lock s in Go: what it answers, or -1 for a lock
+// that is not there (share() takes the number that PHP code gives it).
+static int64_t shared_step(const semaphore *s, int what, zend_long n)
+{
+	int64_t out = 0;
+	return goLock(what, s->kind, (int)(s->shared - 1), n, this_holder(), &out) ? out : -1;
+}
+
+// How many permits the tasks of this thread hold.
+static zend_long held_here(semaphore *s)
+{
+	zend_long held = 0;
+	for (uint32_t i = 0, count = list_count(&s->holds); i < count; i++) {
+		held += list_at(&s->holds, i).n;
+	}
+	return held;
+}
+
 // The waits at the front get their permits while these are free, in the
 // order they came. One that asks for more than is free holds back those
 // behind it, so that it is not passed over for ever.
@@ -155,6 +210,21 @@ static void grant(semaphore *s)
 		w->granted = true;
 		cairo_parked_wake(w->id);
 	}
+}
+
+// n permits that nobody holds any more are free again. A shared lock's go
+// back to Go, which wakes whoever is next in line, on any thread.
+static void freed(semaphore *s, zend_long n)
+{
+	if (n <= 0) {
+		return;
+	}
+	if (s->shared != 0) {
+		shared_step(s, LOCK_RELEASE_UP_TO, n);
+		return;
+	}
+	s->free += n;
+	grant(s);
 }
 
 // n permits that are held go back: the releaser's own first, then those of
@@ -170,8 +240,7 @@ static void give_back(semaphore *s, zend_long n)
 	if (left > 0) {
 		taken(s, NULL, true, left);
 	}
-	s->free += n;
-	grant(s);
+	freed(s, n);
 }
 
 void cairo_semaphore_task_ended(zend_object *context)
@@ -182,8 +251,7 @@ void cairo_semaphore_task_ended(zend_object *context)
 		if (back == 0) {
 			continue;
 		}
-		s->free += back;
-		grant(s);
+		freed(s, back);
 		char line[160];
 		if (s->mutex) {
 			snprintf(line, sizeof(line), "Cairo: a task ended with a %s locked, which was unlocked for it", ZSTR_VAL(s->std.ce->name));
@@ -256,11 +324,53 @@ static bool wait_for(semaphore *s, zval *this, zend_long n, zend_object **holder
 	return false;
 }
 
+// Takes n permits of a lock that the threads share, for the task whose
+// context is holder. Go has the permits: they are taken with one call when
+// they are free and nobody waits, and the wait for them is a Go operation
+// that sync.php makes, so only the fiber waits, under its context. A fatal
+// error before they are noted here ends the PHP request, and Go releases
+// what a request that is over still holds.
+static bool acquire_shared(semaphore *s, zend_long n, zend_object *holder)
+{
+	int64_t took = shared_step(s, LOCK_TRY, n);
+	if (took < 0) {
+		zend_throw_error(NULL, "no such shared lock");
+		return false;
+	}
+	if (took == 0) {
+		zend_function *wait = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("cairo\\internal\\sharedlock"));
+		if (wait == NULL) {
+			zend_throw_error(NULL, "Cairo\\Internal\\sharedLock() is not declared");
+			return false;
+		}
+		OWN_OBJ(context);  // held for the length of the wait: the note after it names it
+		if (holder != NULL) {
+			obj_share(&context, holder);
+		}
+		OWN_ARGS(args, 4);
+		OWN_VAL(none);
+		ZVAL_LONG(arg(args, 0), s->kind);
+		ZVAL_LONG(arg(args, 1), (zend_long)s->shared - 1);
+		ZVAL_LONG(arg(args, 2), n);
+		ZVAL_LONG(arg(args, 3), (zend_long)this_holder());
+		if (!own_call_known(wait, NULL, args, &none)) {
+			return false;
+		}
+		note(s, holder, n);  // while the context is held
+		return true;
+	}
+	note(s, holder, n);
+	return true;
+}
+
 // Takes n permits of s for the task that runs, which waits for them where
 // it must. False with an exception thrown. *holder is whose they are.
 static bool acquire(semaphore *s, zval *this, zend_long n, zend_object **holder)
 {
 	*holder = cairo_fiber_own();
+	if (UNEXPECTED(s->shared != 0)) {
+		return acquire_shared(s, n, *holder);
+	}
 	if (EXPECTED(s->free >= n && s->first == NULL)) {
 		note(s, *holder, n);
 		s->free -= n;
@@ -271,6 +381,15 @@ static bool acquire(semaphore *s, zval *this, zend_long n, zend_object **holder)
 
 static bool try_acquire(semaphore *s, zend_long n)
 {
+	if (s->shared != 0) {
+		int64_t took = shared_step(s, LOCK_TRY, n);
+		if (took < 0) {
+			zend_throw_error(NULL, "no such shared lock");
+		} else if (took == 1) {
+			note(s, cairo_fiber_own(), n);
+		}
+		return took == 1;
+	}
 	if (s->free < n || s->first != NULL) {
 		return false;
 	}
@@ -296,8 +415,7 @@ static void with(semaphore *s, zval *this, zend_long n, zend_fcall_info *fci, ze
 	}
 	fci->retval = return_value;
 	zend_call_function(fci, fcc);
-	s->free += taken(s, holder, false, n);
-	grant(s);
+	freed(s, taken(s, holder, false, n));
 }
 
 static bool in_range(const semaphore *s, zend_long n)
@@ -369,8 +487,9 @@ static ZEND_METHOD(Cairo_Internal_SemaphoreCore, release)
 	if (!in_range(s, n)) {
 		return;
 	}
-	if (n > s->permits - s->free) {
-		zend_throw_exception(spl_ce_LogicException, "released more permits than are held", 0);
+	if (n > (s->shared != 0 ? held_here(s) : s->permits - s->free)) {
+		zend_throw_exception(spl_ce_LogicException,
+			s->shared != 0 ? "released more permits than this thread holds of the shared semaphore" : "released more permits than are held", 0);
 		return;
 	}
 	give_back(s, n);
@@ -397,7 +516,53 @@ static ZEND_METHOD(Cairo_Internal_SemaphoreCore, with)
 static ZEND_METHOD(Cairo_Internal_SemaphoreCore, available)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	RETURN_LONG(THIS_SEMAPHORE->free);
+	semaphore *s = THIS_SEMAPHORE;
+	if (s->shared != 0) {
+		int64_t free = shared_step(s, LOCK_AVAILABLE, 0);
+		RETURN_LONG(free < 0 ? 0 : free);
+	}
+	RETURN_LONG(s->free);
+}
+
+// share(int $kind, int $id): void
+// Makes a lock that nothing was taken of the one that the threads share as
+// Go's lock $id of $kind (sync.php: Mutex::named(), Semaphore::named(), the
+// lock of a Once::named()). A number that Go does not have is refused at
+// the first step.
+static ZEND_METHOD(Cairo_Internal_SemaphoreCore, share)
+{
+	zend_long kind, id;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_LONG(kind)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	semaphore *s = THIS_SEMAPHORE;
+	if (s->shared != 0 || s->permits == 0 || s->free != s->permits || s->first != NULL) {
+		zend_throw_exception(spl_ce_LogicException, "only a lock that nothing was taken of can be shared", 0);
+		return;
+	}
+	if (kind < 0 || kind >= LOCK_KINDS || id < 0 || id >= INT_MAX) {
+		zend_throw_exception(spl_ce_InvalidArgumentException, "no such shared lock", 0);
+		return;
+	}
+	s->kind = (int)kind;
+	s->shared = (uint32_t)id + 1;
+}
+
+// isShared(): bool
+static ZEND_METHOD(Cairo_Internal_SemaphoreCore, isShared)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	RETURN_BOOL(THIS_SEMAPHORE->shared != 0);
+}
+
+// cairo_locks_job_ended(): void. An offload thread's job is over: what it
+// took and did not release goes back, as a task's does. A job runs on the
+// thread's own stack, so its permits are nobody's.
+PHP_FUNCTION(cairo_locks_job_ended)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	cairo_semaphore_task_ended(NULL);
 }
 
 // disown(int $permits): void
@@ -439,8 +604,8 @@ static ZEND_METHOD(Cairo_Internal_MutexCore, unlock)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	semaphore *s = THIS_SEMAPHORE;
-	if (s->free != 0) {
-		zend_throw_exception(spl_ce_LogicException, "the mutex is not locked", 0);
+	if (s->shared != 0 ? held_here(s) == 0 : s->free != 0) {
+		zend_throw_exception(spl_ce_LogicException, s->shared != 0 ? "this thread has not locked the shared mutex" : "the mutex is not locked", 0);
 		return;
 	}
 	give_back(s, 1);
@@ -473,6 +638,9 @@ static void semaphore_free(zend_object *obj)
 	semaphore *s = semaphore_of(obj);
 	zend_object_std_dtor(obj);
 	unlist(s);
+	if (s->shared != 0) {
+		freed(s, held_here(s));  // nothing of this thread could release them any more
+	}
 	while (list_count(&s->holds) > 0) {
 		OWN_OBJ(gone);
 		obj_move(&gone, &list_at(&s->holds, 0).context);
@@ -525,6 +693,11 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_disown, 0, 1, IS_VOID, 0)
 	ZEND_ARG_TYPE_INFO(0, permits, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_share, 0, 2, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, kind, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_with, 0, 1, IS_MIXED, 0)
 	ZEND_ARG_TYPE_INFO(0, fn, IS_CALLABLE, 0)
 ZEND_END_ARG_INFO()
@@ -549,6 +722,8 @@ static const zend_function_entry semaphore_methods[] = {
 	SEMAPHORE_ME(with, arginfo_with_permits)
 	SEMAPHORE_ME(available, arginfo_int)
 	SEMAPHORE_ME(disown, arginfo_disown)
+	SEMAPHORE_ME(share, arginfo_share)
+	SEMAPHORE_ME(isShared, arginfo_bool)
 	ZEND_FE_END
 };
 
@@ -558,6 +733,8 @@ static const zend_function_entry mutex_methods[] = {
 	MUTEX_ME(unlock, arginfo_void)
 	MUTEX_ME(with, arginfo_with)
 	ZEND_MALIAS(Cairo_Internal_SemaphoreCore, disown, disown, arginfo_disown, ZEND_ACC_PUBLIC | ZEND_ACC_FINAL)
+	ZEND_MALIAS(Cairo_Internal_SemaphoreCore, share, share, arginfo_share, ZEND_ACC_PUBLIC | ZEND_ACC_FINAL)
+	ZEND_MALIAS(Cairo_Internal_SemaphoreCore, isShared, isShared, arginfo_bool, ZEND_ACC_PUBLIC | ZEND_ACC_FINAL)
 	ZEND_FE_END
 };
 

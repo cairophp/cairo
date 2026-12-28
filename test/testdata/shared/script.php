@@ -32,6 +32,33 @@ echo 'atomic: ', json_encode([
     Atomic::named('max', PHP_INT_MAX)->add(1) === PHP_INT_MIN,
 ]), "\n";
 
+$ratio = Atomic::named('ratio', 1.5);
+$on = Atomic::named('on', true);
+echo 'a float and a bool: ', json_encode([
+    $ratio->add(0.25), $ratio->add(1), $ratio->swap(-0.0), $ratio->compareAndSwap(0.0, 1.0), $ratio->compareAndSwap(-0.0, 1.0), $ratio->load(),
+    $on->load(), $on->swap(false), $on->compareAndSwap(false, true), $on->load(),
+    Atomic::named('ratio')->load(), Atomic::named('fresh', 0)->load(), Atomic::named('nan', NAN)->compareAndSwap(NAN, 2.5),
+]), "\n";
+
+$typed = static function (callable $try): string {
+    try {
+        $try();
+        return 'allowed';
+    } catch (TypeError | LogicException $e) {
+        return $e::class;
+    }
+};
+echo 'another type: ', json_encode([
+    'a float for an int' => $typed(static fn () => $n->store(1.5)),
+    'a bool for an int' => $typed(static fn () => $n->add(true)),
+    'an int for a float' => $typed(static fn () => $ratio->store(3)),
+    'an int for a bool' => $typed(static fn () => $on->store(1)),
+    'a bool added to' => $typed(static fn () => $on->add(1)),
+    'an int asked for as a float' => $typed(static fn () => Atomic::named('n', 1.0)),
+    'a float asked for as an int' => $typed(static fn () => Atomic::named('ratio', 1)),
+    'a bool asked for as it is' => $typed(static fn () => Atomic::named('on', false)),
+]), "\n";
+
 $m = Map::named('m');
 $values = [
     'int' => 7, 'float' => 1.5, 'whole float' => 2.0, 'string' => "bytes \xff\x00", 'true' => true, 'false' => false,

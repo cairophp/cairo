@@ -1,8 +1,9 @@
 <?php
 /**
- * Cairo\Sync\Atomic and Cairo\Sync\Map: what every PHP thread of a server
- * shares, by a name. A PHP thread has its own memory, so the values live
- * in Go (internal/core/shared.go) and cross as copies.
+ * Cairo\Sync\Map, and what the things that every PHP thread of a server
+ * shares by a name have in common (Atomic is in atomic.php). A PHP thread
+ * has its own memory, so the values live in Go (internal/core/shared.go)
+ * and cross as copies.
  */
 
 declare(strict_types=1);
@@ -10,77 +11,6 @@ declare(strict_types=1);
 namespace Cairo\Sync {
 
     use Cairo\Internal\Shared;
-
-    /**
-     * An integer that every PHP thread of the server reads and writes, as
-     * Go's atomic.Int64: a counter, a flag, a number that must not lose an
-     * update. The same name is the same integer on every thread, and each
-     * call is one step: no other thread's call happens in the middle of it.
-     *
-     *     $hits = Atomic::named('hits');
-     *     $http->get('/', fn () => Response::text('visit ' . $hits->add(1)));
-     *
-     * It lives as long as the process does: a reload of the code keeps its
-     * value, and a restart begins again. No call waits. A server has at most
-     * 1,024 of them unless App::sharedLimits() names another number
-     * (\OverflowException), under names of 1 to 255 bytes (\LengthException).
-     */
-    final class Atomic
-    {
-        // The steps of cairo_atomic() (goAtomic in shared_atomic.go).
-        private const LOAD = 0;
-        private const STORE = 1;
-        private const ADD = 2;
-        private const SWAP = 3;
-        private const COMPARE_AND_SWAP = 4;
-
-        /** @var array<string, self> the thread's own, by name */
-        private static array $named = [];
-
-        private function __construct(private readonly int $id)
-        {
-        }
-
-        /**
-         * The integer called $name. The first thread to ask for a name
-         * makes it, with $initial as its value; after that $initial is
-         * not looked at.
-         */
-        public static function named(string $name, int $initial = 0): self
-        {
-            return self::$named[$name] ??= new self(Shared::named('sync.atomic.named', ['name' => $name, 'value' => $initial]));
-        }
-
-        /** The value now. */
-        public function load(): int
-        {
-            return \cairo_atomic(self::LOAD, $this->id);
-        }
-
-        /** Set the value. */
-        public function store(int $value): void
-        {
-            \cairo_atomic(self::STORE, $this->id, $value);
-        }
-
-        /** Add $delta, which may be negative: the new value. Past the largest integer it wraps around, as in Go. */
-        public function add(int $delta): int
-        {
-            return \cairo_atomic(self::ADD, $this->id, $delta);
-        }
-
-        /** Set the value: the one before. */
-        public function swap(int $value): int
-        {
-            return \cairo_atomic(self::SWAP, $this->id, $value);
-        }
-
-        /** Set the value to $new if it is $old now: whether it was. */
-        public function compareAndSwap(int $old, int $new): bool
-        {
-            return \cairo_atomic(self::COMPARE_AND_SWAP, $this->id, $old, $new) === 1;
-        }
-    }
 
     /**
      * A map that every PHP thread of the server reads and writes, as Go's

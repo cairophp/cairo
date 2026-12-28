@@ -16,6 +16,7 @@
 #include "loop.h"
 #include "parked.h"
 #include "sockets.h"
+#include "sync_semaphore.h"
 #include "switch_guard.h"
 #include "worlds.h"
 #include "own.h"
@@ -34,6 +35,7 @@ void cairo_request_ended(void)
 	cairo_fiber_output_request_end();
 	cairo_loop_request_end();
 	cairo_sockets_request_end();
+	cairo_semaphore_request_end();
 	cairo_extensions_request_end();
 	own_request_ended();
 }

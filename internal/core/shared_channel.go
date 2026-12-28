@@ -186,8 +186,16 @@ func went(out []byte, state int) []byte {
 	return wire.AppendNull(out)
 }
 
-// sharedStep is one step on map id, or on channel id for a channel's step.
+// sharedStep is one step on map id, on channel id for a channel's step, or
+// on the Once of lock id for a Once's.
 func sharedStep(out []byte, what, id int, key string, a, b []byte) ([]byte, int) {
+	if what >= onceLoad {
+		l, err := locks[lockOnce].at(id)
+		if err != nil {
+			return out, mapUnknown
+		}
+		return l.once(out, what, a)
+	}
 	if what >= chanTryRecv {
 		c, err := channels.at(id)
 		if err != nil {

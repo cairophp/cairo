@@ -569,6 +569,37 @@ namespace Cairo {
 }
 
 namespace Cairo {
+    /** @internal how Cairo\Context ends from inside its request, which uses this */
+    trait ContextEnd
+    {   // what left a task of go() and ended this context
+
+        /**
+         * @internal A task under this context let $cause out (tasks.php): the
+         * context whose end is the task's ends, the request's own or the one
+         * of withoutCancel() above the task, and each wait under that one
+         * throws Context\TaskFailed. False where it has ended or been answered.
+         */
+        public function fail(\Throwable $cause): bool
+        {
+        }
+
+        /**
+         * @internal Nothing can wake what waits under this context any more
+         * (deadlock.php): the context that fail() ends does so here, and each
+         * wait under it throws Context\Deadlock.
+         */
+        public function deadlocked(): void
+        {
+        }
+
+        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
+        public function errorOf(string $ended): Context\ContextException
+        {
+        }
+    }
+}
+
+namespace Cairo {
     /**
      * What the current fiber runs under: a deadline, a cancellation and
      * values, as Go's context.Context is for a goroutine.
@@ -586,6 +617,7 @@ namespace Cairo {
      */
     final class Context
     {
+        use ContextEnd;
         /** @internal This context or one above it came from withTimeout() and friends. */
         public readonly bool $scoped;
         /** @internal This context or one above it came from withoutCancel(): the end of its request is not its end. */
@@ -737,12 +769,7 @@ namespace Cairo {
         {
         }
 
-        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
-        public function errorOf(string $ended): Context\ContextException
-        {
-        }
-
-        /** @internal how the context ended ('canceled', 'deadline_exceeded' or 'task_failed'), or null while it is live */
+        /** @internal how the context ended ('canceled', 'deadline_exceeded', 'task_failed' or 'deadlock'), or null while it is live */
         public function endedAs(): ?string
         {
         }
@@ -848,16 +875,6 @@ namespace Cairo {
          */
         public function cancel(): void
         {
-        }   // what left a task of go() and ended this context
-
-        /**
-         * @internal A task under this context let $cause out (tasks.php): the
-         * context whose end is the task's ends, the request's own or the one
-         * of withoutCancel() above the task, and each wait under that one
-         * throws Context\TaskFailed. False where it has ended or been answered.
-         */
-        public function fail(\Throwable $cause): bool
-        {
         }
 
         /**
@@ -926,6 +943,21 @@ namespace Cairo\Context {
     final class TaskFailed extends ContextException
     {
         public function __construct(\Throwable $cause)
+        {
+        }
+    }
+
+    /**
+     * Every task of the request waited for another one of them (on a
+     * channel, a lock, a WaitGroup, in await()) and no other code had what
+     * they waited for, so nothing could ever wake them: Go's "all goroutines
+     * are asleep - deadlock!". Cairo has logged where each task waited, and
+     * the request's context has ended: this wait and every later one of the
+     * request throws. Uncaught it is a 500.
+     */
+    final class Deadlock extends ContextException
+    {
+        public function __construct()
         {
         }
     }

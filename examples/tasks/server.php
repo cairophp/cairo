@@ -234,6 +234,19 @@ function connect()
     return $conn;
 }
 
+// A mistake: the count says three tasks and only two were started, so
+// nothing can ever wake this request. Cairo sees that within two seconds,
+// logs where each task of it waits, and the wait throws Context\Deadlock.
+$http->get('/stuck', function (): Response {
+    $wg = new WaitGroup();
+    $wg->add(3);
+    foreach ([1, 2] as $_) {
+        go($wg->done(...));
+    }
+    $wg->wait();
+    return Response::text("never reached\n");
+});
+
 // A task whose context was canceled has not failed.
 $http->get('/canceled', function (Request $req, Context $ctx): Response {
     $scope = $ctx->withCancel();

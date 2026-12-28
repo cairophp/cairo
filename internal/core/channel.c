@@ -409,7 +409,8 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 		return;
 	}
 	node *n = waiting(&c->receivers);
-	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED);
+	const cairo_waited on = {cairo_deadlock_on_object, &c->std};
+	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED, &on);
 	if (n->state == WAITING) {
 		dequeue(&c->receivers, n);
 	}
@@ -442,7 +443,8 @@ static void send_waits(channel *c, zval *this, zval *value)
 	}
 	node *n = waiting(&c->senders);
 	val_share(&n->value, value);
-	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED);
+	const cairo_waited on = {cairo_deadlock_on_object, &c->std};
+	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED, &on);
 	if (n->state == WAITING) {
 		dequeue(&c->senders, n);
 	}

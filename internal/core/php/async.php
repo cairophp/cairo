@@ -63,7 +63,10 @@ namespace Cairo {
             $fiber = \Fiber::getCurrent();
             if ($fiber !== null) {
                 $task->waiters[] = $fiber;
-                \cairo_suspend();
+                \cairo_suspend($task);
+                if (!$task->done) {
+                    throw new Context\Deadlock();   // the tasks of the request wait for one another (deadlock.php)
+                }
             } elseif (Scheduler::onStack()) {
                 Scheduler::instance()->drive(static fn (): bool => $task->done);
             } else {

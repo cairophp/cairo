@@ -126,6 +126,10 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_idle, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_suspend, 0, 0, 0)
+	ZEND_ARG_INFO(0, task)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_ready, 0, 0, 1)
 	ZEND_ARG_INFO(0, fiber)
 ZEND_END_ARG_INFO()

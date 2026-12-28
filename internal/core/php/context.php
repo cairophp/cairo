@@ -25,6 +25,8 @@ namespace Cairo {
      */
     final class Context extends Internal\CurrentContext
     {
+        use ContextEnd;
+
         // current() is the parent's, which is written in C (fibers.c): every
         // wait and every Context::get() asks for it, and a method in PHP
         // cost a PHP call around the C function that knows the answer.
@@ -265,18 +267,7 @@ namespace Cairo {
             return ($ended = $this->endedAs()) === null ? null : $this->errorOf($ended);
         }
 
-        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
-        public function errorOf(string $ended): Context\ContextException
-        {
-            if ($ended !== 'task_failed') {
-                return $ended === 'canceled' ? new Context\Canceled() : new Context\DeadlineExceeded();
-            }
-            for ($ctx = $this; $ctx->cause === null && $ctx->parent !== null; $ctx = $ctx->parent) {
-            }
-            return new Context\TaskFailed($ctx->cause);
-        }
-
-        /** @internal how the context ended ('canceled', 'deadline_exceeded' or 'task_failed'), or null while it is live */
+        /** @internal how the context ended ('canceled', 'deadline_exceeded', 'task_failed' or 'deadlock'), or null while it is live */
         public function endedAs(): ?string
         {
             for ($ctx = $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
@@ -479,31 +470,6 @@ namespace Cairo {
             }
         }
 
-        private ?\Throwable $cause = null;   // what left a task of go() and ended this context
-
-        /**
-         * @internal A task under this context let $cause out (tasks.php): the
-         * context whose end is the task's ends, the request's own or the one
-         * of withoutCancel() above the task, and each wait under that one
-         * throws Context\TaskFailed. False where it has ended or been answered.
-         */
-        public function fail(\Throwable $cause): bool
-        {
-            for ($ctx = $this; !$ctx->detached && $ctx->parent !== null;) {
-                $ctx = $ctx->parent;
-            }
-            if ($ctx->ended !== null || $ctx->finished || $ctx->answered) {
-                return false;
-            }
-            $ctx->ended = 'task_failed';
-            $ctx->cause = $cause;
-            if (!$ctx->detached) {
-                Internal\Scheduler::instance()->failedRequests[$ctx->requestId] = true;   // Go asks no scope of it
-            }
-            $ctx->wake();
-            return true;
-        }
-
         /**
          * Run $fn with this context as the current one, in the current fiber;
          * returns what $fn returns. `$ctx->withTimeout(0.5)->run(fn () => $client->get($url))`.
@@ -551,7 +517,7 @@ namespace Cairo {
             return $this->cut;
         }
 
-        /** @var ?string how this context ended, once that is known: 'canceled', 'deadline_exceeded' or 'task_failed' */
+        /** @var ?string how this context ended, once that is known: 'canceled', 'deadline_exceeded', 'task_failed' or 'deadlock' */
         private ?string $ended = null;
         private ?Channel $done = null;
 
@@ -577,8 +543,8 @@ namespace Cairo {
          */
         public function ended(string $why): void
         {
-            // Not 'task_failed': the request's own context says so already (fail()).
-            for ($ctx = $why === 'task_failed' ? null : $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
+            // Not 'task_failed' or 'deadlock': the context that ended says so already (endHere()).
+            for ($ctx = $why === 'task_failed' || $why === 'deadlock' ? null : $this; $ctx !== null; $ctx = $ctx->detached ? null : $ctx->parent) {
                 if ($why === 'canceled' && $ctx->canceledHere) {
                     return;   // the cancel came from here: what it derives from goes on
                 }

@@ -185,6 +185,12 @@ static void cairo_entry_rebind(zend_long old, zend_long request)
 	}
 }
 
+cairo_request_fibers cairo_local_fibers(zend_long request)
+{
+	const cairo_request_entry *e = cairo_entry(request);
+	return e != NULL ? (cairo_request_fibers){e->fibers, e->ended} : (cairo_request_fibers){.over = true};
+}
+
 // A fiber of request runs: the state of the request that ran before goes to
 // its entry, and the one request left comes back. A switch inside one
 // request compares two numbers. A state that an extension could not take

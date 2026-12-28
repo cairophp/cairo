@@ -28,6 +28,22 @@ change the PHP API; patch versions do not.
   fails runs to its end first. `async()`,
   `await()` and `all()` work as before. `examples/tasks` has each.
 
+- **A request whose tasks all wait for one another ends with an error that
+  says so.** Go ends a program with "all goroutines are asleep" when
+  nothing can go on; a request that did the same (a `WaitGroup` with one
+  `add()` too many, two locks taken in opposite orders, a `recv()` on a
+  channel that nobody sends on) slept until its deadline, or for ever with
+  none. Now every wait of it throws `Cairo\Context\Deadlock` after a second
+  or two, uncaught it is a 500, and the log has one line with each place
+  where a task waits. It is certain and no guess: it looks at who has the
+  channels, locks and tasks that the request waits for, and says nothing
+  where a static, another request or code of PHP's still has one, where a
+  wait has a timeout of its own, and for the channels and locks that the
+  threads share by a name. A request that only waits for a query or a
+  sleep is never looked at. It is always on: a wait costs what it did, and
+  the look at a stuck request of a Symfony app took under a millisecond.
+  `examples/tasks` has one (`/stuck`).
+
 - **`Cairo\Sync\Atomic` and `Cairo\Sync\Map`: values that every PHP
   thread shares.** `Atomic::named('hits')` is an integer and
   `Map::named('rates')` a map that are the same on every thread of the

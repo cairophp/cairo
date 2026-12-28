@@ -47,6 +47,13 @@ void cairo_leave_property(zval *value, const zend_property_info *info);
 // store) loses the fiber's reference.
 void cairo_local_fiber_destroyed(cairo_fiber_data *d);
 
+// The fibers that are bound to a request.
+typedef struct {
+	uint32_t bound;
+	bool over;  // the request has ended: these are tasks that outlived it
+} cairo_request_fibers;
+cairo_request_fibers cairo_local_fibers(zend_long request);
+
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_local_startup(void);
 

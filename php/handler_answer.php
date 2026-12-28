@@ -63,8 +63,8 @@ namespace Cairo\Internal {
             if ($e instanceof Context\Canceled) {
                 return "canceled\0" . $e->getMessage();
             }
-            if (!$e instanceof Context\TaskFailed) {
-                \cairo_log('cairo: ' . $e);   // a task's failure was logged when it happened
+            if (!$e instanceof Context\ContextException) {
+                \cairo_log('cairo: ' . $e);   // a failed task and a deadlock were logged when they happened
             }
             return "php\0" . $e->getMessage();
         }

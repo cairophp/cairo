@@ -168,6 +168,10 @@ type thread struct {
 	ended  bool       // the thread ended: a goroutine that finishes an operation does not wait
 	flying int        // operations of the thread that goroutines are running
 	watch  watch      // the goroutine that looks out for the next one (opwatch.go)
+	// Until the thread ends: what an operation runs under that does not end
+	// with a request (life.go).
+	life    context.Context
+	endLife context.CancelFunc
 
 	// Supervision (see supervise.go).
 	sendMu   sync.RWMutex  // held for reading while an event is queued; taken to set retired and gone
@@ -378,6 +382,7 @@ func (e *Engine) newThread(tid int, p pool, slot int) *thread {
 	// The mailbox is the thread id's: a thread that had the id before left
 	// its count.
 	t.bootMark = t.box.served.Load()
+	t.beginLife()
 	e.table[tid].Store(t)
 	return t
 }

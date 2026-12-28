@@ -15,6 +15,64 @@ import (
 	"github.com/cairophp/cairo/internal/wire"
 )
 
+// An operation that no request's end is the end of (after an answer, under
+// withoutCancel()) ends with its thread, and keeps what the request's
+// context carries.
+func TestADetachedOperationEndsWithItsThread(t *testing.T) {
+	type key struct{}
+	started, ended := make(chan context.Context), make(chan error)
+	RegisterOp("test.detached", func(ctx context.Context, _ []byte) (any, error) {
+		started <- ctx
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return nil, ctx.Err()
+	})
+	t.Cleanup(func() { delete(ops, "test.detached") })
+	e := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := e.newThread(0, poolWorker, 0)
+	t.Cleanup(func() { e.failCalls(a, true); a.endWorkers() })
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "of the request"))
+	a.calls[7] = &call{id: 7, thread: a, ctx: ctx, resp: make(chan *reply, 1)}
+	for _, tc := range []struct {
+		name    string
+		request int64
+		scope   float64
+		value   any
+	}{
+		{"after the answer", -8, 0, nil},
+		{"under withoutCancel()", -7, 0, "of the request"},
+		{"under withoutCancel(), with a scope", -7, math.Inf(1), "of the request"},
+	} {
+		if id := e.submit(0, tc.request, tc.scope, op{handler: ops["test.detached"]}); id <= 0 {
+			t.Fatalf("%s: the operation was refused", tc.name)
+		}
+		if got := (<-started).Value(key{}); got != tc.value {
+			t.Errorf("%s: it has the value %v of the request's context, want %v", tc.name, got, tc.value)
+		}
+	}
+	cancel() // the request's end is not theirs
+	select {
+	case <-ended:
+		t.Fatal("an operation ended with a request that it is to outlive")
+	case <-time.After(20 * time.Millisecond):
+	}
+	a.endLife()
+	for range 3 {
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("an operation of a thread that ended got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("an operation went on after its thread had ended")
+		}
+	}
+	a.beginLife() // the thread starts anew under its id
+	if a.life.Err() != nil {
+		t.Error("the life of a thread that starts anew is over")
+	}
+}
+
 // An operation runs under the context of its request, which only the thread
 // that holds the request can name. A scope gives it a context of its own,
 // which ends at the scope's deadline or when PHP cancels the operation, and
@@ -47,7 +105,7 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 		t.Error("an operation was refused after its request's answer")
 	} else {
 		queued := a.queued()
-		if got := <-started; got != context.Background() {
+		if got := <-started; got != a.life {
 			t.Errorf("an operation after its request's answer runs under %v", got)
 		}
 		release <- struct{}{}

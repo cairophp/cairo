@@ -99,6 +99,7 @@ func (e *Engine) shuttingDown() bool {
 // threadExited runs once the PHP thread has left PHP and Go has all that
 // the thread answered before (collect).
 func (e *Engine) threadExited(t *thread, status int) {
+	t.endLife()
 	t.endWorkers()
 	if e.shuttingDown() {
 		return
@@ -156,7 +157,9 @@ func (e *Engine) threadExited(t *thread, status int) {
 		return
 	}
 	// An offload thread that a reload told to end starts anew under its id.
-	renewed := t.renewing.Swap(false) && status == 0
+	// One that died before it came to that has still to be told so: what
+	// tells it waits in its inbox, for the thread that starts now.
+	renewed := status == 0 && t.renewing.Swap(false)
 	if !renewed {
 		e.log.Error("php thread stopped unexpectedly", "thread", t.id, "exit_status", status, "failed_calls", failed)
 	}
@@ -187,7 +190,8 @@ func (e *Engine) threadExited(t *thread, status int) {
 		delay = min(100*time.Millisecond<<t.crashes, 5*time.Second)
 	}
 	t.bootMark = t.box.served.Load()
-	t.info = "" // the thread asks anew: a reload may have come since
+	t.info = nil // the thread asks anew: a reload may have come since
+	t.beginLife()
 	t.mu.Lock()
 	t.ended = false
 	t.mu.Unlock()

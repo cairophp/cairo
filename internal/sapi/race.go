@@ -98,7 +98,7 @@ func (r *raceLog) first(property string) bool {
 //
 //export goRaceFound
 func goRaceFound(found *C.cairo_race_found) {
-	property := C.GoString(found.cls) + "::$" + C.GoString(found.property)
+	property := className(found) + "::$" + C.GoString(found.property)
 	if !races.first(property) {
 		return
 	}
@@ -122,6 +122,16 @@ func foreignHint(object bool) string {
 		return `one request's value reached another through an object they share: pass it as an argument, or keep it on the Request or in its Context`
 	}
 	return `one request's value reached another: keep it on the Request, in its Context, or in a static registered with Cairo\RequestLocal`
+}
+
+// className is the name of the property's class. All classes without one have
+// the same name, so where such a class is written belongs to it.
+func className(found *C.cairo_race_found) string {
+	name := C.GoString(found.cls)
+	if found.cls_file == nil {
+		return name
+	}
+	return name + "(" + C.GoString(found.cls_file) + ":" + strconv.Itoa(int(found.cls_line)) + ")"
 }
 
 // place is a line of the app's code, with the one that called its function.

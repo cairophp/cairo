@@ -20,6 +20,7 @@
 #endif
 
 #include "race_notes.h"
+#include "race_change.h"
 #include "own.h"
 
 typedef cairo_race_use use;
@@ -280,7 +281,7 @@ static int on_read(zend_execute_data *ex)
 	if (follows(ex, op->extended_value & ~ZEND_FETCH_OBJ_FLAGS, &u)) {
 		// An argument that the function takes by reference is its to change.
 		if (op->opcode == ZEND_FETCH_OBJ_FUNC_ARG && (ZEND_CALL_INFO(ex->call) & ZEND_CALL_SEND_ARG_BY_REF)
-			&& Z_TYPE_P(u.slot) != IS_OBJECT) {
+			&& Z_TYPE_P(u.slot) != IS_OBJECT && !cairo_race_only_moves(ex)) {
 			cairo_race_changed(&u);
 		} else {
 			cairo_race_read(&u);
@@ -297,7 +298,7 @@ static int on_change(zend_execute_data *ex)
 	use u;
 	if (follows(ex, cache, &u)) {
 		// What is written into an object leaves the property as it is.
-		if (fetch && Z_TYPE_P(u.slot) == IS_OBJECT) {
+		if (fetch && (Z_TYPE_P(u.slot) == IS_OBJECT || cairo_race_only_moves(ex))) {
 			cairo_race_read(&u);
 		} else {
 			cairo_race_changed(&u);
@@ -310,16 +311,20 @@ static int on_assign(zend_execute_data *execute_data)
 {
 	const zend_op *op = EX(opline), *data = op + 1;
 	use u;
-	if (follows(execute_data, op->extended_value & ~ZEND_FETCH_OBJ_FLAGS, &u)) {
-		uint64_t mark = 0;
-		if (op->opcode == ZEND_UNSET_OBJ) {
-			mark = cairo_race_mark(&EG(uninitialized_zval));
-		} else if (op->opcode == ZEND_ASSIGN_OBJ) {
-			mark = cairo_race_assigned_mark(cairo_race_info(&u), data->op1_type == IS_CONST
-				? cairo_race_constant(data, data->op1) : EX_VAR(data->op1.var));
-		}
-		cairo_race_assigned(&u, mark, mark != 0 && mark == cairo_race_mark(u.slot));
+	if (!follows(execute_data, op->extended_value & ~ZEND_FETCH_OBJ_FLAGS, &u)) {
+		return cairo_race_go_on(execute_data);
 	}
+	uint64_t mark = 0;
+	if (op->opcode == ZEND_UNSET_OBJ) {
+		mark = cairo_race_mark(&EG(uninitialized_zval));
+	} else if (op->opcode == ZEND_ASSIGN_OBJ) {
+		const zval *value = data->op1_type == IS_CONST ? cairo_race_constant(data, data->op1) : EX_VAR(data->op1.var);
+		if (cairo_race_refused(execute_data, cairo_race_info(&u), value)) {
+			return cairo_race_go_on(execute_data);
+		}
+		mark = cairo_race_assigned_mark(cairo_race_info(&u), value);
+	}
+	cairo_race_assigned(&u, mark, cairo_race_mark(u.slot));
 	return cairo_race_go_on(execute_data);
 }
 

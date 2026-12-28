@@ -11,6 +11,7 @@ use Cairo\Channel;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\RequestLocal;
+use Cairo\Sync\Mutex;
 use Cairo\Sync\WaitGroup;
 use Cairo\World;
 
@@ -48,6 +49,15 @@ final class S
     public static ?string $world = null;
     public static string $same = '';
     public static ?float $rate = null;
+    /** @var array<string, string> */
+    public static array $context = [];
+    public static string $tenant = '';
+    public static string $locked = '';
+    public static ?string $early = null;
+    /** @var array<string, int> */
+    public static array $moved = ['a' => 1, 'b' => 2];
+    public static array|int|ArrayObject $kept = ['a'];
+    public static array|int|ArrayObject $converted = ['a'];
 
     private static int $hidden = 0;
 
@@ -71,6 +81,26 @@ final class Heir extends Untouched
 {
 }
 
+enum Level: string
+{
+    case Low = 'low';
+}
+
+// Its constants are worked out as it is first used, and opcache keeps the
+// class as it was before that.
+class Enumed
+{
+    private const DEFAULT = Level::Low;
+    private static ?string $user = null;
+
+    public static function user(Request $r): string
+    {
+        static::$user = $r->query('u') ?? self::DEFAULT->value;
+        pause($r);
+        return self::$user;
+    }
+}
+
 function pause(Request $r): void
 {
     if ($r->query('pause') === '1') {
@@ -78,6 +108,8 @@ function pause(Request $r): void
         Channel::named('out')->recv();
     }
 }
+
+require __DIR__ . '/weak.php';
 
 RequestLocal::register(S::class, 'local');
 S::$service = new ArrayObject();
@@ -171,7 +203,39 @@ $route('/locale', static function (Request $r): string {
     S::$locale = $before;
     return S::$locale;
 });
+// The same with an array.
+$route('/context', static function (Request $r): int {
+    $before = S::$context;
+    S::$context = ['user' => $r->query('u')];
+    pause($r);
+    S::$context = $before;
+    return count(S::$context);
+});
 $route('/hidden', S::hidden(...));
+$route('/enumed', Enumed::user(...));
+// Two classes with no name.
+$nameless = [
+    new class {
+        public static ?string $user = null;
+    },
+    new class {
+        public static ?string $user = null;
+    },
+];
+$route('/nameless', static function (Request $r) use ($nameless): string {
+    $one = $nameless[(int) $r->query('n')];
+    $one::$user = $r->query('u');
+    pause($r);
+    return $one::$user;
+});
+// PHP makes the number 5 of the text.
+$route('/converted', static function (Request $r): string {
+    $value = S::$converted;
+    pause($r);
+    S::$converted = $value;
+    return get_debug_type(S::$converted);
+});
+$route('/convert', static fn (): string => (string) weakly(static fn () => put('converted', '5')));
 $route('/dynamic', static function (Request $r): int {
     $class = S::class;
     $name = 'dynamic';
@@ -256,6 +320,59 @@ $route('/restored', static function (Request $r): string {
     S::$restored = $before;
     return "$length";
 });
+// A task that sets it, uses it, and waits only between two such steps.
+$route('/tenant', static function (Request $r): string {
+    S::$tenant = $r->query('u') . '1';
+    $seen = S::$tenant;
+    pause($r);
+    S::$tenant = $r->query('u') . '2';
+    return $seen . S::$tenant;
+});
+// The same with a wait inside the step, which a lock keeps the others out of.
+$lock = new Mutex();
+$route('/locked', static function (Request $r) use ($lock): string {
+    $step = static function (string $value): string {
+        S::$locked = $value;
+        Cairo\sleep(0.001);
+        return S::$locked;
+    };
+    $seen = $lock->with(static fn (): string => $step($r->query('u') . '1'));
+    pause($r);
+    return $seen . $lock->with(static fn (): string => $step($r->query('u') . '2'));
+});
+// The same by a task that had looked at it before.
+$route('/early', static function (Request $r): string {
+    $seen = S::$early ?? '';
+    S::$early = $r->query('u') . '1';
+    $seen .= S::$early;
+    pause($r);
+    S::$early = $r->query('u') . '2';
+    return $seen . S::$early;
+});
+// What /move and /put do while these wait leaves the value as it was.
+$route('/moved', static function (Request $r): int {
+    $value = S::$moved;
+    pause($r);
+    S::$moved = $value + ['c' => 3];
+    return count(S::$moved);
+});
+$route('/move', static function (): string {
+    $function = 'reset';
+    return end(S::$moved) . prev(S::$moved) . next(S::$moved) . $function(S::$moved);
+});
+$route('/kept', static function (Request $r): int {
+    $value = S::$kept;
+    pause($r);
+    S::$kept = [...$value, 'b'];
+    return count(S::$kept);
+});
+$route('/put', static fn (): string => implode(' ', [
+    weakly(static fn () => put('kept', 'word')),
+    weakly(static fn () => put('kept', null)),
+    weakly(static fn () => put('kept', INF)),
+    weakly(static fn () => put('kept', new stdClass())),
+    weakly(static fn () => S::$kept = '5'),   // this file has strict types
+]));
 $route('/service', static function (Request $r): int {
     S::$service[$r->query('u')] = 1;
     pause($r);

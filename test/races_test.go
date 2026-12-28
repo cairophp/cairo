@@ -103,6 +103,30 @@ func (s *raceServer) wait(t *testing.T, n int) {
 
 const racesApp = "testdata/races/server.php"
 
+// nameless is the name in a report of the user of app's n-th class
+// without a name, which is where the class is written.
+func nameless(t *testing.T, app string, n int) string {
+	t.Helper()
+	file, err := filepath.Abs(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(code), "\n") {
+		if strings.Contains(line, "new class {") {
+			if n == 0 {
+				return fmt.Sprintf("class@anonymous(%s:%d)::$user", file, i+1)
+			}
+			n--
+		}
+	}
+	t.Fatal("no such class in " + file)
+	return ""
+}
+
 // Each mistake is reported once, with the kind it is and the lines it is
 // made of, and the server that found them ends with status 66.
 func TestRaceDetector(t *testing.T) {
@@ -114,23 +138,28 @@ func TestRaceDetector(t *testing.T) {
 		t.Errorf("the first use of a class's statics: got:\n%s", s.races()[0])
 	}
 	for _, c := range []struct{ kind, property, first, second string }{
-		{stale, "stale", "/stale?u=a", "/stale"},
-		{stale, "single", "/single?u=a", "/single"},
-		{stale, "whole", "/whole?u=a", "/whole?u=b"},
-		{stale, "rows", "/flush?u=a", "/log?u=b"},
-		{foreign, "user", "/user?u=a", "/user?u=b"},
-		{foreign, "list", "/list?u=a", "/list?u=b"},
-		{foreign, "sorted", "/sorted?u=a", "/sorted?u=b"},
-		{stale, "locale", "/locale?u=fr", "/locale?u=de"},
-		{stale, "hidden", "/hidden?u=a", "/hidden"},
-		{stale, "dynamic", "/dynamic?u=a", "/dynamic"},
+		{stale, "S::$stale", "/stale?u=a", "/stale"},
+		{stale, "S::$single", "/single?u=a", "/single"},
+		{stale, "S::$whole", "/whole?u=a", "/whole?u=b"},
+		{stale, "S::$rows", "/flush?u=a", "/log?u=b"},
+		{foreign, "S::$user", "/user?u=a", "/user?u=b"},
+		{foreign, "S::$list", "/list?u=a", "/list?u=b"},
+		{foreign, "S::$sorted", "/sorted?u=a", "/sorted?u=b"},
+		{stale, "S::$locale", "/locale?u=fr", "/locale?u=de"},
+		{stale, "S::$context", "/context?u=a", "/context?u=b"},
+		{stale, "S::$hidden", "/hidden?u=a", "/hidden"},
+		{stale, "S::$dynamic", "/dynamic?u=a", "/dynamic"},
+		{stale, "S::$converted", "/converted?u=a", "/convert"},
+		{foreign, "Enumed::$user", "/enumed?u=a", "/enumed?u=b"},
+		{foreign, nameless(t, racesApp, 0), "/nameless?n=0&u=a", "/nameless?n=0&u=b"},
+		{foreign, nameless(t, racesApp, 1), "/nameless?n=1&u=a", "/nameless?n=1&u=b"},
 	} {
 		before := len(s.races())
 		s.overlap(t, c.first, c.second)
 		s.overlap(t, c.first, c.second) // told once
 		s.wait(t, before+1)
-		if found := s.races()[before]; !strings.Contains(found, c.kind+` property=S::$`+c.property+" ") {
-			t.Errorf("%s: want a report of S::$%s with %s, got:\n%s", c.first, c.property, c.kind, found)
+		if found := s.races()[before]; !strings.Contains(found, c.kind+" property="+c.property+" ") {
+			t.Errorf("%s: want a report of %s with %s, got:\n%s", c.first, c.property, c.kind, found)
 		}
 	}
 	s.get(t, "/tasks")
@@ -144,10 +173,10 @@ func TestRaceDetector(t *testing.T) {
 	if got := s.stop(t); got != 66 {
 		t.Errorf("exit status %d, want 66", got)
 	}
-	if n := len(s.races()); n != 13 {
-		t.Errorf("want 13 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
+	if n := len(s.races()); n != 18 {
+		t.Errorf("want 18 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
 	}
-	if !strings.Contains(s.logs.String(), "the race detector found 13 races") {
+	if !strings.Contains(s.logs.String(), "the race detector found 18 races") {
 		t.Errorf("no count at the end:\n%s", s.logs.String())
 	}
 }
@@ -157,9 +186,14 @@ func TestRaceDetector(t *testing.T) {
 func TestRaceDetectorIsQuiet(t *testing.T) {
 	s := runRaces(t, nil, racesApp, "--race")
 	for _, path := range []string{"steps", "memo", "cache", "bounded", "registry", "counted", "restored",
-		"service", "local", "same", "rate"} {
+		"service", "local", "same", "rate", "tenant", "locked", "early"} {
 		s.overlap(t, "/"+path+"?u=a", "/"+path+"?u=b")
 		s.overlap(t, "/"+path+"?u=c", "/"+path+"?u=d")
+	}
+	s.overlap(t, "/moved?u=a", "/move")
+	s.overlap(t, "/kept?u=a", "/put")
+	if got := s.get(t, "/move") + " " + s.get(t, "/put"); got != "3231 refused refused refused refused refused" {
+		t.Errorf("the changes that are none: %s", got)
 	}
 	s.overlap(t, "/world?u=a", "/world?u=b")
 	if got := s.stop(t); got != 0 {
@@ -244,10 +278,11 @@ func TestRaceDetectorCountsAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(t.TempDir(), "server.php")
-	if err := os.WriteFile(file, code, 0o600); err != nil {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Dir(racesApp))); err != nil {
 		t.Fatal(err)
 	}
+	file := filepath.Join(dir, "server.php")
 	s := runRaces(t, []string{"RACES_DECLARED=on"}, file, "--watch")
 	s.overlap(t, "/stale?u=a", "/stale")
 	more := strings.Replace(string(code), "return $app;", `$route('/more', static fn () => 'more'); return $app;`, 1)

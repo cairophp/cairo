@@ -21,6 +21,8 @@ func TestRaceDetectorOnObjects(t *testing.T) {
 		{stale, "Shop::$dynamic", "/dynamic?u=a", "/dynamic"},
 		{foreign, "Mailer::$to", "/mail?u=a", "/mail?u=b"},
 		{stale, "Shop::$note", "/unset?u=a", "/note?u=b"},
+		{foreign, nameless(t, raceObjectsApp, 0), "/nameless?n=0&u=a", "/nameless?n=0&u=b"},
+		{foreign, nameless(t, raceObjectsApp, 1), "/nameless?n=1&u=a", "/nameless?n=1&u=b"},
 	} {
 		before := len(s.races())
 		s.overlap(t, c.first, c.second)
@@ -42,8 +44,8 @@ func TestRaceDetectorOnObjects(t *testing.T) {
 			t.Errorf("no report of %s", property)
 		}
 	}
-	if n := len(s.races()); n != 10 {
-		t.Errorf("want 10 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
+	if n := len(s.races()); n != 12 {
+		t.Errorf("want 12 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
 	}
 	if !strings.Contains(s.races()[0], "through an object they share") {
 		t.Errorf("no hint for an object: %s", s.races()[0])
@@ -55,11 +57,19 @@ func TestRaceDetectorOnObjects(t *testing.T) {
 func TestRaceDetectorIsQuietOnObjects(t *testing.T) {
 	s := runRaces(t, nil, raceObjectsApp, "--race")
 	for range 3 {
-		for _, path := range []string{"steps", "memo", "cache", "readonly", "own", "pool", "undeclared"} {
+		for _, path := range []string{"steps", "memo", "cache", "readonly", "own", "pool", "undeclared", "used"} {
 			s.overlap(t, "/"+path+"?u=a", "/"+path+"?u=b")
 		}
 		s.overlap(t, "/own?u=a", "/pool?u=b")
+		s.overlap(t, "/moved?u=a", "/move")
+		s.overlap(t, "/kept?u=a", "/put")
 		s.get(t, "/parts")
+	}
+	if got, want := s.get(t, "/used?u=a"), "a1|a1|a1|a1|a2|a2|a2|a2|"; got != want {
+		t.Errorf("/used: got %q, want %q", got, want)
+	}
+	if got := s.get(t, "/move") + " " + s.get(t, "/put"); got != "3231 refused" {
+		t.Errorf("the changes that are none: %s", got)
 	}
 	if got := s.stop(t); got != 0 {
 		t.Errorf("exit status %d, want 0\n%s", got, s.logs.String())

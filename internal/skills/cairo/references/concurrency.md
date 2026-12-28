@@ -375,9 +375,12 @@ has a line for each property:
 
 `$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
 static properties and the declared properties of objects that more than one
-task uses, not globals, function statics or dynamic properties, and only
-races that happened while it ran. PHP's JIT is off with it and a page takes
-about twice the CPU: never in production.
+task uses, not globals, function statics or dynamic properties, not two
+requests that write one key of an array in a shared property, and only races
+that happened while it ran. It cannot see what a value was made of: a read, a
+wait and an assignment of an unrelated value is reported as a stale write, so
+read the three lines before you change code. PHP's JIT is off with it and a
+page takes about twice the CPU: never in production.
 
 ### Worlds (framework runtimes)
 

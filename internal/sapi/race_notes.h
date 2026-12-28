@@ -36,11 +36,11 @@ bool cairo_race_alone(const cairo_race_use *u);
 bool cairo_race_in_runtime(zend_string *file);
 
 // What the task does with the property: it reads it, changes the value that
-// is there in one step, or assigns a whole value (whose mark is mark, and
-// same when that value is there already).
+// is there in one step, or assigns a whole value, whose mark is mark, over
+// one whose mark is was.
 void cairo_race_read(const cairo_race_use *u);
 void cairo_race_changed(const cairo_race_use *u);
-void cairo_race_assigned(const cairo_race_use *u, uint64_t mark, bool same);
+void cairo_race_assigned(const cairo_race_use *u, uint64_t mark, uint64_t was);
 
 const zval *cairo_race_constant(const zend_op *op, znode_op operand);
 void cairo_race_handle(const uint8_t *opcodes, size_t count, user_opcode_handler_t handler);

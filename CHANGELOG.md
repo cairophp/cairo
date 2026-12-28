@@ -119,8 +119,12 @@ change the PHP API; patch versions do not.
   `diagnostics.detect_races` in cairo.yml and `$app->detectRaces()` turn it
   on too, and `detectRaces(ignore: ['App\Stock::$left'])` leaves a property
   out. It is for development and tests: PHP's JIT is off with it, and a
-  page takes about twice the CPU. A server without it runs none of it.
-  `examples/races` has each mistake and the code that does not make it.
+  page takes about twice the CPU. A server without it runs none of it. It
+  does not see two requests that write the same key of an array in a shared
+  property. A report names three uses that happened and is not a proof: a
+  request that reads a shared property, waits, and assigns a value that has
+  nothing to do with what it read is reported too. `examples/races` has
+  each mistake and the code that does not make it.
 
 - **A server names the functions of `disable_functions` that its own PHP
   code calls.** PHP takes a function that the setting names away before

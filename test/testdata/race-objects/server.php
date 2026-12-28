@@ -10,6 +10,7 @@ use Cairo\Channel;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Pool;
+use Cairo\Sync\Mutex;
 use Cairo\Sync\WaitGroup;
 
 function pause(Request $r): void
@@ -56,6 +57,15 @@ final class Shop extends Counting
     /** @var ?array<string, mixed> */
     public ?array $memo = null;
     public int $hits = 0;    // another one than the parent's
+    public string $locale = 'en';
+    public string $buffer = '';
+    /** @var array<string, string> */
+    public array $context = [];
+    public string $locked = '';
+    /** @var array<string, int> */
+    public array $moved = ['a' => 1, 'b' => 2];
+    /** @var list<string> */
+    public array $kept = ['a'];
 
     public function __construct(public readonly Mailer $mailer, public readonly string $name)
     {
@@ -91,6 +101,34 @@ final class Shop extends Counting
         pause($r);
         sort($this->sorted);
         return implode(',', $this->sorted);
+    }
+
+    public function format(string $locale): string
+    {
+        $this->locale = $locale;
+        return $this->locale . '|';
+    }
+
+    public function render(string ...$parts): string
+    {
+        $this->buffer = '';
+        foreach ($parts as $part) {
+            $this->buffer .= $part;
+        }
+        return $this->buffer . '|';
+    }
+
+    public function with(string $u): string
+    {
+        $this->context = ['u' => $u];
+        return $this->context['u'] . '|';
+    }
+
+    public function lock(string $u): string
+    {
+        $this->locked = $u;
+        \Cairo\sleep(0.001);
+        return $this->locked . '|';
     }
 
     public function memo(Request $r): int
@@ -159,6 +197,15 @@ final class Connection
 }
 
 $shop = new Shop(new Mailer(), 'shop');
+$lock = new Mutex();
+$nameless = [
+    new class {
+        public ?string $user = null;
+    },
+    new class {
+        public ?string $user = null;
+    },
+];
 $pool = new Pool(static fn () => new Connection(), max: 1);
 $kept = new stdClass();
 
@@ -210,6 +257,12 @@ $route('/late', static function (Request $r): string {
     pause($r);
     return Late::one()->user;
 });
+$route('/nameless', static function (Request $r) use ($nameless): string {
+    $one = $nameless[(int) $r->query('n')];
+    $one->user = $r->query('u');
+    pause($r);
+    return $one->user;
+});
 // Two tasks of one request and an object of that request.
 $route('/tasks', static function (): int {
     $order = new Order();
@@ -241,6 +294,40 @@ $route('/readonly', static function (Request $r) use ($shop): string {
     $name = $shop->name;
     pause($r);
     return $name . $shop->name;
+});
+// Each step sets what it uses, and nothing is kept from one to the next.
+$route('/used', static function (Request $r) use ($shop, $lock): string {
+    $u = $r->query('u');
+    $step = static fn (string $n): string => $shop->format($u . $n) . $shop->render($u, $n) . $shop->with($u . $n)
+        . $lock->with(static fn (): string => $shop->lock($u . $n));
+    $seen = $step('1');
+    pause($r);
+    return $seen . $step('2');
+});
+// What /move and /put do while these wait leaves the value as it was.
+$route('/moved', static function (Request $r) use ($shop): int {
+    $value = $shop->moved;
+    pause($r);
+    $shop->moved = $value + ['c' => 3];
+    return count($shop->moved);
+});
+$route('/move', static function () use ($shop): string {
+    $function = 'reset';
+    return end($shop->moved) . prev($shop->moved) . next($shop->moved) . $function($shop->moved);
+});
+$route('/kept', static function (Request $r) use ($shop): int {
+    $value = $shop->kept;
+    pause($r);
+    $shop->kept = [...$value, 'b'];
+    return count($shop->kept);
+});
+$route('/put', static function () use ($shop): string {
+    try {
+        $shop->kept = 'word';
+    } catch (TypeError) {
+        return 'refused';
+    }
+    return 'taken';
 });
 // Each request has its own, whatever numbers and memory they get.
 $route('/own', static function (Request $r): string {

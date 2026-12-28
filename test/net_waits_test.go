@@ -50,6 +50,7 @@ func TestNetDatagramsToAPathAndAName(t *testing.T) {
 // PHP runs no destructor after a fatal error: a connection, a listener and
 // a gRPC stream of the thread stayed open for as long as the server ran.
 func TestAFatalErrorLeavesNothingOpen(t *testing.T) {
+	needsMemoryLimit(t)
 	ended := make(chan struct{})
 	upstream := grpc.NewServer(grpc.ForceServerCodecV2(bytesCodec{}), grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		<-stream.Context().Done()

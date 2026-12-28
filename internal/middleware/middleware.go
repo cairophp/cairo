@@ -141,37 +141,14 @@ func validID(id string) bool {
 
 // ---- access log ----
 
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-	bytes  int
-}
-
-func (s *statusWriter) WriteHeader(code int) {
-	if s.status == 0 {
-		s.status = code
-	}
-	s.ResponseWriter.WriteHeader(code)
-}
-
-func (s *statusWriter) Write(b []byte) (int, error) {
-	if s.status == 0 {
-		s.status = http.StatusOK
-	}
-	n, err := s.ResponseWriter.Write(b)
-	s.bytes += n
-	return n, err
-}
-
-func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
-
 func accessLog(h http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w}
-		h.ServeHTTP(sw, r)
-		log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "bytes", sw.bytes,
-			"took", time.Since(start).Round(time.Microsecond), "remote", r.RemoteAddr, "request_id", r.Header.Get(requestIDHeader))
+		a := &Answered{ResponseWriter: w}
+		a.Serve(h, r, func(status int) {
+			log.Info("http", "method", r.Method, "path", r.URL.Path, "status", status, "bytes", a.bytes,
+				"took", time.Since(start).Round(time.Microsecond), "remote", r.RemoteAddr, "request_id", r.Header.Get(requestIDHeader))
+		})
 	})
 }
 

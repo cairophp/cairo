@@ -317,6 +317,25 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A `streamBody()` route leaves its connection as it was.** A request of
+  such a route that had no body, and whose client took more than a second to
+  read the answer, left the connection with an ended context: its next
+  request was answered with an empty 200, because the server took it for one
+  whose client had left. No deadline is set any more for a body that has
+  ended, and a piece of a body that arrives in the moment its read is ended
+  is no longer dropped.
+- **A request with nobody to answer is not answered.** For a request whose
+  client left before PHP answered, Cairo wrote nothing, and Go's server then
+  sends an empty 200, which a client that had closed only its own side read.
+  The connection is closed instead, for a Rust route too.
+- **The access log, the metrics and the traces tell the status that a
+  request was answered with.** After `earlyHints()` the access log said
+  103, and an answer that broke off after its head (a stream whose handler
+  failed) was in neither the log nor the metrics, and its span had no
+  status. Such an answer counts with the status it began with, a request
+  that nobody answered with 499, and a WebSocket's handshake with 101 in
+  the metrics too, where it was 200. A file that is served under
+  `accessLog()` goes from the disk to the connection without a copy.
 - **A gRPC stream's `recv()` under a time limit loses no message.** A
   message that arrived in the moment its `withTimeout()` passed was taken
   off the stream and dropped, with no error: the next `recv()` had the

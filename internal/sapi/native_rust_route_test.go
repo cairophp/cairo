@@ -22,7 +22,7 @@ func TestRustRouteFailed(t *testing.T) {
 	cases := map[string]struct {
 		ctx    context.Context
 		kind   string
-		status int // 0: nothing is written
+		status int // 0: nothing is written, and the connection is closed
 	}{
 		"a request the crate refuses": {context.Background(), funcs.Arguments, http.StatusBadRequest},
 		"past the deadline":           {late, funcs.Failed, http.StatusGatewayTimeout},
@@ -31,13 +31,17 @@ func TestRustRouteFailed(t *testing.T) {
 	for name, c := range cases {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(c.ctx)
-		rustRouteFailed(w, r, "test.route", &funcs.Failure{Kind: c.kind, Message: "why"})
+		var ended any
+		func() {
+			defer func() { ended = recover() }()
+			rustRouteFailed(w, r, "test.route", &funcs.Failure{Kind: c.kind, Message: "why"})
+		}()
 		status := 0
 		if w.Body.Len() > 0 {
 			status = w.Code
 		}
-		if status != c.status {
-			t.Errorf("%s: status %d, want %d", name, status, c.status)
+		if status != c.status || (ended == http.ErrAbortHandler) != (c.status == 0) {
+			t.Errorf("%s: status %d and %v, want %d", name, status, ended, c.status)
 		}
 	}
 }

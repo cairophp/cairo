@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +9,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/cairophp/cairo/internal/middleware"
 )
 
 // The metrics are Prometheus' own library and a few lines of ours around
@@ -77,36 +78,17 @@ func (m *metrics) measure(router http.Handler, skip func(*http.Request) bool) ht
 			router.ServeHTTP(w, r)
 			return
 		}
-		c := counted{ResponseWriter: w}
 		start := time.Now()
-		router.ServeHTTP(&c, r)
-		status := statuses[http.StatusOK-100] // what net/http sends for a handler that wrote nothing
-		if c.status >= 100 && c.status < 600 {
-			status = statuses[c.status-100]
-		}
-		m.http.WithLabelValues(method(r.Method), route(r.Pattern), status).Observe(time.Since(start).Seconds())
+		a := middleware.Answered{ResponseWriter: w}
+		a.Serve(router, r, func(status int) {
+			label := statuses[http.StatusOK-100]
+			if status >= 100 && status < 600 {
+				label = statuses[status-100]
+			}
+			m.http.WithLabelValues(method(r.Method), route(r.Pattern), label).Observe(time.Since(start).Seconds())
+		})
 	})
 }
-
-// counted is a response that remembers its status.
-type counted struct {
-	http.ResponseWriter
-	status int
-}
-
-func (c *counted) WriteHeader(code int) {
-	if c.status == 0 && code >= 200 { // not an informational 1xx before the answer
-		c.status = code
-	}
-	c.ResponseWriter.WriteHeader(code)
-}
-
-// Unwrap lets http.ResponseController reach the server's writer.
-func (c *counted) Unwrap() http.ResponseWriter { return c.ResponseWriter }
-
-// ReadFrom keeps the server's own way to send a file (sendfile) in reach
-// of io.Copy, which looks for it on the writer it is given.
-func (c *counted) ReadFrom(r io.Reader) (int64, error) { return io.Copy(c.ResponseWriter, r) }
 
 // method is the request's method when it is one of HTTP's: any token is a
 // method, and a label is not the client's to choose.

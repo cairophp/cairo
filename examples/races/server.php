@@ -1,11 +1,11 @@
 <?php
 
 // The race detector: `cairo serve --race examples/races/server.php`. The
-// requests of a PHP thread share its static properties, and another request
-// runs whenever one waits. Ask a route of the first group twice at the same
-// moment, and the detector logs the property with the three lines of code
-// that race for it. The second group has the same routes done right, which
-// it says nothing of.
+// requests of a PHP thread share its static properties and the services made
+// here, and another request runs whenever one waits. Ask a route of the
+// first group twice at the same moment, and the detector logs the property
+// with the three lines of code that race for it. The second group has the
+// same routes done right, which it says nothing of.
 
 declare(strict_types=1);
 
@@ -42,6 +42,18 @@ final class Client
     }
 }
 
+final class Greeter
+{
+    private string $name = '';
+
+    public function greet(string $name): string
+    {
+        $this->name = $name;
+        sleep(0.05); // a query
+        return 'hello ' . $this->name;
+    }
+}
+
 $app = new App();
 $app->threads(1);
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
@@ -69,6 +81,11 @@ $http->get('/client', function (): Response {
     return Response::text('connected');
 });
 
+// The same as a static: one service for all requests, with a request's name
+// in it.
+$greeter = new Greeter();
+$http->get('/greet/{name}', fn (Request $r): Response => Response::text($greeter->greet($r->param('name'))));
+
 // ---- the same, done right ---------------------------------------------------
 
 // One step with no wait in it: nobody comes between the read and the write.
@@ -93,6 +110,9 @@ $http->get('/safe/hello/{name}', function (Request $r, Context $ctx): Response {
     sleep(0.05);
     return Response::text('hello ' . Context::current()->get('user'));
 });
+
+// Or in an object of its own.
+$http->get('/safe/greet/{name}', fn (Request $r): Response => Response::text((new Greeter())->greet($r->param('name'))));
 
 // Made once: the second request waits for the first one's client.
 Client::$once = new Once();

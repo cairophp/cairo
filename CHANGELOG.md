@@ -121,25 +121,27 @@ change the PHP API; patch versions do not.
   belong to one PHP thread: a request on another thread has its own.
   `examples/sync` has each.
 
-- **A race detector for static properties: `cairo serve --race`.** In fiber
-  mode the requests of a thread share its statics, and another request runs
-  whenever one waits. The detector watches every use of a static property
-  of the app's classes and logs two mistakes with the three lines of code
-  that make each: a stale write (a task read a property, another task
-  changed it, and the first one writes what it had made of the old value),
-  and another request's value (a request keeps something of its own in a
-  static, and reads what another request put there). Each property is
+- **A race detector: `cairo serve --race`.** In fiber mode the requests of a
+  thread share its statics and the services that are made once, and another
+  request runs whenever one waits. The detector watches every use of a
+  static property of the app's classes, and of the properties of each object
+  that more than one task uses, and logs two mistakes with the three lines
+  of code that make each: a stale write (a task read a property, another
+  task changed it, and the first one writes what it had made of the old
+  value), and another request's value (a request keeps something of its own
+  in a static or in `$this` of a shared service, and reads what another
+  request put there). Each property is
   reported once, and a server that found one exits with status 66 when it
   stops, so a test run against it fails. `CAIRO_RACE=on`,
   `diagnostics.detect_races` in cairo.yml and `$app->detectRaces()` turn it
   on too, and `detectRaces(ignore: ['App\Stock::$left'])` leaves a property
   out. It is for development and tests: PHP's JIT is off with it, and a
-  server without it runs none of it. It does not see properties of objects,
-  or two requests that write the same key of an array in a static. A report
-  names three uses that happened and is not a proof: a request that reads a
-  static, waits, and assigns a value that has nothing to do with what it
-  read is reported too. `examples/races` has each mistake and the code that
-  does not make it.
+  page takes about twice the CPU. A server without it runs none of it. It
+  does not see two requests that write the same key of an array in a shared
+  property. A report names three uses that happened and is not a proof: a
+  request that reads a shared property, waits, and assigns a value that has
+  nothing to do with what it read is reported too. `examples/races` has
+  each mistake and the code that does not make it.
 
 - **A server names the functions of `disable_functions` that its own PHP
   code calls.** PHP takes a function that the setting names away before

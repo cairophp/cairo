@@ -297,6 +297,7 @@ namespace Cairo {
                     return;
                 }
             }
+            \cairo_race_handed_on($conn);
             if (($waiter = $this->nextWaiter()) !== null) {
                 $waiter->entry = $entry;   // still out: lost with a waiter that never runs again
                 $waiter->wake();

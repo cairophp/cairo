@@ -103,11 +103,11 @@ func (s *raceServer) wait(t *testing.T, n int) {
 
 const racesApp = "testdata/races/server.php"
 
-// nameless is the name in a report of the user of racesApp's n-th class
+// nameless is the name in a report of the user of app's n-th class
 // without a name, which is where the class is written.
-func nameless(t *testing.T, n int) string {
+func nameless(t *testing.T, app string, n int) string {
 	t.Helper()
-	file, err := filepath.Abs(racesApp)
+	file, err := filepath.Abs(app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +151,8 @@ func TestRaceDetector(t *testing.T) {
 		{stale, "S::$dynamic", "/dynamic?u=a", "/dynamic"},
 		{stale, "S::$converted", "/converted?u=a", "/convert"},
 		{foreign, "Enumed::$user", "/enumed?u=a", "/enumed?u=b"},
-		{foreign, nameless(t, 0), "/nameless?n=0&u=a", "/nameless?n=0&u=b"},
-		{foreign, nameless(t, 1), "/nameless?n=1&u=a", "/nameless?n=1&u=b"},
+		{foreign, nameless(t, racesApp, 0), "/nameless?n=0&u=a", "/nameless?n=0&u=b"},
+		{foreign, nameless(t, racesApp, 1), "/nameless?n=1&u=a", "/nameless?n=1&u=b"},
 	} {
 		before := len(s.races())
 		s.overlap(t, c.first, c.second)
@@ -327,6 +327,7 @@ func TestRacesExample(t *testing.T) {
 	twice(safe, "/safe/buy", "/safe/buy")
 	twice(safe, "/safe/pay", "/safe/pay")
 	twice(safe, "/safe/hello/ada", "/safe/hello/bob")
+	twice(safe, "/safe/greet/ada", "/safe/greet/bob")
 	twice(safe, "/safe/client", "/safe/client")
 	if got := safe.stop(t); got != 0 {
 		t.Errorf("the safe routes: exit status %d, want 0:\n%s", got, strings.Join(safe.races(), ""))
@@ -335,6 +336,7 @@ func TestRacesExample(t *testing.T) {
 	for property, ask := range map[string][2]string{
 		"Stock::$left":       {"/buy", "/buy"},
 		"CurrentUser::$name": {"/hello/ada", "/hello/bob"},
+		"Greeter::$name":     {"/greet/ada", "/greet/bob"},
 	} {
 		waitUntil(t, "a report of "+property, func() bool {
 			twice(s, ask[0], ask[1])

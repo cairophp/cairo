@@ -2,6 +2,7 @@ package test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -81,7 +82,9 @@ func (s *raceServer) stop(t *testing.T) int {
 	return s.cmd.ProcessState.ExitCode()
 }
 
-// races is the log's reports, one a line.
+// races is the log's reports, one a line. The log is read beside the server:
+// a report is there for certain once the server has stopped, and before that
+// a test waits for it.
 func (s *raceServer) races() []string {
 	var found []string
 	for line := range strings.Lines(s.logs.String()) {
@@ -92,6 +95,12 @@ func (s *raceServer) races() []string {
 	return found
 }
 
+// wait returns once the log has n reports.
+func (s *raceServer) wait(t *testing.T, n int) {
+	t.Helper()
+	waitUntil(t, fmt.Sprintf("report %d of the race detector", n), func() bool { return len(s.races()) >= n })
+}
+
 const racesApp = "testdata/races/server.php"
 
 // Each mistake is reported once, with the kind it is and the lines it is
@@ -100,8 +109,9 @@ func TestRaceDetector(t *testing.T) {
 	s := runRaces(t, nil, racesApp, "--race")
 	const stale, foreign = `msg="race (stale write)"`, `msg="race (another request's value)"`
 	s.overlap(t, "/untouched?u=a", "/untouched?u=b")
-	if found := s.races(); len(found) != 1 || !strings.Contains(found[0], foreign+` property=Untouched::$user `) {
-		t.Errorf("the first use of a class's statics: want one report, got:\n%s", strings.Join(found, ""))
+	s.wait(t, 1)
+	if !strings.Contains(s.races()[0], foreign+` property=Untouched::$user `) {
+		t.Errorf("the first use of a class's statics: got:\n%s", s.races()[0])
 	}
 	for _, c := range []struct{ kind, property, first, second string }{
 		{stale, "stale", "/stale?u=a", "/stale"},
@@ -118,9 +128,9 @@ func TestRaceDetector(t *testing.T) {
 		before := len(s.races())
 		s.overlap(t, c.first, c.second)
 		s.overlap(t, c.first, c.second) // told once
-		found := s.races()[before:]
-		if len(found) != 1 || !strings.Contains(found[0], c.kind+` property=S::$`+c.property+" ") {
-			t.Errorf("%s: want one report of S::$%s with %s, got:\n%s", c.first, c.property, c.kind, strings.Join(found, ""))
+		s.wait(t, before+1)
+		if found := s.races()[before]; !strings.Contains(found, c.kind+` property=S::$`+c.property+" ") {
+			t.Errorf("%s: want a report of S::$%s with %s, got:\n%s", c.first, c.property, c.kind, found)
 		}
 	}
 	s.get(t, "/tasks")
@@ -131,11 +141,11 @@ func TestRaceDetector(t *testing.T) {
 		both.Wait()
 		return strings.Contains(s.logs.String(), `property=S::$sliced `)
 	})
-	if n := len(s.races()); n != 13 {
-		t.Errorf("want 13 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
-	}
 	if got := s.stop(t); got != 66 {
 		t.Errorf("exit status %d, want 66", got)
+	}
+	if n := len(s.races()); n != 13 {
+		t.Errorf("want 13 reports, one for each property, got %d:\n%s", n, strings.Join(s.races(), ""))
 	}
 	if !strings.Contains(s.logs.String(), "the race detector found 13 races") {
 		t.Errorf("no count at the end:\n%s", s.logs.String())
@@ -152,14 +162,14 @@ func TestRaceDetectorIsQuiet(t *testing.T) {
 		s.overlap(t, "/"+path+"?u=c", "/"+path+"?u=d")
 	}
 	s.overlap(t, "/world?u=a", "/world?u=b")
+	if got := s.stop(t); got != 0 {
+		t.Errorf("exit status %d, want 0\n%s", got, s.logs.String())
+	}
 	if found := s.races(); len(found) != 0 {
 		t.Errorf("reports of no race:\n%s", strings.Join(found, ""))
 	}
 	if !strings.Contains(s.logs.String(), "requests run in worlds") {
 		t.Errorf("not told that worlds are not watched:\n%s", s.logs.String())
-	}
-	if got := s.stop(t); got != 0 {
-		t.Errorf("exit status %d, want 0\n%s", got, s.logs.String())
 	}
 }
 
@@ -172,11 +182,11 @@ func TestRaceDetectorInIsolatedMode(t *testing.T) {
 		s.get(t, "/stale?u="+u)
 	}
 	s.get(t, "/tasks")
-	if found := s.races(); len(found) != 1 || !strings.Contains(found[0], `property=S::$tasks `) {
-		t.Errorf("want the race of two tasks alone:\n%s", strings.Join(found, ""))
-	}
 	if got := s.stop(t); got != 66 {
 		t.Errorf("exit status %d, want 66", got)
+	}
+	if found := s.races(); len(found) != 1 || !strings.Contains(found[0], `property=S::$tasks `) {
+		t.Errorf("want the race of two tasks alone:\n%s", strings.Join(found, ""))
 	}
 }
 
@@ -209,19 +219,19 @@ func TestRaceDetectorSwitches(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s := runRaces(t, c.env, c.args...)
-			if off := s.get(t, "/jit") == "disable"; off != c.on {
-				t.Errorf("the JIT is off: %v, want %v", off, c.on)
+			if jit := s.get(t, "/jit"); jit != "" && (jit == "disable") != c.on { // "": a PHP built without a JIT
+				t.Errorf("opcache.jit is %q, detector on: %v", jit, c.on)
 			}
 			s.overlap(t, "/stale?u=a", "/stale")
 			want := 0
 			if c.on {
 				want = 66
 			}
-			if n := len(s.races()); (n == 1) != c.on {
-				t.Errorf("%d reports, detector on: %v\n%s", n, c.on, s.logs.String())
-			}
 			if got := s.stop(t); got != want {
 				t.Errorf("exit status %d, want %d\n%s", got, want, s.logs.String())
+			}
+			if n := len(s.races()); (n == 1) != c.on {
+				t.Errorf("%d reports, detector on: %v\n%s", n, c.on, s.logs.String())
 			}
 		})
 	}
@@ -247,7 +257,7 @@ func TestRaceDetectorCountsAcrossARestart(t *testing.T) {
 	if err := waitForAnswer("http://"+s.addr+"/more", "more", 10*time.Second); err != nil {
 		t.Fatalf("%v\n%s", err, s.logs.String())
 	}
-	if got := s.get(t, "/jit"); got != "disable" {
+	if got := s.get(t, "/jit"); got != "disable" && got != "" {
 		t.Errorf("opcache.jit is %q in the new process", got)
 	}
 	if got := s.stop(t); got != 66 || len(s.races()) != 1 {
@@ -261,37 +271,38 @@ func TestRaceDetectorIgnores(t *testing.T) {
 	for _, args := range [][]string{{racesApp}, {racesApp, "--race"}} {
 		s := runRaces(t, []string{"RACES_DECLARED=on"}, args...)
 		s.overlap(t, "/ignored?u=a", "/ignored")
-		if found := s.races(); len(found) != 0 {
-			t.Errorf("%v: %s", args, strings.Join(found, ""))
-		}
 		if got := s.stop(t); got != 0 {
 			t.Errorf("%v: exit status %d, want 0", args, got)
+		}
+		if found := s.races(); len(found) != 0 {
+			t.Errorf("%v: %s", args, strings.Join(found, ""))
 		}
 	}
 }
 
 // examples/races: the first three routes race, their other versions do not.
 func TestRacesExample(t *testing.T) {
-	s := runRaces(t, nil, "../examples/races/server.php", "--race")
-	twice := func(a, b string) {
+	twice := func(s *raceServer, a, b string) {
 		var both sync.WaitGroup
 		both.Go(func() { s.get(t, a) })
 		both.Go(func() { s.get(t, b) })
 		both.Wait()
 	}
-	twice("/safe/buy", "/safe/buy")
-	twice("/safe/pay", "/safe/pay")
-	twice("/safe/hello/ada", "/safe/hello/bob")
-	twice("/safe/client", "/safe/client")
-	if found := s.races(); len(found) != 0 {
-		t.Errorf("reports of the safe routes:\n%s", strings.Join(found, ""))
+	safe := runRaces(t, nil, "../examples/races/server.php", "--race")
+	twice(safe, "/safe/buy", "/safe/buy")
+	twice(safe, "/safe/pay", "/safe/pay")
+	twice(safe, "/safe/hello/ada", "/safe/hello/bob")
+	twice(safe, "/safe/client", "/safe/client")
+	if got := safe.stop(t); got != 0 {
+		t.Errorf("the safe routes: exit status %d, want 0:\n%s", got, strings.Join(safe.races(), ""))
 	}
+	s := runRaces(t, nil, "../examples/races/server.php", "--race")
 	for property, ask := range map[string][2]string{
 		"Stock::$left":       {"/buy", "/buy"},
 		"CurrentUser::$name": {"/hello/ada", "/hello/bob"},
 	} {
 		waitUntil(t, "a report of "+property, func() bool {
-			twice(ask[0], ask[1])
+			twice(s, ask[0], ask[1])
 			return strings.Contains(s.logs.String(), "property="+property+" ")
 		})
 	}

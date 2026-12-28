@@ -248,6 +248,41 @@ function tasks(): void
 tasks();
 told('tasks, and a deferred call that waits');
 
+final class Held
+{
+    public function __construct(private string $name)
+    {
+    }
+
+    public function __destruct()
+    {
+        saw($this->name);
+    }
+}
+
+function &holds(Held $parameter, bool $throws): string
+{
+    $before = new Held('set before');
+    defer(saw(...), 'deferred');
+    $after = new Held('set after');
+    static $kept = 'returned';
+    if ($throws) {
+        throw new \RuntimeException('thrown');
+    }
+    return $kept;
+}
+$returned = &holds(new Held('parameter'), false);
+$returned .= ' by reference';
+saw(holds(new Held('parameter'), false));
+told('what it holds goes after them');
+try {
+    holds(new Held('parameter'), true);
+} catch (\RuntimeException $e) {
+    saw($e->getMessage());
+    unset($e);
+}
+told('and after an exception');
+
 /** @return list<string> the names of the variables that code sees */
 function visible(): array
 {

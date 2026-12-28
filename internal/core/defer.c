@@ -1,16 +1,23 @@
 // Cairo\defer($fn, ...$args), as Go has defer: $fn runs when the function
-// that the call is written in ends, however it ends. PHP has no place for
-// such a call, but it has a rule that is as strict: the variables of a
-// function go as it ends, by a return, by an exception and also where a
-// request that is stopped at its deadline is unwound past every finally,
-// and an object that goes runs its destructor. So the compiler writes
+// that the call is written in ends, however it ends. The compiler writes
 //
 //     ($calls ??= new \Cairo\Internal\Deferred())->defer($fn, ...$args)
 //
 // for the call, where $calls is a variable of that function which no code
-// can name. PHP hands the syntax tree of every file to zend_ast_process
-// before it compiles it, once for a file where opcache keeps the result:
-// nothing is paid when a function runs that defers nothing.
+// can name, and puts the body of the function into
+//
+//     try { ... } finally { \cairo_run_deferred($calls ?? null); }
+//
+// so the calls run after its return value is known and before its parameters
+// and variables go. PHP runs no finally where a request that is stopped at
+// its deadline is unwound, but the variables of a function go there too, and
+// an object that goes runs its destructor: a Deferred runs its calls then.
+// That is all that an arrow function and a hook of one expression have,
+// which have no body to put into anything.
+//
+// PHP hands the syntax tree of every file to zend_ast_process before it
+// compiles it, once for a file where opcache keeps the result: nothing is
+// paid when a function runs that defers nothing.
 //
 // Only a call that is Cairo's is changed: its name is resolved by the rules
 // that PHP resolves it with (the namespace, `use function`, `use`), so
@@ -45,6 +52,7 @@ typedef struct {
 	uint32_t from, to;                // among them, those that can be a `use` of the namespace so far
 	const zend_string *ns;            // the namespace, or NULL
 	uint32_t functions;               // how many functions the walk has entered
+	bool defers;                      // whether the one it is in has deferred
 } source;
 
 // ---- names ------------------------------------------------------------------
@@ -149,8 +157,7 @@ static zend_ast *string_node(const char *text, size_t len, zend_ast_attr attr, u
 
 #define WORD(text) (text), sizeof(text) - 1
 
-// The object that keeps the calls of the function with that number:
-// ($calls ??= new \Cairo\Internal\Deferred()).
+// The variable that keeps the calls of the function with that number.
 static zend_ast *calls_node(uint32_t function, uint32_t line)
 {
 	// No code can write a name with a zero byte in it. The number is for an
@@ -158,11 +165,7 @@ static zend_ast *calls_node(uint32_t function, uint32_t line)
 	// around it: that one's calls are not its own.
 	char name[32];
 	int len = snprintf(name, sizeof(name), "%cdeferred%u", 0, function);
-	zend_ast *nothing = zend_ast_create_list(0, ZEND_AST_ARG_LIST);
-	nothing->lineno = line;
-	zend_ast *made = zend_ast_create(ZEND_AST_NEW, string_node(WORD("Cairo\\Internal\\Deferred"), ZEND_NAME_FQ, line), nothing);
-	zend_ast *calls = zend_ast_create(ZEND_AST_VAR, string_node(name, (size_t)len, 0, line));
-	return zend_ast_create(ZEND_AST_ASSIGN_COALESCE, calls, made);
+	return zend_ast_create(ZEND_AST_VAR, string_node(name, (size_t)len, 0, line));
 }
 
 // Writes the call in *place as a call on that object.
@@ -172,9 +175,26 @@ static void keep_for_the_end(zend_ast **place, uint32_t function)
 	uint32_t line = zend_ast_get_lineno(call);
 	zend_ast *args = call->child[1];
 	call->child[1] = NULL;
-	*place = zend_ast_create(ZEND_AST_METHOD_CALL, calls_node(function, line), string_node(WORD("defer"), 0, line), args);
+	zend_ast *nothing = zend_ast_create_list(0, ZEND_AST_ARG_LIST);
+	nothing->lineno = line;
+	zend_ast *made = zend_ast_create(ZEND_AST_NEW, string_node(WORD("Cairo\\Internal\\Deferred"), ZEND_NAME_FQ, line), nothing);
+	zend_ast *calls = zend_ast_create(ZEND_AST_ASSIGN_COALESCE, calls_node(function, line), made);
+	*place = zend_ast_create(ZEND_AST_METHOD_CALL, calls, string_node(WORD("defer"), 0, line), args);
 	(*place)->lineno = line;
 	zend_ast_destroy(call);  // its name: the tree's memory is freed as one
+}
+
+// Puts the body of a function that defers into a try whose finally runs the
+// calls, on the line where the function ends.
+static void run_at_the_end(zend_ast **body, uint32_t function, uint32_t line)
+{
+	zend_ast *none = zend_ast_create(ZEND_AST_CONST, string_node(WORD("null"), ZEND_NAME_FQ, line));
+	zend_ast *calls = zend_ast_create(ZEND_AST_COALESCE, calls_node(function, line), none);
+	zend_ast *run = zend_ast_create(ZEND_AST_CALL, string_node(WORD("cairo_run_deferred"), ZEND_NAME_FQ, line),
+		zend_ast_create_list(1, ZEND_AST_ARG_LIST, calls));
+	zend_ast *whole = zend_ast_create(ZEND_AST_TRY, *body, zend_ast_create_list(0, ZEND_AST_CATCH_LIST),
+		zend_ast_create_list(1, ZEND_AST_STMT_LIST, run));
+	*body = zend_ast_create_list(1, ZEND_AST_STMT_LIST, whole);
 }
 
 static void walk(source *in, zend_ast **place, uint32_t function);
@@ -213,7 +233,13 @@ static void walk_special(source *in, zend_ast *ast, uint32_t function)
 			return;
 	}
 	zend_ast_decl *decl = (zend_ast_decl *)ast;
+	bool around = in->defers;
+	in->defers = false;
 	walk_all(in, decl->child, sizeof(decl->child) / sizeof(decl->child[0]), function);
+	if (in->defers && decl->child[2] != NULL && decl->child[2]->kind == ZEND_AST_STMT_LIST) {
+		run_at_the_end(&decl->child[2], function, decl->end_lineno);
+	}
+	in->defers = around;
 }
 
 // Whether the stack is used up: PHP's own compiler, which goes through the
@@ -251,6 +277,7 @@ static void walk(source *in, zend_ast **place, uint32_t function)
 	if (ast->kind == ZEND_AST_CALL && function != 0 && ast->child[1]->kind == ZEND_AST_ARG_LIST
 		&& names_defer(in, ast->child[0])) {
 		keep_for_the_end(place, function);
+		in->defers = true;
 	}
 }
 
@@ -345,19 +372,16 @@ static void log_failure(zval *failure)
 // nothing: it is lifted while the calls run. Every fiber that waits in one
 // has lifted its own, so the count is right for the others meanwhile. It
 // stays where PHP's collector or the end of the request runs the destructor
-// (others still hold the object then: more than the two counts that PHP has
-// on one that nobody holds) and where the function itself runs under another
-// destructor: there a wait is refused, as in any destructor. After a fatal
-// error nobody puts it back, as if the error had come in the function.
-static bool lift_block(const zend_execute_data *caller)
+// (others still hold the object then: more than the three counts that one
+// has which nobody holds, two of PHP's and its argument's here) and where the
+// function itself runs under another destructor: there a wait is refused, as
+// in any destructor. After a fatal error nobody puts it back, as if the error
+// had come in the function.
+static bool lift_block(const zend_object *deferred, const zend_execute_data *caller)
 {
 #if PHP_VERSION_ID < 80400
-	if (caller == NULL || Z_TYPE(caller->This) != IS_OBJECT || !zend_fiber_switch_blocked()) {
-		return false;
-	}
-	const zend_object *deferred = Z_OBJ(caller->This);
-	if (caller->func != deferred->ce->destructor || !(OBJ_FLAGS(deferred) & IS_OBJ_DESTRUCTOR_CALLED)
-		|| GC_REFCOUNT(deferred) != 2) {
+	if (caller == NULL || Z_TYPE(caller->This) != IS_OBJECT || Z_OBJ(caller->This) != deferred
+		|| caller->func != deferred->ce->destructor || GC_REFCOUNT(deferred) != 3 || !zend_fiber_switch_blocked()) {
 		return false;
 	}
 	zend_fiber_switch_unblock();
@@ -366,12 +390,12 @@ static bool lift_block(const zend_execute_data *caller)
 	}
 	zend_fiber_switch_block();
 #else
-	(void)caller;
+	(void)deferred, (void)caller;
 #endif
 	return false;
 }
 
-static void run_all(const zval *calls)
+static void run_all(zval *calls)
 {
 	bool stopped = cairo_unwinding(), exits = false, ends = false;
 	OWN_VAL(failure);
@@ -418,12 +442,24 @@ static void run_all(const zval *calls)
 
 PHP_FUNCTION(cairo_run_deferred)
 {
-	zval *calls;
+	zend_object *deferred;
 	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_ARRAY_EX2(calls, 0, 1, 1)
+		Z_PARAM_OBJ_OR_NULL(deferred)
 	ZEND_PARSE_PARAMETERS_END();
-	bool lifted = lift_block(EX(prev_execute_data));
-	run_all(calls);
+	if (deferred == NULL) {
+		return;  // the function ended before its first defer()
+	}
+	if (!zend_string_equals_literal(deferred->ce->name, "Cairo\\Internal\\Deferred")) {
+		zend_argument_type_error(1, "must be what a function has deferred");
+		RETURN_THROWS();
+	}
+	OWN_VAL(calls);
+	val_move(&calls, OBJ_PROP_NUM(deferred, 0));  // the class has the one property
+	ZVAL_EMPTY_ARRAY(OBJ_PROP_NUM(deferred, 0));
+	SEPARATE_ARRAY(val_of(&calls));  // an array cast of the object can have it too
+	GC_ADD_FLAGS(deferred, IS_OBJ_DESTRUCTOR_CALLED);  // it has nothing left to do
+	bool lifted = lift_block(deferred, EX(prev_execute_data));
+	run_all(val_of(&calls));
 	if (lifted) {
 		zend_fiber_switch_block();
 	}

@@ -2,8 +2,8 @@
 /**
  * defer(): a call that runs when the function it is written in ends, as Go
  * has it. PHP's compiler gives each function that defers a variable that
- * holds a Deferred (internal/core/defer.c); the function here is for what
- * the compiler does not see.
+ * holds a Deferred, and a finally that runs its calls (internal/core/defer.c);
+ * the function here is for what the compiler does not see.
  */
 
 declare(strict_types=1);
@@ -15,7 +15,9 @@ namespace Cairo {
      * ends: after its return value is known, when an exception leaves it,
      * and also when its request is stopped at its deadline, where PHP runs
      * no finally block. The last deferred runs first. The arguments are
-     * taken now, as in Go.
+     * taken now, as in Go. What the function's parameters and variables hold
+     * is let go of after that (at the deadline, and in an arrow function, in
+     * PHP's own order: name what $fn needs in it).
      *
      *     $lock->lock();
      *     defer($lock->unlock(...));
@@ -35,7 +37,8 @@ namespace Cairo {
      * under Context::withoutCancel().
      *
      * In a script outside every function, $fn runs when the script is over,
-     * as with Context::defer(). Two calls are refused with a LogicException,
+     * as with Context::defer(). So it does in a file that is included, also
+     * by a function, whose code is outside every function. Two calls are refused with a LogicException,
      * because there is no end that $fn could run at: one that is not
      * written as a call (a closure made of defer(...), the name in a
      * variable), and one of server.php outside every function.
@@ -56,10 +59,10 @@ namespace Cairo {
 
 namespace Cairo\Internal {
 
-    /** @internal What one call of a function has deferred: a variable of that function, so it goes when the function ends. */
+    /** @internal What one call of a function has deferred: a variable of that function, so it goes when the function ends, also where no finally runs. */
     final class Deferred
     {
-        /** @var list<?callable> */
+        /** @var list<?callable> what cairo_run_deferred() takes: the first property */
         private array $calls = [];
 
         public function defer(callable $fn, mixed ...$args): void
@@ -69,7 +72,7 @@ namespace Cairo\Internal {
 
         public function __destruct()
         {
-            \cairo_run_deferred($this->calls);
+            \cairo_run_deferred($this);
         }
     }
 }

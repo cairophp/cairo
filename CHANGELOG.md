@@ -96,13 +96,15 @@ change the PHP API; patch versions do not.
   ```
 
   The last deferred runs first, the arguments are taken at the `defer()`,
-  and every deferred call runs whatever became of the others. A function,
-  a method, a closure, an arrow function and a generator each have their
-  own. PHP's compiler gives the function a hidden variable for its calls,
-  so a function that defers nothing pays nothing. In a script outside
-  every function the call runs when the script is over. It works in every
-  mode, in a folder's scripts and under `cairo php`. `examples/defer` has
-  a report that locks, writes and cleans up.
+  and every deferred call runs whatever became of the others. What the
+  function's parameters and variables hold is let go of after them. A
+  function, a method, a closure, an arrow function and a generator each
+  have their own. PHP's compiler gives the function a hidden variable for
+  its calls and a `finally` that runs them, so a function that defers
+  nothing pays nothing. In a script outside every function, and in a file
+  that is included, the call runs when the script or the request is over.
+  It works in every mode, in a folder's scripts and under `cairo php`.
+  `examples/defer` has a report that locks, writes and cleans up.
 
 - **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
   tasks of a thread.** The tasks of a thread run one at a time and change

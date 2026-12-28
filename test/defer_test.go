@@ -26,6 +26,8 @@ func TestDeferRunsWhenItsFunctionEnds(t *testing.T) {
 		`eval(): body, deferred`,
 		`what is no deferred call: refused, refused, a TypeError on line 222`,
 		`tasks, and a deferred call that waits: one, two, unlocked`,
+		`what it holds goes after them: deferred, parameter, set before, set after, deferred, parameter, set before, set after, returned by reference`,
+		`and after an exception: deferred, set before, set after, thrown, parameter`,
 		`its variables: deferred, mine`,
 		`exit(): deferred`,
 		`outside every function: at the end of the script, after exit()`,
@@ -41,21 +43,36 @@ func TestDeferRunsWhenItsFunctionEnds(t *testing.T) {
 	}
 }
 
-// A deferred call runs in a destructor, where PHP before 8.4 refuses every
-// wait because of its collector. It waits all the same, with the collector at
-// work in other tasks meanwhile, and is refused only where the collector runs
-// it itself, or before 8.4 where the function runs under a destructor.
+// A deferred call can wait with the collector at work in other tasks
+// meanwhile, and that of an arrow function too, which runs in a destructor,
+// where PHP before 8.4 refuses every wait because of its collector. It is
+// refused only where the collector runs it itself, or before 8.4 where the
+// function runs under a destructor of the app's.
 func TestADeferredCallThatWaitsAndTheCollector(t *testing.T) {
 	under := "waited"
 	if phpVersionID(t) < 80400 {
 		under = "refused"
 	}
 	want := `collected while others waited: 400 of 400 right
+its variables in a cycle: waited, ran, left
+an arrow function: waited, ran, left
 run by the collector: left, refused, ran
 under a destructor: ` + under + `, ran
 after it: waited
 `
 	if got := runCLI(t, cliRun{args: []string{"php", "testdata/defer/collector.php"}}); got.status != 0 || got.stdout != want {
+		t.Errorf("status %d, stdout:\n%s\nwant:\n%s\nstderr: %s", got.status, got.stdout, want, got.stderr)
+	}
+}
+
+// A property's hook has its own deferred calls, also one that is an
+// expression.
+func TestDeferInAPropertyHook(t *testing.T) {
+	if phpVersionID(t) < 80400 {
+		t.Skip("PHP has property hooks from 8.4 on")
+	}
+	want := "now open was closed\n, reads readopen\n, counted1\n"
+	if got := runCLI(t, cliRun{args: []string{"php", "testdata/defer/hooks.php"}}); got.status != 0 || got.stdout != want {
 		t.Errorf("status %d, stdout:\n%s\nwant:\n%s\nstderr: %s", got.status, got.stdout, want, got.stderr)
 	}
 }

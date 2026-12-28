@@ -1,9 +1,9 @@
 <?php
 
-// Deferred calls that wait, and PHP's cycle collector: it runs while others
-// wait at the end of their functions, and it runs a deferred call itself
-// where the function's variables are in a cycle. PHP before 8.4 lets no
-// fiber switch in a destructor, which is where a deferred call runs.
+// Deferred calls that wait, and PHP's cycle collector, which runs while
+// others wait at the end of their functions. The calls of an arrow function
+// run in a destructor, where PHP before 8.4 lets no fiber switch, and the
+// collector runs them itself where the function's variables are in a cycle.
 
 declare(strict_types=1);
 
@@ -72,11 +72,31 @@ function inACycle(array &$log): void
     $object->variables = get_defined_vars(); // the one that holds the deferred calls too
 }
 
+/** @param list<string> $log */
+function told(string $case, array $log): void
+{
+    echo $case, ': ', implode(', ', $log), "\n";
+}
+
 $log = [];
 inACycle($log);
 $log[] = 'left';
 gc_collect_cycles();
-echo 'run by the collector: ', implode(', ', $log), "\n";
+told('its variables in a cycle', $log);
+
+$late = static function () use (&$log): void {
+    array_push($log, wait(), 'ran');
+};
+$log = [];
+(static fn (): mixed => defer($late))();
+$log[] = 'left';
+told('an arrow function', $log);
+
+$log = [];
+(static fn (stdClass $object): array => [defer($late), $object->variables = get_defined_vars()])(new stdClass());
+$log[] = 'left';
+gc_collect_cycles();
+told('run by the collector', $log);
 
 final class Closer
 {
@@ -101,5 +121,5 @@ final class Closer
 $log = [];
 $closer = new Closer($log);
 unset($closer);
-echo 'under a destructor: ', implode(', ', $log), "\n";
-echo 'after it: ', wait(), "\n";
+told('under a destructor', $log);
+told('after it', [wait()]);

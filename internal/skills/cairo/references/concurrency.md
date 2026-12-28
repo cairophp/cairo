@@ -353,6 +353,9 @@ function export(string $path): int
 
 - The last deferred runs first, and all of them run even when one throws.
   What one throws leaves the function. None can change the return value.
+  The function's parameters and variables are let go of after them. At the
+  deadline, and in an arrow function, they can go before: name in `$fn` what
+  it needs.
 - A closure has its own: a `defer()` inside `$lock->with(fn () => ...)` or a
   task runs when that closure ends, not the function around it. In a loop,
   all of them run when the function ends, not the turn: put the body in a
@@ -364,7 +367,9 @@ function export(string $path): int
   function has about 50 ms for work that does not wait.
 - Call it by its name. `$f = 'Cairo\defer'; $f(...)` and `defer(...)` as a
   closure throw a `LogicException`, as does `defer()` in `server.php` outside
-  every function. Work after the response is `Context::defer()`.
+  every function. In a file that is included (a view), a `defer()` outside
+  its functions runs at the end of the request, not of the include. Work
+  after the response is `Context::defer()`.
 
 ## Request state
 

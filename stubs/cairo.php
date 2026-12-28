@@ -3586,7 +3586,9 @@ namespace Cairo {
      * ends: after its return value is known, when an exception leaves it,
      * and also when its request is stopped at its deadline, where PHP runs
      * no finally block. The last deferred runs first. The arguments are
-     * taken now, as in Go.
+     * taken now, as in Go. What the function's parameters and variables hold
+     * is let go of after that (at the deadline, and in an arrow function, in
+     * PHP's own order: name what $fn needs in it).
      *
      *     $lock->lock();
      *     defer($lock->unlock(...));
@@ -3606,7 +3608,8 @@ namespace Cairo {
      * under Context::withoutCancel().
      *
      * In a script outside every function, $fn runs when the script is over,
-     * as with Context::defer(). Two calls are refused with a LogicException,
+     * as with Context::defer(). So it does in a file that is included, also
+     * by a function, whose code is outside every function. Two calls are refused with a LogicException,
      * because there is no end that $fn could run at: one that is not
      * written as a call (a closure made of defer(...), the name in a
      * variable), and one of server.php outside every function.

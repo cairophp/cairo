@@ -1,16 +1,19 @@
 <?php
 
-// Cairo\Sync\Atomic and Cairo\Sync\Map: what every PHP thread of the
-// server shares, by a name. A static property is one thread's; these are
-// the server's.
+// Cairo\Sync\Atomic, Cairo\Sync\Map and a Channel with a name: what every
+// PHP thread of the server shares. A static property is one thread's, and so
+// is `new Channel()`; these are the server's.
 //
 //     cairo serve examples/shared/server.php
 //     curl 'localhost:8080/hit'
 //     curl 'localhost:8080/rate?of=EUR'
+//     curl 'localhost:8080/job?n=7' 'localhost:8080/job/take'
 
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Channel;
+use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Sync\Atomic;
@@ -83,6 +86,44 @@ $http->get('/visits', static function (): Response {
     });
     ksort($all);
     return Response::json($all);
+});
+
+// A queue of the server: a request on one thread sends a job, and a request
+// on whichever thread receives it. The value crosses as a copy. A channel
+// that is full holds its sender back, as one of a thread does.
+$http->get('/job', static function (Request $req) use ($thread): Response {
+    $jobs = Channel::named('jobs', 64);
+    $jobs->send(['n' => (int) $req->query('n'), 'from' => $thread]);
+    return Response::json(['waiting' => count($jobs)]);
+});
+
+// The wait is the fiber's: the thread serves its other requests meanwhile,
+// and a timeout ends the wait and takes no job.
+$http->get('/job/take', static function (Request $req, Context $ctx) use ($thread): Response {
+    $jobs = Channel::named('jobs', 64);
+    try {
+        $job = $ctx->withTimeout((float) ($req->query('wait') ?? 1.0))->run(static fn () => $jobs->recv());
+    } catch (Context\DeadlineExceeded | Channel\Closed $e) {
+        return Response::json(['none' => $e instanceof Channel\Closed ? 'closed' : 'in time', 'by' => $thread]);
+    }
+    return Response::json($job + ['by' => $thread]);
+});
+
+// With no capacity a send waits for its receiver, on whichever thread that
+// is: the answer comes once the value was taken.
+$http->get('/handover', static function (Request $req) use ($thread): Response {
+    $hand = Channel::named('handover');
+    if (($give = $req->query('give')) !== null) {
+        $hand->send(['given' => $give, 'from' => $thread]);
+        return Response::json(['taken' => true]);
+    }
+    return Response::json($hand->recv() + ['by' => $thread]);
+});
+
+// A closed channel still gives what it holds, to every thread.
+$http->get('/jobs/close', static function (): Response {
+    Channel::named('jobs', 64)->close();
+    return Response::json(['closed' => Channel::named('jobs', 64)->isClosed()]);
 });
 
 $http->get('/ping', static fn (): Response => Response::text('pong'));

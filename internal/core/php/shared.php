@@ -116,7 +116,7 @@ namespace Cairo\Sync {
      */
     final class Map
     {
-        // The steps of cairo_shared_map() (goSharedMap in shared_map.go).
+        // The steps of cairo_shared() (goShared in shared_map.go).
         private const LOAD = 0;
         private const STORE = 1;
         private const LOAD_OR_STORE = 2;
@@ -150,7 +150,7 @@ namespace Cairo\Sync {
         /** The value of $key, or $default where the map has none. */
         public function load(int|string $key, mixed $default = null): mixed
         {
-            $found = \cairo_shared_map(self::LOAD, $this->id, $key);
+            $found = \cairo_shared(self::LOAD, $this->id, $key);
             if ($found === null) {
                 return $default;
             }
@@ -160,7 +160,7 @@ namespace Cairo\Sync {
         /** Set the value of $key. */
         public function store(int|string $key, mixed $value): void
         {
-            \cairo_shared_map(self::STORE, $this->id, $key, $value === null || \is_scalar($value) ? $value : [\serialize($value)]);
+            \cairo_shared(self::STORE, $this->id, $key, $value === null || \is_scalar($value) ? $value : [\serialize($value)]);
         }
 
         /**
@@ -173,7 +173,7 @@ namespace Cairo\Sync {
          */
         public function loadOrStore(int|string $key, mixed $value, ?bool &$loaded = null): mixed
         {
-            $found = \cairo_shared_map(self::LOAD_OR_STORE, $this->id, $key, Shared::pack($value));
+            $found = \cairo_shared(self::LOAD_OR_STORE, $this->id, $key, Shared::pack($value));
             $loaded = $found !== null;
             return $loaded ? Shared::unpack($found[0]) : $value;
         }
@@ -181,33 +181,33 @@ namespace Cairo\Sync {
         /** Take $key out: its value, or $default where the map had none. */
         public function loadAndDelete(int|string $key, mixed $default = null): mixed
         {
-            $found = \cairo_shared_map(self::DELETE, $this->id, $key);
+            $found = \cairo_shared(self::DELETE, $this->id, $key);
             return $found === null ? $default : Shared::unpack($found[0]);
         }
 
         /** Take $key out. */
         public function delete(int|string $key): void
         {
-            \cairo_shared_map(self::DELETE, $this->id, $key);
+            \cairo_shared(self::DELETE, $this->id, $key);
         }
 
         /** Set the value of $key: the one before, or $default where the map had none. */
         public function swap(int|string $key, mixed $value, mixed $default = null): mixed
         {
-            $found = \cairo_shared_map(self::STORE, $this->id, $key, Shared::pack($value));
+            $found = \cairo_shared(self::STORE, $this->id, $key, Shared::pack($value));
             return $found === null ? $default : Shared::unpack($found[0]);
         }
 
         /** Set the value of $key to $new if it is $old now: whether it was. A key with no value is never swapped. */
         public function compareAndSwap(int|string $key, mixed $old, mixed $new): bool
         {
-            return \cairo_shared_map(self::COMPARE_AND_SWAP, $this->id, $key, Shared::pack($old), Shared::pack($new));
+            return \cairo_shared(self::COMPARE_AND_SWAP, $this->id, $key, Shared::pack($old), Shared::pack($new));
         }
 
         /** Take $key out if its value is $old now: whether it was. */
         public function compareAndDelete(int|string $key, mixed $old): bool
         {
-            return \cairo_shared_map(self::COMPARE_AND_DELETE, $this->id, $key, Shared::pack($old));
+            return \cairo_shared(self::COMPARE_AND_DELETE, $this->id, $key, Shared::pack($old));
         }
 
         /**
@@ -220,7 +220,7 @@ namespace Cairo\Sync {
          */
         public function range(callable $each): void
         {
-            $all = \cairo_shared_map(self::ALL, $this->id);
+            $all = \cairo_shared(self::ALL, $this->id);
             for ($i = 0, $n = \count($all); $i < $n; $i += 2) {
                 if ($each($all[$i], Shared::unpack($all[$i + 1])) === false) {
                     return;
@@ -231,13 +231,13 @@ namespace Cairo\Sync {
         /** Take every key out. */
         public function clear(): void
         {
-            \cairo_shared_map(self::CLEAR, $this->id);
+            \cairo_shared(self::CLEAR, $this->id);
         }
 
         /** How many keys the map has. */
         public function count(): int
         {
-            return \cairo_shared_map(self::COUNT, $this->id);
+            return \cairo_shared(self::COUNT, $this->id);
         }
     }
 }
@@ -289,5 +289,103 @@ namespace Cairo\Internal {
             }
             return $result;
         }
+    }
+
+    /**
+     * @internal A Cairo\Channel that the threads share by a name
+     * (Channel::named()). Its values and whoever waits for them are Go's
+     * (shared_channel.go): a send or a receive that can go at once is one
+     * call on this thread, and one that must wait is a Go operation, so
+     * only its fiber waits, under its context.
+     */
+    final class SharedChannel
+    {
+        /** What channel.c asks sharedChannel() for: keep in sync with it. */
+        public const RECV = 0;
+        public const SEND = 1;
+        public const POLL_RECV = 2;
+        public const POLL_SEND = 3;
+        public const SHUT = 4;
+        public const IS_SHUT = 5;
+        public const BUFFERED = 6;
+
+        /** Go's steps on a channel (shared_channel.go). */
+        public const TRY_RECV = 16;
+        public const TRY_SEND = 17;
+        public const CLOSE = 18;
+        public const CLOSED = 19;
+        public const COUNT = 20;
+
+        /** The most places a shared channel may have. */
+        private const MOST = 65536;
+
+        /** The number of the channel that the threads share under $name. */
+        public static function named(string $name, int $capacity): int
+        {
+            if ($capacity > self::MOST) {
+                throw new \InvalidArgumentException('a shared channel has ' . self::MOST . ' places at most');
+            }
+            $made = Go::callNow('sync.chan.named', ['name' => $name, 'capacity' => $capacity]);
+            if (\is_array($made) && isset($made['capacity'])) {
+                throw new \LogicException("the shared channel '$name' has a capacity of {$made['capacity']}, and was asked for with $capacity");
+            }
+            return Shared::done($made);
+        }
+
+        /** Whether a send that waited went (false: the channel was closed), unless a limit was in its way. */
+        public static function sent(mixed $result): bool
+        {
+            if (\is_array($result)) {
+                throw ($result['limit'] ?? '') === 'value'
+                    ? new \LengthException('the value is larger than a shared value may be (App::sharedLimits(), 1 MiB unless set)')
+                    : new \OverflowException("the server's shared values are at their limit (App::sharedLimits(), 64 MiB unless set)");
+            }
+            return $result === true;
+        }
+    }
+
+    /**
+     * @internal One method of a Cairo\Channel that is shared by a name,
+     * which channel.c calls: $what is the method, and what this returns is
+     * what the method returns.
+     */
+    function sharedChannel(int $what, int $id, mixed $value = null): mixed
+    {
+        switch ($what) {
+            case SharedChannel::RECV:
+                $got = \cairo_shared(SharedChannel::TRY_RECV, $id) ?? Go::call('sync.chan.recv', ['id' => $id]);
+                if ($got === false) {
+                    throw new \Cairo\Channel\Closed();
+                }
+                return Shared::unpack($got[0]);
+            case SharedChannel::SEND:
+                $packed = Shared::pack($value);
+                $sent = \cairo_shared(SharedChannel::TRY_SEND, $id, null, $packed)
+                    ?? SharedChannel::sent(Go::call('sync.chan.send', ['id' => $id, 'value' => $packed]));
+                if ($sent === false) {
+                    throw new \Cairo\Channel\Closed();
+                }
+                return null;
+            case SharedChannel::POLL_RECV:
+                $got = \cairo_shared(SharedChannel::TRY_RECV, $id);
+                if ($got === null) {
+                    return [false];
+                }
+                return $got === false ? [true, null, false] : [true, Shared::unpack($got[0]), true];
+            case SharedChannel::POLL_SEND:
+                $sent = \cairo_shared(SharedChannel::TRY_SEND, $id, null, Shared::pack($value));
+                if ($sent === false) {
+                    throw new \Cairo\Channel\Closed();
+                }
+                return $sent === true;
+            case SharedChannel::SHUT:
+                \cairo_shared(SharedChannel::CLOSE, $id);
+                return null;
+            case SharedChannel::IS_SHUT:
+                return \cairo_shared(SharedChannel::CLOSED, $id);
+            case SharedChannel::BUFFERED:
+                return \cairo_shared(SharedChannel::COUNT, $id);
+        }
+        throw new \LogicException('a shared channel has no such step');
     }
 }

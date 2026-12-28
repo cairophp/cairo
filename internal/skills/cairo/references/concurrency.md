@@ -95,8 +95,9 @@ foreach ($jobs as $id) { /* until closed and drained */ }
 ```
 
 `tryRecv(&$v)`, `trySend($v)` never wait; `recv()` after close and drain
-throws `Channel\Closed`. Channels live on one thread: values are not copied
-and cannot cross threads (use `offload()` for that).
+throws `Channel\Closed`. `new Channel()` lives on one thread: values are not
+copied and do not cross threads. `Channel::named()` is the one every thread
+shares (below).
 
 ## Locks: Mutex, Semaphore, Once, Cond
 
@@ -148,7 +149,7 @@ $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
   unique key), or `Atomic::compareAndSwap()` for a flag (below).
 - Not a lock around a connection: use `Pool` for that.
 
-## Shared by every thread: Atomic, Map
+## Shared by every thread: Atomic, Map, a named Channel
 
 ```php
 use Cairo\Sync\{Atomic, Map};
@@ -196,6 +197,46 @@ $http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
 - A call costs about 0.1 µs for an `Atomic` and 0.2 to 0.7 µs for a `Map`:
   cheap next to a query, but a plain PHP array is 50 times cheaper for what
   one request needs alone.
+
+```php
+// A queue between threads: any request sends, a fiber of any thread receives.
+$http->post('/orders', function (Request $req): Response {
+    Channel::named('audit', 1024)->send(['order' => $req->json()['id'], 'at' => time()]);
+    return Response::json(['ok' => true], 202);
+});
+
+$http->get('/audit/next', function (Request $req, Context $ctx): Response {
+    try {
+        $entry = $ctx->withTimeout(5.0)->run(fn () => Channel::named('audit', 1024)->recv());
+    } catch (Context\DeadlineExceeded) {
+        return Response::text('', 204);
+    }
+    return Response::json($entry);
+});
+```
+
+- `Channel::named($name, $capacity = 0)` is one channel for the whole
+  server, with every method of a `Channel`. `new Channel()` stays one
+  thread's, and is 15 times cheaper: use it between the tasks of a request.
+- Each value is received once, by one fiber of one thread. A wait suspends
+  only its fiber and ends with its context: a timeout takes no value.
+- With capacity 0 a `send()` returns once a receiver took the value. With
+  room it returns at once, and a full channel holds its sender back.
+- The first to ask for a name decides the capacity: asking again with
+  another is a `\LogicException`. Ask with the same number everywhere (a
+  constant).
+- A value is a copy, as in a `Map`, and what is buffered counts against the
+  shared limits (`\OverflowException` when they are full: a receiver that
+  never comes fills the server's memory otherwise).
+- `select()` takes no named channel (`\LogicException`): receive from it in
+  a task of its own and pass the value on over a `new Channel()`.
+- It lives for the process: a reload keeps what is buffered, a restart
+  loses it, a value taken by a request that then crashes is gone. For jobs
+  that must not be lost, use a real queue.
+- A failed task (`TaskFailed`) reaches a fiber that waits on a named
+  channel only when its wait ends: give such a wait a timeout.
+- Nothing receives by itself: a value is taken only when some request or
+  task calls `recv()`.
 
 ## Context and deadlines
 

@@ -10,11 +10,12 @@
 #include "_cgo_export.h"
 #include "own.h"
 
-// unsafe: goSharedMap returns C memory for its caller to free, an answer
-// that did not fit the caller's room, or NULL (shared_map.go).
-MAKES_LIBC(goSharedMap);
+// unsafe: goShared returns C memory for its caller to free, an answer
+// that did not fit the caller's room, or NULL (shared_step.go).
+MAKES_LIBC(goShared);
 
-// How a call of goSharedMap ended. Keep in sync with shared_map.go.
+// How a call of goShared ended. Keep in sync with shared_map.go, whose
+// numbers a channel's steps answer with too.
 enum { MAP_DONE = 0, MAP_UNKNOWN, MAP_TOO_LARGE, MAP_NO_ROOM };
 
 // cairo_atomic(int $what, int $id, int $a = 0, int $b = 0): int. One step
@@ -64,17 +65,18 @@ static void refused(int status)
 		return;
 	case MAP_NO_ROOM:
 		zend_throw_exception(spl_ce_OverflowException,
-			"the server's shared values are at their limit (App::sharedLimits(), 64 MiB unless set): delete what is no longer needed", 0);
+			"the server's shared values are at their limit (App::sharedLimits(), 64 MiB unless set): delete what a map no longer needs", 0);
 		return;
 	default:
-		zend_throw_error(NULL, "cairo_shared_map(): no such map, or no such step");
+		zend_throw_error(NULL, "cairo_shared(): no such map or channel, or no such step");
 	}
 }
 
-// cairo_shared_map(int $what, int $id, int|string|null $key = null, mixed
-// $a = null, mixed $b = null): mixed. One step on the shared map $id: what
-// Go answers for it (shared_map.go), decoded.
-PHP_FUNCTION(cairo_shared_map)
+// cairo_shared(int $what, int $id, int|string|null $key = null, mixed
+// $a = null, mixed $b = null): mixed. One step on the shared map $id, or
+// on the shared channel $id for a step of a channel's, which takes its value
+// as $a: what Go answers for it (shared_map.go, shared_channel.go), decoded.
+PHP_FUNCTION(cairo_shared)
 {
 	zend_long what, id;
 	zval *key = NULL, *a = NULL, *b = NULL;
@@ -92,7 +94,7 @@ PHP_FUNCTION(cairo_shared_map)
 	}
 	// The key and the two values, one behind the other.
 	OWN_TEXT(sent);
-	if (key != NULL && put_key(key, text_of(&sent)) == FAILURE) {
+	if (key != NULL && Z_TYPE_P(key) != IS_NULL && put_key(key, text_of(&sent)) == FAILURE) {
 		RETURN_THROWS();
 	}
 	size_t kn = text_len(&sent);
@@ -106,11 +108,11 @@ PHP_FUNCTION(cairo_shared_map)
 	size_t bn = text_len(&sent) - kn - an;
 	size_t at_b = kn + an;
 	// An answer that fits is written here, and a longer one comes in
-	// memory of its own (goSharedMap).
+	// memory of its own (goShared).
 	char small[512];
 	int n = 0, status = MAP_UNKNOWN;
 	OWN_LIBC(char, res);
-	libc_new(res, goSharedMap, (int)what, (int)id, text_piece_int(&sent, 0, kn), text_piece_int(&sent, kn, an),
+	libc_new(res, goShared, (int)what, (int)id, text_piece_int(&sent, 0, kn), text_piece_int(&sent, kn, an),
 		text_piece_int(&sent, at_b, bn), small, (int)sizeof(small), &n, &status);
 	text_drop(&sent);
 	if (status != MAP_DONE) {

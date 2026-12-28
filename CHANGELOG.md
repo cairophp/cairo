@@ -45,6 +45,20 @@ change the PHP API; patch versions do not.
   a cache that one thread fills for all, and a value changed with
   `compareAndSwap()`.
 
+- **`Channel::named()`: a channel that every PHP thread shares.**
+  `Channel::named('jobs', 64)` is the same channel on every thread of the
+  server: what a request on one thread sends, a fiber of any thread
+  receives, each value once, with `send()`, `recv()`, `trySend()`,
+  `tryRecv()`, `close()` and `foreach` as on any `Channel`. A wait is its
+  fiber's alone, ends with its context (a timeout takes no value), and
+  with no capacity a send waits for its receiver on whichever thread that
+  is. A value crosses as a copy, the first to ask for a name decides its
+  capacity (65,536 at most), what is buffered counts against the shared
+  limits, and `select()` takes no shared channel yet. A send or a receive
+  with room costs about 0.3 µs, where a thread's own channel costs 0.02;
+  one that waits costs what a call into Go costs. `examples/shared` has a
+  queue of jobs between threads.
+
 - **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
   tasks of a thread.** The tasks of a thread run one at a time and change
   places at a wait, so a lock is for a step that waits in the middle: read

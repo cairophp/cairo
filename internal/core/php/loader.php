@@ -90,7 +90,7 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'sync.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'shared.php', 'Cairo\\Sync\\Map' => 'shared.php'];
+        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'sync.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'shared.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {
                 Runtime::loadOnUse($onUse[$class]);

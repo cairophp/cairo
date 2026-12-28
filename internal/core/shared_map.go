@@ -1,10 +1,5 @@
 package core
 
-/*
-#include <stdlib.h>
-*/
-import "C"
-
 import (
 	"context"
 	"strings"
@@ -30,8 +25,8 @@ type sharedMap struct {
 
 var maps sharedTable[sharedMap]
 
-// What goSharedMap is asked to do, and how a call ended. Keep in sync with
-// Cairo\Sync\Map (php/shared.php) and shared_call.c.
+// What goShared is asked to do on a map, and how a call ended. Keep in
+// sync with Cairo\Sync\Map (php/shared.php) and shared_call.c.
 const (
 	mapLoad = iota
 	mapStore
@@ -44,7 +39,7 @@ const (
 	mapCount
 
 	mapDone      = 0
-	mapUnknown   = 1 // no such map, or no such step
+	mapUnknown   = 1 // no such map or channel, or no such step
 	mapTooLarge  = 2 // the value with its key is past the limit for one
 	mapNoRoomFor = 3 // the server's shared values are at their limit
 )
@@ -203,34 +198,6 @@ func (m *sharedMap) do(out []byte, what int, key string, a, b []byte) ([]byte, i
 
 // takes is how many values a step with a key takes beside it.
 var takes = [mapAll]int{mapStore: 1, mapLoadOrStore: 1, mapCompareAndSwap: 2, mapCompareAndDelete: 1}
-
-// goSharedMap does one step on map id for the PHP thread that calls it
-// (cairo_shared_map() in shared_call.c). The key and the two values are
-// internal/wire's bytes of PHP's, and so is the answer, n bytes: written
-// into buf, which is the caller's and has room for size bytes, and then nil
-// is returned; or, when it is longer, C memory that the caller frees.
-//
-//export goSharedMap
-func goSharedMap(what, id C.int, key *C.char, kn C.int, a *C.char, an C.int, b *C.char, bn C.int,
-	buf *C.char, size C.int, n, status *C.int) unsafe.Pointer {
-	*n, *status = 0, mapUnknown
-	m, err := maps.at(int(id))
-	if err != nil {
-		return nil
-	}
-	own := (*byte)(unsafe.Pointer(buf))
-	out, ended := m.do(unsafe.Slice(own, int(size))[:0], int(what), unsafe.String((*byte)(unsafe.Pointer(key)), int(kn)), view(a, an), view(b, bn))
-	*n, *status = C.int(len(out)), C.int(ended)
-	if len(out) == 0 || unsafe.SliceData(out) == own {
-		return nil // it fit: append() never left the caller's buffer
-	}
-	return C.CBytes(out)
-}
-
-// view is n bytes of C's as a slice, for the length of the call.
-func view(p *C.char, n C.int) []byte {
-	return unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))
-}
 
 func init() {
 	RegisterOp("sync.map.named", func(_ context.Context, payload []byte) (any, error) {

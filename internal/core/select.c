@@ -77,6 +77,11 @@ static bool read_cases(HashTable *cases, pick *picks, size_t count)
 			}
 			return false;
 		}
+		if (cairo_channel_shared(channel)) {
+			zend_throw_exception(spl_ce_LogicException,
+				"select() takes no channel that the threads share by a name: receive from it in a task of its own", 0);
+			return false;
+		}
 		picks[i].on = channel;
 		val_share(&picks[i].channel, on);
 		if (sent != NULL) {

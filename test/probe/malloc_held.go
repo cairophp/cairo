@@ -8,9 +8,16 @@ package probe
 #include <stdint.h>
 #include <malloc.h>
 
+// Two steps: where __GLIBC_PREREQ is no macro (musl), no #if may call it.
+#ifdef __GLIBC__
+#if __GLIBC_PREREQ(2, 33)
+#define TELLS_HELD
+#endif
+#endif
+
 static int64_t cairo_malloc_held(void)
 {
-#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33)
+#ifdef TELLS_HELD
 	struct mallinfo2 held = mallinfo2();
 	return (int64_t)(held.uordblks + held.hblkhd);
 #else

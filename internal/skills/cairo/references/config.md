@@ -119,7 +119,9 @@ build:                         # read by the CLI to build the app's runtime
 - Times need their unit (`5s`, `100ms`, `1m30s`; a bare `0` is fine).
   Sizes are bytes or `K`, `M`, `G` (1024s), as php.ini writes them.
 - `${NAME}` and `${NAME:-default}` take values from the environment; a
-  name that is not set and has no default is an error. `$$` writes `$`.
+  name that is not set and has no default is an error. A default can hold
+  names: `${LISTEN:-${HOST:-127.0.0.1}:8000}`. `$$` writes `$`. One document
+  a file: no second `---`.
   Use it for addresses and secrets, never write a secret in the file.
 - Relative paths are relative to the file's directory.
 - `ini:` may not set `max_execution_time` or `max_input_time`: Cairo's

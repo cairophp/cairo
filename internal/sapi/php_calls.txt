@@ -147,15 +147,15 @@ is_bool	Cairo\Sync\Atomic
 is_callable	internal/core/php/offload.php
 is_dir	Cairo\Http\Server, Cairo\Internal\Plain
 is_file	Cairo\Internal\Declares, Cairo\Internal\Plain
-is_finite	Cairo\Context
+is_finite	Cairo\App, Cairo\Context
 is_float	Cairo\Sync\Atomic
 is_int	Cairo\App, Cairo\AppLimits
-is_nan	Cairo\Pool
+is_nan	Cairo\App, Cairo\Pool
 is_object	Cairo\App, Cairo\Grpc\Stream, Cairo\Internal\GrpcAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Leaks
 is_resource	Cairo\Internal\Leaks
 is_scalar	Cairo\Internal\Shared, Cairo\Sync\Map
 is_string	Cairo\App, Cairo\AppLimits, Cairo\Http\Request, Cairo\Internal\Declares, Cairo\Internal\HttpAnswer, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Superglobals
-json_decode	Cairo\Http\Request, Cairo\Internal\Declares, Cairo\Internal\PlainRequest, internal/core/php/runtime.php
+json_decode	Cairo\Http\Request, Cairo\Internal\Declares
 json_encode	Cairo\Http\Response, internal/core/php/runtime.php
 ltrim	Cairo\Internal\Declares, Cairo\Internal\HttpOutput, Cairo\Internal\Leaks
 max	Cairo\Context, Cairo\Http\Events, Cairo\Pool

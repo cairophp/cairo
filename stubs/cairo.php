@@ -3429,8 +3429,11 @@ namespace Cairo {
 
         /**
          * @internal A connection that was out is gone (PoolEntry's
-         * destructor, for one that nothing gave back): let the longest
-         * waiting fiber open a new one.
+         * destructor, for one that nothing gave back): the longest waiting
+         * fiber opens a new one. The place is handed to it, as a connection
+         * is: counted as free until that fiber runs, it went to whoever
+         * asked first, and the one that had waited the longest waited again,
+         * behind all the others.
          */
         public function lost(): void
         {

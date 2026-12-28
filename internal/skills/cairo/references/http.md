@@ -146,7 +146,9 @@ Cairo\Cache::purge('products');          // after writes, from any handler
 before. Only GET 200s without `Set-Cookie`/`private`/`no-store`/`no-cache`
 are stored; requests with `Authorization` or `Cookie` bypass unless `vary`
 names that header; 64 MiB per server, 1 MiB per response; identical
-concurrent misses make one PHP call. A cached route cannot stream.
+concurrent misses make one PHP call. A cached route cannot stream. A response
+whose own `Vary` names a header that `vary:` does not list is never stored
+(the log names it once): list it.
 
 ## Compression
 

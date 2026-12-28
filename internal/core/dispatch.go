@@ -225,17 +225,7 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 			}
 			// A thread has it: its answer comes.
 		case answer := <-c.resp:
-			c.release()
-			if answer == nil {
-				r.free()
-				return reply{}, ErrThreadStopped
-			}
-			a, p := *answer, c.probe
-			r.free()
-			if p != nil {
-				p.Done(ev, "")
-			}
-			return a, nil
+			return answered(ctx, r, ev, answer)
 		case <-late:
 			// The deadline that nothing watched: ctx says so itself now.
 			late, done = nil, ctx.Done()
@@ -259,6 +249,32 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 			return reply{}, ctx.Err()
 		}
 	}
+}
+
+// answered ends the call of r with its answer, which is nil when the thread
+// died. The loop of a thread answers a call with nothing when ctx had ended
+// before PHP began it (left_before() in loop.c), and that answer can be here
+// before await saw ctx end: it is ctx's error then, and no answer of PHP's.
+func answered(ctx context.Context, r *request, ev wire.Event, answer *reply) (reply, error) {
+	r.call.release()
+	if answer == nil {
+		r.free()
+		return reply{}, ErrThreadStopped
+	}
+	a, p := *answer, r.call.probe
+	r.free()
+	var err error
+	if len(a.meta) == 0 && len(a.body) == 0 {
+		err = ctx.Err()
+	}
+	if p != nil {
+		why := ""
+		if err != nil {
+			why = CtxError(ctx)
+		}
+		p.Done(ev, why)
+	}
+	return a, err
 }
 
 // place gives call c, whose event is data with tail behind it, to a request

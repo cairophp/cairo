@@ -1,0 +1,6 @@
+app:
+  entry: server.php
+shared:
+  names: 2
+  value: 2K
+  memory: 1M

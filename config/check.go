@@ -65,7 +65,7 @@ func (f *File) at(key, format string, args ...any) error {
 }
 
 func (f *File) check() error {
-	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkServers, f.checkTracing, f.checkBuild} {
+	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkShared, f.checkServers, f.checkTracing, f.checkBuild} {
 		if err := step(); err != nil {
 			return err
 		}
@@ -129,6 +129,22 @@ func (f *File) checkLimits() error {
 	}
 	if s := l.TimeSlice; s != nil && *s != 0 && (s.Seconds() < 0.001 || s.Seconds() > 60) {
 		return f.at("limits.time_slice", "want 0, or 1ms to 60s")
+	}
+	return nil
+}
+
+// checkShared holds the limits to what the engine takes (setSharedLimits in
+// internal/core/shared.go).
+func (f *File) checkShared() error {
+	s := f.Shared
+	switch {
+	case s == nil:
+	case s.Names != nil && (*s.Names < 1 || *s.Names > 1<<16):
+		return f.at("shared.names", "want 1 to 65536")
+	case s.Value != nil && (*s.Value < 1<<10 || *s.Value > 1<<30):
+		return f.at("shared.value", "want 1K to 1G")
+	case s.Memory != nil && *s.Memory < 1<<20:
+		return f.at("shared.memory", "want 1M or more")
 	}
 	return nil
 }

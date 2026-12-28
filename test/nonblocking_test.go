@@ -42,8 +42,14 @@ func serveOnOneThread(t *testing.T, file string, env ...string) nonblockingServe
 // CAIRO_HTTP; a folder has it in args.
 func serveIn(t *testing.T, dir, addr string, args []string, env ...string) nonblockingServer {
 	t.Helper()
+	return serveArgsIn(t, dir, addr, append(args, "--threads", "1", "--offload-threads", "1"), env...)
+}
+
+// serveArgsIn is serveIn with the threads that args and the app name.
+func serveArgsIn(t *testing.T, dir, addr string, args []string, env ...string) nonblockingServer {
+	t.Helper()
 	s := nonblockingServer{addr: addr, logs: &syncBuffer{}}
-	cmd := exec.Command(cairoBin, append(append([]string{"serve"}, args...), "--threads", "1", "--offload-threads", "1")...)
+	cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, s.logs

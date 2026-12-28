@@ -62,6 +62,11 @@ limits:
   grace: 30s                   # for the requests in flight at a stop
   drain: 5s                    # /readyz answers 503 for this long before
 
+shared:                        # what the threads share by a name (Sync\Atomic, Sync\Map)
+  names: 1024                  # of one kind
+  value: 1M                    # one value with its key
+  memory: 64M                  # all values; memory outside memory_limit
+
 http:
   - listen: ${PORT:-:8080}
     public_dir: public

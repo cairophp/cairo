@@ -127,6 +127,25 @@ namespace Cairo {
         {
         }
 
+        /**
+         * The limits of what the PHP threads share by a name
+         * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's
+         * memory_limit, so it is bounded, and a call that would pass a
+         * limit throws: $names of each kind (1,024 unless set, 65,536 at
+         * most; \OverflowException), $value bytes for one value with its
+         * key (1 MiB unless set, 1 KiB to 1 GiB; \LengthException) and
+         * $memory bytes for all values together (64 MiB unless set, 1 MiB
+         * at least; \OverflowException). A size is bytes, or a string
+         * such as '256M'. Call it before the first value is shared: the
+         * limits are the process's, set once, and a reload that names
+         * others is another declaration.
+         *
+         *     $app->sharedLimits(memory: '256M');
+         */
+        public function sharedLimits(?int $names = null, int|string|null $value = null, int|string|null $memory = null): static
+        {
+        }
+
         /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
         public function recycleLimits(): array
         {
@@ -889,7 +908,8 @@ namespace Cairo\Context {
 
 namespace Cairo {
     /**
-     * A channel between fibers of one PHP thread, as in Go: send() waits
+     * A channel between fibers, as in Go: of one PHP thread when it is made
+     * with new, of every thread when it is asked for by a name (named()). send() waits
      * until a receiver takes the value (or, with a capacity, until there is
      * room), recv() waits for a value. Waiting suspends only the fiber, and
      * also ends when the request's context ends (Context\DeadlineExceeded or
@@ -908,6 +928,27 @@ namespace Cairo {
     final class Channel implements \IteratorAggregate, \Countable
     {
         public function __construct(private readonly int $capacity = 0)
+        {
+        }
+
+        /**
+         * The channel that every PHP thread of the server shares under
+         * $name: what one thread sends, a fiber of any thread receives,
+         * each value once. The same name is the same channel wherever it
+         * is asked for, and the first to ask decides its capacity (another
+         * capacity for a name that is there is a \LogicException).
+         *
+         * It is a Channel like any other, but for three things. A value
+         * crosses as a copy: a scalar as it is, anything else through
+         * serialize(), so a closure or a resource cannot be sent. It lives
+         * as long as the server's process, with what is buffered in it,
+         * and counts against the limits of App::sharedLimits(). And
+         * select() takes none: receive from it in a task of its own.
+         *
+         * @param string $name 1 to 255 bytes
+         * @param int $capacity 0 to 65536
+         */
+        public static function named(string $name, int $capacity = 0): self
         {
         }
 
@@ -1237,8 +1278,9 @@ namespace Cairo\Sync {
      * with a lock it took has it unlocked for it, with a line in the log.
      * The same task locking twice waits for itself.
      *
-     * A mutex belongs to the PHP thread that made it: each thread of a
-     * server has its own. It can be neither cloned nor serialized.
+     * A mutex made with `new` belongs to the PHP thread that made it: each
+     * thread of a server has its own. One asked for by a name is the same
+     * for every thread (named()). It can be neither cloned nor serialized.
      *
      * @method void lock() Take the lock: waits while another task has it.
      * @method bool tryLock() Take the lock if it is free and nobody waits for it: false otherwise, without waiting.
@@ -1247,6 +1289,26 @@ namespace Cairo\Sync {
      */
     final class Mutex
     {
+        /**
+         * The mutex that every PHP thread of the server shares under
+         * $name: one task of one thread has it at a time.
+         *
+         *     Mutex::named('rebuild')->with(fn () => rebuildIndex());
+         *
+         * It is a Mutex in every way but three. The thread that locked it
+         * unlocks it: any task of that thread may, and an unlock on
+         * another thread throws \LogicException. What a request still
+         * holds when it is over, by a fatal error too, is unlocked for
+         * it. And a wait for it is not ended by the failure of a task of
+         * its request (Context\TaskFailed): give such a wait a timeout.
+         *
+         * A server has at most 1,024 named mutexes unless
+         * App::sharedLimits() names another number (\OverflowException),
+         * under names of 1 to 255 bytes (\LengthException).
+         */
+        public static function named(string $name): self
+        {
+        }
     }
 
     /**
@@ -1267,8 +1329,9 @@ namespace Cairo\Sync {
      * that ends with permits has them released for it, with a line in the
      * log.
      *
-     * A semaphore belongs to the PHP thread that made it. It can be
-     * neither cloned nor serialized.
+     * A semaphore made with `new` belongs to the PHP thread that made it.
+     * One asked for by a name is the same for every thread (named()). It
+     * can be neither cloned nor serialized.
      *
      * @method void acquire(int $permits = 1) Take $permits: waits until that many are free and nobody waits ahead.
      * @method bool tryAcquire(int $permits = 1) Take $permits if they are free and nobody waits: false otherwise, without waiting.
@@ -1282,30 +1345,20 @@ namespace Cairo\Sync {
         public function __construct(int $permits)
         {
         }
-    }
 
-    /**
-     * Runs a function once, as Go's sync.Once: the first do() calls its
-     * function, and every do() that comes while it runs waits for it and
-     * calls nothing.
-     *
-     *     $this->warm->do(fn () => $this->table = loadTable());
-     *
-     * As in Go, a function that throws has run: its exception leaves that
-     * do(), and later calls do nothing. Only a function that its request's
-     * deadline stopped has not run, and the next do() calls its own.
-     *
-     * Once for the PHP thread that made it: each thread of a server has
-     * its own.
-     */
-    final class Once
-    {
-        public function __construct()
-        {
-        }
-
-        /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */
-        public function do(callable $fn): void
+        /**
+         * The semaphore that every PHP thread of the server shares under
+         * $name: $permits tasks at a time on all threads together, for a
+         * limit of the whole server.
+         *
+         *     Semaphore::named('exports', 2)->with(fn () => export($id));   // two exports at a time
+         *
+         * The first thread to ask for a name sets its permits, and another
+         * number for it is a \LogicException. Permits are released on the
+         * thread that took them, as a named Mutex is unlocked
+         * (Mutex::named() has the rest).
+         */
+        public static function named(string $name, int $permits): self
         {
         }
     }
@@ -1354,6 +1407,283 @@ namespace Cairo\Sync {
 
         /** @internal a wait is over */
         public function forget(int $id): void
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * Runs a function once, as Go's sync.Once: the first do() calls its
+     * function, and every do() that comes while it runs waits for it and
+     * calls nothing.
+     *
+     *     $this->warm->do(fn () => $this->table = loadTable());
+     *
+     * As in Go, a function that throws has run: its exception leaves that
+     * do(), and later calls do nothing. Only a function that its request's
+     * deadline stopped has not run, and the next do() calls its own.
+     *
+     * value() is do() for a function whose result is wanted: the first
+     * call computes it, and every call returns it.
+     *
+     *     $rates = $this->rates->value(fn () => fetchRates());
+     *
+     * A Once made with `new` is once for the PHP thread that made it: each
+     * thread of a server has its own. One asked for by a name is once for
+     * the server (named()).
+     */
+    final class Once
+    {
+        public function __construct()
+        {
+        }
+
+        /**
+         * The Once that every PHP thread of the server shares under
+         * $name: its function runs once for the whole server, on the first
+         * thread that comes, and the tasks of every thread wait for it
+         * meanwhile.
+         *
+         *     Once::named('migrate')->do(fn () => migrate());
+         *
+         * What value() returns crosses to the other threads as a copy: a
+         * scalar as it is, anything else through serialize(), so it must
+         * be a value that can be serialized, and it counts against the
+         * limits of shared values (App::sharedLimits()). It lives as long
+         * as the process: a reload of the code keeps it.
+         */
+        public static function named(string $name): self
+        {
+        }
+
+        /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */
+        public function do(callable $fn): void
+        {
+        }
+
+        /**
+         * What $fn returns, computed once: the first value() calls $fn and
+         * keeps its result, and every later one returns that result and
+         * calls nothing; one that comes while $fn runs waits for it.
+         *
+         * A function that throws has NOT run here: its exception leaves
+         * that value(), and the next call tries its own function. After a
+         * do(), value() returns null.
+         */
+        public function value(callable $fn): mixed
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * An integer, a float or a bool that every PHP thread of the server reads
+     * and writes, as Go's atomic.Int64 and atomic.Bool: a counter, a flag, a
+     * number that must not lose an update. The same name is the same value on
+     * every thread, and each call is one step: no other thread's call happens
+     * in the middle of it.
+     *
+     *     $hits = Atomic::named('hits');
+     *     $http->get('/', fn () => Response::text('visit ' . $hits->add(1)));
+     *
+     *     $open = Atomic::named('checkout.open', true);
+     *     if (!$open->load()) { ... }
+     *
+     * What it holds is decided by the value it was first asked for with: an
+     * int (and with none), a float or a bool, and it takes and gives that
+     * type from then on (a float also takes an int).
+     *
+     * It lives as long as the process does: a reload of the code keeps its
+     * value, and a restart begins again. No call waits. A server has at most
+     * 1,024 of them unless App::sharedLimits() names another number
+     * (\OverflowException), under names of 1 to 255 bytes (\LengthException).
+     *
+     * @template T of int|float|bool
+     */
+    final class Atomic
+    {
+        /**
+         * The value called $name. The first thread to ask for a name makes
+         * it, with $initial as its value (0 with none); after that $initial
+         * only says what the caller takes it to hold, and a value of another
+         * type than it holds is a \LogicException.
+         *
+         * @template V of int|float|bool
+         * @param V|null $initial
+         * @return self<V>
+         */
+        public static function named(string $name, int|float|bool|null $initial = null): self
+        {
+        }
+
+        /**
+         * The value now.
+         *
+         * @return T
+         */
+        public function load(): int|float|bool
+        {
+        }
+
+        /**
+         * Set the value.
+         *
+         * @param T $value
+         */
+        public function store(int|float|bool $value): void
+        {
+        }
+
+        /**
+         * Add $delta, which may be negative: the new value. An int past the
+         * largest integer wraps around, as in Go. Not for a bool
+         * (\LogicException).
+         *
+         * @param T $delta
+         * @return T
+         */
+        public function add(int|float $delta): int|float
+        {
+        }
+
+        /**
+         * Set the value: the one before.
+         *
+         * @param T $value
+         * @return T
+         */
+        public function swap(int|float|bool $value): int|float|bool
+        {
+        }
+
+        /**
+         * Set the value to $new if it is $old now: whether it was. A float is
+         * compared as it is stored, bit for bit: 0.0 is not -0.0.
+         *
+         * @param T $old
+         * @param T $new
+         */
+        public function compareAndSwap(int|float|bool $old, int|float|bool $new): bool
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * A map that every PHP thread of the server reads and writes, as Go's
+     * sync.Map: a cache that one thread fills for all, a registry, what is
+     * known of each user or key. The same name is the same map on every
+     * thread, and each call is one step.
+     *
+     *     $rates = Map::named('rates');
+     *     $rate = $rates->load('EUR') ?? $rates->loadOrStore('EUR', fetchRate('EUR'));
+     *
+     * A value is copied in and copied out: what load() returns is the
+     * caller's own, and changing it changes nothing in the map until it is
+     * stored again. To change a value by what it is now, without losing
+     * another thread's change, use compareAndSwap() in a loop, or an Atomic
+     * for a number. Anything PHP can serialize can be a value (a closure
+     * and a resource cannot); an object comes out as a copy made by
+     * unserialize(), so its class must be loadable on every thread. Two
+     * values are the same, for compareAndSwap() and compareAndDelete(),
+     * when they are of the same type and their copies are the same: 1 is
+     * not 1.0 or '1', and an array is itself only with its keys in the
+     * same order.
+     *
+     * A key is an int or a string, and the same key as it would be in a PHP
+     * array: '5' is 5.
+     *
+     * The map lives as long as the process does, and nothing leaves it by
+     * itself: delete what is no longer needed. It is memory outside PHP's
+     * memory_limit, so it is bounded: a value with its key is at most 1 MiB
+     * (\LengthException), everything the server shares is at most 64 MiB
+     * (\OverflowException), and a server has at most 1,024 maps. Those are
+     * the limits unless the app names others (App::sharedLimits(), or
+     * `shared:` in cairo.yml). No call waits.
+     */
+    final class Map
+    {
+        /** The map called $name: the first thread to ask for a name makes it. */
+        public static function named(string $name): self
+        {
+        }
+
+        // A value crosses as it is when it is null or a scalar, and as
+        // PHP's serialized text in a list otherwise, which no scalar is
+        // (Go keeps the bytes and never reads them). What Go found comes
+        // back as a list of the one value, and null for nothing. Each
+        // method says so itself: a call of a helper for it was a tenth of
+        // a load.
+
+        /** The value of $key, or $default where the map has none. */
+        public function load(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key. */
+        public function store(int|string $key, mixed $value): void
+        {
+        }
+
+        /**
+         * The value of $key if the map has one, and otherwise $value, which
+         * is then stored: of the threads that call this at once for a new
+         * key, one stores and all get its value. $loaded says whether the
+         * value was there.
+         *
+         * @param-out bool $loaded
+         */
+        public function loadOrStore(int|string $key, mixed $value, ?bool &$loaded = null): mixed
+        {
+        }
+
+        /** Take $key out: its value, or $default where the map had none. */
+        public function loadAndDelete(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Take $key out. */
+        public function delete(int|string $key): void
+        {
+        }
+
+        /** Set the value of $key: the one before, or $default where the map had none. */
+        public function swap(int|string $key, mixed $value, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key to $new if it is $old now: whether it was. A key with no value is never swapped. */
+        public function compareAndSwap(int|string $key, mixed $old, mixed $new): bool
+        {
+        }
+
+        /** Take $key out if its value is $old now: whether it was. */
+        public function compareAndDelete(int|string $key, mixed $old): bool
+        {
+        }
+
+        /**
+         * Call $each with every key and its value, until it returns false.
+         * It walks a copy of the map taken when the call began, all of it
+         * in this thread's memory: what other threads store meanwhile is
+         * not in it.
+         *
+         * @param callable(int|string, mixed): mixed $each
+         */
+        public function range(callable $each): void
+        {
+        }
+
+        /** Take every key out. */
+        public function clear(): void
+        {
+        }
+
+        /** How many keys the map has. */
+        public function count(): int
         {
         }
     }

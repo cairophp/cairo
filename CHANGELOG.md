@@ -27,6 +27,64 @@ change the PHP API; patch versions do not.
   fails runs to its end first. `async()`,
   `await()` and `all()` work as before. `examples/tasks` has each.
 
+- **`Cairo\Sync\Atomic` and `Cairo\Sync\Map`: values that every PHP
+  thread shares.** `Atomic::named('hits')` is an integer and
+  `Map::named('rates')` a map that are the same on every thread of the
+  server, as Go's `atomic.Int64` and `sync.Map`. An Atomic holds a float
+  or a bool when it is first asked for with one
+  (`Atomic::named('revenue', 0.0)`, `Atomic::named('open', true)`), and
+  takes and gives that type from then on. `load()`, `store()`,
+  `add()`, `swap()`, `compareAndSwap()`, and for a map also
+  `loadOrStore()`, `loadAndDelete()`, `delete()`, `compareAndDelete()`,
+  `range()`, `clear()` and `count()`. Each call is one step, and none
+  waits. A value is copied in and out (anything PHP can serialize), a key
+  is an int or a string, and what is shared lives for the process: a
+  reload of the code keeps it. It is memory outside PHP's `memory_limit`,
+  so it is bounded: 1,024 names of a kind, 1 MiB for a value with its key
+  and 64 MiB in all, each an exception (`\LengthException`,
+  `\OverflowException`). `$app->sharedLimits(names:, value:, memory:)`, or
+  `shared:` in cairo.yml, names other limits. An `add()` costs about
+  105 ns and a map's `load()` about 217. `examples/shared` has a counter,
+  a cache that one thread fills for all, and a value changed with
+  `compareAndSwap()`.
+
+- **`Channel::named()`: a channel that every PHP thread shares.**
+  `Channel::named('jobs', 64)` is the same channel on every thread of the
+  server: what a request on one thread sends, a fiber of any thread
+  receives, each value once, with `send()`, `recv()`, `trySend()`,
+  `tryRecv()`, `close()` and `foreach` as on any `Channel`. A wait is its
+  fiber's alone, ends with its context (a timeout takes no value), and
+  with no capacity a send waits for its receiver on whichever thread that
+  is. A value crosses as a copy, the first to ask for a name decides its
+  capacity (65,536 at most), what is buffered counts against the shared
+  limits, and `select()` takes no shared channel yet. A send or a receive
+  with room costs about 0.3 µs, where a thread's own channel costs 0.02;
+  one that waits costs what a call into Go costs. `examples/shared` has a
+  queue of jobs between threads.
+
+- **`Mutex::named()`, `Semaphore::named()` and `Once::named()`: locks
+  that every PHP thread shares.** `Mutex::named('rebuild')->with($fn)`
+  lets one task of the whole server in at a time, where `new Mutex()`
+  lets one in on each thread; `Semaphore::named('exports', 3)` has its
+  three permits once for all threads; and `Once::named('settings')` runs
+  its function once for the server, the tasks of every thread waiting for
+  it meanwhile. They have the methods of a thread's own. A wait is its
+  fiber's alone and ends with its context, those that wait are served in
+  the order they came, across threads, and a lock is never left taken:
+  `with()` and the end of a task give it back as they do for a thread's
+  own, and a request that a fatal error ended has what it held released
+  for every thread. A named lock is released on the thread that took it.
+  A pair of lock and unlock costs about 0.3 µs, where a thread's own
+  costs 0.03, and a lock that another task holds costs what a call into
+  Go costs. `examples/shared` has each.
+
+- **`Once::value()`: a value that is computed once.**
+  `$once->value(fn () => loadSettings())` calls the function the first
+  time and returns what it returned every time, to every task that asks;
+  those that come while it runs wait for it. A function that throws has
+  not run, and the next call tries again. With `Once::named()` the value
+  is the server's: one thread computes it and every thread has a copy.
+
 - **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
   tasks of a thread.** The tasks of a thread run one at a time and change
   places at a wait, so a lock is for a step that waits in the middle: read
@@ -57,6 +115,15 @@ change the PHP API; patch versions do not.
   `$file->moveTo()` calls. `cairo php` writes no such line.
 
 ### Changed
+
+- **`offload()` jobs that follow one another no longer pay two thread
+  wake-ups each.** A thread that sent a job, and an offload thread that sent
+  a result, looks for what comes back for a few microseconds before it
+  sleeps, as a thread already does for what it gave Go. Short jobs in a row
+  went from about 26 µs each to about 3, and a request that makes ten of
+  them is answered 1,920 to 3,110 times a second on one connection. A thread
+  whose jobs take longer than the look leaves most looks out, so jobs of
+  50 µs and more cost what they did.
 
 - **Cairo's own C code finds PHP's globals without a call.** PHP keeps its
   globals once for each thread, and every read of one in Cairo's C code

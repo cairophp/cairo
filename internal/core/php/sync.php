@@ -1,8 +1,8 @@
 <?php
 /**
- * Cairo\Sync\Mutex, Semaphore, Once and Cond: how the tasks of one PHP
+ * Cairo\Sync\Mutex, Semaphore and Cond (Once is in once.php): how the tasks of one PHP
  * thread keep one another out and wake one another, as Go's sync package
- * has them.
+ * has them, and by a name (named()) the tasks of every thread.
  */
 
 declare(strict_types=1);
@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Cairo\Sync {
 
     use Cairo\Internal\CondWait;
+    use Cairo\Internal\SharedLocks;
 
     /**
      * A lock between the tasks of one PHP thread, as Go's sync.Mutex: one
@@ -33,8 +34,9 @@ namespace Cairo\Sync {
      * with a lock it took has it unlocked for it, with a line in the log.
      * The same task locking twice waits for itself.
      *
-     * A mutex belongs to the PHP thread that made it: each thread of a
-     * server has its own. It can be neither cloned nor serialized.
+     * A mutex made with `new` belongs to the PHP thread that made it: each
+     * thread of a server has its own. One asked for by a name is the same
+     * for every thread (named()). It can be neither cloned nor serialized.
      *
      * @method void lock() Take the lock: waits while another task has it.
      * @method bool tryLock() Take the lock if it is free and nobody waits for it: false otherwise, without waiting.
@@ -43,6 +45,30 @@ namespace Cairo\Sync {
      */
     final class Mutex extends \Cairo\Internal\MutexCore
     {
+        /** @var array<string, self> the thread's own objects of the shared ones, by name */
+        private static array $named = [];
+
+        /**
+         * The mutex that every PHP thread of the server shares under
+         * $name: one task of one thread has it at a time.
+         *
+         *     Mutex::named('rebuild')->with(fn () => rebuildIndex());
+         *
+         * It is a Mutex in every way but three. The thread that locked it
+         * unlocks it: any task of that thread may, and an unlock on
+         * another thread throws \LogicException. What a request still
+         * holds when it is over, by a fatal error too, is unlocked for
+         * it. And a wait for it is not ended by the failure of a task of
+         * its request (Context\TaskFailed): give such a wait a timeout.
+         *
+         * A server has at most 1,024 named mutexes unless
+         * App::sharedLimits() names another number (\OverflowException),
+         * under names of 1 to 255 bytes (\LengthException).
+         */
+        public static function named(string $name): self
+        {
+            return self::$named[$name] ??= SharedLocks::share(new self(), SharedLocks::MUTEX, $name, 1);
+        }
     }
 
     /**
@@ -63,8 +89,9 @@ namespace Cairo\Sync {
      * that ends with permits has them released for it, with a line in the
      * log.
      *
-     * A semaphore belongs to the PHP thread that made it. It can be
-     * neither cloned nor serialized.
+     * A semaphore made with `new` belongs to the PHP thread that made it.
+     * One asked for by a name is the same for every thread (named()). It
+     * can be neither cloned nor serialized.
      *
      * @method void acquire(int $permits = 1) Take $permits: waits until that many are free and nobody waits ahead.
      * @method bool tryAcquire(int $permits = 1) Take $permits if they are free and nobody waits: false otherwise, without waiting.
@@ -79,48 +106,32 @@ namespace Cairo\Sync {
         {
             parent::__construct($permits);
         }
-    }
 
-    /**
-     * Runs a function once, as Go's sync.Once: the first do() calls its
-     * function, and every do() that comes while it runs waits for it and
-     * calls nothing.
-     *
-     *     $this->warm->do(fn () => $this->table = loadTable());
-     *
-     * As in Go, a function that throws has run: its exception leaves that
-     * do(), and later calls do nothing. Only a function that its request's
-     * deadline stopped has not run, and the next do() calls its own.
-     *
-     * Once for the PHP thread that made it: each thread of a server has
-     * its own.
-     */
-    final class Once
-    {
-        private bool $done = false;
-        private readonly Mutex $running;
+        /** @var array<string, array{self, int}> the thread's own objects of the shared ones and their permits, by name */
+        private static array $named = [];
 
-        public function __construct()
+        /**
+         * The semaphore that every PHP thread of the server shares under
+         * $name: $permits tasks at a time on all threads together, for a
+         * limit of the whole server.
+         *
+         *     Semaphore::named('exports', 2)->with(fn () => export($id));   // two exports at a time
+         *
+         * The first thread to ask for a name sets its permits, and another
+         * number for it is a \LogicException. Permits are released on the
+         * thread that took them, as a named Mutex is unlocked
+         * (Mutex::named() has the rest).
+         */
+        public static function named(string $name, int $permits): self
         {
-            $this->running = new Mutex();
-        }
-
-        /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */
-        public function do(callable $fn): void
-        {
-            if ($this->done) {
-                return;
+            [$lock, $has] = self::$named[$name] ?? [null, 0];
+            if ($lock === null) {
+                $lock = SharedLocks::share(new self($permits), SharedLocks::SEMAPHORE, $name, $permits);
+                self::$named[$name] = [$lock, $permits];
+            } elseif ($has !== $permits) {
+                throw new \LogicException("the shared semaphore '$name' has $has permits, and was asked for with $permits");
             }
-            $this->running->with(function () use ($fn): void {
-                if ($this->done) {
-                    return;
-                }
-                try {
-                    $fn();
-                } finally {
-                    $this->done = true;
-                }
-            });
+            return $lock;
         }
     }
 
@@ -148,6 +159,9 @@ namespace Cairo\Sync {
 
         public function __construct(public readonly Mutex $mutex = new Mutex())
         {
+            if ($mutex->isShared()) {
+                throw new \LogicException('a Cond wakes the tasks of its own thread: its mutex cannot be one that the threads share by a name');
+            }
         }
 
         /**
@@ -242,5 +256,60 @@ namespace Cairo\Internal {
             $lock instanceof MutexCore ? $lock->lock() : $lock->acquire($permits);
             $lock->disown($permits);
         }));
+    }
+
+    /**
+     * @internal The locks that the threads share by a name
+     * (Mutex::named(), Semaphore::named(), the lock of a Once::named()):
+     * Go has their permits and the line of those that wait
+     * (shared_lock.go), and sync_semaphore.c whose of the thread's tasks
+     * they are.
+     */
+    final class SharedLocks
+    {
+        /** The kinds of shared lock, each with names of its own. Keep in sync with shared_lock.go. */
+        public const MUTEX = 0;
+        public const SEMAPHORE = 1;
+        public const ONCE = 2;
+
+        /** A Once's steps of cairo_shared() (shared_lock.go). */
+        public const ONCE_LOAD = 32;
+        public const ONCE_STORE = 33;
+        public const ONCE_DONE = 34;
+
+        /** Go's number of the lock of $kind that the threads share under $name. */
+        public static function number(int $kind, string $name, int $permits): int
+        {
+            $made = Go::callNow('sync.lock.named', ['name' => $name, 'kind' => $kind, 'permits' => $permits]);
+            if (\is_array($made) && isset($made['permits'])) {
+                throw new \LogicException("the shared semaphore '$name' has {$made['permits']} permits, and was asked for with $permits");
+            }
+            return Shared::done($made);
+        }
+
+        /**
+         * $lock, which is new, as the one that the threads share under $name.
+         *
+         * @template T of MutexCore|SemaphoreCore
+         * @param T $lock
+         * @return T
+         */
+        public static function share(MutexCore|SemaphoreCore $lock, int $kind, string $name, int $permits): MutexCore|SemaphoreCore
+        {
+            $lock->share($kind, self::number($kind, $name, $permits));
+            return $lock;
+        }
+    }
+
+    /**
+     * @internal The wait for $permits of a shared lock that are not free
+     * (sync_semaphore.c): a Go operation, so in a request only the fiber
+     * waits, under its context, and elsewhere the thread does.
+     */
+    function sharedLock(int $kind, int $id, int $permits, int $holder): void
+    {
+        if (Go::call('sync.lock.acquire', ['kind' => $kind, 'id' => $id, 'n' => $permits, 'holder' => $holder]) !== true) {
+            throw new \LogicException('the request that asked for the shared lock is over');
+        }
     }
 }

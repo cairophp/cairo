@@ -39,6 +39,10 @@ enum { GONE, SHUT, WAIT, THREW };
 // The channel that value is, or NULL for any other value.
 cairo_channel *cairo_channel_of(zval *value);
 
+// Whether c is a channel that the threads share by a name: its values and
+// its waits are Go's, and no wait of this thread's is listed on it.
+bool cairo_channel_shared(const cairo_channel *c);
+
 // Receives into a place that is empty if a value is there, as recv() does
 // before it waits, and sends if a receiver waits or there is room, as
 // send() does: GONE, SHUT (a receive alone), WAIT or THREW.

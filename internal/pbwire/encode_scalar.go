@@ -90,11 +90,16 @@ func integer(kind protoreflect.Kind, negative bool, mag uint64) (uint64, bool) {
 // float returns the bits of f in a float or a double field. protojson reads
 // the number from its JSON text, and a float32 read from the text of a
 // double is not always the double rounded, so one that is not exact goes
-// through the same text.
+// through the same text. NaN and the infinities, which JSON has no number
+// for, are what protojson reads from the text that Normal gives them.
 func float(kind protoreflect.Kind, f float64) (uint64, bool) {
 	switch {
-	case math.IsNaN(f) || math.IsInf(f, 0):
-		return 0, false // no JSON form: wire.Unmarshal's error
+	case math.IsNaN(f):
+		f = math.NaN() // one of the many there are, as in protojson
+		if kind == protoreflect.FloatKind {
+			return uint64(math.Float32bits(float32(f))), true
+		}
+		return math.Float64bits(f), kind == protoreflect.DoubleKind
 	case kind == protoreflect.DoubleKind:
 		return math.Float64bits(f), true
 	case kind != protoreflect.FloatKind:

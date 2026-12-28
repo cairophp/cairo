@@ -51,6 +51,18 @@ func checkNamespaces(fd protoreflect.FileDescriptor, seen map[string]bool) error
 	return nil
 }
 
+// propertyName is the PHP property of a field. json_name is a free string:
+// the field's key in protojson is always it, and the property is too where
+// PHP can name one so. $this is no parameter of a constructor.
+func propertyName(fd protoreflect.FieldDescriptor) string {
+	for _, name := range []string{fd.JSONName(), string(fd.Name())} {
+		if isName(name) && name != "this" {
+			return name
+		}
+	}
+	return "PBthis"
+}
+
 // checkProperties refuses a message two of whose fields would be one PHP
 // property: a field whose json_name PHP cannot name a property by has the
 // property of its own name, which another field's json_name may be.

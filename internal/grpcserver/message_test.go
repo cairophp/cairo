@@ -1,9 +1,11 @@
 package grpcserver
 
 import (
+	"math"
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -38,6 +40,79 @@ func TestMessageRoundTrip(t *testing.T) {
 		a, b := dynamicpb.NewMessage(m.desc), dynamicpb.NewMessage(m.desc)
 		if proto.Unmarshal(data, a) != nil || proto.Unmarshal(again, b) != nil || !proto.Equal(a, b) || len(data) == 0 {
 			t.Errorf("%s: %x came back as %x", name, data, again)
+		}
+	}
+}
+
+// PHP has one empty array, takes an array with the keys 0, 1, 2, ... for a
+// list, and has floats that JSON has no number for. The proto says what each
+// is, for a message that pbwire converts and for one that it leaves to
+// protojson.
+func TestMessageTakesPHPsArrays(t *testing.T) {
+	kinds := describe(t, "../pbwire/testdata/kinds.proto", "kinds.All")
+	event := describe(t, "../../codegen/testdata/known.proto", "known.v1.Event")
+	odd := map[string]any{
+		"fDouble": math.NaN(), "fFloat": math.Inf(-1), "rDouble": []any{1.5, math.Inf(1)},
+		"fMsg": []any{}, "mString": []any{}, "mInt32": []any{"a", "b"},
+	}
+	const want = `{"fDouble":"NaN", "fFloat":"-Infinity", "rDouble":[1.5, "Infinity"],
+		"fMsg":{}, "mInt32":{"0":"a", "1":"b"}}`
+	for _, c := range []struct {
+		m     Message
+		value map[string]any
+		want  string
+	}{
+		{NewMessage(kinds), odd, want},
+		{Message{desc: kinds}, odd, want},
+		{NewMessage(event), map[string]any{"extra": []any{}, "nothing": []any{}, "named": []any{}, "list": []any{}, "value": []any{}},
+			`{"extra":{}, "nothing":{}, "list":[], "value":[]}`},
+		{NewMessage(event), map[string]any{"extra": []any{"x"}, "rows": []any{[]any{}, map[string]any{"a": []any{}}}},
+			`{"extra":{"0":"x"}, "rows":[{}, {"a":[]}]}`},
+		{NewMessage(event), map[string]any{"ratio": math.NaN(), "score": math.Inf(1), "weight": 0.5}, `{"ratio":"NaN", "score":"Infinity", "weight":0.5}`},
+	} {
+		data, err := c.m.FromPHP(wire.Encode(c.value))
+		if err != nil {
+			t.Errorf("%v: %v", c.value, err)
+			continue
+		}
+		have, want := dynamicpb.NewMessage(c.m.desc), dynamicpb.NewMessage(c.m.desc)
+		if err := protojson.Unmarshal([]byte(c.want), want); err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(data, have); err != nil || !proto.Equal(have, want) {
+			t.Errorf("%v became %v (%v), want %v", c.value, have, err, want)
+		}
+	}
+}
+
+// A handler that returns nothing, null or PHP's empty array sends the message
+// with nothing set, whatever the message is. In a google.protobuf.Value the
+// two are values.
+func TestMessageOfNothing(t *testing.T) {
+	const known = "../../codegen/testdata/known.proto"
+	for _, name := range []protoreflect.FullName{
+		"known.v1.Event", "google.protobuf.Struct", "google.protobuf.Empty", "google.protobuf.StringValue",
+		"google.protobuf.Timestamp", "google.protobuf.ListValue", "google.protobuf.Any",
+	} {
+		m := NewMessage(describe(t, known, name))
+		for _, value := range []wire.Raw{nil, wire.Encode(nil), wire.Encode([]any{})} {
+			if data, err := m.FromPHP(value); err != nil || len(data) != 0 {
+				t.Errorf("%s of %x: %x, %v: want no bytes", name, []byte(value), data, err)
+			}
+		}
+	}
+	m := NewMessage(describe(t, known, "google.protobuf.Value"))
+	for want, value := range map[string]wire.Raw{"null": wire.Encode(nil), "[]": wire.Encode([]any{})} {
+		data, err := m.FromPHP(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := dynamicpb.NewMessage(m.desc)
+		if err := proto.Unmarshal(data, out); err != nil {
+			t.Fatal(err)
+		}
+		if text, err := protojson.Marshal(out); err != nil || string(text) != want {
+			t.Errorf("a Value of %s became %s, %v", want, text, err)
 		}
 	}
 }

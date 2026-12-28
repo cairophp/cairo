@@ -48,7 +48,7 @@ namespace Cairo\Internal {
          * ctx) and send their replies; client-streaming and bidirectional ones
          * get (stream, ctx). A client-streaming handler returns its reply.
          */
-        private function grpcStream(object $service, string $method, array $event, array $message): mixed
+        private function grpcStream(object $service, string $method, array $event, mixed $message): mixed
         {
             // Generated interfaces list each streaming method's message classes.
             $const = $service::class . '::STREAMING';
@@ -58,7 +58,7 @@ namespace Cairo\Internal {
                 $result = $service->{$method}($stream, Context::current());
             } else {
                 $class = $this->requestClass($service, $method) ?? $in;
-                $request = $class !== null ? $class::fromArray($message) : $message;
+                $request = $class !== null ? $class::fromArray((array) $message) : $message;
                 $result = $service->{$method}($request, $stream, Context::current());
             }
             return empty($event['server_streaming']) ? $result : null;
@@ -73,13 +73,13 @@ namespace Cairo\Internal {
                 if (!is_object($service) || !method_exists($service, $method)) {
                     throw new Grpc\Exception(Grpc\Code::UNIMPLEMENTED, "method $method is not implemented");
                 }
-                $message = $event['message'] ?? [];
+                $message = $event['message'] ?? null;
                 $result = \cairo_guard(function () use ($service, $method, $event, $message): mixed {
                     if (isset($event['stream'])) {
                         return $this->grpcStream($service, $method, $event, $message);
                     }
                     $class = $this->requestClass($service, $method);
-                    $request = $class !== null ? $class::fromArray($message) : $message;
+                    $request = $class !== null ? $class::fromArray((array) $message) : $message;
                     return $service->{$method}($request, Context::current());
                 });
                 if (is_object($result) && method_exists($result, 'toArray')) {
@@ -87,7 +87,7 @@ namespace Cairo\Internal {
                 }
                 $ok = true;
                 $code = Grpc\Code::OK;
-                $message = ($result === [] || $result === null) ? new \stdClass() : $result;
+                $message = $result;
             } catch (\Throwable $e) {
                 [$ok, $code, $message] = $this->failure($e);
             }

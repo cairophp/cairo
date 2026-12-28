@@ -11,8 +11,9 @@ type Stats struct {
 	Threads, Busy int
 	// OffloadThreads is the threads of Cairo\offload().
 	OffloadThreads int
-	// InFlight is the calls queued for the request threads or held by them
-	// and not answered yet.
+	// InFlight is the calls that wait for a request thread or are held by
+	// one and not answered yet; not those that still wait for a place among
+	// them (App::maxInFlight()).
 	InFlight int64
 	// Restarts counts the threads started again after they stopped
 	// unexpectedly, and Recycled those replaced at a limit of the app
@@ -42,6 +43,9 @@ func (e *Engine) Stats() Stats {
 		if t.box.since.Load() != 0 {
 			s.Busy++
 		}
+	}
+	if e.isolated {
+		s.InFlight += callsWaiting()
 	}
 	s.OffloadThreads = len(e.offload)
 	return s

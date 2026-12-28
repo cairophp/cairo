@@ -195,7 +195,7 @@ func (f *File) checkTLS(at string, t *TLS) error {
 }
 
 func (f *File) checkTracing() error {
-	if t := f.Tracing; t != nil && t.Sample != nil && (*t.Sample < 0 || *t.Sample > 1) {
+	if t := f.Tracing; t != nil && t.Sample != nil && !(*t.Sample >= 0 && *t.Sample <= 1) { // also what is no number
 		return f.at("tracing.sample", "want a share between 0 and 1")
 	}
 	return nil

@@ -199,6 +199,11 @@ func TestMistakes(t *testing.T) {
 		{"go", "build:\n  go: [\"a;b\"]\n", ":2: build.go[0]: want module@version or a directory"},
 		{"too many", "build:\n  extensions: [" + strings.Repeat("a, ", 64) + "a]\n", ":1: build: 65 extensions: a build takes 64 at most"},
 		{"both tls", "http:\n  - listen: \":443\"\n    tls: {cert: a, key: b}\n    auto_tls: {domains: [x.test], cache: c}\n", ":4: http[0].auto_tls: a server has tls or auto_tls, not both"},
+		{"sample", "tracing:\n  sample: 1.5\n", ":2: tracing.sample: want a share between 0 and 1"},
+		{"sample no number", "tracing:\n  sample: nan\n", ":2: tracing.sample: want a share between 0 and 1"},
+		{"second document", "threads: 2\n---\nmax_threads: 3\n", ":3: a second document"},
+		{"third document", "threads: 2\n---\n---\nthreads: 3\n", ":4: a second document"},
+		{"broken second document", "threads: 2\n---\na: [\n", "yaml:"},
 		{"empty", "", "empty"},
 		{"yaml", "a: [", "yaml:"},
 	}
@@ -215,6 +220,15 @@ func TestMistakes(t *testing.T) {
 	}
 }
 
+// The markers of the one document are no second one.
+func TestDocumentMarkers(t *testing.T) {
+	for _, yml := range []string{"---\nthreads: 2\n", "threads: 2\n...\n", "threads: 2\n---\n", "---\nthreads: 2\n---\n# nothing\n"} {
+		if f, err := Parse("/app/cairo.yml", []byte(yml), env(nil)); err != nil || f.Threads == nil || *f.Threads != 2 {
+			t.Errorf("%q: %v", yml, err)
+		}
+	}
+}
+
 func TestExpand(t *testing.T) {
 	vars := env(map[string]string{"A": "a", "EMPTY": ""})
 	cases := []struct{ in, want string }{
@@ -222,6 +236,12 @@ func TestExpand(t *testing.T) {
 		{"x${A}y${A}", "xaya"},
 		{"${B:-b}", "b"},
 		{"${EMPTY:-d}", "d"},
+		{"${B:-${A}}/x", "a/x"},
+		{"${B:-${C:-${A}:80}}", "a:80"},
+		{"${A:-${NOPE}}", "a"},
+		{"${B:-$$5}", "$5"},
+		{"${B:-$${A}}", "${A}"},
+		{"${B:-{}}", "{}"},
 		{"${EMPTY}", ""},
 		{"$$A", "$A"},
 		{"cost $5", "cost $5"},
@@ -233,7 +253,7 @@ func TestExpand(t *testing.T) {
 			t.Errorf("%q: got %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"${A", "${1A}", "${}", "${B}"} {
+	for _, bad := range []string{"${A", "${1A}", "${}", "${B}", "${B:-${A}", "${B:-${C}}"} {
 		if _, err := expandString(bad, vars); err == nil {
 			t.Errorf("%q: no error", bad)
 		}

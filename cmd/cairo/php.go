@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -316,6 +317,7 @@ func php(args []string, typed bool) int {
 	}
 	run.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	status, err := core.RunCLI(run)
+	finishTLS(context.Background())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cairo php:", err)
 		return 1

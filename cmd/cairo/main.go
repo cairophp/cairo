@@ -379,9 +379,7 @@ func serve(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), *grace)
 	defer cancel()
-	for _, s := range servers {
-		_ = s.Shutdown(ctx)
-	}
+	stopServers(ctx, servers)
 	if err := engine.Shutdown(ctx); err != nil {
 		log.Warn("php shutdown", "err", err)
 	}
@@ -392,21 +390,9 @@ func serve(args []string) error {
 	if err := tel.Shutdown(flush); err != nil {
 		log.Warn("telemetry shutdown", "err", err)
 	}
-	if restarting {
+	finishTLS(ctx)
+	if restarting && !stopAsked(sig) {
 		return races.restart()
 	}
 	return cmp.Or(runErr, races.end())
-}
-
-// keepServing keeps the servers up for d after a stop signal, so that whatever
-// sends them requests sees the readiness endpoint say no and stops first.
-// A second signal ends the wait.
-func keepServing(d time.Duration, sig <-chan os.Signal) {
-	if d <= 0 {
-		return
-	}
-	select {
-	case <-time.After(d):
-	case <-sig:
-	}
 }

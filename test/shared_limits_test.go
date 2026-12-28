@@ -3,6 +3,7 @@ package test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -50,9 +51,15 @@ func TestSharedLimitsOfTheConfigFile(t *testing.T) {
 // What the threads share is the process's: new code after a reload reads
 // what the code before it stored. And the limits are set once: a reload
 // that names others is another declaration, which is refused, and the
-// server runs on with the limits it started with.
+// server runs on with the limits it started with. The refused reload comes
+// first, and the files are as the server has them again before the one that
+// works: after that one the offload thread starts anew by itself, and a
+// thread that finds another declaration on disk then has the process start
+// anew (TestReloadSignal asks the offload thread for a job before it
+// changes the declaration, for the same reason).
 func TestSharedValuesOutliveAReload(t *testing.T) {
 	dir := t.TempDir()
+	files := map[string]string{}
 	for _, name := range []string{"server.php", "limits.php", "version.php"} {
 		code, err := os.ReadFile(filepath.Join("testdata/shared/limits", name))
 		if err != nil {
@@ -61,10 +68,19 @@ func TestSharedValuesOutliveAReload(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), code, 0o644); err != nil {
 			t.Fatal(err)
 		}
+		files[name] = string(code)
 	}
 	app := serveReload(t, dir, nil)
 	app.answers("/keep", "1")
 	app.answers("/kept", "one reads one, 1")
+
+	app.write("limits.php", "<?php\n\nreturn ['names' => 64, 'value' => '1M', 'memory' => '32M'];\n")
+	if err := app.cmd.Process.Signal(syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	app.logged("php code not reloaded", 1)
+	probeSharedLimits(t, app.addr)
+	app.write("limits.php", files["limits.php"])
 
 	app.write("version.php", "<?php\n\nfunction version(): string\n{\n    return 'two';\n}\n")
 	if err := app.cmd.Process.Signal(syscall.SIGUSR1); err != nil {
@@ -76,11 +92,7 @@ func TestSharedValuesOutliveAReload(t *testing.T) {
 			t.Fatalf("after the reload: %d %q", code, got)
 		}
 	}
-
-	app.write("limits.php", "<?php\n\nreturn ['names' => 64, 'value' => '1M', 'memory' => '32M'];\n")
-	if err := app.cmd.Process.Signal(syscall.SIGUSR1); err != nil {
-		t.Fatal(err)
+	if n := strings.Count(app.logs.String(), "restarting in place"); n != 0 {
+		t.Errorf("the process started anew %d times\n%s", n, app.logs.String())
 	}
-	app.logged("php code not reloaded", 1)
-	probeSharedLimits(t, app.addr)
 }

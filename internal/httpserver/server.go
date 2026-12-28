@@ -373,6 +373,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 	var policy *cachePolicy
 	if r.Cache != nil {
 		policy = newCachePolicy(r.ID, *r.Cache)
+		policy.name, policy.log = name, log
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if leavesItsPlace(req, names, single) {
@@ -424,7 +425,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		call := func(ctx context.Context) (*response, error) {
 			r, err := callPHP(ctx, php, ev)
 			r.own() // the cache and the requests that share the answer keep it
-			srv.comp.keep(&r)
+			srv.comp.keep(&r, policy)
 			return &r, err
 		}
 		if stale != nil {

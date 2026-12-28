@@ -42,6 +42,7 @@
 #include "fixedmap.h"
 #include "forced_ini.h"
 #include "select.h"
+#include "sync_semaphore.h"
 #include "wire.h"
 #include "sockets.h"
 #include "offload.h"
@@ -654,6 +655,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
 	cairo_channel_startup();
+	cairo_semaphore_startup();
 	cairo_runtime_files_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;

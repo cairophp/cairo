@@ -27,6 +27,25 @@ change the PHP API; patch versions do not.
   fails runs to its end first. `async()`,
   `await()` and `all()` work as before. `examples/tasks` has each.
 
+- **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
+  tasks of a thread.** The tasks of a thread run one at a time and change
+  places at a wait, so a lock is for a step that waits in the middle: read
+  a value, wait for a query, write it back. `Mutex` (`lock()`,
+  `tryLock()`, `unlock()`, `with($fn)`) lets one task in at a time,
+  `Semaphore` (`acquire($n)`, `tryAcquire($n)`, `release($n)`,
+  `with($fn, $n)`, `available()`) as many as it has permits, in the order
+  they came, `Once::do($fn)` runs a function once for the thread, and
+  `Cond` (`wait()`, `signal()`, `broadcast()`) has tasks wait for
+  something that another task changes. A lock that is free costs about
+  30 ns. A wait for one ends with its context, so
+  `$ctx->withTimeout(0.2)->run(fn () => $lock->lock())` gives up after
+  0.2 s. A lock is never left taken by a task that is gone: `with()`
+  gives it back whatever became of the function, also for a request that
+  was stopped at its deadline, where no `finally` runs, and a task that
+  ends with a lock has it unlocked, with a line in the log. These locks
+  belong to one PHP thread: a request on another thread has its own.
+  `examples/sync` has each.
+
 - **A server names the functions of `disable_functions` that its own PHP
   code calls.** PHP takes a function that the setting names away before
   any PHP code runs, Cairo's own included, and its error comes only with

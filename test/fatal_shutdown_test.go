@@ -36,6 +36,7 @@ func TestCodeThatRunsAsAFatalErrorShutsARequestDown(t *testing.T) {
 		{"cancels a context that a request slept under", "/wait/context", 1, "cancel", "canceled", nil},
 		{"sends to a channel that a request waited on", "/wait/channel", 1, "send", "sent", nil},
 		{"sends to a channel that a request waited on in a select()", "/wait/select", 1, "send", "sent", nil},
+		{"unlocks a mutex that a request waited for", "/wait/mutex", 1, "unlock", "unlocked", nil},
 		{"runs a task under a context of a request that left last errors", "/wait/context?error=1", 1, "run", "began with NULL 0", nil},
 		{"makes a persistent connection while another was being made", "/wait/connect", 1, "connect", "sqlite gave 42", needsPDO},
 		{"reads a file in a task while objects waited in their free handler", "/wait/free", 2, "task", "task read 5", waitsExtension},

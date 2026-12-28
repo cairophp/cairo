@@ -8,7 +8,7 @@ must wait throws `LogicException`.
 
 ```php
 use Cairo\{Channel, Context};
-use Cairo\Sync\{WaitGroup, Group};
+use Cairo\Sync\{WaitGroup, Group, Mutex, Semaphore, Once, Cond};
 use function Cairo\{go, async, await, all, select, sleep, offload};
 ```
 
@@ -97,6 +97,56 @@ foreach ($jobs as $id) { /* until closed and drained */ }
 `tryRecv(&$v)`, `trySend($v)` never wait; `recv()` after close and drain
 throws `Channel\Closed`. Channels live on one thread: values are not copied
 and cannot cross threads (use `offload()` for that).
+
+## Locks: Mutex, Semaphore, Once, Cond
+
+```php
+use Cairo\Sync\{Mutex, Semaphore, Once, Cond};
+
+$lock = new Mutex();               // in server.php: one for each PHP thread
+$limit = new Semaphore(8);
+
+$http->post('/token', function (Request $req, Context $ctx) use ($lock, $tokens): Response {
+    // read, wait, write: without the lock, every request that finds the
+    // token expired asks for a new one
+    $token = $lock->with(function () use ($tokens): string {
+        if ($tokens->expired()) {
+            $tokens->refresh();          // an HTTP call: the task waits here
+        }
+        return $tokens->current();
+    });
+    return Response::json(['token' => $token]);
+});
+
+$wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
+```
+
+- The tasks of a thread run one at a time and change places only at a
+  wait. Code with no wait in it needs no lock. A lock is for a step that
+  waits in the middle.
+- `Mutex`: `lock()`, `tryLock()`, `unlock()`, `with($fn)`. `Semaphore($n)`:
+  `acquire($k = 1)`, `tryAcquire($k)`, `release($k)`, `with($fn, $k)`,
+  `available()`. Waits are served in the order they came.
+- **Prefer `with()`.** A request stopped at its deadline runs no `finally`,
+  and `with()` still gives the lock back. A task that ends with a lock has
+  it unlocked for it, with a line in the log: treat that line as a bug.
+- A wait for a lock ends with its context (the request's deadline, a
+  failed task). For a shorter limit:
+  `$ctx->withTimeout(0.2)->run(fn () => $lock->lock())` throws
+  `Context\DeadlineExceeded` after 0.2 s.
+- `unlock()` of a mutex that is not locked, and `release()` of more than
+  is held, throw `LogicException`. One task may unlock what another locked.
+- `Once`: `$once->do($fn)` runs `$fn` once for the thread; callers that
+  come meanwhile wait for it. A function that threw has run.
+- `Cond`: `$cond = new Cond(new Mutex())`; with `$cond->mutex` locked,
+  `while (!ready()) { $cond->wait(); }`; another task changes the state
+  and calls `signal()` or `broadcast()`. When the context ends, `wait()`
+  throws and the mutex is NOT held.
+- **One thread only.** Each PHP thread has its own object: a lock made in
+  server.php does not hold back a request on another thread. For a rule
+  that must hold for the whole server, use the database (a row lock, a
+  unique key).
+- Not a lock around a connection: use `Pool` for that.
 
 ## Context and deadlines
 

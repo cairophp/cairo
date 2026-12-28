@@ -1214,6 +1214,151 @@ namespace Cairo\Sync {
     }
 }
 
+namespace Cairo\Sync {
+    /**
+     * A lock between the tasks of one PHP thread, as Go's sync.Mutex: one
+     * task has it at a time, and lock() waits for it, in the order the
+     * tasks came. Waiting suspends only the fiber, and ends with the
+     * context it waits under (Context\DeadlineExceeded or Context\Canceled
+     * is thrown, and the lock is not taken):
+     * `$ctx->withTimeout(0.2)->run(fn () => $mutex->lock())` gives up
+     * after 0.2 s.
+     *
+     *     $mutex->with(function () use ($cache, $key) {
+     *         $cache[$key] ??= load($key);   // load() waits: no other task loads the key meanwhile
+     *     });
+     *
+     * Tasks take turns only where they wait, so a lock is for a section
+     * that waits (a query, a call) or that a time slice can end.
+     *
+     * A lock is the task's that took it until it is unlocked, by that task
+     * or by any other, as in Go. A request that is stopped at its deadline
+     * runs no `finally`: with() unlocks then too, and a task that ends
+     * with a lock it took has it unlocked for it, with a line in the log.
+     * The same task locking twice waits for itself.
+     *
+     * A mutex belongs to the PHP thread that made it: each thread of a
+     * server has its own. It can be neither cloned nor serialized.
+     *
+     * @method void lock() Take the lock: waits while another task has it.
+     * @method bool tryLock() Take the lock if it is free and nobody waits for it: false otherwise, without waiting.
+     * @method void unlock() Give the lock back; the task that waited longest has it next. Throws \LogicException when it is not locked.
+     * @method mixed with(callable $fn) Call $fn with the lock taken and return what it returns; the lock goes back however $fn ended.
+     */
+    final class Mutex
+    {
+    }
+
+    /**
+     * A counting semaphore between the tasks of one PHP thread, as Go's
+     * semaphore.Weighted: $permits tasks at a time, for a limit on what
+     * runs together.
+     *
+     *     $limit = new Semaphore(8);
+     *     foreach ($urls as $url) {
+     *         $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
+     *     }
+     *
+     * acquire() waits in the order the tasks came: one that asks for
+     * several permits is not passed over by those behind it that ask for
+     * fewer. Waiting suspends only the fiber and ends with its context, as
+     * a Mutex's does. Permits are the task's that took them until they are
+     * released, by that task, by one it started, or by any other; a task
+     * that ends with permits has them released for it, with a line in the
+     * log.
+     *
+     * A semaphore belongs to the PHP thread that made it. It can be
+     * neither cloned nor serialized.
+     *
+     * @method void acquire(int $permits = 1) Take $permits: waits until that many are free and nobody waits ahead.
+     * @method bool tryAcquire(int $permits = 1) Take $permits if they are free and nobody waits: false otherwise, without waiting.
+     * @method void release(int $permits = 1) Give $permits back. Throws \LogicException for more than are held.
+     * @method mixed with(callable $fn, int $permits = 1) Call $fn with $permits taken and return what it returns; they go back however $fn ended.
+     * @method int available() How many permits are free now.
+     */
+    final class Semaphore
+    {
+        /** @param int $permits how many tasks hold one at a time, 1 or more */
+        public function __construct(int $permits)
+        {
+        }
+    }
+
+    /**
+     * Runs a function once, as Go's sync.Once: the first do() calls its
+     * function, and every do() that comes while it runs waits for it and
+     * calls nothing.
+     *
+     *     $this->warm->do(fn () => $this->table = loadTable());
+     *
+     * As in Go, a function that throws has run: its exception leaves that
+     * do(), and later calls do nothing. Only a function that its request's
+     * deadline stopped has not run, and the next do() calls its own.
+     *
+     * Once for the PHP thread that made it: each thread of a server has
+     * its own.
+     */
+    final class Once
+    {
+        public function __construct()
+        {
+        }
+
+        /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */
+        public function do(callable $fn): void
+        {
+        }
+    }
+
+    /**
+     * A condition that tasks wait for, as Go's sync.Cond: wait() gives up
+     * the mutex and suspends the fiber until signal() or broadcast() wakes
+     * it, then takes the mutex again. What it waits for is checked in a
+     * loop, with the mutex held:
+     *
+     *     $cond->mutex->with(function () use ($cond, $queue) {
+     *         while ($queue->isEmpty()) {
+     *             $cond->wait();
+     *         }
+     *         return $queue->dequeue();
+     *     });
+     *
+     * A Channel is the simpler tool for handing values over; a Cond is for
+     * a state that several tasks watch.
+     */
+    final class Cond
+    {
+        public function __construct(public readonly Mutex $mutex = new Mutex())
+        {
+        }
+
+        /**
+         * Unlock the mutex, wait for signal() or broadcast(), and lock it
+         * again. When the context ends first, its exception is thrown and
+         * the mutex is NOT held: wait inside `$cond->mutex->with()`, which
+         * unlocks only what is still locked.
+         */
+        public function wait(): void
+        {
+        }
+
+        /** Wake the task that has waited longest, if any waits. */
+        public function signal(): void
+        {
+        }
+
+        /** Wake every task that waits. */
+        public function broadcast(): void
+        {
+        }
+
+        /** @internal a wait is over */
+        public function forget(int $id): void
+        {
+        }
+    }
+}
+
 namespace Cairo {
     /**
      * A job for offload() that carries its own input: the object is

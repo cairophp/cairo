@@ -14,6 +14,7 @@ use Cairo\Channel;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Sync\Mutex;
 
 use function Cairo\async;
 use function Cairo\await;
@@ -25,6 +26,7 @@ final class Kept
     public static int $waiting = 0;
     public static ?Context $context = null;
     public static ?Channel $channel = null;
+    public static ?Mutex $mutex = null;
     /** @var resource|null a persistent stream */
     public static $stream = null;
     /** @var resource|null a stream of Late */
@@ -64,6 +66,9 @@ final class Late
             case 'send':
                 Kept::$channel->send(1);
                 return 'sent';
+            case 'unlock':
+                Kept::$mutex->unlock();   // the lock goes to the wait that is gone
+                return Kept::$mutex->tryLock() ? 'locked again' : 'unlocked';
             case 'run':
                 return Kept::$context->run(static fn (): string => await(async(
                     static fn (): string => 'began with ' . var_export(error_get_last(), true) . ' ' . json_last_error()
@@ -134,6 +139,15 @@ $http->get('/wait/select', static function (): Response {
     Kept::$channel = new Channel();
     Kept::$waiting++;
     return Response::text('got ' . var_export(select(['never' => new Channel(), 'kept' => Kept::$channel]), true));
+});
+
+// For a mutex that the request has locked itself.
+$http->get('/wait/mutex', static function (): Response {
+    Kept::$mutex = new Mutex();
+    Kept::$mutex->lock();
+    Kept::$waiting++;
+    Kept::$mutex->lock();
+    return Response::text('locked twice');
 });
 
 // In the connect of a persistent connection, to a server that never greets.

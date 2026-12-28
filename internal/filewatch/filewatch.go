@@ -140,7 +140,10 @@ func Watch(ctx context.Context, roots []string, seen Snapshot, interval time.Dur
 		if ctx.Err() != nil {
 			break
 		}
-		changed(now.Diff(seen))
+		// A file that is back as it was is no change.
+		if paths := now.Diff(seen); len(paths) > 0 {
+			changed(paths)
+		}
 		seen = now
 	}
 }

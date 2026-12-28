@@ -136,3 +136,40 @@ func TestWatchReportsAChangeOnce(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A file that is as it was again by the time the files stand still is no
+// change: there is nothing to report, and the watch goes on.
+func TestWatchReportsNoChangeThatWasTakenBack(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := write(t, dir, "server.php", 1, 1)
+	seen := scan(t, dir)
+	write(t, dir, "server.php", 2, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	changes := make(chan []string, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Watch(ctx, []string{dir}, seen, 5*time.Millisecond, func(paths []string) { changes <- paths })
+	}()
+	time.Sleep(settle / 2) // the watch has seen the change and waits for the files to stand still
+	write(t, dir, "server.php", 1, 1)
+	select {
+	case got := <-changes:
+		t.Errorf("reported %v for a file that is as it was", got)
+	case <-time.After(3 * settle):
+	}
+	write(t, dir, "server.php", 3, 3)
+	select {
+	case got := <-changes:
+		if !slices.Equal(got, []string{file}) {
+			t.Errorf("changed = %v, want %v", got, []string{file})
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the next change was not reported")
+	}
+	cancel()
+	<-done
+}

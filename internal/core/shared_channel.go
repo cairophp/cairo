@@ -17,10 +17,17 @@ import (
 //
 // A value counts against the shared values' memory from when it is sent
 // until it is received, also while its sender waits.
+//
+// Go's close of a channel panics whoever sends, so close() first ends the
+// senders: none begins any more, those that wait give up, and once the
+// last has left Go's channel is closed. A receiver sees that close behind
+// every value that a send said it sent.
 type sharedChan struct {
-	values chan []byte
-	shut   chan struct{} // closed by close(): Go's own close would panic a sender that waits
-	once   sync.Once
+	values  chan []byte
+	shut    chan struct{} // closed by close(), for the senders that wait
+	senders sync.WaitGroup
+	mu      sync.RWMutex // closed, and that no sender begins once it is set
+	closed  bool
 }
 
 var channels sharedTable[sharedChan]
@@ -49,16 +56,38 @@ func newSharedChan(capacity int) *sharedChan {
 	return &sharedChan{values: make(chan []byte, capacity), shut: make(chan struct{})}
 }
 
-func (c *sharedChan) closed() bool {
-	select {
-	case <-c.shut:
-		return true
-	default:
-		return false
-	}
+func (c *sharedChan) isClosed() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.closed
 }
 
-func (c *sharedChan) close() { c.once.Do(func() { close(c.shut) }) }
+// close holds the lock until all of it is done, so nobody finds the
+// channel closed for senders and not yet for receivers. The senders that
+// it waits for have only to wake up.
+func (c *sharedChan) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	close(c.shut)
+	c.senders.Wait()
+	close(c.values)
+}
+
+// begin counts a sender in, which says senders.Done() once its value went
+// or did not. False: the channel is closed.
+func (c *sharedChan) begin() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return false
+	}
+	c.senders.Add(1)
+	return true
+}
 
 // left is a value that left the channel: its room is free again.
 func left(value []byte) []byte {
@@ -66,37 +95,30 @@ func left(value []byte) []byte {
 	return value
 }
 
+// taken is what a receive from values got. A channel that is closed still
+// has what was sent before.
+func taken(value []byte, ok bool) ([]byte, int) {
+	if !ok {
+		return nil, chanShut
+	}
+	return left(value), chanWent
+}
+
 // tryRecv receives if a value is there or a sender waits.
 func (c *sharedChan) tryRecv() ([]byte, int) {
 	select {
-	case value := <-c.values:
-		return left(value), chanWent
+	case value, ok := <-c.values:
+		return taken(value, ok)
 	default:
-	}
-	if !c.closed() {
 		return nil, chanWaits
-	}
-	return c.drain()
-}
-
-// drain is a receive from a channel that is closed: what was sent before
-// the close is still received.
-func (c *sharedChan) drain() ([]byte, int) {
-	select {
-	case value := <-c.values:
-		return left(value), chanWent
-	default:
-		return nil, chanShut
 	}
 }
 
 // recv waits for a value, the channel's close or the end of ctx.
 func (c *sharedChan) recv(ctx context.Context) ([]byte, int) {
 	select {
-	case value := <-c.values:
-		return left(value), chanWent
-	case <-c.shut:
-		return c.drain()
+	case value, ok := <-c.values:
+		return taken(value, ok)
 	case <-ctx.Done():
 		return nil, chanEnded
 	}
@@ -106,9 +128,10 @@ func (c *sharedChan) recv(ctx context.Context) ([]byte, int) {
 // room. status is a map's: the value is too large, or the shared values
 // have no room for it.
 func (c *sharedChan) trySend(value []byte) (state, status int) {
-	if c.closed() {
+	if !c.begin() {
 		return chanShut, mapDone
 	}
+	defer c.senders.Done()
 	size, status := reserve("", value)
 	if status != mapDone {
 		return chanWaits, status
@@ -125,9 +148,10 @@ func (c *sharedChan) trySend(value []byte) (state, status int) {
 // send waits until value, which is the channel's from now on, is taken or
 // has a place, the channel is closed or ctx ends.
 func (c *sharedChan) send(ctx context.Context, value []byte) (state, status int) {
-	if c.closed() {
+	if !c.begin() {
 		return chanShut, mapDone
 	}
+	defer c.senders.Done()
 	size, status := reserve("", value)
 	if status != mapDone {
 		return chanWaits, status
@@ -168,7 +192,7 @@ func (c *sharedChan) do(out []byte, what int, value []byte) ([]byte, int) {
 		c.close()
 		return wire.AppendNull(out), mapDone
 	case chanClosed:
-		return wire.AppendBool(out, c.closed()), mapDone
+		return wire.AppendBool(out, c.isClosed()), mapDone
 	case chanCount:
 		return wire.AppendInt(out, int64(len(c.values))), mapDone
 	}

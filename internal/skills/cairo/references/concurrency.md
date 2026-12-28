@@ -39,7 +39,9 @@ foreach ($found as [$id, $price]) { /* ... */ }
   The task runs under a child of the current context (deadline, values)
   and is canceled when its request ends.
 - `WaitGroup`: `go($fn, ...$args)` starts a counted task, `wait()` returns
-  when all have ended. `add($n)` and `done()` count by hand, as in Go.
+  when all have ended. `add($n)` and `done()` count by hand, as in Go:
+  not in a task of `go()`, whose end is counted already (a count below
+  zero fails the task, and with it the request).
 - `Group` (Go's errgroup): the first exception that leaves one of its
   tasks cancels the others (they run under `$group->context()`) and
   `wait()` throws it. `(new Group())->limit(8)` runs at most 8 at a time.

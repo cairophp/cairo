@@ -140,11 +140,17 @@ func sharedTake(n int) bool {
 		sharedUsed.Add(int64(n))
 		return true
 	}
-	if sharedUsed.Add(int64(n)) > sharedInAll.Load() {
-		sharedUsed.Add(int64(-n))
-		return false
+	// Looked at first and then counted: bytes that are counted and taken
+	// back would be in the way of a smaller value that has room.
+	for {
+		used := sharedUsed.Load()
+		if used+int64(n) > sharedInAll.Load() {
+			return false
+		}
+		if sharedUsed.CompareAndSwap(used, used+int64(n)) {
+			return true
+		}
 	}
-	return true
 }
 
 // limited is the result of a call that a limit was in the way of.

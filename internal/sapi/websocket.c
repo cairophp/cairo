@@ -64,15 +64,28 @@ static PHP_FUNCTION(cairo_ws_take)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_LONG(socket)
 	ZEND_PARSE_PARAMETERS_END();
-	int len = 0, binary = 0;
-	OWN_LIBC(char, data);   // Go's copy of the message
-	int state = goWSTake(socket, libc_out(data, goWSTake), &len, &binary);
-	if (state <= 0) {
-		RETURN_BOOL(state < 0);
+	bool fatal = false;
+	{
+		int len = 0, binary = 0;
+		OWN_LIBC(char, data);   // Go's copy of the message
+		int state = goWSTake(socket, libc_out(data, goWSTake), &len, &binary);
+		if (state <= 0) {
+			RETURN_BOOL(state < 0);
+		}
+		// A fatal error on the way (the message does not fit in the
+		// thread's memory) would leave Go's copy behind: the error goes on
+		// once its owner has let go of it.
+		zend_try {
+			array_init_size(return_value, 2);
+			add_next_index_stringl(return_value, libc_of(data) == NULL ? "" : libc_of(data), (size_t)len);
+			add_next_index_bool(return_value, binary);
+		} zend_catch {
+			fatal = true;
+		} zend_end_try();
 	}
-	array_init_size(return_value, 2);
-	add_next_index_stringl(return_value, libc_of(data) == NULL ? "" : libc_of(data), (size_t)len);
-	add_next_index_bool(return_value, binary);
+	if (fatal) {
+		zend_bailout();
+	}
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_topic_publish, 0, 0, 4)

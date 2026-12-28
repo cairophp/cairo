@@ -13,7 +13,8 @@ change the PHP API; patch versions do not.
   `Cairo\go($fn, ...$args)` starts a task of the request and returns
   nothing. What the task found goes on a `Channel`, and code waits for
   tasks with a `Cairo\Sync\WaitGroup` (`go()`, `add()`, `done()`,
-  `wait()`) or a `Cairo\Sync\Group`, whose tasks succeed or fail together:
+  `wait()`; a count below zero is a failure of the task that counted) or a
+  `Cairo\Sync\Group`, whose tasks succeed or fail together:
   the first exception cancels the others and leaves `wait()`, and
   `limit($n)` bounds how many run at a time. An error that the code
   expects is caught in the task and sent on the channel. An exception that
@@ -461,6 +462,14 @@ change the PHP API; patch versions do not.
   large as it says, so what still runs until the PHP request has ended (a
   shutdown function that loads a class, the end of the request's fibers)
   adds to it as before.
+- **A value from Go that does not fit in a PHP thread's memory leaves
+  nothing behind.** A long answer of a Go operation, and a message that a
+  WebSocket's client sent, are copied into C memory first, and PHP makes
+  its value from that copy. Where the value passed PHP's hard memory limit,
+  the fatal error that ends the thread skipped the copy's release, so the
+  process kept its size, outside every limit, each time. It is released
+  before the error goes on.
+
 - **A fatal error at a fiber switch is raised in the code that the switch
   goes to.** What a thread does as it switches between two fibers can fail
   where it takes memory at the hard memory limit: a world's values that

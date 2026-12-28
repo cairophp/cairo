@@ -112,11 +112,12 @@ func TestALockEndsWithItsTask(t *testing.T) {
 // meaning.
 func TestLocksBetweenTheTasksOfARequest(t *testing.T) {
 	want := map[string]string{
-		"/timeout":  `["gave up","one","free 1"]`,
-		"/handover": `free 3`,
-		"/order":    `["three","one"]`,
-		"/stack":    `["task","handler","with","free"]`,
-		"/cond":     `["worked","after signal","worked","worked","gave up, unlocked"]`,
+		"/timeout":   `["gave up","one","free 1"]`,
+		"/handover":  `free 3`,
+		"/order":     `["three","one"]`,
+		"/stack":     `["task","handler","with","free"]`,
+		"/cond":      `["worked","after signal","worked","worked","gave up, unlocked"]`,
+		"/cond/late": `["first gave up","second did the job"]`,
 		"/refused": `{"unlock":"LogicException","release":"LogicException","none":"InvalidArgumentException","many":"InvalidArgumentException",` +
 			`"empty":"InvalidArgumentException","clone":"Error","serialize":"Exception","again":"LogicException"}`,
 	}

@@ -124,6 +124,53 @@ func TestSharedChannelKeepsOrderAndDrains(t *testing.T) {
 	}
 }
 
+// A value that a send says it sent is received, also when the channel is
+// closed in the same moment, and a value that did not go is not counted.
+func TestSharedChannelReceivesWhatWentBesideAClose(t *testing.T) {
+	before := sharedUsed.Load()
+	sends := map[string]func(c *sharedChan) int{
+		"try":  func(c *sharedChan) int { state, _ := c.trySend([]byte("v")); return state },
+		"wait": func(c *sharedChan) int { state, _ := c.send(context.Background(), []byte("v")); return state },
+	}
+	for how, send := range sends {
+		lost := 0
+		for round := 0; round < 50000; round++ {
+			c := newSharedChan(2)
+			var went, got atomic.Int64
+			var all sync.WaitGroup
+			all.Add(3)
+			go func() {
+				defer all.Done()
+				for i := 0; i < 3; i++ {
+					if send(c) == chanWent {
+						went.Add(1)
+					}
+				}
+			}()
+			go func() { defer all.Done(); c.close() }()
+			go func() {
+				defer all.Done()
+				for {
+					if _, state := c.recv(context.Background()); state != chanWent {
+						return
+					}
+					got.Add(1)
+				}
+			}()
+			all.Wait()
+			if went.Load() != got.Load() {
+				lost++
+			}
+		}
+		if lost != 0 {
+			t.Errorf("%s: in %d of 50000 rounds a value went and nobody received it", how, lost)
+		}
+	}
+	if used := sharedUsed.Load() - before; used != 0 {
+		t.Errorf("%d bytes are still counted", used)
+	}
+}
+
 // A value has its limit on a channel as in a map, a refused send took no
 // room, and a step that names no channel or brings no value is no step.
 func TestSharedChannelIsBounded(t *testing.T) {

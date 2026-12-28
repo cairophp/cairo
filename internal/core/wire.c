@@ -178,6 +178,15 @@ int cairo_wire_decode(const char *buf, size_t len, zval *out)
 	return r.p == r.end ? SUCCESS : drop(out);
 }
 
+int cairo_wire_decode_held(const char *buf, size_t len, zval *out)
+{
+	int ok = CAIRO_WIRE_FATAL;
+	zend_try {
+		ok = cairo_wire_decode(buf, len, out);
+	} zend_end_try();
+	return ok;
+}
+
 // Puts the thread's memory_limit back in force. False when the thread has
 // more than that.
 static bool within_limit(void)

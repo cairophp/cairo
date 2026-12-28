@@ -205,12 +205,19 @@ PHP_FUNCTION(cairo_go_call)
 	// An answer that fits is written here, and a longer one comes in
 	// memory of its own (goCall in goops.go).
 	char small[256];
-	int n = 0;
-	OWN_LIBC(char, res);
-	libc_new(res, goCall, for_go(ZSTR_VAL(name)), (int)ZSTR_LEN(name), text_span_int(&encoded),
-		small, (int)sizeof(small), &n);
-	text_drop(&encoded);
-	int ok = cairo_wire_decode(libc_of(res) != NULL ? libc_of(res) : small, n < 0 ? 0 : (size_t)n, return_value);
+	int n = 0, ok;
+	{
+		OWN_LIBC(char, res);
+		libc_new(res, goCall, for_go(ZSTR_VAL(name)), (int)ZSTR_LEN(name), text_span_int(&encoded),
+			small, (int)sizeof(small), &n);
+		text_drop(&encoded);
+		size_t len = n < 0 ? 0 : (size_t)n;
+		ok = libc_of(res) == NULL ? cairo_wire_decode(small, len, return_value)
+			: cairo_wire_decode_held(libc_of(res), len, return_value);
+	}
+	if (ok == CAIRO_WIRE_FATAL) {
+		zend_bailout();
+	}
 	if (ok == FAILURE) {
 		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
 		RETURN_THROWS();

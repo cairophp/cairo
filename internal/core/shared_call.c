@@ -174,16 +174,26 @@ PHP_FUNCTION(cairo_shared)
 	// An answer that fits is written here, and a longer one comes in
 	// memory of its own (goShared).
 	char small[512];
-	int n = 0, status = MAP_UNKNOWN;
-	OWN_LIBC(char, res);
-	libc_new(res, goShared, (int)what, (int)id, text_piece_int(&sent, 0, kn), text_piece_int(&sent, kn, an),
-		text_piece_int(&sent, at_b, bn), small, (int)sizeof(small), &n, &status);
-	text_drop(&sent);
+	int n = 0, status = MAP_UNKNOWN, ok = SUCCESS;
+	{
+		OWN_LIBC(char, res);
+		libc_new(res, goShared, (int)what, (int)id, text_piece_int(&sent, 0, kn), text_piece_int(&sent, kn, an),
+			text_piece_int(&sent, at_b, bn), small, (int)sizeof(small), &n, &status);
+		text_drop(&sent);
+		size_t len = n < 0 ? 0 : (size_t)n;
+		if (status == MAP_DONE) {
+			ok = libc_of(res) == NULL ? cairo_wire_decode(small, len, return_value)
+				: cairo_wire_decode_held(libc_of(res), len, return_value);
+		}
+	}
+	if (ok == CAIRO_WIRE_FATAL) {
+		zend_bailout();
+	}
 	if (status != MAP_DONE) {
 		refused(status);
 		RETURN_THROWS();
 	}
-	if (cairo_wire_decode(libc_of(res) != NULL ? libc_of(res) : small, n < 0 ? 0 : (size_t)n, return_value) == FAILURE) {
+	if (ok == FAILURE) {
 		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
 		RETURN_THROWS();
 	}

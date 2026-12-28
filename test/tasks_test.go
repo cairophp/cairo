@@ -126,7 +126,7 @@ func TestAnExceptionThatLeavesATaskEndsItsRequest(t *testing.T) {
 					t.Errorf("a request beside the one whose task failed: %v", err)
 				}
 			}()
-			for i, path := range []string{"/fail", "/fail/at-wait", "/fail/last", "/fail/beside"} {
+			for i, path := range []string{"/fail/twice", "/fail", "/fail/at-wait", "/fail/last", "/fail/beside", "/fail/internal"} {
 				if status, got := s.answer(t, path); status != 500 || got != "Internal Server Error" {
 					t.Errorf("%s: %d %s", path, status, got)
 				}
@@ -135,8 +135,14 @@ func TestAnExceptionThatLeavesATaskEndsItsRequest(t *testing.T) {
 				}
 			}
 			beside.Wait()
-			if log := s.logs.String(); !strings.Contains(log, "DomainException: the stock service is gone") || strings.Contains(log, "TaskFailed") {
-				t.Errorf("the log has the task's own exception, once, and not the request's:\n%s", log)
+			log := s.logs.String()
+			if strings.Contains(log, "TaskFailed") {
+				t.Errorf("the log has the request's exception beside the task's own:\n%s", log)
+			}
+			for _, want := range []string{"DomainException: the stock service is gone", "LogicException: negative WaitGroup counter", "a task of go() failed (strrev): ArgumentCountError"} {
+				if !strings.Contains(log, want) {
+					t.Errorf("the log has no %q:\n%s", want, log)
+				}
 			}
 			if _, err := s.fetch("/wait?s=0.01"); err != nil {
 				t.Errorf("the request after: %v", err)

@@ -13,6 +13,13 @@ enum {
 // SUCCESS, or FAILURE (out is then null) for a malformed buffer.
 int cairo_wire_decode(const char *buf, size_t len, zval *out);
 
+// The same for bytes in C memory of the caller's, which a fatal error on the
+// way (the value does not fit in the thread's memory) would leave behind:
+// CAIRO_WIRE_FATAL is returned for it, and the caller has the error go on
+// (zend_bailout()) once the bytes' owner has let go of them.
+#define CAIRO_WIRE_FATAL (-3)
+int cairo_wire_decode_held(const char *buf, size_t len, zval *out);
+
 // The same for an event, which is decoded where a fatal error ends more
 // than the event's own request: in the thread's loop, where it ends every
 // request the thread has, or between two PHP requests, where it ends the

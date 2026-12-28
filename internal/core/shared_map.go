@@ -74,22 +74,61 @@ func (m *sharedMap) gone(key string, old any) {
 	m.count.Add(-1)
 }
 
-// store sets key's value: the one before, as found() has it.
-func (m *sharedMap) store(out []byte, key string, value []byte) ([]byte, int) {
-	if _, status := reserve(key, value); status != mapDone {
-		return out, status
+// replace puts value where key has old, and says whether it did: another
+// value can be there by now. It takes room for what value has more than
+// old, so a map at the limit can still replace a value by one of its size.
+func (m *sharedMap) replace(key, old string, value []byte) (replaced bool, status int) {
+	if int64(len(key)+len(value)+entryOverhead) > sharedEntry.Load() {
+		return false, mapTooLarge
 	}
-	old, replaced := m.entries.Swap(key, string(value))
-	if replaced {
-		sharedTake(-entrySize(key, old.(string)))
-	} else {
-		m.count.Add(1)
+	more := len(value) - len(old)
+	if more > 0 && !sharedTake(more) {
+		return false, mapNoRoomFor
 	}
-	return found(out, old, replaced), mapDone
+	replaced = m.entries.CompareAndSwap(key, old, string(value))
+	if replaced && more < 0 {
+		sharedTake(more)
+	}
+	if !replaced && more > 0 {
+		sharedTake(-more)
+	}
+	return replaced, mapDone
 }
 
-// loadOrStore stores value where key has none: the one that was there.
+// store sets key's value: the one before, as found() has it. It goes
+// round again when another thread changed the key meanwhile, so the room
+// it counts is always that of what it replaced.
+func (m *sharedMap) store(out []byte, key string, value []byte) ([]byte, int) {
+	for {
+		old, ok := m.entries.Load(key)
+		if ok {
+			replaced, status := m.replace(key, old.(string), value)
+			if status != mapDone {
+				return out, status
+			}
+			if replaced {
+				return found(out, old, true), mapDone
+			}
+			continue
+		}
+		size, status := reserve(key, value)
+		if status != mapDone {
+			return out, status
+		}
+		if _, loaded := m.entries.LoadOrStore(key, string(value)); !loaded {
+			m.count.Add(1)
+			return found(out, nil, false), mapDone
+		}
+		sharedTake(-size)
+	}
+}
+
+// loadOrStore stores value where key has none: the one that was there,
+// which takes no room.
 func (m *sharedMap) loadOrStore(out []byte, key string, value []byte) ([]byte, int) {
+	if have, ok := m.entries.Load(key); ok {
+		return found(out, have, true), mapDone
+	}
 	size, status := reserve(key, value)
 	if status != mapDone {
 		return out, status
@@ -104,15 +143,10 @@ func (m *sharedMap) loadOrStore(out []byte, key string, value []byte) ([]byte, i
 }
 
 func (m *sharedMap) compareAndSwap(out []byte, key string, old, value []byte) ([]byte, int) {
-	size, status := reserve(key, value)
+	swapped, status := m.replace(key, unsafe.String(unsafe.SliceData(old), len(old)), value)
 	if status != mapDone {
 		return out, status
 	}
-	swapped := m.entries.CompareAndSwap(key, unsafe.String(unsafe.SliceData(old), len(old)), string(value))
-	if swapped {
-		size = len(key) + len(old) + entryOverhead
-	}
-	sharedTake(-size)
 	return wire.AppendBool(out, swapped), mapDone
 }
 

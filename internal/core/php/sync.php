@@ -177,6 +177,7 @@ namespace Cairo\Sync {
             $this->mutex->unlock();
             $wait->woken->recv();
             $this->mutex->lock();
+            $wait->signaled = false;
         }
 
         /** Wake the task that has waited longest, if any waits. */
@@ -187,6 +188,7 @@ namespace Cairo\Sync {
                 $wait = $ref->get();
                 // A wait whose context has ended throws: the signal is the next one's.
                 if ($wait !== null && $wait->context->endedAs() === null) {
+                    $wait->signaled = true;
                     $wait->woken->trySend(true);
                     return;
                 }
@@ -221,9 +223,13 @@ namespace Cairo\Internal {
      * @internal One wait of a Cond, which the frame of wait() holds: it
      * leaves its Cond's list with that frame, also when the frame is
      * unwound at a deadline, which runs no `finally` but every destructor.
+     * A signal that came to a wait which then ended without the mutex (its
+     * context ended while another task held that) is handed to the next.
      */
     final class CondWait
     {
+        /** signal() woke this one, and it does not have the mutex yet. */
+        public bool $signaled = false;
         public readonly Channel $woken;
         public readonly Context $context;
 
@@ -236,6 +242,9 @@ namespace Cairo\Internal {
         public function __destruct()
         {
             $this->cond->forget($this->id);
+            if ($this->signaled) {
+                $this->cond->signal();
+            }
         }
     }
 

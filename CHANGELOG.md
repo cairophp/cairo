@@ -811,6 +811,38 @@ change the PHP API; patch versions do not.
   a script that is served alone read that request as they read any other,
   and a script has the header as `$_SERVER['HTTP_7']` (`HTTP__1` for
   `-1`), as under PHP's own server.
+- **`isset($_SERVER['HTTPS'])` is false for a plain HTTP request** in
+  isolated mode and in the Symfony and PSR-7 adapters, as under PHP-FPM
+  behind nginx: the key was there with an empty value, so code that asks
+  with `isset()` made `https://` links. `PHP_AUTH_USER` and `PHP_AUTH_PW`
+  (or `PHP_AUTH_DIGEST`) are there for a request that has credentials, and
+  `SERVER_PORT` is the listener's: isolated mode had none of these.
+- **`$_FILES` has every upload of a form with more than 166 file fields.**
+  Cairo built the array through `parse_str()`, six values a file, and
+  `max_input_vars` (1000) cut it: a later file had some of its keys or was
+  missing.
+- **Uploads follow PHP's rules in three more places.** A form's
+  `MAX_FILE_SIZE` field limits the files after it (`UPLOAD_ERR_FORM_SIZE`),
+  a file field that was left empty does not count toward
+  `max_file_uploads`, so a file behind 20 such fields arrives, and the
+  `type` of a file is the client's without its parameters (`text/plain`
+  for `text/plain; charset=utf-8`) and empty for a file that was not kept.
+- **`publicDir()` serves an `index.html` at its own path.** `/docs/index.html`
+  was redirected to `/docs/`, which `publicDir()` leaves to the app, so the
+  file could not be reached.
+- **`PATH_INFO` keeps the slash at its end.** A script that was asked for as
+  `/index.php/a/b/` got `/a/b`, and as `/index.php/` none at all; PHP-FPM
+  behind nginx has `/a/b/` and `/`.
+- **A stream, a WebSocket or an answer of topics that begins while the
+  server stops no longer holds the stop.** Those there were as the stop
+  began were ended, and one that a request in flight opened a moment later
+  was not: the server waited its whole grace time for it. Such a stream has
+  5 seconds, so that a short answer is still sent whole, and the others end
+  at once.
+- **A streamed answer keeps a header that Cairo set before it.**
+  `X-Request-Id` of `Middleware::requestId()` was replaced by one that PHP
+  named, where an answer in one piece has both, and a hint that named it
+  (`earlyHints()`) took it away from the answer.
 
 ## [0.20.0] - 2026-12-24
 

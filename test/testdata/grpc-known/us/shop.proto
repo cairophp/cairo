@@ -1,0 +1,9 @@
+// One of two files named shop.proto: see ../eu/shop.proto.
+syntax = "proto3";
+package us;
+message Item {
+  int64 number = 1;
+}
+service Shop {
+  rpc Find (Item) returns (Item);
+}

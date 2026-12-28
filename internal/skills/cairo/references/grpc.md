@@ -20,7 +20,10 @@ Mapping: properties use protojson lowerCamelCase (`price_cents` →
 `$priceCents`); int64 is PHP `int` (a string in JSON output); `bytes` are
 raw strings; enums are `int` constants; `optional`/`oneof` fields are
 nullable; nested types are `Outer_Inner`; well-known types stay in protojson
-form (`Timestamp` is a string).
+form (`Timestamp` is a string). A method whose request or reply is itself a
+`google.protobuf` type has that value: `array` for `Struct`, `ListValue`,
+`Any` and `Empty`, `mixed` for the others (a string for a `StringValue`).
+Two messages whose names differ only in case are refused.
 
 ## Implement and serve
 

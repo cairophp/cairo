@@ -161,8 +161,8 @@ namespace Cairo\Grpc {
      * has finished; send() sends one reply. Generated interfaces type it as
      * ServerStream<Request, Reply>.
      *
-     * @template TRequest of array<string, mixed>|object
-     * @template TReply of array<string, mixed>|object
+     * @template TRequest
+     * @template TReply
      * @implements \IteratorAggregate<int, TRequest>
      */
     final class ServerStream implements \IteratorAggregate
@@ -176,7 +176,7 @@ namespace Cairo\Grpc {
         }
 
         /** @return TRequest|null */
-        public function recv(): array|object|null
+        public function recv(): mixed
         {
             if ($this->ahead === []) {
                 // One operation brings all that has arrived.
@@ -189,7 +189,7 @@ namespace Cairo\Grpc {
         }
 
         /** @param TReply $message */
-        public function send(array|object $message): void
+        public function send(mixed $message): void
         {
             // Queued by one call into Go, without a fiber switch, while the
             // reply queue has room; a full queue waits in a Go operation.

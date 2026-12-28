@@ -75,6 +75,7 @@ cairo_request_state_end	php/request_state.php
 cairo_respond_grpc	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer
 cairo_respond_http	Cairo\Internal\HttpAnswer, Cairo\Internal\HttpOutput
 cairo_retire	Cairo\Internal\Scheduler
+cairo_run_deferred	Cairo\Internal\Deferred
 cairo_run_ready	Cairo\Internal\Scheduler
 cairo_run_script	Cairo\Internal\Scripts
 cairo_see_new_code	internal/core/php/runtime.php
@@ -115,7 +116,7 @@ ddtrace\create_stack	Cairo\Internal\Datadog
 ddtrace\install_hook	Cairo\Internal\Datadog
 ddtrace\root_span	Cairo\Internal\Datadog
 ddtrace\switch_stack	Cairo\Internal\Datadog
-debug_backtrace	Cairo\Configured, php/blocking.php
+debug_backtrace	Cairo\Configured, internal/core/php/defer.php, php/blocking.php
 defined	Cairo\Internal\GrpcAnswer
 dirname	Cairo\Internal\Deadlock, Cairo\Internal\Declares, Cairo\Internal\Leaks, Cairo\Internal\Plain, Cairo\Internal\Runtime
 explode	Cairo\Internal\Datadog, Cairo\Internal\HttpOutput, Cairo\Internal\NonBlocking, Cairo\Internal\OffloadWorker, Cairo\Internal\Scripts, Cairo\Internal\Superglobals

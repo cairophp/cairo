@@ -15,6 +15,7 @@
 | A connection fails right after a timeout | A wait ended by the deadline closes its connection on purpose | Reconnect (pools do it); catch, `discard()`, retry |
 | Writes answered 200 but never committed (other servers) | Transaction left open on a reused connection | Cairo rolls back at request end for `beginTransaction()`; never `exec('BEGIN')` |
 | Cleanup in `finally` fails after a timeout | Every wait under an ended context throws | `$ctx->withoutCancel(2)->run(fn () => ...)` |
+| Cleanup in `finally` never runs for a request that timed out | A request stopped at its deadline is unwound past `catch` and `finally` | `Cairo\defer($fn)`, or an object whose destructor cleans up |
 | `catch (\Throwable)` swallows the deadline, request still killed | 50 ms later the request is unwound like `exit()` | Let `ContextException` propagate; rethrow it in broad catches |
 | `ini_set()`/time zone/locale "leaks" between requests | Thread-wide PHP state | Set once in `server.php`; isolated: undo in `resetAfterRequest()` |
 | `set_time_limit()` does nothing | PHP's timer is per thread | `Middleware::timeout()` |

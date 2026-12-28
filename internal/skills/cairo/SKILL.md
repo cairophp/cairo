@@ -166,9 +166,9 @@ defaults alone. `cairo init` of the CLI writes one, with a production
    ([references/concurrency.md](references/concurrency.md)).
 5. **Give every server a deadline** (`Middleware::timeout()`); take streams,
    SSE and WebSockets out of it with `->noTimeout()` on the route.
-6. **Let `DeadlineExceeded`/`Canceled` propagate.** Catch them only to clean
-   up; do cleanup that must reach a server under
-   `$ctx->withoutCancel(2)->run(...)`.
+6. **Let `DeadlineExceeded`/`Canceled` propagate.** Clean up with
+   `Cairo\defer()`, which also runs where the deadline skips `finally`; do
+   cleanup that must reach a server under `$ctx->withoutCancel(2)->run(...)`.
 7. **Set thread-wide PHP state once, in `server.php`:** `ini_set()`,
    `date_default_timezone_set()`, `setlocale()`. In a request they change
    every request on the thread. `set_time_limit()` does nothing; use

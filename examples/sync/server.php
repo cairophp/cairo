@@ -238,6 +238,37 @@ $http->get('/cond', static function (): Response {
     return Response::json($said);
 });
 
+// The task that signal() woke needs the mutex again, and its time is up
+// before it gets it: the signal is the next task's, so the work is done.
+$http->get('/cond/late', static function (): Response {
+    $cond = new Cond();
+    $jobs = new SplQueue();
+    $said = new ArrayObject();
+    $take = static function (string $who) use ($cond, $jobs, $said): void {
+        while ($jobs->isEmpty()) {
+            $cond->wait();
+        }
+        $said[] = $who . ' did ' . $jobs->dequeue();
+    };
+    $worker = static function (string $who, float $limit) use ($cond, $take, $said): void {
+        try {
+            Context::current()->withTimeout($limit)->run(static fn () => $cond->mutex->with(static fn () => $take($who)));
+        } catch (DeadlineExceeded) {
+            $said[] = "$who gave up";
+        }
+    };
+    $wg = new WaitGroup();
+    $wg->go($worker, 'first', 0.05);
+    $wg->go($worker, 'second', 2.0);
+    $cond->mutex->with(static function () use ($cond, $jobs): void {
+        $jobs->enqueue('the job');
+        $cond->signal();
+        sleep(0.1);
+    });
+    $wg->wait();
+    return Response::json($said->getArrayCopy());
+});
+
 // What the classes refuse.
 $http->get('/refused', static function (): Response {
     $lock = new Mutex();

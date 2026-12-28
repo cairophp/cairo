@@ -133,7 +133,16 @@ namespace Cairo\Internal {
             if ($error !== null && ($group === null || !$group->taskFailed($error))) {
                 $this->failed($error);
             }
-            $group?->taskEnded();
+            try {
+                $group?->taskEnded();
+            } catch (\Throwable $e) {
+                // The count of a WaitGroup that the task had counted down
+                // itself. Nothing is above this fiber to catch it, and it
+                // is the mistake of the request's code: its failure.
+                if (!$group->taskFailed($e)) {
+                    $this->failed($e);
+                }
+            }
         }
 
         /** The task let $e out and nobody takes it: the log has it, and the task's request ends with it. */
@@ -147,7 +156,7 @@ namespace Cairo\Internal {
             $at = '';
             if ($this->fn instanceof \Closure) {
                 $fn = new \ReflectionFunction($this->fn);
-                $at = ' (' . $fn->getFileName() . ':' . $fn->getStartLine() . ')';
+                $at = ' (' . ($fn->isInternal() ? $fn->getName() : $fn->getFileName() . ':' . $fn->getStartLine()) . ')';
             }
             \cairo_log('cairo: a task of go() failed' . $at . ': ' . $e);
             $context->fail($e);

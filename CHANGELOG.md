@@ -13,7 +13,8 @@ change the PHP API; patch versions do not.
   `Cairo\go($fn, ...$args)` starts a task of the request and returns
   nothing. What the task found goes on a `Channel`, and code waits for
   tasks with a `Cairo\Sync\WaitGroup` (`go()`, `add()`, `done()`,
-  `wait()`) or a `Cairo\Sync\Group`, whose tasks succeed or fail together:
+  `wait()`; a count below zero is a failure of the task that counted) or a
+  `Cairo\Sync\Group`, whose tasks succeed or fail together:
   the first exception cancels the others and leaves `wait()`, and
   `limit($n)` bounds how many run at a time. An error that the code
   expects is caught in the task and sent on the channel. An exception that

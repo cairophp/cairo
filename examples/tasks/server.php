@@ -170,6 +170,28 @@ $http->get('/fail/at-wait', function (): Response {
     return Response::text("not reached\n");
 });
 
+// The same for a task that counted itself down: go() counts its end as
+// well, and a count below zero is the task's failure ("negative WaitGroup
+// counter"). done() is for the tasks that add() counted.
+$http->get('/fail/twice', function (): Response {
+    $wg = new WaitGroup();
+    $wg->go(function () use ($wg): void {
+        sleep(0.02);
+        $wg->done();
+    });
+    $wg->wait();
+    sleep(5.0);
+    return Response::text("not reached\n");
+});
+
+// The same for a task that is a function of PHP's own, which is in no file:
+// the log has its name.
+$http->get('/fail/internal', function (): Response {
+    go(strrev(...));
+    sleep(5.0);
+    return Response::text("not reached\n");
+});
+
 // A handler can catch it and still answer. Every later wait of the request
 // throws it again, but for cleanup under withoutCancel().
 $http->get('/fail/caught', function (Request $req, Context $ctx): Response {

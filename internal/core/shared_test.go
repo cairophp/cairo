@@ -92,6 +92,84 @@ func TestSharedValuesAreBounded(t *testing.T) {
 	}
 }
 
+// A map at the limit still replaces a value by one that takes no more, a
+// key that is there is found with no room for another, and what is refused
+// or replaced is counted exactly.
+func TestSharedMapReplacesAtTheLimit(t *testing.T) {
+	limit := sharedInAll.Load()
+	before := sharedUsed.Load()
+	t.Cleanup(func() { sharedInAll.Store(limit) })
+	value := make([]byte, 1000)
+	size := int64(entrySize("k", string(value)))
+	sharedInAll.Store(before + size + 10)
+	m := new(sharedMap)
+	other := append(make([]byte, 999), 1)
+	for _, c := range []struct {
+		what       string
+		step       int
+		a, b       []byte
+		status     int
+		afterwards int64
+	}{
+		{"the first value", mapStore, value, nil, mapDone, size},
+		{"one as long", mapStore, other, nil, mapDone, size},
+		{"one that is there", mapLoadOrStore, value, nil, mapDone, size},
+		{"a swap for one as long", mapCompareAndSwap, other, value, mapDone, size},
+		{"a swap for another than is there", mapCompareAndSwap, other, value[:5], mapDone, size},
+		{"one that is longer and fits", mapStore, make([]byte, 1010), nil, mapDone, size + 10},
+		{"one that is too long", mapStore, make([]byte, 1011), nil, mapNoRoomFor, size + 10},
+		{"a swap for one that is too long", mapCompareAndSwap, make([]byte, 1010), make([]byte, 1011), mapNoRoomFor, size + 10},
+		{"a shorter one", mapStore, value[:10], nil, mapDone, size - 990},
+	} {
+		if _, status := m.do(nil, c.step, "k", c.a, c.b); status != c.status {
+			t.Errorf("%s: status %d, want %d", c.what, status, c.status)
+		}
+		if used := sharedUsed.Load() - before; used != c.afterwards {
+			t.Errorf("%s: %d bytes are counted, want %d", c.what, used, c.afterwards)
+		}
+	}
+	m.clear()
+	if used := sharedUsed.Load() - before; used != 0 || m.count.Load() != 0 {
+		t.Errorf("an empty map counts %d bytes and %d entries", used, m.count.Load())
+	}
+}
+
+// A value that fits is never refused because another thread asks for room
+// that there is not.
+func TestSharedRoomIsNotTakenByWhatIsRefused(t *testing.T) {
+	limit := sharedInAll.Load()
+	t.Cleanup(func() { sharedInAll.Store(limit) })
+	sharedInAll.Store(sharedUsed.Load() + 1000)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if sharedTake(1001) {
+					t.Error("room past the limit was given")
+					return
+				}
+			}
+		}
+	}()
+	refused := 0
+	for i := 0; i < 1000000; i++ {
+		if !sharedTake(1) {
+			refused++
+			continue
+		}
+		sharedTake(-1)
+	}
+	close(stop)
+	<-stopped
+	if refused != 0 {
+		t.Errorf("1 byte of 1000 free was refused %d times", refused)
+	}
+}
+
 // A name is one object however many threads ask for it at once, a kind has
 // its number of names, and a number that PHP made up is no object.
 func TestSharedNames(t *testing.T) {

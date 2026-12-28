@@ -227,6 +227,21 @@ int cairo_reserved_pointer(void);
 // thread's, and serves requests for as long as the thread lives.
 bool cairo_request_is_php(void);
 
+// The task whose code runs on the calling PHP thread, a request's own or one
+// that it started, by a number that the thread gives no other task, and the
+// request it runs for (0: none). 0 for code of no task: server.php, a job of
+// offload(), PHP between the fibers.
+uint64_t cairo_running_task(int64_t *request);
+
+// Whether every request of the calling thread has the one value of the
+// static property in slot: not one that is each request's own
+// (Cairo\RequestLocal).
+bool cairo_static_is_shared(const struct _zval_struct *slot);
+
+// Whether the calling thread has worlds: a Cairo\World was made on it, and
+// the statics of the app's classes have a value in each.
+bool cairo_worlds_on(void);
+
 // Throws Cairo\Context\DeadlineExceeded, as the hard stop at the deadline
 // does.
 void cairo_throw_deadline(void);

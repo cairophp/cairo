@@ -355,6 +355,28 @@ Costs ~15 ns per switch between requests. Unregistered statics stay
 shared: find them with `$app->detectLeaks(ignore: ['Vendor\Thing::$cache'])`
 (development only; ~3 ms per request on a Laravel app).
 
+### Finding races
+
+```sh
+cairo serve --race server.php     # or CAIRO_RACE=on, diagnostics.detect_races, $app->detectRaces()
+```
+
+Run the app's tests or a load test with requests at the same time against
+it, then stop it: it exits with status 66 when it found a race, and the log
+has a line for each property:
+
+- `race (stale write)`: a task read a static, another task changed it, the
+  first wrote what it made of the old value. Change it in one step (`++`,
+  `.=`, `[$key] =`), or hold a `Cairo\Sync\Mutex` from the read to the write;
+  a value made once is `Cairo\Sync\Once`.
+- `race (another request's value)`: request state in a static. Use locals,
+  `Context` values or `RequestLocal::register()`.
+
+`$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
+static properties only, not `$this->x` of a shared service, globals or
+function statics, and only races that happened while it ran. PHP's JIT is
+off with it: never in production.
+
 ### Worlds (framework runtimes)
 
 `Cairo\World` (PHP 8.2+) gives a booted app its own values for every static

@@ -90,6 +90,7 @@ diagnostics:
   heavy_routes: 50ms
   detect_blocking: 100ms
   detect_leaks: false
+  detect_races: false          # true: the race detector, for development and CI
 
 tracing:
   service: shop

@@ -52,6 +52,7 @@ grpc:
 diagnostics:
   slow_requests: 1s
   detect_leaks: true
+  detect_races: true
 tracing:
   service: shop
   sample: 0.1
@@ -123,6 +124,7 @@ func TestDeclaration(t *testing.T) {
 		`["maxMemory",[134217728],`,
 		`["timeSlice",[0],`,
 		`["detectLeaks",[true],`,
+		`["detectRaces",[true],`,
 		`["tracing",["shop",null,0.1],`,
 		`"listen":":8080"`,
 		`["static",["/assets","/app/public/build"],"/app/cairo.yml:23 (http[0].static./assets)"]`,

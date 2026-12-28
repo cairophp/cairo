@@ -17,6 +17,7 @@
 #include <ext/standard/file.h>
 #include <main/php_streams.h>
 
+#include "extension.h"
 #include "world_repeats.h"
 #include "worlds.h"
 #include "own.h"

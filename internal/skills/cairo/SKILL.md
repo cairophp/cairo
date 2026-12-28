@@ -186,7 +186,7 @@ Read the one that matches the task; each is self-contained.
 | [references/modes.md](references/modes.md) | Fibers, isolated, classic, no declaration, `cairo php`: what each gives and costs, fiber safety |
 | [references/http.md](references/http.md) | Routes, `Request`/`Response`, middleware, limits, uploads, static files, sendfile, cache, compression, streams, SSE, WebSockets, topics, HTTPS |
 | [references/grpc.md](references/grpc.md) | `.proto`, `cairo gen`, services, streams, status codes, the gRPC client |
-| [references/concurrency.md](references/concurrency.md) | `go()`, `WaitGroup`, `Group`, what a failed task does, `async`/`await`/`all`, channels, `select`, locks (`Mutex`, `Semaphore`, `Once`, `Cond`), what every thread shares (`Atomic`, `Map`, `Channel::named()`, `Mutex::named()`, `Semaphore::named()`, `Once::named()`), `Context` and deadlines, `offload()`, `Pool`, request state, `RequestLocal`, worlds |
+| [references/concurrency.md](references/concurrency.md) | `go()`, `WaitGroup`, `Group`, what a failed task does, `async`/`await`/`all`, channels, `select`, locks (`Mutex`, `Semaphore`, `Once`, `Cond`), what every thread shares (`Atomic`, `Map`, `Channel::named()`, `Mutex::named()`, `Semaphore::named()`, `Once::named()`), `Context` and deadlines, `offload()`, `Pool`, request state, `RequestLocal`, finding races, worlds |
 | [references/nonblocking.md](references/nonblocking.md) | Which waits are hooked, C extensions and their levels, `nonBlocking()`/`blocking()`, transactions, persistent connections, finding blocking code |
 | [references/frameworks.md](references/frameworks.md) | Which package serves which framework, PSR-15 apps (Slim, Mezzio), WordPress and scripts. Laravel and Symfony in depth: the `cairo-laravel` and `cairo-symfony` skills |
 | [references/native.md](references/native.md) | Native functions in Go and Rust, `Native\` functions, Go and Rust routes (`GoRoute`, `RustRoute`), Go/Rust calling PHP handlers, the builder image |
@@ -208,7 +208,8 @@ Read the one that matches the task; each is self-contained.
 4. Prove concurrency where it matters: with `$app->threads(1)`, 50
    concurrent requests to a route that waits 1 s should finish in about 1 s
    (`time (seq 50 | xargs -P 50 -I{} curl -s -o /dev/null localhost:8080/slow)`).
-5. Test with `detectBlocking()` and `detectLeaks()` on; remove them for
-   production (they cost per request).
+5. Test with `detectBlocking()` and `detectLeaks()` on, and in fiber mode
+   with `cairo serve --race` under concurrent requests (exit status 66 is a
+   race); remove them for production (they cost per request).
 6. For production read [references/deploy.md](references/deploy.md) and
    go through its checklist.

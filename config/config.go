@@ -145,6 +145,7 @@ type Diagnostics struct {
 	HeavyRoutes    *Duration `yaml:"heavy_routes"`
 	DetectBlocking *Duration `yaml:"detect_blocking"`
 	DetectLeaks    *bool     `yaml:"detect_leaks"`
+	DetectRaces    *bool     `yaml:"detect_races"`
 }
 
 // Tracing is OpenTelemetry's traces.

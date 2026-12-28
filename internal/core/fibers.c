@@ -315,10 +315,24 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 		cairo_semaphore_task_ended(d->context);  // before the fiber lets go of it
 	}
 	if (context != NULL) {
+		static __thread uint64_t tasks;  // never counted back: a number names one task for the thread's life
+		d->task = ++tasks;
 		obj_share(&d->context, context);
 	} else {
 		obj_drop(&d->context);
 	}
+}
+
+uint64_t cairo_running_task(int64_t *request)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	const cairo_fiber_data *d = owner != NULL ? cairo_fiber_data_of(owner) : NULL;
+	if (d == NULL || d->context == NULL) {
+		*request = 0;
+		return 0;
+	}
+	*request = d->request;
+	return d->task;
 }
 
 bool cairo_fiber_bound(const zend_fiber_context *ctx)

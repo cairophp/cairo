@@ -197,6 +197,11 @@ func (p project) listen(addr string) bool {
 	return true
 }
 
+// detectRaces is diagnostics.detect_races.
+func (p project) detectRaces() bool {
+	return p.file != nil && p.file.Diagnostics.DetectRaces != nil && *p.file.Diagnostics.DetectRaces
+}
+
 // declaration is what the App of each thread starts from.
 func (p project) declaration() map[string]any {
 	if p.file == nil {

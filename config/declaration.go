@@ -95,6 +95,9 @@ func (f *File) appCalls() [][]any {
 	if d.DetectLeaks != nil {
 		add("diagnostics.detect_leaks", "detectLeaks", *d.DetectLeaks)
 	}
+	if d.DetectRaces != nil {
+		add("diagnostics.detect_races", "detectRaces", *d.DetectRaces)
+	}
 	if t := f.Tracing; t != nil {
 		var sample any
 		if t.Sample != nil {

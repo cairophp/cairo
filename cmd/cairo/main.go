@@ -47,7 +47,7 @@ func main() {
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "cairo:", err)
-		exit(1)
+		exit(statusOf(err))
 	}
 	exit(0)
 }
@@ -65,7 +65,7 @@ func exit(code int) {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   cairo serve [server.php] [--config cairo.yml] [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s]
-                           [--php-ini FILE] [--time-slice 5ms] [--watch] [--watch-path PATH]...
+                           [--php-ini FILE] [--time-slice 5ms] [--race] [--watch] [--watch-path PATH]...
                            with no file, the app.entry of cairo.yml in the current directory,
                            whose settings and servers the App starts from
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
@@ -209,6 +209,7 @@ func serve(args []string) error {
 	hugePages := fs.Bool("huge-pages", !config.Off(os.Getenv("CAIRO_HUGE_PAGES")), "run Cairo's code and opcache's memory on 2 MiB pages (also CAIRO_HUGE_PAGES=off, no, false or 0, any case)")
 	schedBatch := fs.Bool("sched-batch", !config.Off(os.Getenv("CAIRO_SCHED_BATCH")), "run the server's threads under Linux's batch policy, so that a thread that wakes waits for a free CPU instead of interrupting PHP (also CAIRO_SCHED_BATCH=off, no, false or 0, any case)")
 	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
+	race := fs.Bool("race", raceFromEnv(), "report static properties that requests race for, and exit with status 66 when one was found; for development and tests, PHP's JIT is off with it (overrides server.php; also CAIRO_RACE=on, or off, no, false or 0)")
 	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
 	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off, no, false or 0 (any case) for none (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag
@@ -247,12 +248,16 @@ func serve(args []string) error {
 			"code", moved, "opcache", *hugePages)
 	}
 	listenInFile := proj.listen(*listen)
+	races := newRaceDetector(fs, *race, proj)
 	var decls declarations
 	validate := func(s *spec.Spec) error {
 		if ((*listen != "" && !listenInFile) || *timeout != 0 || *compress) && !s.Entry {
 			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script, or --listen for the first server of cairo.yml: %s declares its own", file)
 		}
-		return decls.read(s)
+		if err := decls.read(s); err != nil {
+			return err
+		}
+		return races.check(s)
 	}
 	// --watch looks at the files before PHP reads them: a change made while
 	// the threads boot is one it sees.
@@ -282,9 +287,12 @@ func serve(args []string) error {
 	}
 	engine, err := core.Start(core.Options{
 		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
-		PHPIni: iniPath, NoINI: noINI, INI: iniLines, Config: proj.declaration(),
+		PHPIni: iniPath, NoINI: noINI, INI: iniLines + races.start(), Config: proj.declaration(),
 		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
 	})
+	if races.declared {
+		return races.restart()
+	}
 	if err != nil {
 		return err
 	}
@@ -385,9 +393,9 @@ func serve(args []string) error {
 		log.Warn("telemetry shutdown", "err", err)
 	}
 	if restarting {
-		return restartProcess()
+		return races.restart()
 	}
-	return runErr
+	return cmp.Or(runErr, races.end())
 }
 
 // keepServing keeps the servers up for d after a stop signal, so that whatever

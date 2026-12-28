@@ -147,6 +147,8 @@ func TestPHPCommandLineOptions(t *testing.T) {
 		"uncaught exception":         {cliRun{args: []string{"php", "-r", `throw new RuntimeException("boom");`}}, 255, `Fatal error: Uncaught RuntimeException: boom in Command line code:1`},
 		"a file that is missing":     {cliRun{args: []string{"php", "missing.php"}}, 1, `^$`},
 		"-l, good and broken":        {cliRun{args: []string{"php", "-l", cliScript, "../examples/cli/broken.php", cliScript}}, 255, `(?s)^No syntax errors detected in \S+command\.php\n.*Parse error.*Errors parsing \S+broken\.php\nNo syntax errors detected`},
+		"-l, a missing file":         {cliRun{args: []string{"php", "-l", "missing.php"}}, 1, `^$`},
+		"-l, the last that failed":   {cliRun{args: []string{"php", "-l", "../examples/cli/broken.php", "missing.php", cliScript}}, 1, `Errors parsing \S+broken\.php`},
 		"-v":                         {cliRun{args: []string{"php", "-v"}}, 0, `^PHP \d+\.\d+\.\d+\S* \(cli\) \(ZTS\)\n(?s).*with Cairo`},
 		"-m":                         {cliRun{args: []string{"php", "-m"}}, 0, `(?s)^\[PHP Modules\]\n.*\nCore\n.*\[Zend Modules\]`},
 		"-i":                         {cliRun{args: []string{"php", "-i"}}, 0, `Server API => Command Line Interface`},

@@ -361,6 +361,7 @@ static int cli_request(const cairo_cli_options *o, const char *script, int argc,
 		PG(during_request_startup) = 0;
 
 		if (o->mode == CAIRO_CLI_LINT) {
+			EG(exit_status) = 0;   // not that of the file before
 			if (php_lint_script(&fh) == SUCCESS) {
 				zend_printf("No syntax errors detected in %s\n", cli_self);
 			} else {
@@ -427,8 +428,9 @@ static int cli_run(cairo_cli_options *o)
 	// Each file is checked in a request of its own: two files may declare
 	// the same class.
 	for (int i = 0; o->mode == CAIRO_CLI_LINT && i < o->argc; i++) {
-		if (cli_request(o, o->argv[i], 1, &o->argv[i]) != 0) {
-			status = 255;
+		int failed = cli_request(o, o->argv[i], 1, &o->argv[i]);
+		if (failed != 0) {
+			status = failed;   // of several, the last one's, as with PHP
 		}
 	}
 	php_module_shutdown();

@@ -374,8 +374,11 @@ has a line for each property:
 
 `$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
 static properties only, not `$this->x` of a shared service, globals or
-function statics, and only races that happened while it ran. PHP's JIT is
-off with it: never in production.
+function statics, not two requests that write one key of an array in a
+static, and only races that happened while it ran. It cannot see what a
+value was made of: a read, a wait and an assignment of an unrelated value is
+reported as a stale write, so read the three lines before you change code.
+PHP's JIT is off with it: never in production.
 
 ### Worlds (framework runtimes)
 

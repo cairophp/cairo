@@ -8,7 +8,11 @@
 //
 //   A stale write: a task read a property, another task changed it, and the
 //   first one writes a value that it made of what it had read. The other
-//   change is lost.
+//   change is lost. That the value is made of what was read cannot be seen:
+//   it is taken for that in the first write after the read. A later one
+//   counts only when it puts back the value that the task had read, because a
+//   task that sets a property, uses it and waits, again and again, takes
+//   nothing from the others.
 //
 //   Another request's value: a request gave a property a value of its own,
 //   another request gave it another, and the first one uses it: a request's
@@ -35,6 +39,7 @@
 #include <Zend/zend_exceptions.h>
 
 #include "race.h"
+#include "race_change.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -62,14 +67,16 @@ typedef struct {
 	} last;                // the last assignment
 } place;
 
-// What a task saw of a property when it last used it; or, under no task,
-// what its request last assigned to it.
+// What a task knows of a property; or, under no task, what its request last
+// assigned to it.
 typedef struct {
 	const place *of;
 	uint64_t task;
-	uint64_t clock;
-	uint64_t mark;
-	bool nothing;      // the property held no value
+	uint64_t clock;    // the property's, up to which the task knows its value
+	uint64_t mark;     // of the value that the task read, or that the request assigned
+	bool read;         // the task has read a value that is not its own
+	bool wrote;        // and has assigned one since
+	bool nothing;      // the property held no value when it was read
 	bool owned;        // as in place.last
 	bool grown;        // the request has changed its value in place since
 	spot at;
@@ -359,8 +366,11 @@ static void tell(const use *u, int kind, entry *first, spot *between)
 	}
 	spot here = {0};
 	spot_set(&here, u->ex);
+	bool anonymous = p->info->ce->ce_flags & ZEND_ACC_ANON_CLASS;
 	cairo_race_found found = {
 		.cls = ZSTR_VAL(p->info->ce->name),
+		.cls_file = anonymous ? ZSTR_VAL(p->info->ce->info.user.filename) : NULL,
+		.cls_line = p->info->ce->info.user.line_start,
 		.property = zend_get_unmangled_property_name(p->info->name),
 		.kind = kind,
 		.nothing = first->nothing,
@@ -401,7 +411,13 @@ static void did_read(const use *u)
 		tell(u, CAIRO_RACE_FOREIGN, own, &p->last.at);
 		return;
 	}
-	entry *seen = entry_for(u, u->task);
+	entry *seen = entry_of(u, u->task);
+	if (seen != NULL && seen->wrote && seen->clock >= p->changed_at) {
+		return;   // the task's own value, which says nothing of the others'
+	}
+	seen = entry_for(u, u->task);
+	seen->read = true;
+	seen->wrote = false;
 	seen->clock = p->clock;
 	seen->mark = quick_mark(u->slot);
 	seen->nothing = Z_TYPE_P(u->slot) <= IS_NULL;
@@ -428,32 +444,41 @@ static void did_change(const use *u)
 	}
 }
 
-// Whether the task that assigns a value after another task's change takes
-// nothing from it: what it had read is there again, or the other put there
-// what it assigns now (same). Two numbers that are the same are no excuse:
-// both counted from the same one.
-static bool loses_nothing(const use *u, const entry *seen, bool same)
+// Whether the task that assigns the value with that mark does so over another
+// task's change, with a value of before it. was is the mark of the value that
+// is there now.
+static bool is_stale(const use *u, const entry *seen, uint64_t mark, uint64_t was)
 {
-	if (seen->mark != 0 && seen->mark == quick_mark(u->slot)) {
-		return true;
+	if (seen == NULL || !seen->read || seen->clock >= u->p->changed_at) {
+		return false;
 	}
+	if (seen->wrote && (mark == 0 || mark != seen->mark)) {
+		return false;
+	}
+	if (seen->mark != 0 && seen->mark == was) {
+		return false;   // what it had read is there again
+	}
+	// Or the other put there what it assigns now. Two numbers that are the
+	// same are no excuse: both counted from the same one.
 	bool number = Z_TYPE_P(u->slot) == IS_LONG || Z_TYPE_P(u->slot) == IS_DOUBLE;
-	return same && (seen->nothing || !number);
+	return mark == 0 || mark != was || (number && !seen->nothing);
 }
 
-// An assignment of a whole value, whose mark is mark.
-static void did_assign(const use *u, uint64_t mark, bool same)
+// An assignment of a whole value, whose mark is mark, over one whose mark is
+// was.
+static void did_assign(const use *u, uint64_t mark, uint64_t was)
 {
 	place *p = u->p;
 	entry *own = entry_of(u, 0), *seen = entry_of(u, u->task);
-	if (seen != NULL && seen->clock < p->changed_at && !loses_nothing(u, seen, same)) {
+	if (is_stale(u, seen, mark, was)) {
 		tell(u, CAIRO_RACE_STALE, seen, &p->changed);
 		return;
 	}
-	bool owned = seen == NULL ? mine == NULL || !mine->forgot
+	bool owned = seen == NULL || !seen->read ? mine == NULL || !mine->forgot
 		: own != NULL && own->owned && p->last.clock <= own->clock;
+	bool as_read = seen != NULL && !seen->wrote && seen->clock >= p->changed_at;
 	p->clock++;
-	if (!same) {
+	if (mark == 0 || mark != was) {
 		p->changed_at = p->clock;
 		spot_set(&p->changed, u->ex);
 	}
@@ -462,13 +487,14 @@ static void did_assign(const use *u, uint64_t mark, bool same)
 	p->last.mark = mark;
 	p->last.owned = owned;
 	spot_set(&p->last.at, u->ex);
-	if (seen != NULL) {
-		seen->clock = p->clock;
-		seen->mark = 0;
-		seen->nothing = false;
-	}
 	if (u->request == 0) {
 		return;
+	}
+	seen = entry_for(u, u->task);
+	seen->wrote = true;
+	seen->clock = p->clock;
+	if (as_read) {
+		seen->mark = was;   // also of an array, which no read looks through
 	}
 	own = entry_for(u, 0);
 	own->clock = p->clock;
@@ -507,6 +533,21 @@ static zend_class_entry *class_of(zend_execute_data *execute_data, const zend_op
 	}
 }
 
+// Whether the constants that the class's declaration names have their values.
+// A class in opcache is the same memory for every thread, and what a thread
+// made of it is beside it.
+static bool is_evaluated(const zend_class_entry *ce)
+{
+	if (ce->ce_flags & ZEND_ACC_CONSTANTS_UPDATED) {
+		return true;
+	}
+	if (ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_IMMUTABLE) || ZEND_MAP_PTR(ce->mutable_data) == NULL) {
+		return false;
+	}
+	const zend_class_mutable_data *own = ZEND_MAP_PTR_GET_IMM(ce->mutable_data);
+	return own != NULL && (own->ce_flags & ZEND_ACC_CONSTANTS_UPDATED);
+}
+
 // The property that the opcode is about to use, and its declaration, with
 // nothing loaded, called or thrown; NULL when that cannot be told. The
 // opcode's handler keeps what it found in the function's cache, where the
@@ -522,7 +563,7 @@ static zval *slot_of(zend_execute_data *execute_data, const zend_op *op, uint32_
 	zend_class_entry *ce = Z_TYPE_P(name) == IS_STRING ? class_of(execute_data, op) : NULL;
 	// A class whose declaration names constants is evaluated by its first use,
 	// which can load code: that one use of a thread is not followed.
-	if (ce == NULL || !(ce->ce_flags & ZEND_ACC_CONSTANTS_UPDATED)) {
+	if (ce == NULL || !is_evaluated(ce)) {
 		return NULL;
 	}
 	const zend_property_info *found = zend_hash_find_ptr(&ce->properties_info, Z_STR_P(name));
@@ -589,7 +630,7 @@ static int on_read(zend_execute_data *ex)
 		u.slot = value_in(u.slot);
 		// An argument that the function takes by reference is its to change.
 		if (op->opcode == ZEND_FETCH_STATIC_PROP_FUNC_ARG && (ZEND_CALL_INFO(ex->call) & ZEND_CALL_SEND_ARG_BY_REF)
-			&& Z_TYPE_P(u.slot) != IS_OBJECT) {
+			&& Z_TYPE_P(u.slot) != IS_OBJECT && !cairo_race_only_moves(ex)) {
 			did_change(&u);
 		} else {
 			did_read(&u);
@@ -609,7 +650,7 @@ static int on_change(zend_execute_data *ex)
 	if (follows(ex, cache, &u)) {
 		u.slot = value_in(u.slot);
 		// What is written into an object leaves the property as it is.
-		if (fetch && Z_TYPE_P(u.slot) == IS_OBJECT) {
+		if (fetch && (Z_TYPE_P(u.slot) == IS_OBJECT || cairo_race_only_moves(ex))) {
 			did_read(&u);
 		} else {
 			did_change(&u);
@@ -625,9 +666,10 @@ static int on_assign(zend_execute_data *execute_data)
 	use u;
 	if (follows(execute_data, by_reference ? op->extended_value & ~ZEND_RETURNS_FUNCTION : op->extended_value, &u)) {
 		u.slot = value_in(u.slot);
-		uint64_t mark = by_reference ? 0
-			: assigned_mark(u.p->info, data->op1_type == IS_CONST ? constant_of(data, data->op1) : EX_VAR(data->op1.var));
-		did_assign(&u, mark, mark != 0 && mark == whole_mark(u.slot));
+		const zval *value = data->op1_type == IS_CONST ? constant_of(data, data->op1) : EX_VAR(data->op1.var);
+		if (by_reference || !cairo_race_refused(execute_data, u.p->info, value)) {
+			did_assign(&u, by_reference ? 0 : assigned_mark(u.p->info, value), whole_mark(u.slot));
+		}
 	}
 	return go_on(execute_data);
 }
@@ -642,6 +684,7 @@ static void handle(const uint8_t *opcodes, size_t count, user_opcode_handler_t h
 
 static void race_startup(void)
 {
+	cairo_race_change_startup();
 	static const uint8_t reads[] = {ZEND_FETCH_STATIC_PROP_R, ZEND_FETCH_STATIC_PROP_IS,
 		ZEND_FETCH_STATIC_PROP_FUNC_ARG, ZEND_ISSET_ISEMPTY_STATIC_PROP};
 	static const uint8_t changes[] = {ZEND_FETCH_STATIC_PROP_W, ZEND_FETCH_STATIC_PROP_RW,

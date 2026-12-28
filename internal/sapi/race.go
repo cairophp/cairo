@@ -96,7 +96,7 @@ func (r *raceLog) first(property string) bool {
 //
 //export goRaceFound
 func goRaceFound(found *C.cairo_race_found) {
-	property := C.GoString(found.cls) + "::$" + C.GoString(found.property)
+	property := className(found) + "::$" + C.GoString(found.property)
 	if !races.first(property) {
 		return
 	}
@@ -113,6 +113,16 @@ func goRaceFound(found *C.cairo_race_found) {
 	}
 	core.Logger().Warn("race (stale write)", "property", property,
 		"read", first, "changed", between, "written", last, "hint", hint)
+}
+
+// className is the name of the property's class. All classes without one have
+// the same name, so where such a class is written belongs to it.
+func className(found *C.cairo_race_found) string {
+	name := C.GoString(found.cls)
+	if found.cls_file == nil {
+		return name
+	}
+	return name + "(" + C.GoString(found.cls_file) + ":" + strconv.Itoa(int(found.cls_line)) + ")"
 }
 
 // place is a line of the app's code, with the one that called its function.

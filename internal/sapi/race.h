@@ -25,6 +25,8 @@ enum {
 // are in the order they happened.
 typedef struct {
 	const char *cls, *property;
+	const char *cls_file;   // where a class with no name is; NULL for any other
+	uint32_t cls_line;
 	int kind;
 	bool nothing;   // the read of a CAIRO_RACE_STALE found no value yet
 	cairo_race_spot first, between, last;

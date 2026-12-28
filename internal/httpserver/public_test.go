@@ -26,6 +26,7 @@ func TestPublicFiles(t *testing.T) {
 	}
 	write("robots.txt", "robots")
 	write("build/app.css", "css")
+	write("docs/index.html", "a page")
 	write("index.php", "<?php source")
 	write("upload.PHP", "<?php source")
 	for _, name := range []string{"config.php.bak", "index.php~", "old.php5", "view.phtml", "db.inc", "tool.phar", "page.PHP.orig", "lib/x.php.save"} {
@@ -57,6 +58,8 @@ func TestPublicFiles(t *testing.T) {
 		{"POST", "/robots.txt", "app /robots.txt"},
 		{"GET", "/", "app /"},
 		{"GET", "/build", "app /build"},
+		{"GET", "/docs/index.html", "a page"}, // http.FileServer sends this on to /docs/
+		{"GET", "/docs/", "app /docs/"},
 		{"GET", "/missing.css", "app /missing.css"},
 		{"GET", "/index.php", "app /index.php"},
 		{"GET", "/upload.PHP", "app /upload.PHP"},

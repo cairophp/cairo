@@ -113,6 +113,11 @@ type Engine struct {
 	counts counters     // what Stats reports of the threads' lives
 
 	outbox *os.File // what collect waits on; closed once the PHP threads have ended
+	// One goroutine at a time hands on what the threads queued: the
+	// collecting one, or a call's that looks for its own answer (look.go).
+	delivering sync.Mutex
+	looks      looks
+	queue      *uintptr // where the outbox's queue begins, in C's memory
 
 	bootDone   chan error
 	lifeMu     sync.Mutex // orders thread starts against Shutdown
@@ -337,6 +342,7 @@ func Start(opts Options) (_ *Engine, failed error) {
 	if e.outbox, err = openOutbox(); err != nil {
 		return nil, err
 	}
+	e.queue = outboxQueue()
 	go e.collect(e.outbox)
 	for _, t := range all {
 		e.threadsWG.Add(1)

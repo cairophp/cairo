@@ -43,10 +43,11 @@ type mailbox struct {
 	// slice): the thread has been to its loop meanwhile, and one request
 	// keeps it all the same (leastBusy). 0 for any other fiber.
 	kept atomic.Int64
-	// 1 when the thread gave Go an operation or an answer since it last
-	// came to its loop: a goroutine has to take that over, and the thread
-	// looks before it sleeps (look). Only the thread itself reads and
-	// writes it, in C and in its calls into Go.
+	// What the thread handed over since it last came to its loop: 1 when
+	// it gave Go an operation or an answer, which a goroutine has to take
+	// over, and C adds 2 for a job or its result for another PHP thread
+	// (loop.c). The thread then looks before it sleeps (look). Only the
+	// thread itself reads and writes it, in C and in its calls into Go.
 	handed int32
 	_      [4]byte // the thread's fields and the senders' share no cache line
 	// The events queued for the thread (queue.h), which C pushes for send.

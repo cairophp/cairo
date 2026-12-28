@@ -388,7 +388,8 @@ $rows = offload([Report::class, 'build'], $id);          // a static method
   or function must be loaded by `server.php`.
 - Pass small inputs (a path, an id), not megabytes.
 - An exception comes back as `Cairo\OffloadException` naming the original.
-- ~35 µs round trip: offload work of milliseconds. Do not offload waits
+- ~35 µs round trip for a lone job (a few µs each for short jobs that
+  follow one another): offload work of milliseconds. Do not offload waits
   (queries, HTTP): they already free the thread.
 - `offloadThreads()` defaults to one per core; more does not help. By
   default each runs `server.php` at its first job, which then waits for

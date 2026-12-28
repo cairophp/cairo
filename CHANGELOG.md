@@ -116,6 +116,15 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **`offload()` jobs that follow one another no longer pay two thread
+  wake-ups each.** A thread that sent a job, and an offload thread that sent
+  a result, looks for what comes back for a few microseconds before it
+  sleeps, as a thread already does for what it gave Go. Short jobs in a row
+  went from about 26 µs each to about 3, and a request that makes ten of
+  them is answered 1,920 to 3,110 times a second on one connection. A thread
+  whose jobs take longer than the look leaves most looks out, so jobs of
+  50 µs and more cost what they did.
+
 - **Cairo's own C code finds PHP's globals without a call.** PHP keeps its
   globals once for each thread, and every read of one in Cairo's C code
   (the scheduler, the waits, the channels, the hooks) was a call that asked

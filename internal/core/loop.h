@@ -20,7 +20,7 @@ typedef struct {
 	cairo_msg *next;  // the events it took and has not read yet, oldest first
 	int64_t fiber;    // when it last went on from one fiber to the next without a visit
 	int64_t kept;     // since when the fiber that runs computes, while it is one that gave way and went on; else 0
-	int32_t handed;   // 1 when the thread gave Go an operation or an answer since its last visit
+	int32_t handed;   // what the thread handed over since its last visit: 1 for Go (an operation, an answer), 2 for another PHP thread (a job, its result)
 	// What the thread writes at every visit and what senders write share no
 	// cache line, with each other or with another thread's mailbox.
 	char pad[4];
@@ -75,6 +75,13 @@ void cairo_loop_went_on(int64_t request, cairo_stretch stretch);
 // when requests are probed, Go learns how long the thread ran up to here,
 // before it learns of the answer.
 void cairo_loop_answered(int tid);
+
+// The calling PHP thread gave another PHP thread a job or a job's result
+// (offload.c): it looks before it sleeps for what comes back, the result or
+// the next job, unless such looks caught nothing lately. Two threads that
+// pass short jobs back and forth so stay awake for each other, where each
+// hand-over woke a thread that had just gone to sleep.
+void cairo_loop_handed_thread(void);
 
 // The calling PHP thread is about to resume a fiber that was ready
 // (cairo_run_ready()). When it has run another since it left its loop, it

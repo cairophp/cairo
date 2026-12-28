@@ -260,11 +260,11 @@ static int64_t mono_ns(void)
 }
 
 // look is what a thread does before it sleeps, when it gave Go an operation
-// or an answer on its way here: it watches its inbox for look_ns, and not
-// past wait, and returns how long it did. Sleeping at once costs two
-// wake-ups of threads where this costs none: Go takes over what it was
-// given, and the answer of a short operation is there before the thread
-// would have slept.
+// or an answer on its way here, or another PHP thread a job or its result:
+// it watches its inbox for look_ns, and not past wait, and returns how long
+// it did. Sleeping at once costs two wake-ups of threads where this costs
+// none: Go takes over what it was given, and the answer of a short
+// operation is there before the thread would have slept.
 static int64_t look(cairo_mailbox *box, int64_t wait)
 {
 	int64_t limit = wait < 0 || wait > look_ns ? look_ns : wait;
@@ -342,7 +342,7 @@ static void stretch_ran(int tid, int64_t ran, int64_t now)
 }
 
 // The thread is back at its loop at now, from a stretch of PHP unless it
-// only just started. Returns whether it handed Go something on its way.
+// only just started. Returns what it handed over on its way (HANDED_*).
 static int came_back(cairo_mailbox *box, int tid, int64_t now)
 {
 	__atomic_store_n(&box->kept, 0, __ATOMIC_RELAXED);
@@ -432,10 +432,78 @@ void cairo_loop_went_on(int64_t request, cairo_stretch s)
 	}
 }
 
+// What the thread handed over since its last visit (handed in its mailbox).
+// Go writes 1 there itself (submit).
+#define HANDED_GO 1       // an operation or an answer for Go
+#define HANDED_THREAD 2   // a job, or a job's result, for another PHP thread
+
+// The looks for what another PHP thread sends back that caught nothing in a
+// row, and how many of the next ones the thread leaves out for it. Go takes
+// over what it is given within the look, whatever the operation; a job's
+// result comes when the job is done, and a thread whose jobs take longer
+// than the look would burn the look before every sleep (jobs of 50 µs: 5 to
+// 12% more CPU). So a look that caught nothing leaves the next one out,
+// then two, up to 16, and one that caught something looks again next time:
+// a thread of long jobs looks for one hand-over in 17.
+#define LOOKS_LEFT_OUT_AT_MOST 16
+static __thread uint8_t missed, left_out;
+
+// The tests' binary defines it (test/probe/look.go) to count, for the
+// calling thread, the looks that were left out (0), caught nothing (1) and
+// caught something (2); no other binary has it.
+extern void cairo_look_test_seen(int what) __attribute__((weak));
+
+static void seen(int what)
+{
+	if (UNEXPECTED(cairo_look_test_seen != NULL)) {
+		cairo_look_test_seen(what);
+	}
+}
+
+void cairo_loop_handed_thread(void)
+{
+	int tid = cairo_thread_id();
+	if (tid >= 0) {
+		boxes[tid].handed |= HANDED_THREAD;
+	}
+}
+
+// Whether the thread looks before it sleeps, for what it handed over.
+static bool looks(int handed)
+{
+	if (handed & HANDED_GO) {
+		return true;
+	}
+	if (left_out > 0) {
+		left_out--;
+		seen(0);
+		return false;
+	}
+	return true;
+}
+
+// The look that looks() allowed is over.
+static void looked(int handed, bool caught)
+{
+	if (handed & HANDED_GO) {
+		return;
+	}
+	seen(caught ? 2 : 1);
+	if (caught) {
+		missed = 0;
+		return;
+	}
+	missed = missed == 0 ? 1 : missed * 2;
+	if (missed > LOOKS_LEFT_OUT_AT_MOST) {
+		missed = LOOKS_LEFT_OUT_AT_MOST;
+	}
+	left_out = missed;
+}
+
 void cairo_loop_answered(int tid)
 {
 	cairo_mailbox *box = &boxes[tid];
-	box->handed = 1;
+	box->handed |= HANDED_GO;
 	if (box->since != 0 && __atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
 		int64_t now = mono_ns();
 		stretch_ran(tid, now - box->since, now);
@@ -458,13 +526,14 @@ static int sockets_ready(cairo_mailbox *box, int64_t wait)
 static cairo_msg *next_msg(cairo_mailbox *box, int64_t wait, int handed, int64_t *now)
 {
 	cairo_msg *m = take(box);
-	if (m == NULL && wait != 0 && handed) {
+	if (m == NULL && wait != 0 && handed && look_ns > 0 && looks(handed)) {
 		int64_t spent = look(box, wait);
 		*now += spent;
 		if (wait > 0) {
 			wait = wait > spent ? wait - spent : 0;
 		}
 		m = take(box);
+		looked(handed, m != NULL);
 	}
 	if (m == NULL && wait != 0) {
 		m = nap(box, wait);

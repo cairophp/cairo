@@ -85,6 +85,25 @@ change the PHP API; patch versions do not.
   not run, and the next call tries again. With `Once::named()` the value
   is the server's: one thread computes it and every thread has a copy.
 
+- **`defer()`: a call that runs when its function ends, as in Go.**
+  `Cairo\defer($fn, ...$args)` runs `$fn` when the function that it is
+  written in ends: after a return, after an exception, and also where the
+  request is stopped at its deadline, where PHP runs no `finally`.
+
+  ```php
+  $lock->lock();
+  defer($lock->unlock(...));
+  ```
+
+  The last deferred runs first, the arguments are taken at the `defer()`,
+  and every deferred call runs whatever became of the others. A function,
+  a method, a closure, an arrow function and a generator each have their
+  own. PHP's compiler gives the function a hidden variable for its calls,
+  so a function that defers nothing pays nothing. In a script outside
+  every function the call runs when the script is over. It works in every
+  mode, in a folder's scripts and under `cairo php`. `examples/defer` has
+  a report that locks, writes and cleans up.
+
 - **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
   tasks of a thread.** The tasks of a thread run one at a time and change
   places at a wait, so a lock is for a step that waits in the middle: read

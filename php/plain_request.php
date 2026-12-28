@@ -18,6 +18,7 @@ namespace Cairo\Internal {
     require_once __DIR__ . '/async.php';
     require_once __DIR__ . '/channel.php';
     require_once __DIR__ . '/offload.php';
+    require_once __DIR__ . '/defer.php';
     // Under `cairo php` the whole runtime is loaded before this file, and its
     // files are gone from the disk once the script begins: a class that is
     // looked for and not there (a package's own, in the Cairo namespace)

@@ -128,9 +128,10 @@ $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
 - `Mutex`: `lock()`, `tryLock()`, `unlock()`, `with($fn)`. `Semaphore($n)`:
   `acquire($k = 1)`, `tryAcquire($k)`, `release($k)`, `with($fn, $k)`,
   `available()`. Waits are served in the order they came.
-- **Prefer `with()`.** A request stopped at its deadline runs no `finally`,
-  and `with()` still gives the lock back. A task that ends with a lock has
-  it unlocked for it, with a line in the log: treat that line as a bug.
+- **Prefer `with()`, or `defer($lock->unlock(...))` right after `lock()`.**
+  A request stopped at its deadline runs no `finally`, and both still give
+  the lock back. A task that ends with a lock has it unlocked for it, with
+  a line in the log: treat that line as a bug.
 - A wait for a lock ends with its context (the request's deadline, a
   failed task). For a shorter limit:
   `$ctx->withTimeout(0.2)->run(fn () => $lock->lock())` throws
@@ -328,6 +329,42 @@ check. A client that leaves ends the request's waits at once with
 that connection** (the late answer would corrupt the next reader): open a
 new one. `PDO::rollBack()` needs no `withoutCancel()`: Cairo gives it 5 s
 itself.
+
+## defer(): cleanup next to what needs it
+
+As in Go: `$fn` runs when the function that the call is **written in** ends,
+by a return, by an exception, and also when the request is stopped at its
+deadline, where PHP runs no `finally`.
+
+```php
+use function Cairo\defer;
+
+function export(string $path): int
+{
+    $lock->lock();
+    defer($lock->unlock(...));
+
+    $file = fopen($path, 'w');
+    defer(fclose(...), $file);              // arguments are taken now
+    // ...
+    return $rows;                           // fclose() runs, then unlock()
+}
+```
+
+- The last deferred runs first, and all of them run even when one throws.
+  What one throws leaves the function. None can change the return value.
+- A closure has its own: a `defer()` inside `$lock->with(fn () => ...)` or a
+  task runs when that closure ends, not the function around it. In a loop,
+  all of them run when the function ends, not the turn: put the body in a
+  function to clean up at each turn.
+- Pass a method as a closure, `$this->close(...)`: `[$this, 'close']` is
+  refused for a private one.
+- After the deadline a cleanup that waits (a remote lock, a rollback of your
+  own) needs `defer(fn () => $ctx->withoutCancel(2)->run(...))`, and each
+  function has about 50 ms for work that does not wait.
+- Call it by its name. `$f = 'Cairo\defer'; $f(...)` and `defer(...)` as a
+  closure throw a `LogicException`, as does `defer()` in `server.php` outside
+  every function. Work after the response is `Context::defer()`.
 
 ## Request state
 

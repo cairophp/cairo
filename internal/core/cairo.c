@@ -36,6 +36,7 @@
 #include "channel.h"
 #include "classic.h"
 #include "cserve.h"
+#include "defer.h"
 #include "module.h"
 #include "extension.h"
 #include "extra_modules.h"
@@ -270,6 +271,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_hold_calls, arginfo_cairo_none)
 	PHP_FE(cairo_run_script, arginfo_cairo_run_script)
 	PHP_FE(cairo_log, arginfo_cairo_log)
+	PHP_FE(cairo_run_deferred, arginfo_cairo_run_deferred)
 	PHP_FE(cairo_see_new_code, arginfo_cairo_none)
 	PHP_FE(cairo_respond, arginfo_cairo_respond)
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
@@ -564,6 +566,16 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 	}
 }
 
+bool cairo_unwinding(void)
+{
+	cairo_fiber_state *st = cairo_owner_state();
+	if (st == NULL || !st->unwound) {
+		return false;
+	}
+	st->stopped = cairo_monotonic();
+	return true;
+}
+
 static void cairo_on_interrupt(zend_execute_data *execute_data)
 {
 	cairo_switch_fatal();
@@ -660,6 +672,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_fibers_startup();
 	cairo_channel_startup();
 	cairo_semaphore_startup();
+	cairo_defer_startup();
 	cairo_runtime_files_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;

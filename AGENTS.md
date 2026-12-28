@@ -230,7 +230,7 @@ docker run -d --name cairo-pg -e POSTGRES_USER=cairo -e POSTGRES_PASSWORD=cairo 
 CAIRO_TEST_BIN=$PWD/dist/cairo CAIRO_TEST_STATIC=1 \
 CAIRO_TEST_MYSQL='mysql:host=127.0.0.1;port=3306' CAIRO_TEST_MYSQL_USER=root CAIRO_TEST_MYSQL_PASSWORD=cairo \
 CAIRO_TEST_PGSQL='pgsql:host=127.0.0.1;port=5432;dbname=cairo' CAIRO_TEST_PGSQL_USER=cairo CAIRO_TEST_PGSQL_PASSWORD=cairo \
-go test ./test ./codegen ./config ./internal/middleware ./internal/spec ./internal/wire -count=1
+go test ./test ./codegen ./config ./internal/middleware ./internal/spec ./internal/wire -count=1 -timeout 20m
 ```
 
 `make static` builds from the working tree at the moment Docker copies it.

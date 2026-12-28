@@ -29,9 +29,11 @@ export CGO_LDFLAGS = -L$(PHP_PREFIX)/lib -Wl,-rpath,$(PHP_PREFIX)/lib $(KEPT_EXP
 build:
 	go build -tags "$(TAGS)" -ldflags "-X main.version=$(VERSION)" -o bin/cairo ./cmd/cairo
 
+# The end-to-end tests run one after another and take about ten minutes on a
+# CI machine, which is where Go ends a test binary by default.
 test:
 	go vet -tags "$(TAGS)" ./...
-	go test -tags "$(TAGS)" ./... -count=1 -v
+	go test -tags "$(TAGS)" ./... -count=1 -timeout 20m -v
 
 # The Go modules with a known vulnerability (vuln.go.dev) that Cairo's code
 # reaches. CI runs it; a finding there means a module needs its fixed version.

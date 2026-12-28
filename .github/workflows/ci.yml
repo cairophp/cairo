@@ -27,6 +27,10 @@ env:
   # so its servers run code that moved onto huge pages, whatever the runner's
   # kernel does with a file that was just written (test/e2e_test.go).
   CAIRO_TEST_MOVED_CODE: "1"
+  # The end-to-end tests run one after another, because many of them measure
+  # time, and take about ten minutes here, which is where Go ends a test
+  # binary by default. The native job has the same limit from the Makefile.
+  SUITE_TIMEOUT: 20m
 
 # What every job needs is to read the code; a job that needs more says so.
 permissions:
@@ -480,7 +484,7 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -v
+        run: go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
 
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,
@@ -610,7 +614,7 @@ jobs:
           CAIRO_TEST_PGSQL: "pgsql:host=127.0.0.1;port=5432;dbname=cairo"
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
-        run: go test ./test -count=1 -v
+        run: go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
       # The builder of this PHP (its stage builder, from the layers above),
       # and the binary of test/testdata/ext/cairo.lock built by it the way
       # the cairo CLI builds one: one of PHP's own extensions, a PECL
@@ -764,7 +768,7 @@ jobs:
           PART: "^Test(HTTPRouteAnswersFromPHP|OneThreadServesThousand|OffloadKeeps|Hooked|PDOPgsql|GRPCUnaryFromPHP|TLSThroughGo|StaticBinary|StaticMemmove|PHPBuildHas|Classic|Isolated|Plain|Reload|TimeSlice|NonBlocking|SharedPhpredis|PHPCLI|World|ServerCode|Opcache|Transaction)"
         run: |
           if [ -n "$WHOLE" ]; then
-            go test ./test -count=1 -v
+            go test ./test -count=1 -timeout "$SUITE_TIMEOUT" -v
           else
             go test ./test -count=1 -v -run "$PART"
           fi

@@ -462,6 +462,14 @@ change the PHP API; patch versions do not.
   large as it says, so what still runs until the PHP request has ended (a
   shutdown function that loads a class, the end of the request's fibers)
   adds to it as before.
+- **A value from Go that does not fit in a PHP thread's memory leaves
+  nothing behind.** A long answer of a Go operation, and a message that a
+  WebSocket's client sent, are copied into C memory first, and PHP makes
+  its value from that copy. Where the value passed PHP's hard memory limit,
+  the fatal error that ends the thread skipped the copy's release, so the
+  process kept its size, outside every limit, each time. It is released
+  before the error goes on.
+
 - **A fatal error at a fiber switch is raised in the code that the switch
   goes to.** What a thread does as it switches between two fibers can fail
   where it takes memory at the hard memory limit: a world's values that

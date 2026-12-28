@@ -34,7 +34,7 @@ if (!class_exists('HashChain')) {
             for ($i = 0; $i < $this->rounds; $i++) {
                 $h = hash('sha256', $h);
             }
-            return ['hash' => $h, 'thread_mode' => json_decode(cairo_info(), true)['mode']];
+            return ['hash' => $h, 'thread_mode' => cairo_info()['mode']];
         }
     }
 

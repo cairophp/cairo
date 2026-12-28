@@ -69,8 +69,8 @@
 #include "_cgo_export.h"
 #include "own.h"
 
-// unsafe: each returns C memory for its caller to free: goCairoInfo a
-// C.CString(), goCairoSpec one or NULL for a declaration that was taken
+// unsafe: each returns C memory for its caller to free: goCairoInfo its
+// bytes, goCairoSpec a C.CString() or NULL for a declaration that was taken
 // (engine.go), goCall an answer that did not fit the caller's room, or NULL
 // (goops.go).
 MAKES_LIBC(goCairoInfo);
@@ -110,13 +110,25 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_respond, 0, 0, 2)
 	ZEND_ARG_INFO(0, body)
 ZEND_END_ARG_INFO()
 
-// cairo_info(): string (JSON: mode, server file, thread id)
+// cairo_info(): array (mode, server file, thread id). In internal/wire's
+// form, as everything that Go tells a thread: a path is bytes, which JSON
+// has no way to carry where they are not UTF-8.
 PHP_FUNCTION(cairo_info)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	OWN_LIBC(char, s);
-	libc_new(s, goCairoInfo, cairo_tid);
-	RETVAL_STRING(libc_of(s));
+	int n = 0, ok;
+	{
+		OWN_LIBC(char, s);
+		libc_new(s, goCairoInfo, cairo_tid, &n);
+		ok = cairo_wire_decode_held(libc_of(s), (size_t)n, return_value);
+	}
+	if (ok == CAIRO_WIRE_FATAL) {
+		zend_bailout();
+	}
+	if (ok == FAILURE) {
+		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
+		RETURN_THROWS();
+	}
 }
 
 // cairo_spec(string $json): void. Declare phase: records the spec.

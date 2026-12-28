@@ -25,7 +25,7 @@ namespace Cairo\Internal {
     {
         // Go names the files of the extensions (RegisterPHP in internal/core):
         // those to load at start, and the classes whose first use loads the others.
-        $info = json_decode(\cairo_info(), true, 512, JSON_THROW_ON_ERROR);
+        $info = \cairo_info();
         Runtime::$config = $info['config'] ?? null;
         $onUse = autoload($info);
         if ($info['mode'] === 'cli') {

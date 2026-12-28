@@ -19,7 +19,7 @@ array_unique	internal/core/php/runtime.php
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
 array_values	Cairo\Cache, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket
 array_walk_recursive	Cairo\Internal\Form
-base64_decode	Cairo\Internal\Scripts
+base64_decode	Cairo\Internal\Superglobals
 basename	Cairo\Http\Server, Cairo\Internal\Plain
 cairo_atomic	Cairo\Sync\Atomic
 cairo_cgi_env	Cairo\Internal\Scripts
@@ -111,7 +111,7 @@ cairo_ws_send	Cairo\Http\WebSocket
 cairo_ws_take	Cairo\Http\WebSocket
 class_exists	Cairo\Http\Adapter, Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, Cairo\Pool, internal/core/php/loader.php
 constant	Cairo\Internal\GrpcAnswer
-count	Cairo\App, Cairo\Internal\Deadlock, Cairo\Internal\Hooks, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Scripts, Cairo\Internal\Superglobals, Cairo\Pool, Cairo\Sync\Map
+count	Cairo\App, Cairo\Internal\Deadlock, Cairo\Internal\Hooks, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Superglobals, Cairo\Pool, Cairo\Sync\Map
 ddtrace\active_span	Cairo\Internal\Datadog
 ddtrace\active_stack	Cairo\Internal\Datadog
 ddtrace\consume_distributed_tracing_headers	Cairo\Internal\Datadog
@@ -122,7 +122,7 @@ ddtrace\switch_stack	Cairo\Internal\Datadog
 debug_backtrace	Cairo\Configured, internal/core/php/defer.php, php/blocking.php
 defined	Cairo\Internal\GrpcAnswer
 dirname	Cairo\Internal\Deadlock, Cairo\Internal\Declares, Cairo\Internal\Leaks, Cairo\Internal\Plain, Cairo\Internal\Runtime
-explode	Cairo\Internal\Datadog, Cairo\Internal\HttpOutput, Cairo\Internal\NonBlocking, Cairo\Internal\OffloadWorker, Cairo\Internal\Scripts, Cairo\Internal\Superglobals
+explode	Cairo\Internal\Datadog, Cairo\Internal\HttpOutput, Cairo\Internal\NonBlocking, Cairo\Internal\OffloadWorker, Cairo\Internal\Superglobals
 extension_loaded	Cairo\Internal\NonBlocking, php/datadog.php
 file_get_contents	Cairo\Http\UploadedFile, Cairo\Internal\Declares
 file_put_contents	internal/core/php/runtime.php
@@ -145,7 +145,7 @@ in_array	Cairo\Configured, Cairo\Http\WebSocket
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server
 ip2long	Cairo\Internal\Hooks
-is_array	Cairo\Grpc\Client, Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream, Cairo\Grpc\Stream, Cairo\Http\WebSocket, Cairo\Internal\Form, Cairo\Internal\HandlerAnswer, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Shared, Cairo\Internal\SharedChannel, Cairo\Internal\SharedLocks, Cairo\Net\Net, Cairo\Sync\Map
+is_array	Cairo\Grpc\Client, Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream, Cairo\Grpc\Stream, Cairo\Http\WebSocket, Cairo\Internal\HandlerAnswer, Cairo\Internal\Leaks, Cairo\Internal\Scheduler, Cairo\Internal\Shared, Cairo\Internal\SharedChannel, Cairo\Internal\SharedLocks, Cairo\Net\Net, Cairo\Sync\Map
 is_bool	Cairo\Sync\Atomic
 is_callable	internal/core/php/offload.php
 is_dir	Cairo\Http\Server, Cairo\Internal\Plain
@@ -181,16 +181,17 @@ str_ends_with	Cairo\Internal\Declares
 str_replace	Cairo\Internal\Superglobals
 str_starts_with	Cairo\Internal\Form, Cairo\Internal\PlainRequest, Cairo\Internal\Superglobals
 strcasecmp	Cairo\Http\Request, Cairo\Http\Server, Cairo\Internal\Form
-strlen	Cairo\App, Cairo\Http\WebSocket, Cairo\Internal\Datadog, Cairo\Internal\Leaks, Cairo\Net\Conn
-strncasecmp	Cairo\Internal\Scripts
+strlen	Cairo\App, Cairo\Http\WebSocket, Cairo\Internal\Datadog, Cairo\Internal\Form, Cairo\Internal\Leaks, Cairo\Net\Conn
+strncasecmp	Cairo\Internal\Superglobals
 strpbrk	Cairo\Http\Events
-strpos	Cairo\Internal\Form, Cairo\Internal\Superglobals, Cairo\Native
+strpos	Cairo\Internal\Superglobals, Cairo\Native
 strrpos	Cairo\Internal\Superglobals
+strstr	Cairo\Internal\Form
 strtolower	Cairo\App, Cairo\Grpc\Client, Cairo\Http\Server, Cairo\Internal\Form
 strtoupper	Cairo\AppLimits, Cairo\Http\Server, Cairo\Internal\Superglobals
 strtr	Cairo\Http\Events
 strval	Cairo\Grpc\Client, Cairo\Http\Request, Cairo\Http\Stream, Cairo\Http\Topic
-substr	Cairo\Http\Adapter, Cairo\Http\Server, Cairo\Internal\Datadog, Cairo\Internal\Form, Cairo\Internal\Leaks, Cairo\Internal\Scripts, Cairo\Internal\Superglobals, Cairo\Native
+substr	Cairo\Http\Adapter, Cairo\Http\Server, Cairo\Internal\Datadog, Cairo\Internal\Form, Cairo\Internal\Leaks, Cairo\Internal\Superglobals, Cairo\Native
 time	Cairo\Internal\Superglobals
 time_nanosleep	internal/core/php/async.php
 trim	Cairo\Http\Server, Cairo\Internal\Declares, Cairo\Internal\HttpOutput, Cairo\Internal\Superglobals

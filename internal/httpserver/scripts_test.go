@@ -40,7 +40,8 @@ func TestScriptsFind(t *testing.T) {
 		{path: "/", name: "/index.php"},
 		{path: "/page.php", name: "/page.php"},
 		{path: "/page.php/a/b", name: "/page.php", pathInfo: "/a/b"},
-		{path: "/page.php/", name: "/page.php"},
+		{path: "/page.php/a/b/", name: "/page.php", pathInfo: "/a/b/"}, // the slash is the client's
+		{path: "/page.php/", name: "/page.php", pathInfo: "/"},
 		{path: "/noindex/page.PHP", name: "/noindex/page.PHP"},
 		{path: "/sub/", name: "/sub/index.php"},
 		{path: "/sub", redirect: "sub"},

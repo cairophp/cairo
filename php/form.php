@@ -33,43 +33,31 @@ namespace Cairo\Internal {
         /**
          * PHP's $_FILES layout: "doc" gives $_FILES['doc']['name'], "docs[]"
          * gives $_FILES['docs']['name'][0], "a[b]" gives $_FILES['a']['name']['b'].
-         * A field's name is the client's: every byte of it is encoded, so
-         * that none is a separator to parse_str(), which then reads the
-         * brackets by PHP's own rules and to PHP's own depth.
          */
         public static function superglobal(array $files): array
         {
-            $pairs = [];
-            foreach ($files as $f) {
-                $field = (string) $f['field'];
-                $i = strpos($field, '[');
-                $base = $i === false ? $field : substr($field, 0, $i);
-                $rest = $i === false ? '' : substr($field, $i);
-                if ($base === '') {
-                    continue;
+            $out = [];
+            // One key at a time: parse_str() reads max_input_vars values at
+            // most, and a file has six.
+            foreach (['name', 'full_path', 'type', 'tmp_name', 'error', 'size'] as $key) {
+                $values = [];
+                foreach ($files as $f) {
+                    $base = strstr($f['field'] . '[', '[', true);
+                    $values[] = [$base . '[' . $key . ']' . substr($f['field'], \strlen($base)), $f[$key]];
                 }
-                foreach (['name', 'full_path', 'type', 'tmp_name', 'error', 'size'] as $key) {
-                    $pairs[] = urlencode($base) . '[' . $key . ']' . urlencode($rest) . '=' . urlencode((string) $f[$key]);
-                }
-            }
-            parse_str(implode('&', $pairs), $out);
-            foreach ($out as &$entry) {
-                foreach (['error', 'size'] as $key) {
-                    if (is_array($entry[$key] ?? null)) {
-                        array_walk_recursive($entry[$key], static function (&$v): void { $v = (int) $v; });
-                    } elseif (isset($entry[$key])) {
-                        $entry[$key] = (int) $entry[$key];
-                    }
+                foreach (self::tree($values) as $name => $entry) {
+                    $out[$name][$key] = $entry[$key];
                 }
             }
-            unset($entry);
             return $out;
         }
 
         /**
          * $values by their form fields, as PHP nests them: "doc" gives
-         * ['doc' => $value], "docs[]" gives ['docs' => [$value]]. PHP reads
-         * the names, so a client nests no deeper than it lets a form.
+         * ['doc' => $value], "docs[]" gives ['docs' => [$value]]. A name is
+         * the client's: every byte of it is encoded, so that none is a
+         * separator to parse_str(), which then reads the brackets by PHP's
+         * own rules and to PHP's own depth.
          * @param list<array{string, mixed}> $values each a field and its value
          * @return array<int|string, mixed>
          */

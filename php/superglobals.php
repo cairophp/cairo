@@ -75,10 +75,16 @@ namespace Cairo\Internal {
                 'PATH_INFO' => $event['path'],
                 'QUERY_STRING' => (string) ($event['query'] ?? ''),
                 'SERVER_PROTOCOL' => (string) ($event['proto'] ?? 'HTTP/1.1'),
-                'HTTPS' => !empty($event['tls']) ? 'on' : '',
                 'REQUEST_TIME_FLOAT' => microtime(true),
                 'REQUEST_TIME' => time(),
             ];
+            // Not there for plain HTTP, as under PHP-FPM: isset() is how much
+            // code asks for it.
+            if (!empty($event['tls'])) {
+                $server['HTTPS'] = 'on';
+            }
+            // A server on a Unix socket has no port of its own.
+            $server['SERVER_PORT'] = (string) ($event['port'] ?? (!empty($event['tls']) ? 443 : 80));
             [$host, $port] = self::split((string) ($event['remote'] ?? ''));
             $server['REMOTE_ADDR'] = $host;
             $server['REMOTE_PORT'] = $port;
@@ -106,9 +112,23 @@ namespace Cairo\Internal {
                 'get' => $get,
                 'post' => Form::fields($event),
                 'cookies' => $cookies,
-                'server' => $server,
+                'server' => $server + self::authorization($server['HTTP_AUTHORIZATION'] ?? ''),
                 'files' => Form::superglobal($event['files'] ?? []),
             ];
+        }
+
+        /**
+         * The credentials of an Authorization header, as PHP's own SAPIs
+         * give them (php_handle_auth_data()).
+         * @return array<string, string>
+         */
+        private static function authorization(string $header): array
+        {
+            if (strncasecmp($header, 'Basic ', 6) === 0) {
+                $pair = explode(':', (string) base64_decode(substr($header, 6)), 2);
+                return count($pair) === 2 ? ['PHP_AUTH_USER' => $pair[0], 'PHP_AUTH_PW' => $pair[1]] : [];
+            }
+            return strncasecmp($header, 'Digest ', 7) === 0 ? ['PHP_AUTH_DIGEST' => substr($header, 7)] : [];
         }
 
         /** A Host header without its port. An IPv6 address keeps its brackets. */

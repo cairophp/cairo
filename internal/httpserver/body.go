@@ -66,6 +66,8 @@ type intake struct {
 	bodies  bodies
 	wait    time.Duration // for a body to arrive; 0: the server's read timeout bounds it
 	uploads uploadDir
+
+	stopping stopping // whether the server is
 }
 
 func newIntake(in Inputs, maxBodies int64, readTimeout float64) *intake {

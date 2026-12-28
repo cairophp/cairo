@@ -60,9 +60,7 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 		IdleTimeout:       wire.Seconds(decl.IdleTimeout),
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	srv.RegisterOnShutdown(stopStreams)
-	srv.RegisterOnShutdown(stopSockets)
-	srv.RegisterOnShutdown(stopTopics)
+	srv.RegisterOnShutdown(in.stopping.begin)
 	var secure *servertls.TLS
 	if decl.TLS != nil {
 		if secure, err = servertls.New(*decl.TLS, log); err != nil {
@@ -213,6 +211,7 @@ type event struct {
 	req    *http.Request // what a WebSocket's handshake reads (websocket.go)
 	stall  time.Duration // how long one write may take: the server's write timeout, or defaultStall
 	upload *bodyStream   // the request's body, when PHP reads it in pieces (bodystream.go)
+	stops  *stopping     // whether the server is stopping (stopping.go)
 
 	route   int
 	name    string // "GET /users/{id}", for logs
@@ -252,10 +251,10 @@ func (ev *event) release() {
 	}
 }
 
-// AppendWire encodes the request for PHP; the body goes as raw bytes.
 // RouteName is the route's method and pattern, for the slow request log.
 func (ev *event) RouteName() string { return ev.name }
 
+// AppendWire encodes the request for PHP; the body goes as raw bytes.
 func (ev *event) AppendWire(b []byte, id int64, deadline int64) []byte {
 	n := 13
 	if deadline > 0 {
@@ -401,7 +400,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		if ev == nil {
 			return // not a request of the cache's: those have no body to refuse
 		}
-		ev.name, ev.stall = name, srv.stall
+		ev.name, ev.stall, ev.stops = name, srv.stall, &srv.intake.stopping
 		defer ev.release()
 		if !cached {
 			resp, err := callPHP(ev, php, ev)

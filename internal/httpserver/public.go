@@ -49,7 +49,26 @@ func (c *confined) serve(w http.ResponseWriter, r *http.Request, index bool) boo
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
+	if !index && strings.HasSuffix(r.URL.Path, "/index.html") {
+		return c.page(w, r, name)
+	}
 	c.files.ServeHTTP(w, r)
+	return true
+}
+
+// page serves an index.html at its own path. http.FileServer sends that
+// path on to the directory's, which only a server of indexes answers.
+func (c *confined) page(w http.ResponseWriter, r *http.Request, name string) bool {
+	f, err := c.root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 	return true
 }
 

@@ -148,6 +148,18 @@ change the PHP API; patch versions do not.
   switched to from the loop as before. A round trip between two fibers
   over a channel is another fifth faster (4,655 instructions to 3,642).
 
+- **A wait keeps less of its request in the thread's tables.** A thread
+  finds the waits of a request by a list that now stays for the request's
+  next wait, where each wait added a place to a table and deleted it, the
+  timer of a wait that ended early goes with it when it is the newest, and
+  a wait under a deadline asks whether the deadline is past of the time its
+  fiber got the thread, not of the clock. A round trip between two fibers
+  on a channel runs 3,285 instructions where it ran 3,590 (about 280 ns
+  for 300), and one in a request with a deadline 3,471 for 3,755 (about
+  290 ns for 360). A fiber that computed past its deadline and then waits
+  gets the deadline's exception from the thread's next turn, a moment
+  later than before.
+
 - **A sleep costs a third of what it did.** `Cairo\sleep()`, and PHP's own
   `sleep()` and `usleep()` in a fiber, asked the fiber's context in PHP
   for its request, whether it had ended and its deadline before the C

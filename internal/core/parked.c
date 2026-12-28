@@ -1,7 +1,6 @@
 // The fibers that wait on their PHP thread, and their timers. See parked.h.
 
 #include <stdint.h>
-#include <time.h>
 
 #include <php.h>
 #include <zend_fibers.h>
@@ -15,9 +14,25 @@
 // cairo_park(), and is listed in the tables below from before the fiber
 // suspends until the wait is woken or, when something else resumed the
 // fiber, until cairo_park() returns: nothing points to it after that.
+struct parked;
+
+// The waits of one request, for those who end them with its context
+// (cairo_parked_under()). It is in the request's memory, at one address for
+// as long as the thread knows the request, so a wait finds its request's
+// list with no lookup, and it stays when the last wait has left: the next
+// wait of the request, which most often follows, finds it there. With one
+// table entry for each request that was made when its first wait began and
+// removed with its last, a fiber that waits alone paid two changes of a
+// hash table a wait.
+typedef struct group {
+	zend_long request;
+	struct parked *first;
+} group;
+
 typedef struct parked {
 	zend_long id;
 	zend_long request;
+	group *of;                    // its request's waits, once it is listed
 	zend_fiber *fiber;            // which the function that parks it holds, in an owner
 	zend_object *context;         // what it waits under; the fiber's own frame holds it
 	int64_t at;                   // when its time is up, on the monotonic clock; INT64_MAX: never
@@ -36,18 +51,13 @@ typedef struct {
 // timers left behind count against its memory limits.
 REQUEST_FLAG(tables);                // the two below are initialized
 static __thread HashTable waits;     // wait id => its parked
-static __thread HashTable requests;  // request id => the request's first parked
+static __thread HashTable requests;  // request id => its group, which the table owns
+REQUEST_PTR(group *, recent);        // the group of the wait that began last
+REQUEST_PTR(uint32_t, vacant);       // groups that no wait is in
 REQUEST_LIST(timer, timers);         // a heap, the first one due on top
 REQUEST_PTR(uint32_t, timed);        // listed waits that have a timer: the other timers are of waits that ended early
 REQUEST_PTR(parked *, behind);       // the waits of the fibers that gave way, the first of them first
 REQUEST_PTR(parked *, last_behind);
-
-static int64_t mono_ns(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
-}
 
 // Waits whose time is up at the same moment wake in the order they began.
 static bool sooner(timer a, timer b)
@@ -125,29 +135,57 @@ static void add_timer(int64_t at, zend_long id)
 	*hole = t;
 }
 
-// The place of a request's first wait, made when the request has none: the
-// other thing that can fail for lack of memory, and empty until list()
-// writes it.
-static zval *place_of(zend_long request)
+// The groups that no wait is in go once they are most of the groups: their
+// requests are over, or wait no more.
+static void drop_vacant(void)
 {
-	zval *place = zend_hash_index_find(&requests, (zend_ulong)request);
-	if (place == NULL) {
-		zval none;
-		ZVAL_PTR(&none, NULL);
-		place = zend_hash_index_add_new(&requests, (zend_ulong)request, &none);
+	zend_ulong request;
+	group *g;
+	EACH_NUM_PTR(&requests, request, g) {
+		if (g->first == NULL) {
+			zend_hash_index_del(&requests, request);
+			mem_drop(g);
+		}
 	}
-	return place;
+	vacant = 0;
+	recent = NULL;
+}
+
+// The group of a request, made when the thread knows none for it: the other
+// thing that can fail for lack of memory, and empty until list() writes it.
+static group *group_of(zend_long request)
+{
+	if (recent != NULL && recent->request == request) {
+		return recent;
+	}
+	group *g = zend_hash_index_find_ptr(&requests, (zend_ulong)request);
+	if (g == NULL) {
+		if (vacant > 64 && vacant > zend_hash_num_elements(&requests) / 2) {
+			drop_vacant();
+		}
+		OWN_MEM(group, made);
+		mem_new_zeroed(made, 1);
+		g = mem_give(made);  // the table's, from the next line on
+		g->request = request;
+		zend_hash_index_add_new_ptr(&requests, (zend_ulong)request, g);
+		vacant++;
+	}
+	recent = g;
+	return g;
 }
 
 // Writes p into the lists, with room made for it: nothing here can fail.
-static void list(parked *p, zval *place)
+static void list(parked *p, group *g)
 {
-	parked *first = Z_PTR_P(place);
+	parked *first = g->first;
+	p->of = g;
 	p->next = first;
 	if (first != NULL) {
 		first->prev = p;
+	} else {
+		vacant--;
 	}
-	ZVAL_PTR(place, p);
+	g->first = p;
 	p->listed = true;
 	if (p->at != INT64_MAX) {
 		timed++;
@@ -172,13 +210,20 @@ static void unlist(parked *p)
 	}
 	if (p->prev != NULL) {
 		p->prev->next = p->next;
-	} else if (p->next != NULL) {
-		zend_hash_index_update_ptr(&requests, (zend_ulong)p->request, p->next);
-	} else {
-		zend_hash_index_del(&requests, (zend_ulong)p->request);
+	} else if ((p->of->first = p->next) == NULL) {
+		vacant++;
 	}
 	if (p->at != INT64_MAX) {
 		timed--;
+		// Its timer goes with it where that costs nothing: the last of
+		// the heap's list is a leaf. It is the last when the waits under
+		// one deadline end in the order they began backwards, as those of
+		// one request most often do, and such a request then leaves no
+		// timer behind for drop_stale_timers().
+		uint32_t n = list_count(&timers);
+		if (n > 0 && list_at(&timers, n - 1).id == p->id) {
+			list_cut(&timers, n - 1);
+		}
 	}
 	if (p->behind) {
 		*(p->sooner != NULL ? &p->sooner->later : &behind) = p->later;
@@ -193,12 +238,18 @@ void cairo_parked_shutdown(void)
 	// waits are forgotten all the same: they were on stacks that are freed.
 	if (!CG(unclean_shutdown)) {
 		if (tables) {
+			group *g;
+			EACH_PTR(&requests, g) {
+				mem_drop(g);
+			}
 			table_end(&waits);
 			table_end(&requests);
 		}
 		list_drop(&timers);
 	}
 	request_forget(tables);
+	request_forget(recent);
+	request_forget(vacant);
 	request_forget(timers);
 	request_forget(timed);
 	request_forget(behind);
@@ -214,12 +265,11 @@ void cairo_parked_wake(zend_long id)
 	}
 }
 
-int64_t cairo_parked_tick(void)
+int64_t cairo_parked_tick(int64_t now)
 {
 	if (list_count(&timers) == 0) {
 		return -1;
 	}
-	int64_t now = mono_ns();
 	while (list_count(&timers) > 0 && list_at(&timers, 0).at <= now) {
 		zend_long id = list_at(&timers, 0).id;
 		timer last = list_pop(&timers);
@@ -265,15 +315,12 @@ static bool begin(parked *p)
 	if (p->at != INT64_MAX) {
 		room_for_timer();
 	}
-	zval *place = place_of(p->request);
+	group *g = group_of(p->request);
 	if (zend_hash_index_add_ptr(&waits, (zend_ulong)p->id, p) == NULL) {
-		if (Z_PTR_P(place) == NULL) {
-			zend_hash_index_del(&requests, (zend_ulong)p->request);
-		}
 		zend_throw_error(NULL, "cairo_park(): wait " ZEND_LONG_FMT " is taken", p->id);
 		return false;
 	}
-	list(p, place);
+	list(p, g);
 	return true;
 }
 
@@ -390,12 +437,12 @@ PHP_FUNCTION(cairo_parked_under)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
-	parked *p = tables ? zend_hash_index_find_ptr(&requests, (zend_ulong)request) : NULL;
-	if (p == NULL) {
+	const group *g = tables ? zend_hash_index_find_ptr(&requests, (zend_ulong)request) : NULL;
+	if (g == NULL || g->first == NULL) {
 		RETURN_EMPTY_ARRAY();
 	}
 	array_init(return_value);
-	for (; p != NULL; p = p->next) {
+	for (const parked *p = g->first; p != NULL; p = p->next) {
 		zval context;
 		ZVAL_OBJ_COPY(&context, p->context);
 		zend_hash_index_add_new(Z_ARRVAL_P(return_value), (zend_ulong)p->id, &context);

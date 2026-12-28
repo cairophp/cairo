@@ -14,9 +14,11 @@
 // thread has nothing else to run. The PHP functions are included once,
 // by cairo.c, for its function table.
 
-// Wakes the fibers of the calling thread whose time is up, and returns how
-// long until the next one's is, in nanoseconds; below 0 with no timer set.
-int64_t cairo_parked_tick(void);
+// Wakes the fibers of the calling thread whose time is up at now, a reading
+// of the monotonic clock, and returns how long until the next one's is, in
+// nanoseconds; below 0 with no timer set. The loop gives the reading that it
+// has taken for its own turn, so a turn reads the clock once for both.
+int64_t cairo_parked_tick(int64_t now);
 
 // What cairo_park() does, for a wait that begins in C: parks the running
 // fiber as wait id under context of request, until cairo_parked_wake(id) or

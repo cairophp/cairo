@@ -114,7 +114,8 @@ $http->maxBodies(512 << 20);                                  // bytes of bodies
 - Body and form limits are `php.ini`'s, read once at start:
   `post_max_size` (8M), `upload_max_filesize` (2M), `max_file_uploads`,
   `max_input_vars`, `max_multipart_body_parts`, `upload_tmp_dir`. Raise them
-  in a `php.ini` given with `--php-ini`.
+  in a `php.ini` given with `--php-ini`. A form's `MAX_FILE_SIZE` field
+  counts too (`UPLOAD_ERR_FORM_SIZE`), as under PHP-FPM.
 
 ## Files Go serves (no PHP)
 

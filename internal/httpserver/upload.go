@@ -8,16 +8,18 @@ import (
 	"mime"
 	"mime/multipart"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 )
 
 // PHP's upload error codes (UPLOAD_ERR_*).
 const (
-	uploadOK      = 0
-	uploadIniSize = 1
-	uploadNoFile  = 4
-	uploadCantWrt = 7
+	uploadOK       = 0
+	uploadIniSize  = 1
+	uploadFormSize = 2
+	uploadNoFile   = 4
+	uploadCantWrt  = 7
 )
 
 var errTooManyParts = errors.New("multipart body with too many parts")
@@ -80,6 +82,7 @@ func (t *intake) parseMultipart(body []byte, contentType string) (*multipartForm
 		return nil, errors.New("multipart body without a boundary")
 	}
 	form := &multipartForm{}
+	kept, formMax := 0, int64(0)
 	r := multipart.NewReader(bytes.NewReader(body), boundary)
 	for parts := 0; ; parts++ {
 		part, err := r.NextRawPart()
@@ -100,7 +103,9 @@ func (t *intake) parseMultipart(body []byte, contentType string) (*multipartForm
 		}
 		filename, isFile := disp["filename"]
 		if !isFile {
-			if len(form.fields) >= t.MaxInputVars {
+			isMax := strings.EqualFold(name, "MAX_FILE_SIZE")
+			full := len(form.fields) >= t.MaxInputVars
+			if full && !isMax {
 				continue // PHP leaves the fields past max_input_vars out
 			}
 			v, err := io.ReadAll(part)
@@ -108,25 +113,50 @@ func (t *intake) parseMultipart(body []byte, contentType string) (*multipartForm
 				form.cleanup()
 				return nil, err
 			}
+			if isMax {
+				formMax = leadingInt(string(v))
+			}
+			if full {
+				continue
+			}
 			form.fields = append(form.fields, formField{name, string(v)})
 			continue
 		}
-		if !t.FileUploads || len(form.files) >= t.MaxFileUploads || !fileField(name) {
+		// max_file_uploads counts the files, not the fields that were left
+		// empty: those are bounded by the number of parts.
+		if !t.FileUploads || kept >= t.MaxFileUploads || !fileField(name) {
 			continue
 		}
-		u := uploadedFile{Field: name, Name: baseName(filename), FullPath: filename, Type: part.Header.Get("Content-Type")}
+		u := uploadedFile{Field: name, Name: baseName(filename), FullPath: filename}
 		if filename == "" {
 			u.Error = uploadNoFile
 		} else {
-			u.TmpName, u.Size, u.Error = t.keep(part)
+			kept++
+			u.TmpName, u.Size, u.Error = t.keep(part, formMax)
+		}
+		if u.Error == uploadOK { // PHP names no type of what it did not keep, and leaves parameters out
+			u.Type, _, _ = strings.Cut(part.Header.Get("Content-Type"), ";")
 		}
 		form.files = append(form.files, u)
 	}
 }
 
+// leadingInt is the number a string begins with, as strtoll() reads one:
+// 0 for none, and the nearest there is for one that is too large.
+func leadingInt(s string) int64 {
+	s = strings.TrimLeft(s, " \t\n\v\f\r")
+	end := 0
+	for end < len(s) && (s[end] >= '0' && s[end] <= '9' || end == 0 && (s[end] == '-' || s[end] == '+')) {
+		end++
+	}
+	n, _ := strconv.ParseInt(s[:end], 10, 64)
+	return n
+}
+
 // keep writes an uploaded file to a temporary one and returns its name,
-// its size and PHP's error code for it.
-func (t *intake) keep(part io.Reader) (name string, size int64, code int) {
+// its size and PHP's error code for it. formMax is the form's own
+// MAX_FILE_SIZE, 0 for none.
+func (t *intake) keep(part io.Reader, formMax int64) (name string, size int64, code int) {
 	dir, err := t.uploads.get()
 	if err != nil {
 		return "", 0, uploadCantWrt
@@ -135,9 +165,12 @@ func (t *intake) keep(part io.Reader) (name string, size int64, code int) {
 	if err != nil {
 		return "", 0, uploadCantWrt
 	}
-	limit := t.UploadMaxFilesize
+	limit, over := t.UploadMaxFilesize, uploadIniSize
 	if limit <= 0 {
 		limit = math.MaxInt64 - 1
+	}
+	if formMax != 0 && formMax < limit {
+		limit, over = max(formMax, 0), uploadFormSize
 	}
 	size, err = io.Copy(tmp, io.LimitReader(part, limit+1))
 	if cerr := tmp.Close(); err == nil {
@@ -147,7 +180,7 @@ func (t *intake) keep(part io.Reader) (name string, size int64, code int) {
 	case err != nil:
 		code = uploadCantWrt
 	case size > limit:
-		code = uploadIniSize
+		code = over
 	default:
 		written.Store(tmp.Name(), struct{}{})
 		return tmp.Name(), size, uploadOK

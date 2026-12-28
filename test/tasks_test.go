@@ -126,7 +126,7 @@ func TestAnExceptionThatLeavesATaskEndsItsRequest(t *testing.T) {
 					t.Errorf("a request beside the one whose task failed: %v", err)
 				}
 			}()
-			for i, path := range []string{"/fail", "/fail/at-wait"} {
+			for i, path := range []string{"/fail", "/fail/at-wait", "/fail/last", "/fail/beside"} {
 				if status, got := s.answer(t, path); status != 500 || got != "Internal Server Error" {
 					t.Errorf("%s: %d %s", path, status, got)
 				}

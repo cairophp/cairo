@@ -37,7 +37,7 @@ final class CountRequest
             $m->count = (int) $data['count'];
         }
         if (array_key_exists('interval', $data) && $data['interval'] !== null) {
-            $m->interval = (float) $data['interval'];
+            $m->interval = match ($data['interval']) {'NaN' => NAN, 'Infinity' => INF, '-Infinity' => -INF, default => (float) $data['interval']};
         }
         return $m;
     }

@@ -15,8 +15,8 @@ import (
 )
 
 // The race detector: `cairo serve --race`, App::detectRaces(). race.c
-// watches the static properties that a thread's tasks share and says what
-// it saw; this file logs it, a property once for the process, and counts.
+// watches the properties that a thread's tasks share and says what it saw;
+// this file logs it, a property once for the process, and counts.
 
 // races is the detector of a server that has it on, and nil in every other.
 var races *raceLog
@@ -30,6 +30,8 @@ type raceLog struct {
 	told   map[string]bool
 	found  int
 }
+
+func init() { registerC(&C.cairo_race_handover) }
 
 // DetectRaces turns the race detector on in the server that is about to
 // start. PHP's JIT has to be off in it: PHP refuses to have it beside the
@@ -104,7 +106,7 @@ func goRaceFound(found *C.cairo_race_found) {
 	if found.kind == C.CAIRO_RACE_FOREIGN {
 		core.Logger().Warn("race (another request's value)", "property", property,
 			"set", first, "changed", between, "used", last,
-			"hint", `one request's value reached another: keep it on the Request, in its Context, or in a static registered with Cairo\RequestLocal`)
+			"hint", foreignHint(bool(found.object)))
 		return
 	}
 	hint := `a task wrote what it had made of an old value, and the other change is lost: change it in one step (++, .=, [$key] =), or hold a Cairo\Sync\Mutex from the read to the write`
@@ -113,6 +115,13 @@ func goRaceFound(found *C.cairo_race_found) {
 	}
 	core.Logger().Warn("race (stale write)", "property", property,
 		"read", first, "changed", between, "written", last, "hint", hint)
+}
+
+func foreignHint(object bool) string {
+	if object {
+		return `one request's value reached another through an object they share: pass it as an argument, or keep it on the Request or in its Context`
+	}
+	return `one request's value reached another: keep it on the Request, in its Context, or in a static registered with Cairo\RequestLocal`
 }
 
 // place is a line of the app's code, with the one that called its function.
@@ -127,11 +136,11 @@ func place(s *C.cairo_race_spot) string {
 var raceWorlds sync.Once
 
 // goRaceWorlds is told that a thread's requests run in worlds, where the
-// detector sees nothing.
+// detector watches nothing.
 //
 //export goRaceWorlds
 func goRaceWorlds() {
 	raceWorlds.Do(func() {
-		core.Logger().Info(`race detector: this app's requests run in worlds (Cairo\World), each with its own static properties, so there is none to watch`)
+		core.Logger().Info(`race detector: this app's requests run in worlds (Cairo\World), each with values of its own, so nothing is watched`)
 	})
 }

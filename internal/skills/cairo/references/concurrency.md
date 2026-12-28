@@ -365,17 +365,19 @@ Run the app's tests or a load test with requests at the same time against
 it, then stop it: it exits with status 66 when it found a race, and the log
 has a line for each property:
 
-- `race (stale write)`: a task read a static, another task changed it, the
+- `race (stale write)`: a task read a property, another task changed it, the
   first wrote what it made of the old value. Change it in one step (`++`,
   `.=`, `[$key] =`), or hold a `Cairo\Sync\Mutex` from the read to the write;
   a value made once is `Cairo\Sync\Once`.
-- `race (another request's value)`: request state in a static. Use locals,
-  `Context` values or `RequestLocal::register()`.
+- `race (another request's value)`: request state in a static, or in `$this`
+  of a service that requests share. Use locals, `Context` values,
+  `RequestLocal::register()` (a static), or pass it as an argument.
 
 `$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
-static properties only, not `$this->x` of a shared service, globals or
-function statics, and only races that happened while it ran. PHP's JIT is
-off with it: never in production.
+static properties and the declared properties of objects that more than one
+task uses, not globals, function statics or dynamic properties, and only
+races that happened while it ran. PHP's JIT is off with it and a page takes
+about twice the CPU: never in production.
 
 ### Worlds (framework runtimes)
 

@@ -292,6 +292,7 @@ func TestRacesExample(t *testing.T) {
 	twice(safe, "/safe/buy", "/safe/buy")
 	twice(safe, "/safe/pay", "/safe/pay")
 	twice(safe, "/safe/hello/ada", "/safe/hello/bob")
+	twice(safe, "/safe/greet/ada", "/safe/greet/bob")
 	twice(safe, "/safe/client", "/safe/client")
 	if got := safe.stop(t); got != 0 {
 		t.Errorf("the safe routes: exit status %d, want 0:\n%s", got, strings.Join(safe.races(), ""))
@@ -300,6 +301,7 @@ func TestRacesExample(t *testing.T) {
 	for property, ask := range map[string][2]string{
 		"Stock::$left":       {"/buy", "/buy"},
 		"CurrentUser::$name": {"/hello/ada", "/hello/bob"},
+		"Greeter::$name":     {"/greet/ada", "/greet/bob"},
 	} {
 		waitUntil(t, "a report of "+property, func() bool {
 			twice(s, ask[0], ask[1])

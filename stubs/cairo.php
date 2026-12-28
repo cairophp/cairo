@@ -295,19 +295,20 @@ namespace Cairo {
         }
 
         /**
-         * Development aid: watch the static properties that the tasks of a
-         * thread share, and log the ones that they race for, with the three
-         * lines of code that make the race:
+         * Development aid: watch the properties that the tasks of a thread
+         * share, static ones and those of an object that more than one task
+         * uses, and log the ones that they race for, with the three lines of
+         * code that make the race:
          *
          *     level=WARN msg="race (stale write)" property=App\Stock::$left read=/app/Cart.php:44 changed=/app/Cart.php:46 written=/app/Cart.php:46
          *
          * A stale write is a value made of one that another task changed
          * meanwhile: the other change is lost. The other report is of a value
-         * that one request gave a static, another request changed, and the
+         * that one request gave a property, another request changed, and the
          * first one used. Each property is logged once, and a server that
          * found one exits with status 66 when it stops, so a test run against
-         * it fails. Properties of objects are not watched, and neither are
-         * statics in $ignore ('App\Stock::$left').
+         * it fails. The properties in $ignore ('App\Stock::$left') are left
+         * out.
          *
          * It is for development and tests: PHP's JIT is off with it. `cairo
          * serve --race`, CAIRO_RACE=on and cairo.yml's diagnostics.detect_races

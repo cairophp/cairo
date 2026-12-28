@@ -67,6 +67,7 @@ cairo_parked	Cairo\Context, Cairo\Internal\Scheduler
 cairo_parked_under	Cairo\Internal\Waits
 cairo_plain_call	Cairo\Internal\PlainRequest
 cairo_plain_time_limit	Cairo\Internal\Plain
+cairo_race_handed_on	Cairo\Pool
 cairo_random_forget	php/request_state.php
 cairo_ready	Cairo\Internal\Scheduler
 cairo_request_over	Cairo\Internal\Scheduler

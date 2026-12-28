@@ -209,7 +209,7 @@ func serve(args []string) error {
 	hugePages := fs.Bool("huge-pages", !config.Off(os.Getenv("CAIRO_HUGE_PAGES")), "run Cairo's code and opcache's memory on 2 MiB pages (also CAIRO_HUGE_PAGES=off, no, false or 0, any case)")
 	schedBatch := fs.Bool("sched-batch", !config.Off(os.Getenv("CAIRO_SCHED_BATCH")), "run the server's threads under Linux's batch policy, so that a thread that wakes waits for a free CPU instead of interrupting PHP (also CAIRO_SCHED_BATCH=off, no, false or 0, any case)")
 	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
-	race := fs.Bool("race", raceFromEnv(), "report static properties that requests race for, and exit with status 66 when one was found; for development and tests, PHP's JIT is off with it (overrides server.php; also CAIRO_RACE=on, or off, no, false or 0)")
+	race := fs.Bool("race", raceFromEnv(), "report the static properties, and the properties of shared objects, that requests race for, and exit with status 66 when one was found; for development and tests, PHP's JIT is off with it (overrides server.php; also CAIRO_RACE=on, or off, no, false or 0)")
 	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
 	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off, no, false or 0 (any case) for none (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag

@@ -150,12 +150,24 @@ func TestAwaitUnderAPendingDeadline(t *testing.T) {
 	t.Run("answered in time", func(t *testing.T) {
 		l, _ := late(t, time.Hour)
 		a := awaiting(t, 21, l)
-		a.r.call.resp <- &reply{}
+		a.r.call.resp <- &reply{meta: []byte("answered")}
 		if err := returned(t, a.got); err != nil {
 			t.Fatal(err)
 		}
 		if l.asked.Load() {
 			t.Fatal("the context of a request that was answered in time was asked")
+		}
+	})
+	// The loop answers a call with nothing when its context had ended before
+	// PHP began it. await can see that answer first, and it is the context's
+	// error then.
+	t.Run("left before PHP began", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := requests.Get().(*request)
+		r.call.release = func() {}
+		if _, err := answered(ctx, r, nil, &reply{}); err != context.Canceled {
+			t.Fatalf("the call of a client that left returned %v, want %v", err, context.Canceled)
 		}
 	})
 	for name, tc := range map[string]struct {

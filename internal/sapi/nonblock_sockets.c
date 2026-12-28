@@ -8,6 +8,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <string.h>
 
 #include <php.h>
@@ -18,10 +19,46 @@
 
 #define real_recvfrom(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_recvfrom, fd, b, n, f, a, l))
 #define real_sendto(fd, b, n, f, a, l) ((ssize_t)syscall(SYS_sendto, fd, b, n, f, a, l))
-#define real_recvmsg(fd, m, f) ((ssize_t)syscall(SYS_recvmsg, fd, m, f))
-#define real_sendmsg(fd, m, f) ((ssize_t)syscall(SYS_sendmsg, fd, m, f))
 #define real_connect(fd, a, l) ((int)syscall(SYS_connect, fd, a, l))
 #define real_accept4(fd, a, l, f) ((int)syscall(SYS_accept4, fd, a, l, f))
+
+#if defined(__GLIBC__) || LONG_MAX == INT_MAX
+#define real_recvmsg(fd, m, f) ((ssize_t)syscall(SYS_recvmsg, fd, m, f))
+#define real_sendmsg(fd, m, f) ((ssize_t)syscall(SYS_sendmsg, fd, m, f))
+#else
+// musl's struct msghdr has an int where the kernel's has a size_t, with
+// padding beside it, which a caller that sets field by field leaves as it
+// was: the kernel would read it as part of the length. musl's own functions,
+// which the binary's stand in front of, clear it in a copy, and so do these.
+static ssize_t real_recvmsg(int fd, struct msghdr *msg, int flags)
+{
+	struct msghdr m = *msg;
+	m.__pad1 = m.__pad2 = 0;
+	ssize_t r = syscall(SYS_recvmsg, fd, &m, flags);
+	*msg = m;
+	return r;
+}
+
+static ssize_t real_sendmsg(int fd, const struct msghdr *msg, int flags)
+{
+	// Room for 255 descriptors, as musl has it.
+	struct cmsghdr control[CMSG_SPACE(255 * sizeof(int)) / sizeof(struct cmsghdr) + 1];
+	struct msghdr m = *msg;
+	m.__pad1 = m.__pad2 = 0;
+	if (m.msg_controllen > sizeof(control)) {
+		errno = ENOMEM;
+		return -1;
+	}
+	if (m.msg_controllen > 0) {
+		memcpy(control, m.msg_control, m.msg_controllen);
+		m.msg_control = control;
+		for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c != NULL; c = CMSG_NXTHDR(&m, c)) {
+			c->__pad1 = 0;
+		}
+	}
+	return syscall(SYS_sendmsg, fd, &m, flags);
+}
+#endif
 
 // ---- receiving ----
 

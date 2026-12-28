@@ -10,6 +10,7 @@ import (
 // job ends it with a fatal error first is a thread that stopped unexpectedly,
 // once; the thread after it ends because it was told to, which is no error.
 func TestReloadWhileAnOffloadJobIsDoomed(t *testing.T) {
+	needsMemoryLimit(t)
 	app := serveReload(t, "testdata/reload-offload", nil, "--threads", "1")
 	answer := make(chan string, 1)
 	go func() {

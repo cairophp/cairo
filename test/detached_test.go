@@ -10,6 +10,7 @@ import (
 // on a named channel that nobody waits in any more takes no message, and the
 // next one is there for a request of the thread that started after it.
 func TestADeadThreadsReceiveTakesNoMessage(t *testing.T) {
+	needsMemoryLimit(t)
 	s := serveOnOneThread(t, "testdata/detached/server.php")
 	ask := func(path string) string {
 		t.Helper()

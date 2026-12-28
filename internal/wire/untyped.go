@@ -74,6 +74,13 @@ func (r *reader) any(depth int) (any, error) {
 	return nil, fmt.Errorf("wire: unknown tag %d", tag)
 }
 
+// Size returns how many bytes the encoded value at the start of data takes.
+func Size(data []byte) (int, error) {
+	r := reader{b: data}
+	err := r.skip(0)
+	return r.i, err
+}
+
 // skip passes over one value, of a key no field takes.
 func (r *reader) skip(depth int) error {
 	tag, err := r.tag()

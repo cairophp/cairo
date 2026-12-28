@@ -32,7 +32,7 @@ func checkProto(tb testing.TB, md protoreflect.MessageDescriptor, plan *pbwire.P
 	}
 	var text json.RawMessage
 	want := dynamicpb.NewMessage(md)
-	err := wire.Unmarshal(value, &text)
+	err := wire.Unmarshal(pbwire.Normal(md, value), &text)
 	if err == nil {
 		err = protojson.Unmarshal(text, want)
 	}
@@ -67,8 +67,8 @@ func TestAppendProtoReadsAppendWire(t *testing.T) {
 			t.Fatalf("% x: not converted", data)
 		}
 		text, _ := protojson.Marshal(m)
-		// NaN and the infinities are strings in JSON, which is not a form
-		// this package reads a float from.
+		// What PHP gets for NaN and the infinities is a string, which is not
+		// a form this package reads a float from.
 		plain := !bytes.Contains(text, []byte("NaN")) && !bytes.Contains(text, []byte("Infinity"))
 		if converted, _ := checkProto(t, md, plan, value); !converted && plain {
 			t.Fatalf("%s: left to protojson", text)
@@ -288,7 +288,9 @@ func TestAppendProtoForms(t *testing.T) {
 		converted bool
 	}{
 		{m{}, true},
-		{[]any{}, false}, // PHP's [] where a message is expected
+		{[]any{}, true}, // PHP's [] where a message is expected
+		{[]any{1}, false},
+		{m{"fMsg": []any{}, "rMsg": []any{[]any{}}, "oMsg": []any{}}, true},
 		{m{"fInt32": 5, "fString": "héllo", "fBool": true}, true},
 		{m{"f_int32": 5}, true},
 		{m{"fInt32": 5, "f_int32": 5}, false},
@@ -306,7 +308,7 @@ func TestAppendProtoForms(t *testing.T) {
 		{m{"fFloat": 0.1, "fDouble": 0.1}, true},
 		{m{"fFloat": 5, "fDouble": math.MaxInt64}, true},
 		{m{"fFloat": 1e39}, false},
-		{m{"fDouble": math.NaN()}, false},
+		{m{"fDouble": math.NaN()}, true},
 		{m{"fDouble": "NaN"}, false},
 		{m{"fDouble": math.Copysign(0, -1)}, true},
 		{m{"fBytes": "aGk="}, true},
@@ -320,7 +322,7 @@ func TestAppendProtoForms(t *testing.T) {
 		{m{"fEnum": "PURPLE"}, false},
 		{m{"fMsg": m{}, "fSelf": m{"fMsg": m{"name": "x"}}}, true},
 		{m{"fMsg": nil, "rInt32": nil, "mString": nil}, true},
-		{m{"fMsg": []any{}}, false},
+		{m{"fMsg": []any{}}, true},
 		{m{"rInt32": []any{1, 2, 3}, "rUnpacked": []any{1, 2}, "rString": []any{"a", ""}, "rMsg": []any{m{}, m{"n": 1}}}, true},
 		{m{"rInt32": []any{}, "rMsg": []any{}}, true},
 		{m{"rInt32": []any{nil}}, false},
@@ -329,7 +331,13 @@ func TestAppendProtoForms(t *testing.T) {
 		{m{"mInt32": m{"5": "a", "-7": "b"}, "mBool": m{"true": 1.5}, "mInt64": m{"9": m{"name": "x"}}, "mString": m{"": 0}}, true},
 		{m{"mInt32": m{"05": "a"}}, false},
 		{m{"mBool": m{"TRUE": 1.5}}, false},
-		{m{"mString": []any{}}, false},
+		{m{"mString": []any{}, "mInt64": []any{}}, true},
+		{m{"mInt32": []any{"a", "b"}, "mInt64": []any{[]any{}, m{"n": 1}}}, true}, // [0 => 'a', 1 => 'b']
+		{m{"mBool": []any{1.5}}, false},
+		{m{"mString": []any{nil}}, false},
+		{m{"fDouble": math.NaN(), "fFloat": math.Inf(-1), "rDouble": []any{math.Inf(1)}, "mBool": m{"true": math.NaN()}}, true},
+		{m{"fInt32": math.NaN()}, false},
+		{m{"fString": math.Inf(1)}, false},
 		{m{"mString": m{"a": nil}}, false},
 		{m{"oInt32": 0, "oString": "", "oMsg": m{}}, true},
 		{m{"cInt32": 0}, true},

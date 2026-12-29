@@ -66,6 +66,7 @@ namespace Cairo\Internal {
             // Composer's files run, as on any thread: what they load says for
             // itself what a thread needs of it. Constants that the program has
             // of them are there already.
+            \cairo_code_keep(true);   // a handler can be made in one of them
             set_error_handler(static fn (int $level, string $message): bool => str_ends_with($message, ' already defined') || str_contains($message, ' already defined, '), E_WARNING);
             Main::$copies = true;
             foreach ($program['composer'] as $file) {
@@ -90,12 +91,14 @@ namespace Cairo\Internal {
                     class_alias($name, $class);
                 }
             });
-            foreach (array_diff($program['files'], get_included_files()) as $file) {
+            foreach ($program['files'] as $file) {
                 $load($file);
             }
             $objects = new MainObjects($program['objects']);
             MainState::take($program['state'], $objects);
-            return $objects->get($program['servers']) ?? new App();
+            $app = $objects->get($program['servers']) ?? new App();
+            \cairo_code_keep(false);
+            return $app;
         }
 
         /** What tells a file's code from any other: its time does not, for two versions of one second. */

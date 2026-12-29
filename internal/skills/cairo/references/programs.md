@@ -48,9 +48,9 @@ echo "stopped\n";                               // runs once, on the way out
    handler, the variable and the way out: an open PDO (use `Cairo\Pool`), an
    open file or socket (one task owns it and reads a `Channel::named()`),
    `use (&$x)` (`Atomic::named()`), a `Channel` or lock with no name, an
-   object of an anonymous class.
-5. **One handler closure on a line**: two look-alikes on one line cannot be
-   told apart.
+   object of an anonymous class, a closure made in one.
+5. **One handler closure on a line**: two look-alikes on one line of a
+   function, or of the file's own code, cannot be told apart.
 6. `--threads 1` runs the requests on the program's own thread: every
    variable is shared, on one CPU.
 
@@ -58,7 +58,9 @@ echo "stopped\n";                               // runs once, on the way out
 
 `cairo run job.php --its --options`: `$argv`, `STDIN` and the exit status are
 as under `php`, `PHP_SAPI` is `cli`, and `go()`, `WaitGroup`, channels and
-`offload()` work. A task that computes gives way to the others every 5 ms.
+`offload()` work. `offload()` runs its job in place in a script, and in a
+program until its servers have started: there are no offload threads before.
+A task that computes gives way to the others every 5 ms.
 Options of `cairo run` (`-d`, `--threads`) stand **before** the file. Errors
 are written to standard error.
 

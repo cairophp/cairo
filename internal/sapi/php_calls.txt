@@ -1,6 +1,6 @@
 array_change_key_case	Cairo\Internal\HttpOutput
 array_column	Cairo\Internal\MainCode
-array_diff	Cairo\Internal\MainCode, php/net.php
+array_diff	php/net.php
 array_diff_key	Cairo\Internal\MainState, Cairo\Internal\NonBlocking
 array_fill_keys	Cairo\Internal\Runtime, Cairo\Internal\Waits
 array_filter	Cairo\App, Cairo\Internal\MainCode, Cairo\Internal\MainState, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
@@ -30,6 +30,7 @@ cairo_cli_script	internal/core/php/runtime.php
 cairo_cli_script_stack	Cairo\Internal\Scheduler
 cairo_code_closure	Cairo\Internal\MainObjects
 cairo_code_get	internal/core/php/runtime.php
+cairo_code_keep	Cairo\Internal\MainCode
 cairo_code_load	Cairo\Internal\MainCode
 cairo_code_of	Cairo\Internal\MainValues
 cairo_code_put	Cairo\Internal\Main

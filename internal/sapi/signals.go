@@ -44,6 +44,7 @@ func goSignalListen(signo C.int) {
 		// A command is one process: this ends with it.
 		go deliverSignals()
 	})
+	core.MainTakes(syscall.Signal(signo))
 	signal.Notify(signalsIn, syscall.Signal(signo))
 }
 

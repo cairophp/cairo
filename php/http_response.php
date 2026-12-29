@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Cairo\Http {
 
+    #[\Cairo\Internal\Copied]
     final class Response
     {
         /**

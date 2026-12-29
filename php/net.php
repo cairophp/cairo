@@ -265,6 +265,7 @@ namespace Cairo\Net {
      * instead of the system's resolver. Lookups of names that do not exist
      * throw NetException with kind "not_found".
      */
+    #[\Cairo\Internal\Copied]
     final class Resolver
     {
         public function __construct(private readonly ?string $server = null, private readonly float $timeout = 10)

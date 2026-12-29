@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package shop;
+
+// What is in stock, asked by other services over gRPC.
+service Stock {
+  rpc Get(StockRequest) returns (StockReply);
+}
+
+message StockRequest {
+  int32 id = 1;
+}
+
+message StockReply {
+  int32 id = 1;
+  int32 left = 2;
+}

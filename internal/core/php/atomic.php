@@ -77,6 +77,7 @@ namespace Cairo\Sync {
                     'float' => \is_float($initial) ? $initial : 0.0,
                 ]));
                 $found = self::$named[$name] = new self($id, $holds << 4);
+                \Cairo\Internal\Main::named($found, [self::class, 'named'], $name);
             }
             if ($initial !== null && self::kindOf($initial) << 4 !== $found->holds) {
                 throw new \LogicException("the shared Atomic '$name' holds " . self::HOLDS[$found->holds >> 4] . ', and was asked for with ' . self::HOLDS[self::kindOf($initial)]);

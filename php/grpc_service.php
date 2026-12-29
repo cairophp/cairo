@@ -16,6 +16,7 @@ namespace Cairo\Grpc {
      * (Cairo\Grpc\Server::service()).
      */
     #[\Attribute(\Attribute::TARGET_CLASS)]
+    #[\Cairo\Internal\Copied]
     final class Service
     {
         /** @param class-string $proto */

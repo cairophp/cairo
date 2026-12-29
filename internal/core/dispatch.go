@@ -294,13 +294,17 @@ const awakeLead = 32
 // leastBusy returns the thread with the fewest calls in flight, among those
 // not stuck in one fiber; when every thread is stuck, among all of them. A
 // thread that is running PHP and will be back within awakeWait goes first.
-// now is the tick of the threads' clock (tickOf).
+// now is the tick of the threads' clock (tickOf). Nil when no thread takes
+// calls any more (lose).
 func leastBusy(ts []atomic.Pointer[thread], now int64) *thread {
 	stuck := now - int64(stuckAfter)
 	var best, free, awake *thread
 	var min, freeMin, awakeMin int64
 	for i := range ts {
 		t := ts[i].Load()
+		if t.lost.Load() {
+			continue
+		}
 		n := t.inflight.Load()
 		since := t.box.since.Load()
 		// A fiber that gives way at the end of each time slice and
@@ -388,6 +392,9 @@ func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) 
 	}()
 	for {
 		t := leastBusy(ts, tickOf(time.Now()))
+		if t == nil {
+			return nil, ErrThreadStopped
+		}
 		t.sendMu.RLock()
 		if !t.retired && t.queued() < inboxSize {
 			return t, nil
@@ -430,6 +437,9 @@ var inboxLine = make(chan struct{}, 1)
 // event is data with tail behind it (wire.TailEvent).
 func (t *thread) begin(c *call, data, tail []byte) error {
 	defer t.sendMu.RUnlock()
+	if t.lost.Load() {
+		return ErrThreadStopped
+	}
 	t.mu.Lock()
 	t.calls[c.id] = c
 	// With the call in the table, under the same lock: held() never sees

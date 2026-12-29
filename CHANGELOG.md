@@ -191,6 +191,29 @@ change the PHP API; patch versions do not.
   generated it, or a newer one. `->proto('orders.proto')->service('orders.Orders',
   Orders::class)` works as before, also with the generated code you have.
 
+- **`cairo run`: a PHP file that runs once, as a program, and starts its
+  servers itself.** `cairo run file.php` runs a script as `php` does, and a
+  file that makes servers as Go runs `main()`: `new Cairo\Http\Server(':8080')`
+  and `new Cairo\Grpc\Server(':9000')` are servers of their own, as many as
+  the file wants, with no `Cairo\App` and nothing to return. `serve()` waits
+  until its server has stopped, so one server is served from the file and
+  the others from tasks (`go(fn () => $admin->serve())`), and a task beside
+  them is there once, however many PHP threads answer requests. PHP threads
+  share no memory: at the first `serve()` each gets a copy of the handlers
+  and of the variables they use, and what they are to share has a name
+  (`Atomic::named()`, `Map::named()`, `Channel::named()`). What cannot be
+  copied (an open database connection, a file, a variable by reference)
+  stops the program at `serve()`, with an error that names the handler, the
+  variable and what to use instead. With `--threads 1` nothing is copied and
+  everything is shared, on one CPU. On SIGTERM the servers answer what is in
+  flight and the code after `serve()` runs; an exception that nobody
+  catches, in the file or in a task of it, ends the program with status 255
+  once the requests in flight are answered. `--watch`, SIGUSR1 and `cairo
+  admin reload` start it anew in place. A folder is served as `cairo serve`
+  serves it, and so is a file that returns a `Cairo\App`; `cairo serve` and
+  `cairo php` work as before. `examples/run` has two HTTP servers, a gRPC
+  server, a background task and a script.
+
 ### Changed
 
 - **`offload()` jobs that follow one another no longer pay two thread
@@ -363,6 +386,13 @@ change the PHP API; patch versions do not.
   `STREAMING`, and PHP refuses a class that gets one constant from two
   interfaces. The list is in the service's own class now
   (`OrdersProto::STREAMING`). Run `cairo gen` again.
+
+- **A server that starts anew because a PHP thread died does not wait for
+  that thread.** Where a request ended its thread and none could start in its
+  place (`server.php` declares something else by now, or opcache asked for a
+  restart), a request that was given to the dead thread meanwhile waited for
+  an answer that could not come, and the new start with it, for the whole of
+  `--grace` (30 s). Such a request is answered with an error at once.
 
 - **A `streamBody()` route leaves its connection as it was.** A request of
   such a route that had no body, and whose client took more than a second to

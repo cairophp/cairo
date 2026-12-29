@@ -258,7 +258,7 @@ were not run (they see one PHP request per thread outside classic mode).
 ## Commands and workers
 
 ```sh
-cairo php artisan migrate --force
+cairo php artisan migrate --force                  # `cairo run` takes the same scripts after 0.20
 cairo php bin/console messenger:consume async
 cairo php artisan queue:work            # SIGTERM finishes the current job
 cairo php composer.phar install --no-dev

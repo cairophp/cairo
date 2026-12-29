@@ -48,7 +48,7 @@ static zend_function *method(zend_function **cached, const char *name, size_t le
 
 static bool ends_with_php(void)
 {
-	return cairo_request_is_php() || strcmp(sapi_module.name, "cli") == 0;
+	return cairo_request_is_php() || cairo_command_line();
 }
 
 // Tells Transactions::<name>() of the call on this PDO that just worked.

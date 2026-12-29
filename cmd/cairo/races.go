@@ -103,6 +103,8 @@ type exitError struct {
 	error
 }
 
+func (e exitError) Unwrap() error { return e.error }
+
 // statusOf is the exit status for err.
 func statusOf(err error) int {
 	var exit exitError

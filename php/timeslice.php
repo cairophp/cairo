@@ -12,7 +12,7 @@ namespace Cairo\Internal {
     // that computes from one whose thread waits, where the requests of a
     // thread take turns: in fiber mode.
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        if (!$scheduler->app()->isolated() && PHP_SAPI !== 'cli') {
+        if (!$scheduler->app()->isolated() && !Runtime::$commandLine) {
             \cairo_timeslice_thread();
         }
     });

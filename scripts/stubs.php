@@ -94,9 +94,14 @@ final class Stubs
                     $open++;
                 }
                 $close = $this->match($open);
-                // A parent or an interface in Cairo\Internal is left out as that
-                // namespace is: what a class has from it is in its docblock (@method).
-                $this->out .= preg_replace('/ (?:extends|implements) \\\\?(?:Cairo\\\\)?Internal\\\\\w+/', '', $this->text($chunk, $open + 1));
+                // A parent, an interface or an attribute in Cairo\Internal is
+                // left out as that namespace is: what a class has from a
+                // parent is in its docblock (@method).
+                $this->out .= preg_replace(
+                    ['/ (?:extends|implements) \\\\?(?:Cairo\\\\)?Internal\\\\\w+/', '/^[ \t]*#\[\\\\Cairo\\\\Internal\\\\.*\]\n/m'],
+                    '',
+                    $this->text($chunk, $open + 1),
+                );
                 $this->i = $open + 1;
                 $this->block($close, true);
                 $this->out .= '}';

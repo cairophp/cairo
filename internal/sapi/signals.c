@@ -310,7 +310,7 @@ static void cairo_signals_startup(void)
 	if (pcntl == NULL) {
 		return;   // a PHP built without it
 	}
-	if (strcmp(sapi_module.name, "cli") != 0) {
+	if (!cairo_terminal()) {
 		for (const zend_function_entry *fe = pcntl->functions; fe != NULL && fe->fname != NULL; fe++) {
 			cairo_signals_remove(fe->fname);
 		}

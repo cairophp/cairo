@@ -174,6 +174,16 @@ namespace Cairo {
         public function grpc(?string $listen = null): Grpc\Server
         {
         }
+
+        /** @internal a server that a program made itself (Internal\Main) */
+        public function adopt(string $kind, Http\Server|Grpc\Server $server): void
+        {
+        }
+
+        /** @internal the place of $server among the App's servers of its kind */
+        public function indexOf(string $kind, object $server): int
+        {
+        }
     }
 }
 
@@ -1872,10 +1882,24 @@ namespace Cairo\Http {
         use \Cairo\Configured;
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function serve(): void
+        {
+        }
+
+        /**
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':8080'. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
+         */
+        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
         {
         }
 
@@ -2776,16 +2800,30 @@ namespace Cairo\Grpc {
     {
         use \Cairo\Configured;
 
+        /**
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
+         */
+        public function serve(): void
+        {
+        }
+
         /** Add Go-side middleware: requestId(), accessLog(), timeout(); see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
         }
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':9000'. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
         {
         }
 
@@ -3400,12 +3438,12 @@ namespace Cairo {
      *     $pdo = $db->get();                        // this fiber's, until it ends
      *     $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1'));   // only for the callback
      *
-     * Build pools in server.php: every PHP thread runs it, so every thread
-     * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned, or until its request ends: at its
-     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
-     * With $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout).
+     * Make a pool where the servers are made: every PHP thread has a pool of
+     * its own, with its own $max connections. When all connections are in
+     * use, get() suspends the fiber until one is returned, or until its
+     * request ends: at its deadline, or when it is cancelled (a
+     * Cairo\Context\ContextException). With $acquireTimeout the wait also
+     * ends after that many seconds (a PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as

@@ -41,8 +41,9 @@ func reload(engine *core.Engine, log *slog.Logger, because string) error {
 }
 
 // reloadOnSignal reloads the code at each SIGUSR1, until the engine stops:
-// how a deploy puts new code in a running server.
-func reloadOnSignal(engine *core.Engine, log *slog.Logger) {
+// how a deploy puts new code in a running server. A program runs once, so
+// its new code needs a new process: it is asked for on restart.
+func reloadOnSignal(engine *core.Engine, log *slog.Logger, restart chan<- struct{}) {
 	asked := make(chan os.Signal, 1)
 	signal.Notify(asked, syscall.SIGUSR1)
 	go func() {
@@ -50,6 +51,10 @@ func reloadOnSignal(engine *core.Engine, log *slog.Logger) {
 		for {
 			select {
 			case <-asked:
+				if engine.HasMain() {
+					ask(restart, log, "signal", newProgram)
+					continue
+				}
 				if err := reload(engine, log, "signal"); errors.Is(err, core.ErrDeclarationChanged) {
 					log.Error("php code not reloaded", "because", "signal", "err", err)
 				}
@@ -62,9 +67,8 @@ func reloadOnSignal(engine *core.Engine, log *slog.Logger) {
 
 // watch reloads the code whenever a file under paths changes from seen,
 // until ctx ends. A change that only a new process can serve (another
-// declaration, a .env file) is sent on the channel it returns, once.
-func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []string, seen filewatch.Snapshot, settings []string) <-chan struct{} {
-	restart := make(chan struct{}, 1)
+// declaration, a .env file) is asked for on restart.
+func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []string, seen filewatch.Snapshot, settings []string, restart chan<- struct{}) {
 	go func() {
 		filewatch.Watch(ctx, paths, seen, watchInterval, func(changed []string) {
 			because := changed[0]
@@ -77,19 +81,28 @@ func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []s
 				why = "the environment files changed, and what PHP has put in the process's environment stays there"
 			case slices.ContainsFunc(changed, func(path string) bool { return slices.Contains(settings, path) }):
 				why = "cairo.yml or its php.ini changed, which PHP read as it started"
+			case engine.HasMain():
+				why = newProgram
 			case errors.Is(reload(engine, log, because), core.ErrDeclarationChanged):
 				why = "server.php declares other servers, routes or settings"
 			default:
 				return
 			}
-			log.Info("restarting in place", "because", because, "why", why)
-			select {
-			case restart <- struct{}{}:
-			default:
-			}
+			ask(restart, log, because, why)
 		})
 	}()
-	return restart
+}
+
+// newProgram is why a program's new code needs a new process.
+const newProgram = "a program runs once, and goes on with the code it began with"
+
+// ask has the process start anew in place, once.
+func ask(restart chan<- struct{}, log *slog.Logger, because, why string) {
+	log.Info("restarting in place", "because", because, "why", why)
+	select {
+	case restart <- struct{}{}:
+	default:
+	}
 }
 
 // environment reports whether a .env file is among paths. A library that

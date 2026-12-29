@@ -15,7 +15,7 @@ namespace Cairo\Internal {
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
         $app = $scheduler->app();
-        if ($app->classic() || PHP_SAPI === 'cli') {
+        if ($app->classic() || Runtime::$commandLine) {
             return;   // the PHP request is the request's own, or the script's
         }
         if (!$app->isolated()) {

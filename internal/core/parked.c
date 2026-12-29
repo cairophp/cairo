@@ -560,6 +560,26 @@ PHP_FUNCTION(cairo_wake)
 	cairo_parked_wake(id);
 }
 
+// cairo_parked_by(Fiber $fiber, int $request): int
+// The id of the wait that $fiber of $request is parked in; below 0 when it
+// only gave way, and 0 when it is not parked: it runs, or Go works for it.
+PHP_FUNCTION(cairo_parked_by)
+{
+	zend_object *fiber;
+	zend_long request;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_OBJ(fiber)
+		Z_PARAM_LONG(request)
+	ZEND_PARSE_PARAMETERS_END();
+	const group *g = tables ? zend_hash_index_find_ptr(&requests, (zend_ulong)request) : NULL;
+	for (const parked *p = g != NULL ? g->first : NULL; p != NULL; p = p->next) {
+		if (&p->fiber->std == fiber) {
+			RETURN_LONG(p->behind ? -p->id : p->id);
+		}
+	}
+	RETURN_LONG(0);
+}
+
 // cairo_parked(): int
 // How many fibers are parked on this thread and not woken yet.
 PHP_FUNCTION(cairo_parked)

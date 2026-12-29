@@ -68,6 +68,7 @@ namespace Cairo\Sync {
                 $once->shared = SharedLocks::number(SharedLocks::ONCE, $name, 1);
                 $once->running->share(SharedLocks::ONCE, $once->shared);
                 self::$named[$name] = $once;
+                \Cairo\Internal\Main::named($once, [self::class, 'named'], $name);
             }
             return self::$named[$name];
         }

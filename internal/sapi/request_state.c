@@ -226,7 +226,7 @@ static void state_startup(void)
 		swap("session_set_save_handler", set_save_handler, &set_handler_original);
 	}
 	// `cairo php` runs a script as PHP does: its time limit is the script's.
-	zend_ini_entry *limit = strcmp(sapi_module.name, "cli") == 0 ? NULL
+	zend_ini_entry *limit = cairo_command_line() ? NULL
 		: zend_hash_str_find_ptr(EG(ini_directives), ZEND_STRL("max_execution_time"));
 	if (limit != NULL && limit->on_modify != NULL) {
 		time_limit_original = limit->on_modify;

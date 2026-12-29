@@ -175,3 +175,15 @@ func (s *served) close() []server {
 	}
 	return all
 }
+
+// removeUploads deletes what the HTTP servers kept of uploads for PHP, which
+// has ended.
+func (s *served) removeUploads() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.servers {
+		if h, ok := l.server.(*httpserver.Server); ok {
+			h.RemoveUploads()
+		}
+	}
+}

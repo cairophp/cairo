@@ -153,7 +153,7 @@ func (e *Engine) MainHandles(s os.Signal) bool {
 // StopMain asks the program to end, once its servers have stopped, and waits
 // until it has or ctx ends.
 func (e *Engine) StopMain(ctx context.Context) {
-	e.post(e.main.thread, map[string]any{"type": "stop"})
+	e.post(e.main.thread, eventOther, map[string]any{"type": "stop"})
 	select {
 	case <-e.main.done:
 	case <-ctx.Done():

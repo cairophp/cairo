@@ -415,7 +415,10 @@ void nb_free_mark(const zend_module_entry *m, int entry)
 	zend_class_entry *ce;
 	pthread_mutex_lock(&mu);
 	EACH_PTR(CG(class_table), ce) {
-		if (ce->type == ZEND_INTERNAL_CLASS && ce->info.internal.module == m && ce->create_object != NULL) {
+		// An interface makes no objects: PHP has its interface_gets_implemented
+		// where a class has its create_object.
+		if (ce->type == ZEND_INTERNAL_CLASS && ce->info.internal.module == m
+		    && !(ce->ce_flags & ZEND_ACC_INTERFACE) && ce->create_object != NULL) {
 			wrap_class(ce, entry);
 		}
 	}

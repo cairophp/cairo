@@ -58,7 +58,7 @@ function late(string $in): string
 function mixed(int $trips): array
 {
     return Context::current()->withTimeout(30.0)->run(static function () use ($trips): array {
-        $wrong = $due = [];
+        $wrong = $due = $latest = [];
         $sleepers = new WaitGroup();
         for ($ms = 20; $ms >= 1; $ms--) {
             $sleepers->go(static function () use ($ms, &$due, &$wrong): void {
@@ -69,6 +69,8 @@ function mixed(int $trips): array
                 }
                 $due[] = [$ms, $until];
             });
+            // The task has begun its sleep: its time is up by then at the latest.
+            $latest[$ms] = hrtime(true) + $ms * 1_000_000;
         }
         $ping = new Channel();
         $pong = new Channel();
@@ -92,16 +94,18 @@ function mixed(int $trips): array
         if (count($due) !== 20) {
             $wrong[] = count($due) . ' sleepers woke';
         }
-        // A sleep's own reading of the clock comes a moment after the task's.
+        // When a sleep's time is up is its own reading of the clock, which
+        // came after $until was read and before $latest was: the thread can
+        // have lost its CPU for a few ms between any two of them.
         for ($i = 1; $i < count($due); $i++) {
-            [$ms, $until] = $due[$i];
             [$before, $last] = $due[$i - 1];
-            if ($until < $last - 100_000) {
+            $ms = $due[$i][0];
+            if ($latest[$ms] < $last) {
                 $wrong[] = sprintf(
                     'the sleep of %d ms woke before the one of %d ms, whose time was up %d µs sooner',
                     $before,
                     $ms,
-                    intdiv($last - $until, 1000),
+                    intdiv($last - $latest[$ms], 1000),
                 );
             }
         }

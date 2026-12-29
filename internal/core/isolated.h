@@ -42,8 +42,11 @@ void cairo_isolated_release(int slot);
 // Which request a slot takes next: the one that has waited longest, and
 // once that one has waited more than newest_after_ns, the newest (0: always
 // the oldest). Under overload the oldest is the one closest to its client's
-// own timeout. Before the PHP threads start.
-void cairo_isolated_policy(int64_t newest_after_ns);
+// own timeout. Every oldest_every-th turn is the oldest's then, but for one
+// turn for each request that was taken out of the queue meanwhile, left_most
+// at most (why: overload.go, which has the numbers). Before the PHP threads
+// start.
+void cairo_isolated_policy(int64_t newest_after_ns, int oldest_every, int left_most);
 
 // At most n of the slots run a request at a time (App::maxRunning(); 0, or
 // a number that is no less than the slots: all of them). A request waits

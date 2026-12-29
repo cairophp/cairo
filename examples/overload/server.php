@@ -8,7 +8,8 @@
 //   newestFirstAfter()  once the oldest has waited this long (0.1 s by
 //                       default), the newest goes first: its client is
 //                       still there, the oldest one's has most likely
-//                       given up
+//                       given up. Every fourth turn is the oldest's, as
+//                       long as no client gives up
 //   maxQueueWait()      a request that has waited this long is not run: a
 //                       503 with Retry-After, right then (off by default)
 //

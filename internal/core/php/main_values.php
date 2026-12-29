@@ -217,8 +217,7 @@ namespace Cairo\Internal {
                 $this->files[$file] = true;
             }
             $place = \cairo_code_of($closure);
-            [$references] = array_splice($place, 1, 1);
-            $variables = $f->getClosureUsedVariables();
+            [$references, $variables] = array_splice($place, 1, 2);
             foreach ($references as $name) {
                 if ($variables[$name] !== $closure) {   // one that calls itself has only itself there
                     throw new NotCopied("$at: \$$name is used by reference, and the threads share no variables. Use Cairo\\Sync\\Atomic::named(), Map::named() or Channel::named()");

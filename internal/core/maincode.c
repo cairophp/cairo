@@ -317,10 +317,40 @@ static void put_place(zval *array, const zend_op_array *closure)
 	add_next_index_long(array, MAX(a.count, 1));
 }
 
-// cairo_code_of(Closure $closure): array{int, list<string>, ?string, ?string, int, int}
-// Its mark, the names of the variables that it has by reference, the function
-// and the class that it is written in, and which it is of how many closures
-// there with that mark.
+// Where a closure has the variable that the opcode i of its code binds, with
+// the variable's name, when that is one the closure uses; NULL for every other
+// opcode, a static variable of the closure's own among them.
+static zval *used_at(const zend_op_array *op, uint32_t i, const HashTable *own, zend_string **name)
+{
+	const zend_op *o = &op->opcodes[i];
+	if (o->opcode != ZEND_BIND_STATIC || (o->extended_value & (ZEND_BIND_IMPLICIT | ZEND_BIND_EXPLICIT)) == 0) {
+		return NULL;
+	}
+	*name = op->vars[EX_VAR_TO_NUM(o->op1.var)];
+	return zend_hash_find(own, *name);
+}
+
+// The variables that the closure uses, by name, with what they hold now; one
+// that was not set when the closure was made is left out. PHP's Reflection
+// tells of them too, but finds none in a generator: it stops looking at the
+// first opcode that binds nothing, which is the one that makes the generator.
+static void put_used(zval *used, const zend_op_array *op, const HashTable *own)
+{
+	for (uint32_t i = 0; i < op->last; i++) {
+		zend_string *name;
+		zval *v = used_at(op, i, own, &name);
+		if (v == NULL || Z_TYPE_P(v) == IS_UNDEF) {
+			continue;
+		}
+		ZVAL_DEREF(v);
+		arr_put_shared_under(used, name, v);
+	}
+}
+
+// cairo_code_of(Closure $closure): array{int, list<string>, array<string, mixed>, ?string, ?string, int, int}
+// Its mark, the names of the variables that it has by reference, the variables
+// that it uses, the function and the class that it is written in, and which it
+// is of how many closures there with that mark.
 PHP_FUNCTION(cairo_code_of)
 {
 	zval *closure;
@@ -337,9 +367,12 @@ PHP_FUNCTION(cairo_code_of)
 	array_init(return_value);
 	OWN_VAL(references);
 	array_init(val_of(&references));
+	OWN_VAL(used);
+	array_init(val_of(&used));
 	if (f->type != ZEND_USER_FUNCTION) {   // which no closure's text is
 		add_next_index_long(return_value, 0);
 		arr_push(return_value, &references);
+		arr_push(return_value, &used);
 		return;
 	}
 	add_next_index_long(return_value, (zend_long)mark(&f->op_array));
@@ -354,8 +387,10 @@ PHP_FUNCTION(cairo_code_of)
 				arr_push(val_of(&references), &one);
 			}
 		}
+		put_used(val_of(&used), &f->op_array, variables);
 	}
 	arr_push(return_value, &references);
+	arr_push(return_value, &used);
 	put_place(return_value, &f->op_array);
 }
 
@@ -487,12 +522,8 @@ PHP_FUNCTION(cairo_code_closure)
 static void leave_unset(const zend_op_array *op, const HashTable *own, const HashTable *variables)
 {
 	for (uint32_t i = 0; i < op->last; i++) {
-		const zend_op *o = &op->opcodes[i];
-		if (o->opcode != ZEND_BIND_STATIC || (o->extended_value & (ZEND_BIND_IMPLICIT | ZEND_BIND_EXPLICIT)) == 0) {
-			continue;
-		}
-		zend_string *name = op->vars[EX_VAR_TO_NUM(o->op1.var)];
-		zval *v = zend_hash_find(own, name);
+		zend_string *name;
+		zval *v = used_at(op, i, own, &name);
 		if (v != NULL && Z_TYPE_P(v) == IS_NULL && !zend_hash_exists(variables, name)) {
 			ZVAL_UNDEF(v);
 		}

@@ -248,7 +248,7 @@ func TestRunCopiesWhatHandlersUse(t *testing.T) {
 			want, _ := json.Marshal(map[string]any{
 				"constants": "7demo", "precision": "5", "zone": "Africa/Cairo", "env": "secret",
 				"statics": map[string]int{"made": 2}, "global": 15, "enum": true,
-				"date": "2026-01-02T03:04:05+02:00", "bag": 1, "closures": 32, "pool": 42, "cwd": cwd,
+				"date": "2026-01-02T03:04:05+02:00", "bag": 1, "closures": 32, "generator": []int{6, 4, 2}, "pool": 42, "cwd": cwd,
 			})
 			for range 6 {
 				var got map[string]any

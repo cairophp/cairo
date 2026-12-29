@@ -1,7 +1,9 @@
 package test
 
 import (
+	"net"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -100,6 +102,35 @@ func TestRunSignalsHandled(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// `cairo admin stop` is a SIGTERM, for the program too.
+func TestRunSignalFromTheAdminSocket(t *testing.T) {
+	for _, c := range []struct{ do, out string }{{"handled", "handled SIGTERM\nafter serve()\n"}, {"nothing", "after serve()\n"}} {
+		t.Run(c.do, func(t *testing.T) {
+			socket := adminSocket(t)
+			p := serveProgram(t, "", []string{"--threads", "2", "--admin-socket", socket, "testdata/run/signals.php"}, "DO="+c.do, "WHEN=before")
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if c, err := net.Dial("unix", socket); err == nil {
+					c.Close()
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatal(err)
+				}
+			}
+			if out, err := exec.Command(cairoBin, "admin", "--socket", socket, "stop").CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if c.do == "handled" {
+				time.Sleep(300 * time.Millisecond)
+				p.get("/") // its handler ends nothing
+				if err := p.cmd.Process.Signal(syscall.SIGINT); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.ended(p.end(), 0, c.out)
+		})
 	}
 }
 

@@ -154,15 +154,21 @@ $s->serve();
 	return p, write
 }
 
-// New code needs a new run of the program, so the process starts anew in
-// place: for the reload signal, the admin API, --watch, and a thread that
-// has to load the changed file because the one before it died.
-func TestRunStartsAnewForNewCode(t *testing.T) {
+// adminSocket is a place for an admin socket, which only the user may use.
+func adminSocket(t *testing.T) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "admin")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(dir, "admin.sock")
+	return filepath.Join(dir, "admin.sock")
+}
+
+// New code needs a new run of the program, so the process starts anew in
+// place: for the reload signal, the admin API, --watch, and a thread that
+// has to load the changed file because the one before it died.
+func TestRunStartsAnewForNewCode(t *testing.T) {
+	socket := adminSocket(t)
 	cases := []struct {
 		name string
 		args []string

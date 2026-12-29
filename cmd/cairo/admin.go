@@ -60,7 +60,6 @@ type running struct {
 	decls   *declarations
 	config  admin.Config
 	started time.Time
-	stop    chan<- os.Signal
 	restart chan<- struct{} // what has the process start anew in place
 	log     *slog.Logger
 }
@@ -104,13 +103,9 @@ func (r *running) Reload() error {
 
 func (r *running) Drain() { r.tel.Drain() }
 
-// Stop is a SIGTERM: the server stops as a signal stops it, with its drain.
-func (r *running) Stop() {
-	select {
-	case r.stop <- syscall.SIGTERM:
-	default:
-	}
-}
+// Stop is a SIGTERM: the server stops as a signal stops it, with its drain,
+// and a program that handles the signal itself gets it.
+func (r *running) Stop() { _ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM) }
 
 // startAdmin serves the admin API, where the server has a socket for it. A
 // socket that cannot be made is a warning: the server serves without one.

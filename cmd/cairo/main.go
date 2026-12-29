@@ -351,7 +351,7 @@ func serve(args []string, program bool) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	restart := make(chan struct{}, 1)
 	closeAdmin := startAdmin(proj.adminSocket(*adminFlag, file), &running{
-		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), stop: sig, restart: restart, log: log,
+		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), restart: restart, log: log,
 		config: configOf(proj, iniPath, noINI, flagsGiven(fs)),
 	}, logs)
 	defer closeAdmin()

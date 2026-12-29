@@ -63,8 +63,8 @@ func TestConfigReachesTheServers(t *testing.T) {
 
 			logs := p.logs.String()
 			for want, in := range map[string]bool{
-				`msg="php threads started" request_threads=2 offload_threads=1`:              true,
-				`msg="slow request" route="GET /slow"`:                                        true,
+				`msg="php threads started" request_threads=2 offload_threads=1`:             true,
+				`msg="slow request" route="GET /slow"`:                                      true,
 				`msg="static changed by a request" route="GET /keeps/{name}" static=Kept::`: mode != "classic", // a request's statics end with it
 				`reason=max_requests`: mode != "classic", // which serves its requests one after another as PHP requests
 			} {
@@ -241,7 +241,7 @@ func TestConfigDetectsRaces(t *testing.T) {
 // they set is set once, by the program.
 func TestConfigInAComposerFile(t *testing.T) {
 	files := map[string]string{
-		"vendor/autoload.php": `<?php require_once __DIR__ . '/composer/autoload_real.php'; require_once __DIR__ . '/../settings.php';`,
+		"vendor/autoload.php":               `<?php require_once __DIR__ . '/composer/autoload_real.php'; require_once __DIR__ . '/../settings.php';`,
 		"vendor/composer/autoload_real.php": `<?php`,
 		"settings.php": `<?php Cairo\Config::threads(2); Cairo\Config::hooks(Cairo\Hook::ALL);
 			Cairo\handle('from.a.file', fn () => null); file_put_contents(__DIR__ . '/ran', "x", FILE_APPEND);`,
@@ -281,4 +281,3 @@ func TestHandleInAProgram(t *testing.T) {
 		})
 	}
 }
-

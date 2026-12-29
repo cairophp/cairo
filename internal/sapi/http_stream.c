@@ -10,6 +10,10 @@
 // flush() or until it has grown large. Then Cairo\Internal\HttpOutput::drain()
 // sends it, and may wait there for a slow client: that is the fiber's wait,
 // in the middle of its echo.
+//
+// In fiber mode a handler is not asked first: what it writes is its page
+// from the first echo on (cairo_request_takes_output()), and a request that
+// writes nothing pays for nothing.
 
 #include <limits.h>
 #include <stdlib.h>
@@ -20,6 +24,8 @@
 #include <zend_smart_str.h>
 
 #include "extension.h"
+#include "fiber_request.h"
+#include "fibers.h"
 #include "http_stream.h"
 #include "_cgo_export.h"
 #include "own.h"
@@ -28,9 +34,16 @@ typedef struct {
 	text_slot held;
 	size_t drain_at;   // what it holds before it is sent
 	bool draining;
+	bool page;         // begun by the first echo of a handler in fiber mode
+	bool sent;         // the head of that page is with the client
 } capture;
 
-// The captures of this thread, by fiber context: memory of the thread's PHP
+// What a page holds before it streams, as a classic answer does
+// (HttpOutput::CLASSIC_HOLD): one that fits goes whole, with its length.
+#define PAGE_HOLD (1 << 20)
+
+// The captures of this thread, by the fiber whose request's code runs
+// (cairo_fiber_owner()): memory of the thread's PHP
 // request, in a table that owns them, so a capture that leaves the table is
 // freed with what it held. PHP's main context is a classic request's, which
 // runs on the thread's own stack.
@@ -48,7 +61,31 @@ static capture *capture_of_fiber(void)
 	if (captures == NULL) {
 		return NULL;
 	}
-	return zend_hash_index_find_ptr(captures, (zend_ulong)(uintptr_t)EG(current_fiber_context));
+	return zend_hash_index_find_ptr(captures, (zend_ulong)(uintptr_t)cairo_fiber_owner());
+}
+
+static capture *capture_begin(size_t drain_at)
+{
+	if (captures == NULL) {
+		table_new(&captures, 8, capture_end);
+	}
+	OWN_MEM(capture, made);
+	mem_new_zeroed(made, 1);
+	capture *c = zend_hash_index_add_new_ptr(captures, (zend_ulong)(uintptr_t)cairo_fiber_owner(), mem_give(made));
+	c->drain_at = drain_at;
+	return c;
+}
+
+// The running handler's page, begun here with its first output; NULL where
+// what is written is no page.
+static capture *page_of_fiber(void)
+{
+	capture *c = capture_of_fiber();
+	if (c == NULL && cairo_request_takes_output()) {
+		c = capture_begin(PAGE_HOLD);
+		c->page = true;
+	}
+	return c;
 }
 
 static void drain(capture *c)
@@ -57,31 +94,11 @@ static void drain(capture *c)
 		return;
 	}
 	c->draining = true;
+	c->sent = true;
 	OWN_VAL(ret);
 	own_call_no_args("Cairo\\Internal\\HttpOutput::drain", &ret);
 	// The fiber may have waited in there, but only it ends its capture.
 	c->draining = false;
-}
-
-static bool cairo_http_output(const char *str, size_t len)
-{
-	capture *c = capture_of_fiber();
-	if (c == NULL) {
-		return false;
-	}
-	smart_str_appendl(text_of(&c->held), str, len);
-	if (text_len(&c->held) >= c->drain_at) {
-		drain(c);
-	}
-	return true;
-}
-
-static void cairo_http_flush(void)
-{
-	capture *c = capture_of_fiber();
-	if (c != NULL) {
-		drain(c);
-	}
 }
 
 static void take(capture *c, zval *return_value)
@@ -92,6 +109,62 @@ static void take(capture *c, zval *return_value)
 	OWN_STR(held);
 	str_new(&held, smart_str_extract, text_of(&c->held));
 	val_set_str(return_value, &held);
+}
+
+static bool cairo_http_output(const char *str, size_t len)
+{
+	capture *c = page_of_fiber();
+	if (c == NULL) {
+		if (cairo_request_begun()) {
+			SG(headers_sent) = 0;   // the server's output has none
+		}
+		return false;
+	}
+	smart_str_appendl(text_of(&c->held), str, len);
+	if (text_len(&c->held) >= c->drain_at) {
+		drain(c);
+	}
+	if (c->page && !c->sent) {
+		// PHP noted that the headers left with this output. They are here
+		// until the page streams, so header() goes on working, as it does
+		// under PHP-FPM while its output buffer holds the page.
+		SG(headers_sent) = 0;
+	}
+	return true;
+}
+
+// flush(). A handler that wrote nothing but set a header or a status begins
+// its answer with it, as in PHP; one that did neither has none to begin, and
+// may still return a Response.
+static void cairo_http_flush(void)
+{
+	capture *c = capture_of_fiber();
+	if (c == NULL && cairo_request_set_head()) {
+		c = page_of_fiber();
+	}
+	if (c == NULL) {
+		return;
+	}
+	drain(c);
+	if (c->page) {
+		SG(headers_sent) = 1;
+	}
+}
+
+bool cairo_http_wrote(void)
+{
+	return capture_of_fiber() != NULL;
+}
+
+bool cairo_http_page_end(zval *text)
+{
+	capture *c = capture_of_fiber();
+	if (c == NULL || !c->page) {
+		return false;
+	}
+	take(c, text);
+	zend_hash_index_del(captures, (zend_ulong)(uintptr_t)cairo_fiber_owner());
+	return true;
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_http_capture, 0, 0, 1)
@@ -119,22 +192,16 @@ static PHP_FUNCTION(cairo_http_capture)
 		RETURN_THROWS();
 	}
 	SG(headers_sent) = 0;
-	zend_ulong key = (zend_ulong)(uintptr_t)EG(current_fiber_context);
 	capture *c = capture_of_fiber();
 	if (!on) {
 		take(c, return_value);
 		if (c != NULL) {
-			zend_hash_index_del(captures, key);
+			zend_hash_index_del(captures, (zend_ulong)(uintptr_t)cairo_fiber_owner());
 		}
 		return;
 	}
 	if (c == NULL) {
-		if (captures == NULL) {
-			table_new(&captures, 8, capture_end);
-		}
-		OWN_MEM(capture, made);
-		mem_new_zeroed(made, 1);
-		c = zend_hash_index_add_new_ptr(captures, key, mem_give(made));
+		c = capture_begin((size_t)drain_at);
 	}
 	c->drain_at = (size_t)drain_at;
 	RETURN_EMPTY_STRING();

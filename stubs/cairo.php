@@ -2767,8 +2767,17 @@ namespace Cairo\Http {
         {
         }
 
-        /** @internal what answers in place of a body */
+        /** @internal what answers in place of a body, given the headers to answer with */
         public function writer(): ?\Closure
+        {
+        }
+
+        /**
+         * @internal this answer with other headers
+         *
+         * @param array<string, string|list<string>> $headers
+         */
+        public function withHeaders(array $headers): self
         {
         }
 

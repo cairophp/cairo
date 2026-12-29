@@ -121,11 +121,12 @@ namespace Cairo\Internal {
     use Cairo\Http;
 
     /**
-     * What a fiber writes with echo while it answers a request, on its way
-     * to the client: for classic PHP in isolated mode, where echo and
-     * header() are the answer, and for a framework's streamed response.
-     * http_stream.c takes the fiber's output and calls drain() at flush(),
-     * and when it has grown large.
+     * What a handler writes with echo, on its way to the client: classic
+     * PHP, where echo and header() are the answer, and a framework's
+     * streamed response. http_stream.c takes the output and calls drain()
+     * at flush(), and when it has grown large. In fiber mode it takes a
+     * page from the handler's first echo on, and the object is made when
+     * something asks for it (page()): most requests write nothing.
      */
     final class HttpOutput
     {
@@ -135,7 +136,7 @@ namespace Cairo\Internal {
         /** @var array<int, int> request id => how far its answer is, for HttpAnswer */
         public static array $began = [];
 
-        /** @var ?\WeakMap<object, self> by fiber, or by $stack */
+        /** @var ?\WeakMap<object, self> by the handler's own context, or by $stack */
         private static ?\WeakMap $of = null;
         /** What stands for the thread's own stack, where a classic request runs. */
         private static ?\stdClass $stack = null;
@@ -144,6 +145,8 @@ namespace Cairo\Internal {
 
         /** The output buffer that stands for the SAPI's in classic PHP; 0 without one. */
         private int $level = 0;
+        /** Above which level the buffers end with the answer; null: they are the handler's to end. */
+        private ?int $floor = null;
 
         /**
          * What classic PHP's answer holds before it streams, once its code has
@@ -154,20 +157,31 @@ namespace Cairo\Internal {
 
         private static function key(): object
         {
-            return \Fiber::getCurrent() ?? (self::$stack ??= new \stdClass());
+            return \cairo_fiber_context(true) ?? (self::$stack ??= new \stdClass());
         }
 
-        private function __construct(int $hold = 8192)
+        private function __construct()
         {
             self::$of ??= new \WeakMap();
             self::$of[self::key()] = $this;
-            \cairo_http_capture(true, $hold);
+        }
+
+        /** The running handler's; null where what it writes is no answer. */
+        public static function page(): ?self
+        {
+            $out = self::$of[self::key()] ?? null;
+            if ($out === null && \cairo_request_takes_output()) {
+                $out = new self();
+                $out->floor = 0;
+            }
+            return $out;
         }
 
         /** Classic PHP: the running fiber's echo and header() are its answer. */
         public static function classic(): self
         {
-            $out = new self(self::CLASSIC_HOLD);
+            $out = new self();
+            \cairo_http_capture(true, self::CLASSIC_HOLD);
             header_remove();
             http_response_code(200);
             // After the headers of the request before are gone: the cookie
@@ -175,6 +189,7 @@ namespace Cairo\Internal {
             \cairo_session_begin();
             ob_start();
             $out->level = ob_get_level();
+            $out->floor = $out->level - 1;
             return $out;
         }
 
@@ -187,6 +202,7 @@ namespace Cairo\Internal {
          */
         public static function send(int $status, array $headers, callable $write): void
         {
+            $headers = self::beside($headers);
             $out = self::$of[self::key()] ?? null;
             if ($out !== null) {
                 // Classic PHP has taken the fiber's output already, and ends it.
@@ -194,7 +210,9 @@ namespace Cairo\Internal {
                 $write();
                 return;
             }
+            \cairo_request_stray();   // what a handler of fiber mode wrote before is not of this answer
             $out = new self();
+            \cairo_http_capture(true);
             try {
                 $out->stream = Http\Stream::open($status, $headers);
                 $write();
@@ -205,22 +223,20 @@ namespace Cairo\Internal {
         }
 
         /**
-         * The handler was stopped at its deadline: the stop unwinds as exit()
-         * does and runs no finally, so what send() began for the fiber is
-         * still there, and the next request of the fiber would write into it.
+         * The handler failed, and what it wrote is not sent. One that was
+         * stopped at its deadline unwound as exit() does and ran no finally,
+         * so what send() began for the fiber is still there too, and the next
+         * request of the fiber would write into it.
          */
         public static function abandon(): void
         {
-            $out = self::$of[self::key()] ?? null;
-            if ($out !== null) {
-                $out->leave();
-            }
+            self::page()?->leave();
         }
 
         /** @internal for http_stream.c: flush(), or the output has grown large */
         public static function drain(): void
         {
-            $out = self::$of[self::key()] ?? null;
+            $out = self::page();
             if ($out === null) {
                 return;
             }
@@ -244,7 +260,7 @@ namespace Cairo\Internal {
         {
             $sent = '';
             try {
-                $rest = $this->level === 0 ? '' : \cairo_output_end($this->level - 1);
+                $rest = $this->floor === null ? '' : \cairo_output_end($this->floor);
             } finally {
                 $sent = $this->leave();
             }
@@ -259,28 +275,35 @@ namespace Cairo\Internal {
         private function leave(): string
         {
             unset(self::$of[self::key()]);
-            if ($this->level !== 0 && ob_get_level() >= $this->level) {
-                \cairo_output_drop($this->level - 1);
+            if ($this->floor !== null && ob_get_level() > $this->floor) {
+                \cairo_output_drop($this->floor);
             }
-            return \cairo_http_capture(false);
+            $rest = \cairo_http_capture(false);
+            \cairo_request_stray();   // nothing written from here on is a page's
+            return $rest;
         }
 
         /**
          * fastcgi_finish_request(): the client gets the whole answer now, and
-         * the handler runs on. False where echo is not the answer, and for
-         * an answer that has begun to stream, which ends with its handler.
+         * the handler runs on. False where echo is not the answer, for an
+         * answer that has begun to stream, which ends with its handler, and
+         * for a handler of fiber mode that used nothing of PHP's own to
+         * answer: it is to return its answer yet.
          */
         public static function finish(): bool
         {
-            $out = self::$of[self::key()] ?? null;
+            $out = self::page();
             $id = Context::current()->requestId;
-            if ($out === null || $out->level === 0 || isset(self::$began[$id])) {
+            if ($out === null || $out->floor === null || isset(self::$began[$id])) {
                 if ($out !== null) {
                     self::drain();
                 }
                 return false;
             }
-            $rest = \cairo_output_end($out->level - 1);
+            if ($out->level === 0 && \cairo_request_used() === 0) {
+                return false;
+            }
+            $rest = \cairo_output_end($out->floor);
             [$status, $headers] = self::head();
             self::$began[$id] = self::ANSWERED;
             Context::current()->markAnswered();
@@ -294,17 +317,12 @@ namespace Cairo\Internal {
          */
         public static function headersSend(int $status): int
         {
-            $out = self::$of[self::key()] ?? null;
             if ($status >= 100 && $status < 200) {
                 Go::call('http.hints', ['status' => $status, 'headers' => self::headers()]);
-                if ($out === null) {
-                    // In a handler that returns its response, header() is
-                    // the thread's and must not reach another request.
-                    header_remove();
-                }
                 return $status;
             }
-            if ($out !== null && $out->level !== 0 && $out->stream === null) {
+            $out = self::page();
+            if ($out !== null && $out->floor !== null && $out->stream === null) {
                 http_response_code($status);
                 self::drain();
             }
@@ -324,6 +342,39 @@ namespace Cairo\Internal {
                 $headers['Content-Type'] = ['text/html; charset=UTF-8'];
             }
             return [http_response_code() ?: 200, $headers];
+        }
+
+        /**
+         * The headers of an answer that the code returned, with those that it
+         * set beside it: a cookie of setcookie() or of a session is one
+         * more, and any other counts where the answer does not name it. With
+         * $guessed the names are Cairo's, for a string or an array that was
+         * returned, and the code's own come first.
+         *
+         * @param array<string, string|list<string>> $headers
+         * @return array<string, string|list<string>>
+         */
+        public static function beside(array $headers, bool $guessed = false): array
+        {
+            $names = [];   // in small letters => as the answer has them
+            foreach ($headers as $name => $value) {
+                $names[strtolower((string) $name)] = $name;
+            }
+            foreach (self::headers() as $name => $values) {
+                $lower = strtolower((string) $name);
+                $own = $names[$lower] ?? null;
+                if ($lower === 'content-length') {
+                    continue;   // of what the code would have written
+                }
+                if ($own === null) {
+                    $headers[$name] = $values;
+                } elseif ($guessed) {
+                    $headers[$own] = $values;
+                } elseif ($lower === 'set-cookie') {
+                    $headers[$own] = array_values(array_unique([...array_values((array) $headers[$own]), ...$values]));
+                }
+            }
+            return $headers;
         }
 
         /** @return array<string, list<string>> the headers set with header() */

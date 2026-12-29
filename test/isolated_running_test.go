@@ -103,8 +103,8 @@ func TestIsolatedMaxRunningWhileThreadsAreReplaced(t *testing.T) {
 	spins(t, addr, 20, 12)
 }
 
-// A thread that ends with its request (exit() in it, or in what it left
-// for after its answer) had a place among the threads that run, and the
+// A thread that ends with its request (exit() in what it left for after its
+// answer) had a place among the threads that run, and the
 // place is free again: with one place, a place that was lost would be the
 // last request that ever began.
 func TestIsolatedMaxRunningWhenThreadsEnd(t *testing.T) {
@@ -113,7 +113,7 @@ func TestIsolatedMaxRunningWhenThreadsEnd(t *testing.T) {
 		var wg sync.WaitGroup
 		for _, path := range []string{"/exit", "/exit/after", "/slow", "/boot", "/boot", "/boot", "/boot"} {
 			wg.Go(func() {
-				if code, body := fetch(path); code != 200 && path != "/exit" {
+				if code, body := fetch(path); code != 200 {
 					t.Errorf("%s beside threads that end: status %d (%q)", path, code, body)
 				}
 			})

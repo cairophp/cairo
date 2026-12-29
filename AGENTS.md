@@ -676,7 +676,7 @@ Cairo is a server: per-request code runs millions of times.
   PHP would. Where it then hands the call on, to PHP's function, which reads
   the arguments again, or to the runtime's PHP, each argument is what was
   read: PHP writes a string that it converted into the call's frame itself,
-  and an integer is written there by `read_as()` in `function_hook.c`. So a
+  and an integer is written there by `cairo_read_as()` in `function_hook.c`. So a
   notice is given once and an object's `__toString()` runs once.
   `test/sleep_hooks_test.go` holds `sleep()`, `usleep()` and
   `time_nanosleep()` to it, and `test/string_hooks_test.go` the functions

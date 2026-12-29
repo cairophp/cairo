@@ -244,6 +244,28 @@ static void cairo_state_enter(zend_long request)
 	cairo_state_request = request;
 }
 
+// The request whose state is in PHP's globals is over: the thread is left
+// with none.
+static void cairo_states_leave(void)
+{
+	for (int i = 0; i < cairo_state_count; i++) {
+		void *state = cairo_states[i]->empty() ? NULL : cairo_states[i]->take();
+		if (state != NULL) {
+			cairo_states[i]->drop(state);
+		}
+	}
+}
+
+// What drop() kept back, because it can run in a switch, is freed.
+static void cairo_states_sweep(void)
+{
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (cairo_states[i]->sweep != NULL) {
+			cairo_states[i]->sweep();
+		}
+	}
+}
+
 // For the tests' binary (test/probe/main_errors.go): how many requests the
 // thread has an entry for, and how many of those hold a state.
 void cairo_local_request_entries(unsigned int *entries, unsigned int *held)
@@ -775,8 +797,10 @@ PHP_FUNCTION(cairo_local_end)
 		}
 	}
 	if (cairo_state_request == request) {
-		cairo_state_request = 0;  // what it left in PHP's globals is nobody's: dropped at the next move
+		cairo_state_request = 0;
+		cairo_states_leave();  // what it left in PHP's globals is nobody's
 	}
+	cairo_states_sweep();
 	if (!cairo_requests_init) {
 		return;
 	}

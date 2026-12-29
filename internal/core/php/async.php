@@ -30,7 +30,7 @@ namespace Cairo {
             $context = $this->context;
             $this->job = $this->context = null;
             try {
-                $this->result = \cairo_guard($job);
+                $this->result = \cairo_guard($job, true);   // exit() is no result
             } catch (\Throwable $e) {
                 $this->error = $e;
                 Scheduler::instance()->taskFailed();

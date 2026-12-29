@@ -44,28 +44,24 @@ namespace Cairo\Internal {
             try {
                 // Inside the try: parsing a request's input can warn (past
                 // max_input_vars), and an app's error handler may throw.
-                if ($isolated) {
-                    Superglobals::fill($event);
-                }
+                $isolated ? Superglobals::fill($event) : Superglobals::begin($event);
                 if (isset($event['files'])) {
                     Form::track($event['files'], $id);
                 }
                 $handler = $this->handler((int) $event['route']);
-                $run = static fn () => $handler(new Http\Request($event), Context::current());
-                $response = $isolated ? self::classic($run) : \cairo_guard($run);
-                if (!$response instanceof Http\Response) {
-                    $response = is_string($response) ? Http\Response::text($response) : Http\Response::json($response);
-                }
+                $response = self::run(static fn () => $handler(new Http\Request($event), Context::current()), $isolated);
                 if (($writer = $response->writer()) !== null) {
-                    \cairo_guard($writer);
+                    \cairo_guard(static fn () => $writer($response->headers));
                 }
             } catch (Context\DeadlineExceeded) {
                 HttpOutput::abandon();
                 $response = Http\Response::text("Gateway Timeout\n", 504);
             } catch (Context\Canceled) {
                 // The client went away; nobody reads this, and it is not an error.
+                HttpOutput::abandon();
                 $response = Http\Response::text("Client Closed Request\n", 499);
             } catch (\Throwable $e) {
+                HttpOutput::abandon();
                 if (!$e instanceof Context\ContextException) {
                     \cairo_log('cairo: ' . $e);   // a failed task and a deadlock were logged when they happened
                 }
@@ -93,31 +89,62 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Classic PHP style: echo and header() become the response, unless
-         * the handler returns one. flush() sends what is written so far, and
-         * the answer is a stream from then on.
+         * Runs the handler. Its answer is what it returns, or, when that is
+         * nothing, what it wrote with echo, under the status and the headers
+         * that it set (header(), http_response_code(), setcookie()): PHP's
+         * own way, which exit() ends too. flush() sends what is written so
+         * far, and the answer is a stream from then on. In isolated and
+         * classic mode every handler is asked for its page; in fiber mode
+         * one that used nothing of the kind is through at once.
          */
-        private static function classic(\Closure $run): mixed
+        private static function run(\Closure $handler, bool $isolated): Http\Response
         {
-            $out = HttpOutput::classic();
+            $out = $isolated ? HttpOutput::classic() : null;
             try {
-                $response = \cairo_guard($run);
+                $returned = \cairo_guard($handler);
             } finally {
-                $output = $out->end();
+                $page = $out?->end();
             }
-            if ($out->stream !== null) {
-                $out->stream->write($output);
+            $used = \cairo_request_used();
+            if ($out === null) {
+                if ($used === 0 || ($returned !== null && !isset(HttpOutput::$began[Context::current()->requestId]))) {
+                    \cairo_request_stray();   // what it wrote beside its answer goes where the server's output goes
+                }
+                if ($used === 0) {
+                    return self::response($returned);
+                }
+                $out = HttpOutput::page();
+                $page = $out?->end();
+            }
+            if ($out?->stream !== null) {
+                $out->stream->write($page);
                 // One without a body can stand for the stream (Adapter::fromSymfony()).
-                if ($response !== null && !($response instanceof Http\Response && $response->body === '')) {
+                if ($returned !== null && !($returned instanceof Http\Response && $returned->body === '')) {
                     \cairo_log('cairo: the Response of a handler was not sent: its answer had begun with what it wrote before (flush(), or a large output)');
                 }
                 return new Http\Response();
             }
-            if ($response !== null) {
+            if ($returned === null) {
+                [$status, $headers] = HttpOutput::head();
+                return new Http\Response($status, $headers, (string) $page);
+            }
+            $response = self::response($returned);
+            if ($used === 0) {
                 return $response;
             }
-            [$status, $headers] = HttpOutput::head();
-            return new Http\Response($status, $headers, $output);
+            // A Response names its own status. A value's 200 is Cairo's guess.
+            return $returned instanceof Http\Response
+                ? $response->withHeaders(HttpOutput::beside($response->headers))
+                : new Http\Response(http_response_code() ?: 200, HttpOutput::beside($response->headers, true), $response->body);
+        }
+
+        private static function response(mixed $returned): Http\Response
+        {
+            return match (true) {
+                $returned instanceof Http\Response => $returned,
+                is_string($returned) => Http\Response::text($returned),
+                default => Http\Response::json($returned),
+            };
         }
 
         /** @param array<string, mixed> $event */

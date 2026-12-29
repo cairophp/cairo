@@ -56,7 +56,7 @@ func TestStopFinishesRequestItsClientLeft(t *testing.T) {
 	}
 }
 
-// exit() ends a thread while a task of the same request waits. PHP destroys
+// exit() after an answer ends a thread while a task of the request waits. PHP destroys
 // the task's fiber, the task catches what its cleanup throws meanwhile and
 // returns: the fiber ends there, and does not try to wait for a next job.
 func TestExitEndsWaitingFibersQuietly(t *testing.T) {
@@ -65,7 +65,7 @@ func TestExitEndsWaitingFibersQuietly(t *testing.T) {
 	for _, want := range []struct {
 		path string
 		code int
-	}{{"/exit", 500}, {"/boot", 200}} {
+	}{{"/exit", 200}, {"/boot", 200}} {
 		resp, err := client.Get("http://" + addr + want.path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", want.path, err)

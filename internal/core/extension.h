@@ -48,6 +48,7 @@ typedef struct cairo_request_keeps {
 	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
 	void (*give)(void *state);    // back to the thread, in place of what it holds
 	void (*drop)(void *state);    // one that no request takes back
+	void (*sweep)(void);          // a request has ended, and no switch is under way: frees what drop() could not. May be NULL
 } cairo_request_keeps;
 
 // The C side of an extension: what the SAPI module (cairo.c) does on its
@@ -258,6 +259,10 @@ bool cairo_worlds_on(void);
 // Throws Cairo\Context\DeadlineExceeded, as the hard stop at the deadline
 // does.
 void cairo_throw_deadline(void);
+
+// Whether exit() ended what the running fiber ran last under cairo_guard()
+// (guard.h): it returned null then, as a handler that returned nothing.
+bool cairo_guard_exited(void);
 
 // Whether the calling code is what is left of a request that was stopped at
 // its deadline: its stack is being unwound, as exit() does it. Such code

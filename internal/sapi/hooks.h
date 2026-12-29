@@ -1,6 +1,8 @@
 #ifndef CAIRO_HOOKS_H
 #define CAIRO_HOOKS_H
 
+#include <php.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -51,6 +53,12 @@ bool cairo_hook_ended(void);
 // drops what has arrived, so its next use fails: what arrives after the
 // shutdown resets it (TCP) or is refused (a unix socket). Keeps errno.
 void cairo_hook_cut(int fd);
+
+// Argument n (from 1) of call was read as the integer value, and PHP's own
+// function reads it again: one that PHP converted (a float, a numeric
+// string, a bool, null) is that integer from here on, so a notice that PHP
+// gave with the conversion is given once.
+void cairo_read_as(zend_execute_data *call, uint32_t n, zend_long value);
 
 // The runtime hooks; hookops.go adds them to the SAPI module.
 extern const cairo_extension cairo_function_hooks;   // function_hook.c

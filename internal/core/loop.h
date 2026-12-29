@@ -94,8 +94,10 @@ void cairo_loop_resumes(void);
 // request) or does not, or what another PHP thread queued there, an offload
 // job or the result of one (offload.h). CAIRO_EVENT_LOCK is Go calling the
 // thread for a shared lock that tasks of it wait for (sync_semaphore.h),
-// which the loop sees to itself: PHP gets no event of it.
-enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3, CAIRO_EVENT_LOCK = 4 };
+// which the loop sees to itself: PHP gets no event of it. CAIRO_EVENT_LEAVE
+// tells the thread to end once it holds nothing: the one event but a call
+// that is not for a request the thread has begun.
+enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3, CAIRO_EVENT_LOCK = 4, CAIRO_EVENT_LEAVE = 5 };
 
 // Queues an event (internal/wire's format, n bytes, copied) for thread tid
 // and wakes the thread when it sleeps. id is the call that the event begins,
@@ -121,10 +123,10 @@ void cairo_inbox_queue(int tid, cairo_msg *m);
 // (cairo_msg_free in outbox.h).
 cairo_msg *cairo_inbox_drain(int tid);
 
-// The calling thread's next event, waited for as long as it takes, when it
-// is a call: taken as cairo_next_event() takes one, for a request that an
-// extension serves in C (cserve.h). NULL when it is another event, which
-// stays first in the inbox for the runtime's loop to take.
+// The calling thread's next call, waited for as long as it takes and taken
+// as cairo_next_event() takes one, for a request that an extension serves in
+// C (cserve.h). NULL when the thread is to end first: that event stays first
+// in the inbox for the runtime's loop to take.
 cairo_msg *cairo_loop_take_call(int tid);
 
 // The thread tid has served the call that cairo_loop_take_call() returned:

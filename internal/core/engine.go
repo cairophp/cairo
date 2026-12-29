@@ -497,7 +497,7 @@ func (e *Engine) Shutdown(ctx context.Context) error {
 	e.lifeMu.Unlock()
 	for i := range e.table {
 		if t := e.table[i].Load(); t != nil {
-			e.post(t, map[string]string{"type": "shutdown"})
+			e.post(t, eventLeave, map[string]string{"type": "shutdown"})
 		}
 	}
 	select {

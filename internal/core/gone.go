@@ -25,7 +25,7 @@ import (
 func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
 	c := &r.call
 	t := c.thread
-	e.post(t, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
+	e.post(t, eventOther, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
 	var late <-chan time.Time
 	if at, ok := ctx.Deadline(); ok {
 		timer := time.NewTimer(time.Until(at))

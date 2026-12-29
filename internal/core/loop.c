@@ -227,8 +227,9 @@ cairo_msg *cairo_inbox_drain(int tid)
 // after it are the next PHP request's (cairo_hold_calls()).
 static __thread bool holding;
 
-// The thread's next event that is not a call it holds, or NULL. The calls
-// it passes stay in next, in their order.
+// The thread's next event that is for the request it holds, or NULL. The
+// calls it passes stay in next, in their order, and so does the thread's end:
+// the PHP request that would learn of it here ends with its request.
 static cairo_msg *take_held(cairo_mailbox *box)
 {
 	cairo_msg **end = &box->next;
@@ -237,7 +238,7 @@ static cairo_msg *take_held(cairo_mailbox *box)
 	}
 	*end = cairo_queue_take(&box->inbox);
 	for (cairo_msg **at = &box->next; *at != NULL; at = &(*at)->next) {
-		if ((*at)->kind != CAIRO_EVENT_CALL) {
+		if ((*at)->kind != CAIRO_EVENT_CALL && (*at)->kind != CAIRO_EVENT_LEAVE) {
 			cairo_msg *m = *at;
 			*at = m->next;
 			__atomic_store_n(&box->took, box->took + 1, __ATOMIC_RELAXED);
@@ -616,14 +617,17 @@ cairo_msg *cairo_loop_take_call(int tid)
 			handed = 0;
 		}
 		// A call whose client left while it waited here is not served,
-		// as cairo_next_event() does not begin one.
-		if (!seen_to(box, tid, m)) {
+		// as cairo_next_event() does not begin one. And what is neither a
+		// call nor the thread's end was for a request that is over (its
+		// client left, an operation it did not wait for has ended): the
+		// runtime would drop it, and then serve the next call itself.
+		if (!seen_to(box, tid, m) && (m->kind == CAIRO_EVENT_CALL || m->kind == CAIRO_EVENT_LEAVE)) {
 			break;
 		}
 		event_done(tid, m);
 		handed = 0;
 	}
-	if (m->kind != CAIRO_EVENT_CALL) {
+	if (m->kind == CAIRO_EVENT_LEAVE) {
 		// Back where take() finds it first, as if it had not been taken.
 		m->next = box->next;
 		box->next = m;

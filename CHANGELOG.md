@@ -1016,6 +1016,15 @@ change the PHP API; patch versions do not.
   `X-Request-Id` of `Middleware::requestId()` was replaced by one that PHP
   named, where an answer in one piece has both, and a hint that named it
   (`earlyHints()`) took it away from the answer.
+- **An upload that follows a client who left is read.** A folder's scripts,
+  and a declared app whose every route is `scripts()`: when a client left
+  while its script ran, the next request on that PHP thread was not served
+  as the others are, and a form with files in it reached its script with
+  empty `$_POST` and `$_FILES`.
+- **A reload leaves no PHP thread behind.** In the same two kinds of app, a
+  script that waited through Cairo (`Cairo\sleep()`, a task, a channel) while
+  the code was reloaded kept its replaced thread, with the app's memory, for
+  as long as the server ran.
 - **A signal that comes just before a script sleeps reaches its handler.** In
   a script of `cairo php` under the scheduler, a signal that arrived in the
   moment before a `sleep()` or another wait of the thread could stay

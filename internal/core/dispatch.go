@@ -445,9 +445,10 @@ func (t *thread) begin(c *call, data, tail []byte) error {
 	return err
 }
 
-// post queues an event that begins no call for thread t.
-func (e *Engine) post(t *thread, ev any) {
-	if err := t.send(eventOther, 0, wire.Encode(ev)); err != nil {
+// post queues an event that begins no call for thread t: eventOther, or
+// eventLeave.
+func (e *Engine) post(t *thread, kind int, ev any) {
+	if err := t.send(kind, 0, wire.Encode(ev)); err != nil {
 		e.log.Error("event not sent to its php thread", "thread", t.id, "err", err)
 	}
 }

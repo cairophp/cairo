@@ -108,18 +108,19 @@ func TestConfigRefuses(t *testing.T) {
 		code, yml string
 		want      []string
 	}{
-		"a value that is none": {`Config::threads(-3);`, "", []string{"threads", "server.php:5"}},
-		"a mode that is none":  {`Config::concurrency('some');`, "", []string{"concurrency", "server.php:5"}},
+		"a value that is none": {`Config::threads(-3);`, "", []string{"threads", "server.php(5)"}},
+		"a mode that is none":  {`Config::concurrency('some');`, "", []string{"concurrency", "server.php(5)"}},
 		"after serve()": {serve + "go(function () { sleep(0.1); Config::threads(4); });\n$s->serve();", "",
 			[]string{"the program's servers have started"}},
 		"in cairo.yml too": {`Config::threads(4);`, "threads: 2\n", []string{"cairo.yml:1", "server.php:5"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := configProgram(t, c.code, map[string]string{"cairo.yml": c.yml}, nil)
-			if c.yml == "" {
-				p = configProgram(t, c.code, nil, nil)
+			var files map[string]string // an empty cairo.yml is refused
+			if c.yml != "" {
+				files = map[string]string{"cairo.yml": c.yml}
 			}
+			p := configProgram(t, c.code, files, nil)
 			if status := p.end(); status != 255 {
 				t.Errorf("exit status %d, want 255", status)
 			}
@@ -202,7 +203,7 @@ func TestConfigDetectsBlockingBesideTheProgram(t *testing.T) {
 				$s->serve();`, nil, nil, "THREADS="+threads)
 			p.listens(p.addr)
 			p.get("/")
-			waitUntil(t, "the report of the blocking call", func() bool { return strings.Contains(p.logs.String(), "hash_pbkdf2") })
+			waitUntil(t, "the report of the blocking call", func() bool { return strings.Contains(p.logs.String(), "kept its PHP thread busy") })
 			p.ended(p.stop(), 0, "")
 		})
 	}

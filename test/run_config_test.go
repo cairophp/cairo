@@ -175,8 +175,10 @@ func TestConfigOfTheProgramsOwnThread(t *testing.T) {
 		sleep(0.001);
 		while (!$done) { sleep(0.005); }
 		echo $n > 3 ? 'gives way' : "keeps the thread";`
-	// waits is whether a task runs while PHP's own usleep() waits.
+	// waits is whether a task runs while PHP's own usleep() waits; no slice
+	// ends beside it, which would let the task run too.
 	const waits = `
+		Config::timeSlice(0);
 		$n = 0;
 		go(function () use (&$n) { sleep(0.001); $n++; });
 		usleep(50000);

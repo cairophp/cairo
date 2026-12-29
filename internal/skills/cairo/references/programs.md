@@ -128,7 +128,6 @@ Config::threads(8);              // default: one for each CPU
 Config::concurrency('isolated'); // default 'fibers'; 'classic' as PHP-FPM
 Config::maxMemory('256M');
 Config::slowRequests(1.0);
-Config::nonBlocking(['ldap']);
 ```
 
 Its methods are those of `Cairo\App` with the same names (`hooks()`,

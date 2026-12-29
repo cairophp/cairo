@@ -165,7 +165,7 @@ headers_list	Cairo\Internal\HttpOutput
 hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits, Cairo\Pool
 http_response_code	Cairo\Internal\HttpOutput
 implode	Cairo\Internal\Deadlock, Cairo\Internal\Form, Cairo\Internal\GrpcServices, Cairo\Internal\MainCode, Cairo\Internal\Superglobals, php/blocking.php, php/net.php
-in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues
+in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues, Cairo\Internal\Notified
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server
 interface_exists	Cairo\Internal\GrpcServices

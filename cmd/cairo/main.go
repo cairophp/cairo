@@ -300,7 +300,7 @@ func serve(args []string, program bool) error {
 	if listenInFile {
 		entryListen = "" // the file's server has it
 	}
-	served := newServed(&decls, log)
+	served := newServed(&decls, *grace, log)
 	entry := plainEntry
 	if program {
 		entry = ""

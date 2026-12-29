@@ -30,6 +30,18 @@ namespace Cairo\Grpc {
             \Cairo\Internal\Main::serve('grpc', $this);
         }
 
+        /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
+        {
+            \Cairo\Internal\Main::shutdown('grpc', $this);
+        }
+
         /** What cairo.yml may set of a gRPC server (config.File.Declaration in Go). */
         private const CONFIGURABLE = ['tls'];
 

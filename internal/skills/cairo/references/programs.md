@@ -70,14 +70,37 @@ a request's handler they need `app: mode: isolated` (sessions) or `classic`
 
 - SIGTERM or SIGINT: the servers answer what is in flight (`--grace`),
   `serve()` returns, the code after it runs. A wait on a channel that only
-  handlers send to is ended then. A program that wants a signal for itself
-  handles it with `pcntl_signal()` in the file, not in a request's handler:
-  Cairo then does nothing for that signal, until `SIG_DFL` gives it back.
+  handlers send to is ended then. This needs no code.
+- To stop in an order of its own, the program takes the signal and shuts
+  its servers down (below). `pcntl_signal()` works too, in the file and not
+  in a request's handler.
 - The last line or `exit()`: the same, with the script's status; tasks that
   still run end with it.
 - An uncaught exception in the file or in a task: logged, the requests in
   flight are answered, status 255. Let a supervisor start it again; catch in
   the task what should not end the program.
+
+```php
+use Cairo\{Channel, Signal};
+
+$stop = new Channel(1);
+Signal::notify($stop, Signal::TERM, Signal::INT);   // Cairo does nothing for these now
+
+go(fn () => $api->serve());
+go(fn () => $grpc->serve());
+
+$stop->recv();
+$api->shutdown();      // answers what is in flight (--grace), then returns
+$jobs->close();        // the worker ends, after the last request
+$workers->wait();      // a WaitGroup
+$grpc->shutdown();
+```
+
+Give the channel a buffer: a signal that finds it full is lost. When the file's
+own `serve()` returns the program goes on to its last line and ends, so a
+`shutdown()` in a task needs the file to wait for that task. A handler that
+wants the program to stop sends on a `Channel::named()`; `notify()`, `serve()`
+and `shutdown()` are errors there.
 
 New code needs a new start: `--watch`, SIGUSR1 and `cairo admin reload`
 restart the program in place.

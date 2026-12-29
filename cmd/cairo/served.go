@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/grpcserver"
@@ -18,6 +19,7 @@ import (
 // declares all at once, and each of a program's from its serve() on.
 type served struct {
 	decls  *declarations
+	grace  time.Duration // for the last requests of a server that the program shuts down
 	log    *slog.Logger
 	engine *core.Engine
 	tel    *telemetry.Telemetry
@@ -27,6 +29,7 @@ type served struct {
 
 	mu       sync.Mutex
 	servers  map[which]*listening
+	shut     map[which]bool // shut down before they were served
 	stopping bool
 }
 
@@ -38,20 +41,27 @@ type which struct {
 
 type listening struct {
 	server
+	stop    sync.Once
 	stopped chan struct{} // closed when its last requests are answered
 }
 
-func (l *listening) Shutdown(ctx context.Context) error {
-	defer close(l.stopped)
-	return l.server.Shutdown(ctx)
+// Shutdown stops the server once: the process that ends may find the program
+// at it, and waits for that.
+func (l *listening) Shutdown(ctx context.Context) (err error) {
+	l.stop.Do(func() {
+		defer close(l.stopped)
+		err = l.server.Shutdown(ctx)
+	})
+	return err
 }
 
-func newServed(decls *declarations, log *slog.Logger) *served {
+func newServed(decls *declarations, grace time.Duration, log *slog.Logger) *served {
 	s := &served{
-		decls: decls, log: log, ready: make(chan struct{}), ended: make(chan struct{}), down: make(chan struct{}),
-		servers: map[which]*listening{},
+		decls: decls, grace: grace, log: log, ready: make(chan struct{}), ended: make(chan struct{}), down: make(chan struct{}),
+		servers: map[which]*listening{}, shut: map[which]bool{},
 	}
 	core.RegisterOp("server.serve", s.serve)
+	core.RegisterOp("server.shutdown", s.shutdown)
 	core.RegisterOp("server.stop", s.stop)
 	return s
 }
@@ -86,11 +96,12 @@ func (s *served) begin() <-chan error {
 	return errs
 }
 
-// listen has the server listen; nil when the process ends.
+// listen has the server listen; nil when the process ends, or the program has
+// shut it down already.
 func (s *served) listen(w which) (*listening, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopping {
+	if s.stopping || s.shut[w] {
 		return nil, nil
 	}
 	if s.servers[w] != nil {
@@ -146,6 +157,33 @@ func (s *served) serve(ctx context.Context, payload []byte) (any, error) {
 	case err := <-failed:
 		return nil, err
 	case <-ctx.Done(): // the program ends, and its servers with it
+		return nil, ctx.Err()
+	}
+}
+
+// shutdown is the operation behind shutdown() of a program's server. The
+// caller's context ends its wait alone: the server is on its way out.
+func (s *served) shutdown(ctx context.Context, payload []byte) (any, error) {
+	var w which
+	if err := wire.Unmarshal(payload, &w); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	l := s.servers[w]
+	s.shut[w] = true
+	s.mu.Unlock()
+	if l == nil {
+		return nil, nil
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), s.grace)
+		defer cancel()
+		_ = l.Shutdown(ctx)
+	}()
+	select {
+	case <-l.stopped:
+		return nil, nil
+	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }

@@ -1898,6 +1898,17 @@ namespace Cairo\Http {
         }
 
         /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
+        {
+        }
+
+        /**
          * A server of a program (`cairo run`) that listens on $listen, such
          * as ':8080'. serve() starts it.
          *
@@ -2813,6 +2824,17 @@ namespace Cairo\Grpc {
          * every server is made before it, with its routes or services.
          */
         public function serve(): void
+        {
+        }
+
+        /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
         {
         }
 
@@ -3762,5 +3784,50 @@ namespace Cairo {
      */
     function defer(callable $fn, mixed ...$args): void
     {
+    }
+}
+
+namespace Cairo {
+    /**
+     * A signal that the process gets from outside, and what brings it to a
+     * program: notify() has it sent on a channel, as Go's signal.Notify().
+     */
+    enum Signal: int
+    {
+        /** The terminal has closed. */
+        case HUP = 1;
+        /** Ctrl-C. */
+        case INT = 2;
+        case QUIT = 3;
+        /** For the program to give a meaning; for Cairo alone it is a reload. */
+        case USR1 = 10;
+        case USR2 = 12;
+        /** The process is to stop: what Docker, systemd and `cairo admin stop` send. */
+        case TERM = 15;
+        /** The terminal has another size. */
+        case WINCH = 28;
+
+        /**
+         * From now on each of the signals that arrives is sent on $channel,
+         * and does nothing else: a program that takes TERM or INT ends by
+         * itself, once it has shut its servers down.
+         *
+         *     $stop = new Channel(1);
+         *     Signal::notify($stop, Signal::TERM, Signal::INT);
+         *     go(function () use ($stop, $server) {
+         *         $stop->recv();
+         *         $server->shutdown();
+         *     });
+         *     $server->serve();
+         *
+         * Nothing waits for the channel: a signal that finds it full, or
+         * without a buffer and nobody in recv(), is lost, so give it a
+         * place for each signal that must not be. A signal goes to every
+         * channel that it was asked for on. For the program and its tasks,
+         * not for a request's handler.
+         */
+        public static function notify(Channel $channel, self $signal, self ...$more): void
+        {
+        }
     }
 }

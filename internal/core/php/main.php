@@ -141,7 +141,7 @@ namespace Cairo\Internal {
         /** serve() of a server: returns once it has stopped, its last requests answered. */
         public static function serve(string $kind, object $server): void
         {
-            if (self::$app === null || Context::current()->requestId !== self::$id) {
+            if (self::$app === null || !self::isCaller()) {
                 throw new \LogicException('serve() is for the program that made the server');
             }
             $index = self::$app->indexOf($kind, $server);
@@ -167,6 +167,21 @@ namespace Cairo\Internal {
                 self::$served = self::$served || $own;
                 self::$left = self::$served ? null : $scheduler->waitOf(self::$file, self::$id);
             }
+        }
+
+        /** shutdown() of a server: returns once its last requests are answered, or the context of the caller has ended. */
+        public static function shutdown(string $kind, object $server): void
+        {
+            if (self::$app === null || !self::isCaller()) {
+                throw new \LogicException('shutdown() is for the program that made the server: a handler asks it to, on a channel with a name');
+            }
+            Scheduler::instance()->call('server.shutdown', ['kind' => $kind, 'index' => self::$app->indexOf($kind, $server)]);
+        }
+
+        /** Whether the code that runs is the program's, in its file or in a task, and no request's. */
+        public static function isCaller(): bool
+        {
+            return self::$id !== 0 && Context::current()->requestId === self::$id;
         }
 
         /**

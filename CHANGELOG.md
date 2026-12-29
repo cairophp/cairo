@@ -214,6 +214,17 @@ change the PHP API; patch versions do not.
   `cairo php` work as before. `examples/run` has two HTTP servers, a gRPC
   server, a background task and a script.
 
+- **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
+  itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,
+  Signal::INT)` has those signals sent on a channel, and Cairo then does
+  nothing of its own for them. `shutdown()` on an HTTP or gRPC server of
+  `cairo run` stops that server: it answers what is in flight (`--grace`),
+  its `serve()` returns, and `shutdown()` with it, while the other servers go
+  on. So a program can stop its servers in the order it wants, finish a job
+  between two of them, or stop because a request asked for it on a
+  `Channel::named()`. A signal that comes while the program computes waits in
+  the channel, nothing interrupts the code, and pcntl is not needed.
+
 ### Changed
 
 - **`offload()` jobs that follow one another no longer pay two thread

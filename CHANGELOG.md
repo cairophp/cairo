@@ -206,7 +206,8 @@ change the PHP API; patch versions do not.
   stops the program at `serve()`, with an error that names the handler, the
   variable and what to use instead. With `--threads 1` nothing is copied and
   everything is shared, on one CPU. On SIGTERM the servers answer what is in
-  flight and the code after `serve()` runs; an exception that nobody
+  flight, the code after `serve()` runs, and what those requests deferred
+  is finished before the process ends; an exception that nobody
   catches, in the file or in a task of it, ends the program with status 255
   once the requests in flight are answered. `--watch`, SIGUSR1 and `cairo
   admin reload` start it anew in place. A folder is served as `cairo serve`

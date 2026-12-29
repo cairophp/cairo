@@ -68,6 +68,7 @@ cairo_locale_reset	php/request_state.php
 cairo_locks_job_ended	Cairo\Internal\OffloadWorker
 cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\Deadlock, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, internal/core/php/runtime.php, php/blocking.php, php/request_state.php
 cairo_main_begin	Cairo\Internal\Main
+cairo_main_beside	Cairo\Internal\Scheduler
 cairo_main_cancel	Cairo\Internal\Main, Cairo\Internal\Spawned
 cairo_main_script	internal/core/php/main.php
 cairo_next_event	Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, internal/core/php/runtime.php

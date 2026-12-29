@@ -471,6 +471,27 @@ namespace Cairo\Internal {
             }
         }
 
+        /**
+         * @internal The program of request $id has ended, and no request
+         * comes any more: those that this thread holds beside it are
+         * finished, also what runs on after the client had its answer or has
+         * left, as run() does before a thread leaves.
+         */
+        public function finishBeside(int $id): void
+        {
+            $this->drive(function () use ($id): bool {
+                if ($this->active > (isset($this->requests[$id]) ? 1 : 0)) {
+                    return false;
+                }
+                foreach ($this->io as $fiber) {
+                    if ($fiber !== true && \cairo_main_beside($fiber)) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
+
         /** @internal What $fiber of request $id waits in, for as long as it is that wait; null when it only gave way. */
         public function waitOf(\Fiber $fiber, int $id): ?string
         {

@@ -190,8 +190,8 @@ namespace Cairo\Internal {
 
         /**
          * The program has ended, and this thread also answers its requests:
-         * those in flight are answered first, as they are where the
-         * requests have threads of their own.
+         * those in flight are answered first, and what they left running is
+         * finished, as it is where the requests have threads of their own.
          */
         public static function finish(): void
         {
@@ -199,7 +199,10 @@ namespace Cairo\Internal {
                 return;
             }
             self::$over = true;
-            (new Context(self::$id, null))->withoutCancel(PHP_INT_MAX)->run(static fn () => $scheduler->call('server.stop', []));
+            (new Context(self::$id, null))->withoutCancel(PHP_INT_MAX)->run(static function () use ($scheduler): void {
+                $scheduler->call('server.stop', []);
+                $scheduler->finishBeside(self::$id);
+            });
         }
 
         /** Go gets the declaration, and the threads that answer start. */

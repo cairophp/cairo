@@ -1,6 +1,7 @@
 package test
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -227,4 +228,43 @@ func TestRunReplacesAThreadThatDied(t *testing.T) {
 		}
 	}
 	p.ended(p.stop(), 0, "run one\n")
+}
+
+// Told to stop, a program finishes what its requests left running, also for a
+// client that had its answer or has left, for as long as the grace time: with
+// one thread, which is the program's own, as with several.
+func TestRunFinishesWhatRequestsLeft(t *testing.T) {
+	cases := []struct {
+		path, seconds, grace string
+		finished             bool
+	}{
+		{"/left", "1", "10s", true},
+		{"/deferred", "1", "10s", true},
+		{"/task", "1", "10s", true},
+		{"/deferred", "30", "1s", false},
+	}
+	for _, c := range cases {
+		for _, threads := range []string{"1", "2"} {
+			t.Run(c.path+" "+c.seconds+", threads "+threads, func(t *testing.T) {
+				t.Parallel()
+				p := serveProgram(t, "", []string{"--threads", threads, "--grace", c.grace, "testdata/run/late.php", c.seconds})
+				client := http.Client{Timeout: 300 * time.Millisecond}
+				res, err := client.Get("http://" + p.addr + c.path)
+				if err == nil {
+					res.Body.Close()
+				}
+				if left := c.path == "/left"; left != (err != nil) {
+					t.Fatalf("the client got %v, %v", res, err)
+				}
+				began := time.Now()
+				p.ended(p.stop(), 0, "the end\n")
+				if took := time.Since(began); took > 5*time.Second {
+					t.Errorf("the end took %s", took)
+				}
+				if finished := strings.Contains(p.logs.String(), "all of it ran"); finished != c.finished {
+					t.Errorf("finished: %v, want %v\n%s", finished, c.finished, p.logs.String())
+				}
+			})
+		}
+	}
 }

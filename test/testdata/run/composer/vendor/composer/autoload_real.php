@@ -8,4 +8,4 @@ spl_autoload_register(static function (string $class): void {
         require dirname(__DIR__, 2) . '/src/' . substr($class, 4) . '.php';
     }
 });
-require_once dirname(__DIR__, 2) . '/src/routes.php';
+require_once dirname(__DIR__, 2) . '/src/functions.php';

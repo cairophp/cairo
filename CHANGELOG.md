@@ -232,6 +232,17 @@ change the PHP API; patch versions do not.
 
 ### Changed
 
+- **Lists and structs that a Go function returns cost PHP less.** PHP made
+  the name of every field again for every row. Cairo now keeps the names of
+  each struct that a native function returns, and a row is a copy of them
+  with its values put in. A field of a Go struct is read and written at its
+  place in memory, without reflection, and a result of up to 16 KiB (was 4)
+  needs no memory of its own. A list of rows with four fields takes over a
+  third less time up to 45 rows (40 rows: 252 ns a row to 159) and less
+  than half from 50 rows on (100 rows: 371 to 140). A function that waits
+  and returns 50 rows went from 30 to 19 µs, and a call that passes a
+  struct is 5 to 12% faster. PHP gets the same arrays as before.
+
 - **`offload()` jobs that follow one another no longer pay two thread
   wake-ups each.** A thread that sent a job, and an offload thread that sent
   a result, looks for what comes back for a few microseconds before it

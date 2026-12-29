@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"unsafe"
 )
 
 // Unmarshal decodes one value, what PHP sent as the arguments of a Go
@@ -30,13 +31,14 @@ func Unmarshal(data []byte, v any) error {
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return errors.New("wire: Unmarshal needs a pointer")
 	}
-	return read(decoderOf(rv.Type().Elem()), data, rv.Elem())
+	return read(planOf(rv.Type().Elem()), data, rv.UnsafePointer())
 }
 
-// read has the decoder of v's type read data into v, all of it.
-func read(d decoder, data []byte, v reflect.Value) error {
-	end, err := d(reader{b: data}, v, 0)
-	if err == nil && end != len(data) {
+// read reads data, all of it, into v, which points to a value of p's type.
+func read(p *plan, data []byte, v unsafe.Pointer) error {
+	r := reader{b: data}
+	err := p.read(&r, v, 0)
+	if err == nil && r.i != len(data) {
 		err = errors.New("wire: bytes left after the value")
 	}
 	return err
@@ -281,7 +283,7 @@ func (r *reader) mapping(v reflect.Value, depth int) error {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		return planOf(v.Type()).fill(r, v, n, depth)
+		return planOf(v.Type()).fill(r, v.Addr().UnsafePointer(), n, depth)
 	case reflect.Map:
 		if v.Type().Key().Kind() != reflect.String {
 			break

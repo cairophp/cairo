@@ -41,7 +41,9 @@ decode only: map empty	0700000000	{}
 decode only: json text	08110000007b2261223a5b312c322e352c2278225d7d	{"a":[1,2.5,"x"]}
 
 no bytes	-
-unknown tag	09
+unknown tag	0a
+record of the binary's own, with no number	09
+record that no struct has	09ffff
 unknown tag 255	ff
 int cut short	030102
 float cut short	0400000000000000

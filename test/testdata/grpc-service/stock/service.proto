@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package stock.v1;
+
+import "money.proto";
+
+message Item {
+  string sku = 1;
+  int32 left = 2;
+  common.Money value = 3;
+}
+
+service Stock {
+  rpc Find (Item) returns (Item);
+  rpc Count (stream Item) returns (Item);
+}

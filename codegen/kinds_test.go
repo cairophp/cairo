@@ -133,7 +133,7 @@ service Order { rpc Get (OrderClient) returns (OrderClient); }
 	for _, f := range files {
 		paths = append(paths, f.Path)
 	}
-	want := []string{"Shop/OrderClient.php", "Shop/OrderInterface.php", "Shop/PBOrderClient.php", "autoload.php"}
+	want := []string{"Shop/OrderClient.php", "Shop/OrderInterface.php", "Shop/OrderProto.php", "Shop/PBOrderClient.php", "autoload.php"}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("got %v, want %v", paths, want)
 	}

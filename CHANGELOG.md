@@ -175,6 +175,22 @@ change the PHP API; patch versions do not.
   for a hardened php.ini give name one of them, `move_uploaded_file`, which
   `$file->moveTo()` calls. `cairo php` writes no such line.
 
+- **A gRPC service is registered by its class alone.**
+  `$grpc->service(Greeter::class)` is enough for a class that implements the
+  interface that `cairo gen` wrote: the generated code names the service and
+  has the compiled `.proto` file, as Go's has, so there is no `proto()` line,
+  no service name to mistype and no `.proto` file to ship. An object works
+  too (`->service(new Orders($pool))`), and one class may serve two services,
+  each registered by its interface
+  (`->service(OrdersInterface::class, Shop::class)`). What would fail every
+  call stops the server at its start and says what to write: a class that is
+  not there, one that implements no generated interface, one whose
+  constructor has arguments, a service that is registered twice. Run
+  `cairo gen` again to use it: each service gets one more class
+  (`GreeterProto`), and code that is generated anew needs the Cairo that
+  generated it, or a newer one. `->proto('orders.proto')->service('orders.Orders',
+  Orders::class)` works as before, also with the generated code you have.
+
 ### Changed
 
 - **`offload()` jobs that follow one another no longer pay two thread
@@ -341,6 +357,12 @@ change the PHP API; patch versions do not.
   its own.
 
 ### Fixed
+
+- **One class can serve two gRPC services that both have streaming
+  methods.** The interface that `cairo gen` wrote for each had a constant
+  `STREAMING`, and PHP refuses a class that gets one constant from two
+  interfaces. The list is in the service's own class now
+  (`OrdersProto::STREAMING`). Run `cairo gen` again.
 
 - **A `streamBody()` route leaves its connection as it was.** A request of
   such a route that had no body, and whose client took more than a second to

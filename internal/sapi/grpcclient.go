@@ -3,8 +3,6 @@ package sapi
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -12,11 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/grpcserver"
@@ -90,16 +85,9 @@ func grpcRegistry(protos []string, descriptors string) (*protoregistry.Files, er
 	}
 	files := new(protoregistry.Files)
 	if descriptors != "" {
-		raw, err := base64.StdEncoding.DecodeString(descriptors)
-		if err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
-		}
-		var set descriptorpb.FileDescriptorSet
-		if err := proto.Unmarshal(raw, &set); err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
-		}
-		if files, err = protodesc.NewFiles(&set); err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
+		var err error
+		if files, err = grpcserver.Descriptors(descriptors); err != nil {
+			return nil, err
 		}
 	}
 	if err := grpcserver.AddProtos(files, protos); err != nil {

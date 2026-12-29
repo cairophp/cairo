@@ -16,6 +16,8 @@ func TestDeclared(t *testing.T) {
 		"empty listen":            {`[{"listen":""}]`, 0},
 		"same listen":             {`[{"listen":":9000"},{"listen":":9000"}]`, 0},
 		"services without protos": {`[{"listen":":9000","services":[{"id":0,"name":"x.Y"}]}]`, 0},
+		"services by class":       {`[{"listen":":9000","services":[{"id":0,"name":"x.Y","descriptors":"Cg=="}]}]`, 1},
+		"one without its proto":   {`[{"listen":":9000","services":[{"id":0,"name":"x.Y","descriptors":"Cg=="},{"id":1,"name":"x.Z"}]}]`, 0},
 		"duplicate handler id":    {`[{"listen":":9000","protos":["a.proto"],"services":[{"id":0,"name":"x.Y"},{"id":0,"name":"x.Z"}]}]`, 0},
 	}
 	for name, c := range cases {

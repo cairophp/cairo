@@ -24,6 +24,10 @@ type Declaration struct {
 type Service struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
+	// Descriptors is the compiled .proto file that `cairo gen` wrote for the
+	// service, a base64 FileDescriptorSet. Without it the service is one of
+	// the declared .proto files.
+	Descriptors string `json:"descriptors"`
 }
 
 // Declared reads the gRPC servers out of what server.php declared and checks
@@ -43,10 +47,10 @@ func Declared(s *spec.Spec, claims *spec.Claims) ([]Declaration, error) {
 				return nil, fmt.Errorf("grpc %s: %w", d.Listen, err)
 			}
 		}
-		if len(d.Services) > 0 && len(d.Protos) == 0 {
-			return nil, fmt.Errorf("gRPC server %s has services but no ->proto(...) files", d.Listen)
-		}
 		for _, sv := range d.Services {
+			if sv.Descriptors == "" && len(d.Protos) == 0 {
+				return nil, fmt.Errorf("gRPC server %s has the service %q but no ->proto(...) file: name the file, or register the class that implements the interface of `cairo gen` alone, ->service(MyService::class)", d.Listen, sv.Name)
+			}
 			if err := claims.Handler(sv.ID); err != nil {
 				return nil, err
 			}

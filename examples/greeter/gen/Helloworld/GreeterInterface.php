@@ -8,17 +8,11 @@ namespace Helloworld;
 /**
  * helloworld.Greeter. Implement it and register the class:
  *
- *     $grpc->service('helloworld.Greeter', MyService::class);
+ *     $grpc->service(MyService::class);
  */
+#[\Cairo\Grpc\Service('helloworld.Greeter', GreeterProto::class)]
 interface GreeterInterface
 {
-    /** The message classes of the streaming methods: [request, reply]. */
-    public const STREAMING = [
-        'CountUp' => [\Helloworld\CountRequest::class, \Helloworld\HelloReply::class],
-        'JoinNames' => [\Helloworld\HelloRequest::class, \Helloworld\HelloReply::class],
-        'Chat' => [\Helloworld\HelloRequest::class, \Helloworld\HelloReply::class],
-    ];
-
     public function SayHello(\Helloworld\HelloRequest $request, \Cairo\Context $ctx): \Helloworld\HelloReply;
     public function SlowHello(\Helloworld\SlowHelloRequest $request, \Cairo\Context $ctx): \Helloworld\HelloReply;
     /**

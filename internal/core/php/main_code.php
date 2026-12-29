@@ -47,6 +47,7 @@ namespace Cairo\Internal {
             }
             $versions[$program] = Main::$version;
             return serialize([
+                'mode' => $app === null ? 'fibers' : Main::modeOf($app),
                 'servers' => $servers,
                 'state' => $state,
                 'objects' => $values->objects(),
@@ -69,6 +70,7 @@ namespace Cairo\Internal {
             \cairo_code_keep(true);   // a handler can be made in one of them
             set_error_handler(static fn (int $level, string $message): bool => str_ends_with($message, ' already defined') || str_contains($message, ' already defined, '), E_WARNING);
             Main::$copies = true;
+            Main::$copiedMode = $program['mode'];
             foreach ($program['composer'] as $file) {
                 required($file);
             }

@@ -1103,9 +1103,10 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	return cairo_runtime_run(runtime_file);
 }
 
-void cairo_shutdown(void)
+int cairo_shutdown(void)
 {
 	php_request_shutdown(NULL);
+	int status = EG(exit_status);   // a shutdown function may have called exit()
 	// A program's thread has a slot as a request thread has: whoever
 	// interrupts it must find nothing once its globals are freed below.
 	cairo_request_ended();
@@ -1116,6 +1117,7 @@ void cairo_shutdown(void)
 	tsrm_shutdown();
 	cairo_tsrm_cache_forget();
 #endif
+	return status;
 }
 
 static int close_entry(zval *entry)

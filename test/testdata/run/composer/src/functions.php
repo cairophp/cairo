@@ -23,3 +23,5 @@ if (!function_exists('inACondition')) {
         return fn () => Response::text('inner');
     }
 })();
+
+error_log('mode: ' . Cairo\Config::mode());   // on the program's thread, and on each one that copies it

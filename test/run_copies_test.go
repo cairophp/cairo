@@ -34,6 +34,11 @@ func TestRunFindsHandlersOfComposerFiles(t *testing.T) {
 					}
 				}
 				p.ended(p.stop(), 0, "")
+				// Config::mode(), which that autoload asks: on the program's
+				// thread and on the two that answer.
+				if all, right := strings.Count(p.logs.String(), "mode: "), strings.Count(p.logs.String(), "mode: "+mode); all < 3 || right != all {
+					t.Errorf("%d of %d threads say the mode is %s, want all of 3 or more\n%s", right, all, mode, p.logs.String())
+				}
 			})
 		}
 	}

@@ -848,6 +848,16 @@ namespace Cairo {
         public static function configured(string $setter): bool
         {
         }
+
+        /**
+         * How the servers will run their requests, as concurrency(), cairo.yml
+         * or the default has it by now: 'fibers', 'isolated' or 'classic'.
+         * For code that makes the handlers and does it another way in
+         * another mode. Ask it before the first serve().
+         */
+        public static function mode(): string
+        {
+        }
     }
 }
 

@@ -533,6 +533,17 @@ static int cairo_sock_xport_connect(php_stream *stream, php_stream_xport_param *
 	return 1;
 }
 
+// PHP's own bind or connect. PHP tells a Unix socket from the others by the
+// stream's table of ops, so the stream has PHP's own table meanwhile.
+static int own_xport(php_stream *stream, const php_stream_ops *orig, php_stream_xport_param *xparam)
+{
+	const php_stream_ops *hooked = stream->ops;
+	stream->ops = orig;
+	int r = orig->set_option(stream, PHP_STREAM_OPTION_XPORT_API, 0, xparam);
+	stream->ops = hooked;
+	return r;
+}
+
 static int cairo_sock_set_option(php_stream *stream, int option, int value, void *ptrparam)
 {
 	const php_stream_ops *orig = find_orig_ops(stream->ops);
@@ -568,6 +579,9 @@ static int cairo_sock_set_option(php_stream *stream, int option, int value, void
 		if ((xparam->op == STREAM_XPORT_OP_CONNECT || xparam->op == STREAM_XPORT_OP_CONNECT_ASYNC)
 			&& cairo_sock_xport_connect(stream, xparam)) {
 			return PHP_STREAM_OPTION_RETURN_OK;
+		}
+		if (xparam->op == STREAM_XPORT_OP_BIND || xparam->op == STREAM_XPORT_OP_CONNECT || xparam->op == STREAM_XPORT_OP_CONNECT_ASYNC) {
+			return own_xport(stream, orig, xparam);
 		}
 	}
 	// PHP asks before it hands a persistent stream to a request that opens

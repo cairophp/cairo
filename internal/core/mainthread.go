@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -30,7 +31,7 @@ type mainRun struct {
 	call   int64
 	cancel context.CancelFunc
 	done   chan struct{} // closed when the program has ended
-	status int           // PHP's exit status, once done is closed
+	status atomic.Int32  // PHP's exit status, once done is closed; its shutdown functions may change it until the engine has stopped
 
 	mu    sync.Mutex
 	takes map[os.Signal]int // how many handle a signal in it: pcntl, a channel
@@ -74,7 +75,7 @@ func (e *Engine) setProgram() {
 func (e *Engine) booted(status int) {
 	switch {
 	case e.program && e.spec != nil:
-		e.main.status = status
+		e.main.status.Store(int32(status))
 		close(e.main.done)
 	case e.program: // it served nothing
 		e.bootDone <- &MainStatus{status}
@@ -103,8 +104,8 @@ func (e *Engine) MainDone() <-chan struct{} {
 func (e *Engine) MainError() error {
 	select {
 	case <-e.main.done:
-		if e.main.status != 0 {
-			return &MainStatus{e.main.status}
+		if status := e.main.status.Load(); status != 0 {
+			return &MainStatus{int(status)}
 		}
 	default:
 	}

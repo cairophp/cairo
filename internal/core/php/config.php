@@ -304,6 +304,17 @@ namespace Cairo {
             return Main::configured($setter);
         }
 
+        /**
+         * How the servers will run their requests, as concurrency(), cairo.yml
+         * or the default has it by now: 'fibers', 'isolated' or 'classic'.
+         * For code that makes the handlers and does it another way in
+         * another mode. Ask it before the first serve().
+         */
+        public static function mode(): string
+        {
+            return Main::mode();
+        }
+
         /** Where the setting goes; null on a thread whose copy of the program has it. */
         private static function app(string $setting): ?App
         {

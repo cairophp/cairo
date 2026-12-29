@@ -15,7 +15,12 @@ import (
 // ends.
 func startIn(t *testing.T, dir, addr string, env []string, args ...string) {
 	t.Helper()
-	cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+	if len(args) == 0 {
+		args = []string{"run"}
+	} else {
+		args = append([]string{"serve"}, args...)
+	}
+	cmd := exec.Command(cairoBin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -31,7 +36,7 @@ func startIn(t *testing.T, dir, addr string, env []string, args ...string) {
 	}
 }
 
-// cairo serve with no file runs the app of cairo.yml in the current
+// cairo run with no file runs the app of cairo.yml in the current
 // directory: its entry, its php.ini and ini settings, its threads and its
 // HTTP server, to which server.php adds the routes.
 func TestConfigFileServesTheApp(t *testing.T) {

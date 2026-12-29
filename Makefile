@@ -41,7 +41,7 @@ vuln:
 	GOTOOLCHAIN=$(shell go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "$(TAGS)" ./...
 
 run: build
-	./bin/cairo serve examples/greeter/server.php
+	./bin/cairo run examples/greeter/server.php
 
 # Build PHP (ZTS + embed, opcache and the extensions in scripts/build-php.sh) into $(PHP_PREFIX).
 # Needs a C toolchain, bison, re2c and the -dev packages listed in that script.

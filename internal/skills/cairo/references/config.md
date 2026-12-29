@@ -4,14 +4,15 @@
 not its routes: the Cairo and PHP versions it runs on, its entry file, its
 php.ini and PHP settings, the PHP threads, the limits, the servers and the
 detectors. `server.php` keeps the routes, services and handlers. The file
-is read by the runtime (`cairo serve`, `cairo php`) and by the CLI.
+is read by the runtime (`cairo run`, `cairo serve`, `cairo php`) and by the
+CLI.
 
 ## Where it is read from
 
-- `cairo serve` with no file runs `app.entry` of `cairo.yml` in the
+- `cairo run` with no file runs `app.entry` of `cairo.yml` in the
   current directory. `--config FILE` or `CAIRO_CONFIG` names another.
   The runtime does not look in the directories above; the CLI does.
-- `cairo php` in that directory has the same php.ini and `ini:` settings,
+- A script (`cairo run`, `cairo php`) in that directory has the same php.ini and `ini:` settings,
   before its own `-d` (`-n` or `-c` leave the file's out), when the file
   is yours or root's; its `PHP_BINARY` children go by the same file. The
   binary run as `php` (the images) or with PHP's own arguments reads only
@@ -23,7 +24,8 @@ is read by the runtime (`cairo serve`, `cairo php`) and by the CLI.
   then Cairo's default.
 - A setting that both the file and `server.php` set stops the server with
   both places named: set each thing in one place. A framework's runner
-  checks `$app->configured('threads')` (a server's: `$http->configured('publicDir')`)
+  asks `Config::configured('threads')` before the servers start, or in an
+  `App` file `$app->configured('threads')` (a server's: `$http->configured('publicDir')`)
   before it sets something itself, and `$app->configured('http')` says the
   file declares an HTTP server, which `$app->http()` returns.
 - Laravel (cairophp/laravel 0.5, Octane) and Symfony (cairophp/symfony-runtime)
@@ -135,33 +137,26 @@ build:                         # read by the CLI to build the app's runtime
 - `ini:` may not set `max_execution_time` or `max_input_time`: Cairo's
   deadline is `Middleware::timeout()`.
 
-## A program with a cairo.yml
-
-`cairo run` ([programs.md](programs.md)) reads the same file. `new
-Http\Server(':8080')` has the settings of the file's server on `:8080`; a
-server of the file that the program never makes is not served, and the log
-says so.
-
 ## server.php with a cairo.yml
 
 ```php
 <?php
 declare(strict_types=1);
 
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 
-$app = new App();                       // starts from cairo.yml
-
-$app->http()->get('/', fn (Request $req): Response => Response::text('hi'));
-// http() with no address: the file's first server. http(':9100'): the
-// file's server on that address, or a new one.
-
-return $app;
+$http = new Server();                   // the first HTTP server of cairo.yml
+$http->get('/', fn (Request $req): Response => Response::text('hi'));
+$http->serve();
 ```
 
-Do not call a setter the file sets (`threads()`, `compress()`, ...): the
-server refuses to start.
+`new Server(':9100')` is the file's server on that address with its
+settings, or a new one. A server of the file that `server.php` never makes is
+not served, and the log says so. In an older file `new Cairo\App()` starts
+from cairo.yml, and `$app->http()` is `new Server()`.
+
+Do not call a setter the file sets (`Config::threads()`, `compress()`, ...):
+the server refuses to start.
 
 ## The admin API
 

@@ -95,7 +95,7 @@ $same = Cairo\Native::call('geo.distance', ['from' => $a, 'to' => $b]);   // by 
 - A `Func` ends with the request's context (deadline, client left,
   `withTimeout()`/`cancel()` around the call): PHP gets the context's
   exception whatever Go returns. Outside a request fiber (top of
-  `server.php`, `offload()`, a one-fiber `cairo php` script) a `Func` blocks
+  `server.php`, `offload()`, a script with one fiber) a `Func` blocks
   the thread until it returns.
 - Editors/PHPStan: `cairo funcs --stubs stubs` writes `stubs/Native/<Ns>/functions.php`;
   add to `scanDirectories`, **never require** them (`Cannot redeclare`).
@@ -172,7 +172,7 @@ $http->get('/api/orders/{id}', new Cairo\Http\RustRoute('orders.show'));
 
 ```php
 // server.php
-$app->handle('orders.paid', function (array $order, Cairo\Context $ctx) use ($orders): array {
+Cairo\handle('orders.paid', function (array $order, Cairo\Context $ctx) use ($orders): array {
     return ['ok' => $orders->markPaid((int) $order['id'])];   // return arrays and scalars
 });
 ```
@@ -201,7 +201,7 @@ func consume(ctx context.Context) error {
 - Error kinds (`var f cairo.Error; errors.As(err, &f)`, then `f.Kind`): the handler's own (it threw
   `new Cairo\NativeException('not_found', '...')`), `php` (any other
   exception), `unknown_handler`, `result`, `arguments`, `reentrant`,
-  `not_running` (no server: tests, `cairo php`), `internal`. A context end
+  `not_running` (no server: tests, scripts), `internal`. A context end
   returns `ctx.Err()`.
 - From inside a `Func`, call with the function's own `ctx`. It works in
   fiber mode without `maxInFlight()`; otherwise, and from a `QuickFunc`
@@ -317,7 +317,7 @@ COPY --chown=cairo:cairo . /app
   in the build stage first.
 - `cairo version` lists the added modules with checksums.
 - Compiled code runs with the server's rights; a module's `init()` runs at
-  every start (`cairo php` too). Add only code you trust, pinned.
+  every start (scripts too). Add only code you trust, pinned.
 
 ## PHP extensions in the static binary
 

@@ -2,13 +2,13 @@
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| A user sees another user's data, randomly, under load | Request state in a static, global or singleton in fiber mode | Locals, `Request`, `Context::set()`; `RequestLocal::register()`; `cairo serve --race` and `detectLeaks()` to find it; or isolated mode |
+| A user sees another user's data, randomly, under load | Request state in a static, global or singleton in fiber mode | Locals, `Request`, `Context::set()`; `RequestLocal::register()`; `cairo run --race` and `detectLeaks()` to find it; or isolated mode |
 | `$_GET`/`$_POST`/`$_SERVER` empty, `filter_input()` null | Fiber mode fills no superglobals | `$req->query()`, `form()`, `json()`, `header()`; or isolated mode |
 | `session_start()` throws `Error` | One PHP session per thread in fiber mode | Isolated mode; Symfony: `CairoSymfonyBundle`; or a token/cookie store of your own |
 | Every GET path returns the home page | `GET /` is a catch-all in Go's patterns | Declare the root as `/{$}` |
 | `echo` output never reaches the client | Fiber mode: the answer is the returned `Response` | Return `Response::text()`/`json()`; `echo` works in isolated/classic only |
 | All requests on a thread stall together | One long call of a C function (an image, a big `json_decode()`) or an unhooked blocking call in a fiber; PHP code that computes with time slices off (`--time-slice 0`, isolated mode) | `detectBlocking()`, `heavyRoutes()`; `offload()` for CPU; `nonBlocking([...])` for the extension |
-| A counter or a cache in a static loses updates, or two requests both do the "first time" work, with time slices on (the default) | A time slice ended between the read and the write: another request of the thread ran in the middle | `Cairo\keepTurn()` before the read; better, no state shared by requests; `cairo serve --race` names the lines |
+| A counter or a cache in a static loses updates, or two requests both do the "first time" work, with time slices on (the default) | A time slice ended between the read and the write: another request of the thread ran in the middle | `Cairo\keepTurn()` before the read; better, no state shared by requests; `cairo run --race` names the lines |
 | 50 waiting requests take 50 s on one thread | Isolated/classic mode, `Hook::NONE`, or a `new Fiber` of your own | Fiber mode with hooks; use `async()` instead of raw fibers |
 | `socket is already in use by another fiber` / `persistent stream is in use by another fiber` | One connection shared by concurrent fibers | `Cairo\Pool` or a connection per request; persistent connections only in isolated/classic |
 | Queries of two requests interleave / wrong results on a shared client | A static DB/Redis client shared across requests | A pool; one connection per fiber; multi-step sequences on their own connection |
@@ -22,20 +22,20 @@
 | Settings in `server.php` missing in WordPress scripts | Scripts-only classic apps don't run `server.php` per request | `php.ini` or `auto_prepend_file` |
 | Controller keeps data from a previous request | `[Ctrl::class, 'm']` is built once per thread | No properties holding request data; pass via arguments |
 | Changes in `src/` not visible | Threads keep loaded code | `--watch` in dev; `SIGUSR1`, `cairo:reload`, `octane:reload` in prod |
-| `SIGUSR1` reload refused | The declaration changed (routes/servers) | Restart the process |
+| `SIGUSR1` reload refused (a file that returns an `App`) | The declaration changed (routes/servers) | Restart the process |
 | `Cannot redeclare function` after a few requests (Laravel worlds) | A `require` guarded by a static flag runs again in a new world | `require_once`, `function_exists()`; or put the path in `warm` |
 | `Cannot redeclare function Native\...` | Native stubs were `require`d | Only point tools at stubs, never include them; same for `cairophp/stubs` |
 | `offload()` fails with a closure | Jobs are serialized to another thread | `OffloadTask` object, function name or `[Class::class, 'static']`, loaded by `server.php` |
 | Streams/WebSockets cut after N seconds | `Middleware::timeout()` applies | `->noTimeout()` on the route |
 | Thread dies, in-flight requests get 500 | Fatal error (memory) ends the thread | Raise `memory_limit`, cap with `maxInFlight()`, recycle with `maxMemory()` |
-| `two servers listen on :8080` at start | `$app->http(':8080')` called twice | Call `http()` once per address and keep the `Http\Server` in a variable |
-| Published port answers nothing in Docker | Listening on `127.0.0.1` | `$app->http(':8080')` |
+| `two servers listen on :8080` at start | `new Http\Server(':8080')` twice | One object per address, kept in a variable |
+| Published port answers nothing in Docker | Listening on `127.0.0.1` | `new Http\Server(':8080')` |
 | Extension missing (`redis`, `imagick`) in the image | Static binary cannot load extensions | Compile it in (`cairo-build --extensions`), or the native image `-trixie` or glibc binary |
 | Rust function call refuses `null` | Non-`Option` fields reject null | `Option<T>` or `#[serde(default)]` |
 | `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
 | Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |
-| A relative path (`fopen('data/x.json')`, `require 'config.php'`) finds no file, or a file is written somewhere else | The working directory is the one `cairo serve` was started in, on every thread; a script of classic mode works in its own folder | `__DIR__ . '/data/x.json'` or the framework's base path; never rely on where the server is started |
-| `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` and `cairo run` | Test for `cli` only where a terminal is meant |
+| A relative path (`fopen('data/x.json')`, `require 'config.php'`) finds no file, or a file is written somewhere else | The working directory is the one the server was started in, on every thread; a script of classic mode works in its own folder | `__DIR__ . '/data/x.json'` or the framework's base path; never rely on where the server is started |
+| `PHP_SAPI` checks misbehave | It is `cli` in a program (`cairo run file.php`) and its handlers, `cairo` in a folder's scripts and under an `App` | Test for `cli` only where a terminal is meant |
 | `Request` has no host | No host accessor up to 0.19; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
 | A handler of a `cairo run` program changes a variable and the program (or the next request) does not see it | Each PHP thread has its own copy of what the handlers use | `Atomic::named()`, `Map::named()`, `Channel::named()`: [programs.md](programs.md) |
 | `cairo run` stops at `serve()` with "cannot be copied" | A handler uses a thing of the program's thread: a PDO, an open file, `use (&$x)`, an unnamed channel | The error names it and the way out: `Cairo\Pool`, a task that owns it, a named one |
@@ -48,11 +48,11 @@
 | `LogicException` "this thread has not locked the shared mutex" | A named lock is released on the PHP thread that took it, and this `unlock()` ran on another (an `offload()` job, another request) | Lock and unlock in the same request: `$lock->with($fn)` |
 | `TypeError` "an Atomic that holds an int was given float", or `LogicException` "the shared Atomic '…' holds …" | An `Atomic` holds the type it was first asked for with | Ask for it with the same kind of value everywhere: `Atomic::named('total', 0.0)` |
 | A counter or a cache kept in a static property differs from request to request | Each PHP thread has its own memory, and requests land on different threads | `Cairo\Sync\Atomic::named()` for a number, `Cairo\Sync\Map::named()` for values: one for the whole server |
-| `OverflowException` "the server's shared values are at their limit", or "as many shared names of this kind as it may" | A `Sync\Map` only grows until keys are deleted; or names are made from request data (`Atomic::named("user:$id")`) | `delete()` old keys, one `Map` with the id as the key, or raise `$app->sharedLimits()` / `shared:` in cairo.yml |
+| `OverflowException` "the server's shared values are at their limit", or "as many shared names of this kind as it may" | A `Sync\Map` only grows until keys are deleted; or names are made from request data (`Atomic::named("user:$id")`) | `delete()` old keys, one `Map` with the id as the key, or raise `Config::sharedLimits()` / `shared:` in cairo.yml |
 | A value sent on a `Channel` never arrives in another request | `new Channel()` is one PHP thread's, and the other request ran on another thread (or the channel was made anew) | `Channel::named('name', $capacity)`: one for the whole server |
 | `LogicException` "the shared channel '…' has a capacity of N, and was asked for with M" | Two places ask for one name with different capacities; the first decided | One constant for the capacity |
 | The log says "a task ended with a Cairo\Sync\Mutex locked, which was unlocked for it" | Code took `lock()` and left without `unlock()` (an exception, a deadline, an early return) | `$lock->with($fn)`, which unlocks on every way out |
-| `async()` tasks sharing one `Redis` (phpredis) object get each other's values | Cairo ≤ 0.16.0 did not gate phpredis | Upgrade (gated by default), or `$app->nonBlocking(['redis'], perConnection: true)` |
+| `async()` tasks sharing one `Redis` (phpredis) object get each other's values | Cairo ≤ 0.16.0 did not gate phpredis | Upgrade (gated by default) |
 | Load test shows a p99 of many seconds with a fine median | Newest-first under overload: the requests that lost their place wait for the oldest's turns, every fourth | `maxQueueWait(1..3)`: they get a 503 in time; do not set `newestFirstAfter(0)` |
 | Under overload every request times out, CPU at 100% | Requests served in arrival order are all as old as the client's timeout | Keep `newestFirstAfter()` on (default); cap fiber mode with `maxInFlight()`; shed with `maxQueueWait()` |
 | `503` with `Retry-After` under upload load | `maxBodies()` budget (256 MiB) used up | Raise `maxBodies()` to what memory allows |

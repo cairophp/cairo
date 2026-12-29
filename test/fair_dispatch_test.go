@@ -15,7 +15,7 @@ import (
 // meanwhile go to the other thread instead of waiting behind the loop.
 func TestFairDispatch(t *testing.T) {
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/fair/server.php", "--threads", "2", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "2", "--offload-threads", "1", "../examples/fair/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

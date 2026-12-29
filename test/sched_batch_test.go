@@ -161,7 +161,7 @@ func (b *lockedBuffer) String() string {
 func servePolicies(t *testing.T, how string, env []string, args ...string) (map[int]int, string) {
 	t.Helper()
 	addr := freeAddr()
-	serve := append([]string{"serve", "../examples/timeslice/server.php", "--threads", "1"}, args...)
+	serve := commandLine(append(args, "--threads", "1", "../examples/timeslice/server.php")...)
 	cmd := exec.Command(cairoBin, serve...)
 	switch how {
 	case "":

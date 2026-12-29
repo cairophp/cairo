@@ -32,7 +32,7 @@ func TestBlockingDetector(t *testing.T) {
 	}
 
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/blocking/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/blocking/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_DETECT_BLOCKING=0.1")
 	var stderr syncBuffer
 	cmd.Stdout, cmd.Stderr = os.Stderr, &stderr

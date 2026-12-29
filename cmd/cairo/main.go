@@ -76,8 +76,9 @@ func usage() {
                            with no file, the app.entry of cairo.yml in the current directory,
                            whose settings and servers the App starts from
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
-                           a folder, or a PHP file that declares no Cairo\App, is served
-                           as PHP-FPM serves it: classic mode, each request runs its script
+                           a folder, or a PHP file that declares no Cairo\App and makes no
+                           servers, is served as PHP-FPM serves it: classic mode, each request
+                           runs its script
   cairo php [options] <file.php> [args...]    PHP's command line (cairo php -h)
   cairo gen [--out DIR] [-I DIR]... <file.proto>...
   cairo funcs [--stubs DIR]                   the native functions compiled into this binary,
@@ -314,8 +315,11 @@ func serve(args []string, program bool) error {
 	if races.declared {
 		return races.restart()
 	}
-	if err != nil {
-		return cmp.Or(ended(err), races.end()) // also a script that has ended
+	if err != nil { // also a script that has ended
+		if program && nextChange(watchRoots, seen, log, err) {
+			return races.restart()
+		}
+		return cmp.Or(ended(err), races.end())
 	}
 	// Whatever fails from here on, PHP is shut down: a server that could
 	// not listen leaves no thread and no file of the runtime behind. After
@@ -365,15 +369,17 @@ func serve(args []string, program bool) error {
 	}
 
 	var runErr error
-	restarting := false
+	restarting, byItself, signaled := false, false, false
 wait:
 	select {
 	case <-engine.MainDone():
 		log.Info("the program has ended")
-		runErr = engine.MainError()
+		runErr, byItself = engine.MainError(), true
 	case <-served.ended: // StopMain waits for its status
 		log.Info("the program has ended")
+		byItself = true
 	case got := <-sig:
+		signaled = true
 		if engine.MainHandles(got) {
 			goto wait // and it ends by itself
 		}
@@ -412,7 +418,7 @@ wait:
 		log.Warn("telemetry shutdown", "err", err)
 	}
 	finishTLS(ctx)
-	if restarting && !stopAsked(sig) {
+	if !stopAsked(sig) && !signaled && (restarting || byItself && nextChange(watchRoots, seen, log, runErr)) {
 		return races.restart()
 	}
 	return cmp.Or(ended(runErr), races.end())

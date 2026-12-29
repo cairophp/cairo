@@ -26,5 +26,5 @@ COPY --from=build /src/bin/cairo /usr/local/bin/cairo
 COPY examples /app/examples
 WORKDIR /app
 EXPOSE 8080 9000
-ENTRYPOINT ["cairo", "serve"]
+ENTRYPOINT ["cairo", "run"]
 CMD ["examples/greeter/server.php"]

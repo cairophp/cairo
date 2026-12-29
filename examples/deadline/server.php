@@ -6,10 +6,10 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 
 use function Cairo\async;
@@ -22,9 +22,8 @@ final class Seen
     public static array $log = [];
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
-    ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 0.5)));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 0.5)));
 
 // A CPU loop that never suspends its fiber.
 $http->get('/spin', function (): Response {
@@ -193,4 +192,4 @@ $http->get('/ok', fn (): Response => Response::text("ok\n"));
 
 $http->get('/stats', fn (): Response => Response::json(Seen::$log));
 
-return $app;
+$http->serve();

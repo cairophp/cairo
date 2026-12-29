@@ -3,23 +3,25 @@
 // HTTPS and HTTP/2 from Cairo itself, with no proxy in front.
 //
 // With certificate files:
-//   CAIRO_TLS_CERT=cert.pem CAIRO_TLS_KEY=key.pem cairo serve examples/https/server.php
+//   CAIRO_TLS_CERT=cert.pem CAIRO_TLS_KEY=key.pem cairo run examples/https/server.php
 // With certificates from Let's Encrypt, on a machine the domain points to:
 //   CAIRO_HTTP=:443 CAIRO_REDIRECT=:80 CAIRO_TLS_DOMAINS=example.com \
-//   CAIRO_TLS_CACHE=/var/lib/cairo/certs cairo serve examples/https/server.php
+//   CAIRO_TLS_CACHE=/var/lib/cairo/certs cairo run examples/https/server.php
 // Behind a load balancer that speaks HTTP/2 without TLS:
-//   CAIRO_H2C=1 cairo serve examples/https/server.php
+//   CAIRO_H2C=1 cairo run examples/https/server.php
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Grpc;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
+
+use function Cairo\go;
 
 $env = static fn (string $name): string => (string) getenv($name);
 
-$app = new App();
-$http = $app->http($env('CAIRO_HTTP') ?: ':8443');
+$http = new Server($env('CAIRO_HTTP') ?: ':8443');
 if ($env('CAIRO_TLS_DOMAINS') !== '') {
     $http->autoTls(
         explode(',', $env('CAIRO_TLS_DOMAINS')),
@@ -48,7 +50,9 @@ $http->get('/wait', static function (): Response {
 });
 
 if ($env('CAIRO_GRPC') !== '') {
-    $app->grpc($env('CAIRO_GRPC'))->tls($env('CAIRO_TLS_CERT'), $env('CAIRO_TLS_KEY'));
+    $grpc = new Grpc\Server($env('CAIRO_GRPC'));
+    $grpc->tls($env('CAIRO_TLS_CERT'), $env('CAIRO_TLS_KEY'));
+    go(fn () => $grpc->serve());
 }
 
-return $app;
+$http->serve();

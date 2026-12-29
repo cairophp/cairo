@@ -5,7 +5,7 @@
 // at its deadline, where PHP runs no finally block. The call that cleans up
 // stands next to the one that made it necessary.
 //
-//     cairo serve examples/defer/server.php
+//     cairo run examples/defer/server.php
 //     curl 'localhost:8080/report?rows=3'
 //     curl -i 'localhost:8080/report?rows=0'
 //     curl -i localhost:8080/spin
@@ -13,21 +13,21 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\Sync\Mutex;
 
 use function Cairo\defer;
 use function Cairo\sleep;
 
-$app = new App();
 if (($mode = getenv('CAIRO_MODE')) !== false && $mode !== '') {
-    $app->concurrency($mode);
+    Config::concurrency($mode);
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 $http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 30)));
 
 /** The one report file of this thread, and who has it open. */
@@ -111,4 +111,4 @@ $http->get('/wait', function (Request $req): Response {
     return Response::text($slow());
 });
 
-return $app;
+$http->serve();

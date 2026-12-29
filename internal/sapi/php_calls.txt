@@ -18,6 +18,7 @@ array_push	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_search	Cairo\AppServers, Cairo\Internal\Scheduler
 array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks, Cairo\Internal\MainCode
+array_splice	Cairo\Internal\MainValues
 array_unique	internal/core/php/runtime.php
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
 array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\MainCode

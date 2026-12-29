@@ -1,6 +1,6 @@
 <?php
 
-// The race detector: `cairo serve --race examples/races/server.php`. The
+// The race detector: `cairo run --race examples/races/server.php`. The
 // requests of a PHP thread share its static properties and the services made
 // here, and another request runs whenever one waits. Ask a route of the
 // first group twice at the same moment, and the detector logs the property
@@ -9,10 +9,11 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Sync\Mutex;
 use Cairo\Sync\Once;
 
@@ -54,9 +55,8 @@ final class Greeter
     }
 }
 
-$app = new App();
-$app->threads(1);
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::threads(1);
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // ---- races ------------------------------------------------------------------
 
@@ -121,4 +121,4 @@ $http->get('/safe/client', function (): Response {
     return Response::text('connected');
 });
 
-return $app;
+$http->serve();

@@ -3,6 +3,7 @@ package test
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -27,11 +28,11 @@ func TestPHPBuildHasOpcacheAndExtensions(t *testing.T) {
 	if !out.Extensions["mbstring"] {
 		t.Skip("PHP was built before the wider extension set; run make php again")
 	}
-	if out.SAPI != "cairo" {
-		t.Fatalf("PHP_SAPI = %q, want cairo", out.SAPI)
+	if out.SAPI != "cli" {
+		t.Fatalf("PHP_SAPI of a program = %q, want cli", out.SAPI)
 	}
-	if len(out.Pcntl) != 0 {
-		t.Errorf("a server has pcntl functions: %v", out.Pcntl)
+	if !slices.Contains(out.Pcntl, "pcntl_signal") || slices.Contains(out.Pcntl, "pcntl_fork") {
+		t.Errorf("pcntl functions of a program: %v", out.Pcntl)
 	}
 	for name, ok := range out.Extensions {
 		if !ok {

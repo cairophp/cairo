@@ -4,18 +4,17 @@
 // does not get new requests queued behind it. Go sends them to a thread
 // whose PHP is waiting for work or for I/O.
 //
-//     cairo serve --threads 2 server.php
+//     cairo run --threads 2 server.php
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\sleep;
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Keeps its thread busy for ?ms= milliseconds without yielding.
 $http->get('/spin', function (Request $req): Response {
@@ -33,4 +32,4 @@ $http->get('/light', function (): Response {
     return Response::text('light');
 });
 
-return $app;
+$http->serve();

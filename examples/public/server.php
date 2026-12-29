@@ -5,15 +5,14 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 $http->publicDir(__DIR__ . '/public');
 // The same rules for files under a prefix, from a directory of their own.
 $http->static('/assets', getenv('CAIRO_STATIC_DIR') ?: __DIR__ . '/public');
 $http->fallback(static fn (Request $req): Response => Response::text('app ' . $req->path()));
 
-return $app;
+$http->serve();

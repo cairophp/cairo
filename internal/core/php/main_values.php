@@ -216,7 +216,8 @@ namespace Cairo\Internal {
                 }
                 $this->files[$file] = true;
             }
-            [$mark, $references, $function, $class] = \cairo_code_of($closure);
+            $place = \cairo_code_of($closure);
+            [$references] = array_splice($place, 1, 1);
             $variables = $f->getClosureUsedVariables();
             foreach ($references as $name) {
                 if ($variables[$name] !== $closure) {   // one that calls itself has only itself there
@@ -227,7 +228,7 @@ namespace Cairo\Internal {
             foreach ($variables as $name => $value) {
                 $packed[$name] = $this->put($value, $own ? $at : "$at: \$$name");
             }
-            return ['closure', $file, $mark, $function, $class, $scope, $this->put($self, $own ? $at : "$at: \$this"), $packed];
+            return ['closure', $file, $scope, $this->put($self, $own ? $at : "$at: \$this"), $place, $packed];
         }
     }
 
@@ -281,8 +282,8 @@ namespace Cairo\Internal {
                 case 'callable':
                     return self::callable($this->value($packed[1]), $packed[2], $packed[3]);
                 case 'closure':
-                    [, $file, $mark, $function, $class, $scope, $self, $variables] = $packed;
-                    $closure = \cairo_code_closure($file, $mark, $function, $class, $scope, $this->value($self))
+                    [, $file, $scope, $self, $place, $variables] = $packed;
+                    $closure = \cairo_code_closure($file, $scope, $this->value($self), ...$place)
                         ?? throw new ProgramChanged("$file has not the handlers any more that the program made");
                     $this->empty[] = fn () => \cairo_code_variables($closure, array_map($this->value(...), $variables));
                     return $closure;

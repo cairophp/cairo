@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"flag"
-	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -52,13 +51,14 @@ func nothingToServe() bool {
 // started has it, as one or the other.
 var usesApp = regexp.MustCompile(`(?m)^\s*use\s+\\?Cairo\\(App\b|\{[^}]*\bApp\b)|\bnew\s+\\?Cairo\\App\b`)
 
-// makesServers finds a file that `cairo serve` would take for a script of a
-// site: one that makes its servers itself.
+// makesServers finds a file that makes its servers itself: a program for
+// `cairo serve` too, which is what an image starts with no file named, and not
+// a script that each request runs.
 var makesServers = regexp.MustCompile(`(?m)^\s*use\s+\\?Cairo\\(Http|Grpc)\\(Server\b|\{[^}]*\bServer\b)|\bnew\s+\\?(Cairo\\)?(Http|Grpc)\\Server\b`)
 
-// isProgram says whether `cairo run` (asked) runs file once, as a program: a
-// folder is a site, and a file that declares a Cairo\App is served as
-// `cairo serve` does.
+// isProgram says whether file runs once, as a program: any file for `cairo
+// run` (asked), and one that makes its servers for `cairo serve`. A folder is
+// a site, and a file that declares a Cairo\App is served as it always was.
 func isProgram(asked bool, file string) (bool, error) {
 	info, err := os.Stat(file)
 	if err != nil || info.IsDir() {
@@ -68,10 +68,7 @@ func isProgram(asked bool, file string) (bool, error) {
 	if err != nil || usesApp.Match(code) {
 		return false, err
 	}
-	if !asked && makesServers.Match(code) {
-		return false, fmt.Errorf("%s makes its own servers: start it with `cairo run`", file)
-	}
-	return asked, nil
+	return asked || makesServers.Match(code), nil
 }
 
 // ended is how the command ends for err: a program's status is its own.

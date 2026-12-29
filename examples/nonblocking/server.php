@@ -5,8 +5,8 @@
 // process, a file lock that is held, mail(), a DNS record. So do the waits of
 // the C extensions that are known to open their own sockets, once they are
 // loaded: ext-sockets here, and ftp, ldap, memcached, amqp or mongodb the
-// same way. App::nonBlocking() lists any other extension, or gives one of
-// those another level, and App::blocking() takes one off the list.
+// same way. Config::nonBlocking() lists any other extension, or gives one of
+// those another level, and Config::blocking() takes one off the list.
 //
 // The levels: the fibers of a thread take turns in the extension, one inside
 // at a time while every other request runs (what nonBlocking() gives an
@@ -17,28 +17,28 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Context\DeadlineExceeded;
 use Cairo\Hook;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\all;
 use function Cairo\async;
 use function Cairo\await;
 
-$app = new App();
 // CAIRO_NB_LEVEL: nothing (ext-sockets as a loaded extension has it), a
 // level of nonBlocking(), "off" (blocking()), or "unlisted" (no loaded
 // extension is listed).
 $level = getenv('CAIRO_NB_LEVEL') ?: 'loaded';
 if ($level === 'off') {
-    $app->blocking(['sockets']);
+    Config::blocking(['sockets']);
 } elseif ($level === 'unlisted') {
-    $app->hooks(Hook::ALL & ~Hook::LOADED);
+    Config::hooks(Hook::ALL & ~Hook::LOADED);
 } elseif ($level !== 'loaded') {
-    $app->nonBlocking(
+    Config::nonBlocking(
         ['sockets'],
         concurrent: $level === 'concurrent',
         max: (int) getenv('CAIRO_NB_MAX'),
@@ -46,12 +46,12 @@ if ($level === 'off') {
     );
 }
 if ($mode = getenv('CAIRO_CONCURRENCY')) {
-    $app->concurrency($mode);
+    Config::concurrency($mode);
 }
 // With the extension off the list, this names the function that blocked.
-$app->detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0));
+Config::detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0));
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/ping', fn (): Response => Response::text('pong'));
 
@@ -280,4 +280,4 @@ $http->get('/closed/socket', function (Request $req) use ($connect): Response {
     return Response::json(['read' => await($reader), 'took' => round(microtime(true) - $start, 2)]);
 });
 
-return $app;
+$http->serve();

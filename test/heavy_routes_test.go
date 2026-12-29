@@ -17,7 +17,7 @@ import (
 // waits (/yields) or moved to offload() (/offloaded).
 func TestHeavyRoutes(t *testing.T) {
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/heavy/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/heavy/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	var logs syncBuffer
 	cmd.Stdout, cmd.Stderr = os.Stderr, &logs

@@ -12,17 +12,17 @@ import (
 	"time"
 )
 
-// startSupervise runs examples/supervise on one PHP thread.
+// startSupervise runs the routes of examples/supervise on one PHP thread.
 func startSupervise(t *testing.T, env ...string) (fetch func(path string) (int, string)) {
 	t.Helper()
 	return serveSupervise(t, []string{"--threads", "1", "--offload-threads", "1"}, env...)
 }
 
-// serveSupervise serves examples/supervise with the flags given.
+// serveSupervise serves them with the flags given.
 func serveSupervise(t *testing.T, flags []string, env ...string) (fetch func(path string) (int, string)) {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, append([]string{"serve", "../examples/supervise/server.php"}, flags...)...)
+	cmd := exec.Command(cairoBin, append([]string{"serve", "testdata/supervise/server.php"}, flags...)...)
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -326,4 +326,22 @@ func TestCrashedThreadFreesItsFiberStacks(t *testing.T) {
 	if after := count("/mappings"); after > before+waiting {
 		t.Fatalf("%d memory mappings after the crashes, %d before: the fiber stacks of the dead threads are still there", after, before)
 	}
+}
+
+// The example itself, a program: a thread that a request ended is replaced,
+// by one that gets its handlers from the program, whose file ran once.
+func TestSuperviseExample(t *testing.T) {
+	p := serveProgram(t, "", []string{"--threads", "2", "../examples/supervise/server.php"})
+	first := p.get("/boot")
+	if status, _ := getBody(t, "http://"+p.addr+"/crash"); status != 500 {
+		t.Errorf("/crash: status %d, want 500", status)
+	}
+	threads := map[string]bool{first: true}
+	for range 20 {
+		threads[p.get("/boot")] = true
+	}
+	if len(threads) < 2 {
+		t.Errorf("every request had the thread %q", first)
+	}
+	p.ended(p.stop(), 0, "")
 }

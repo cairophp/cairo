@@ -45,7 +45,7 @@ func startObserved(t *testing.T, args ...string) *observed {
 	collector := httptest.NewServer(http.HandlerFunc(o.collect))
 	t.Cleanup(collector.Close)
 
-	o.cmd = exec.Command(cairoBin, append([]string{"serve", "../examples/observability/server.php", "--threads", "1", "--offload-threads", "1"}, args...)...)
+	o.cmd = exec.Command(cairoBin, commandLine(append(args, "--threads", "1", "--offload-threads", "1", "../examples/observability/server.php")...)...)
 	o.cmd.Env = append(os.Environ(), "CAIRO_HTTP="+o.http, "CAIRO_GRPC="+o.grpc, "CAIRO_OPS="+o.ops,
 		"OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL, "OTEL_BSP_SCHEDULE_DELAY=50")
 	o.cmd.Stdout, o.cmd.Stderr = os.Stderr, os.Stderr

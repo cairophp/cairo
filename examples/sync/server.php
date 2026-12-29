@@ -1,20 +1,22 @@
 <?php
 
 // Cairo\Sync: a Mutex, a Semaphore, a Once and a Cond between the tasks of
-// one PHP thread, as Go's sync package has them. What server.php makes
-// here, each thread has once, for all of its requests.
+// one PHP thread, as Go's sync package has them. Each thread has its own
+// here, for all of its requests: Shop makes one when a request first asks.
+// A lock that all threads share has a name (examples/shared).
 //
-//     cairo serve examples/sync/server.php
+//     cairo run examples/sync/server.php
 //     curl 'localhost:8080/stock/take'
 //     curl 'localhost:8080/limit?s=0.5'
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Context\DeadlineExceeded;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\Sync\Cond;
 use Cairo\Sync\Mutex;
@@ -25,12 +27,11 @@ use Cairo\Sync\WaitGroup;
 use function Cairo\go;
 use function Cairo\sleep;
 
-$app = new App();
 if (($mode = getenv('CAIRO_MODE')) !== false && $mode !== '') {
-    $app->concurrency($mode);
+    Config::concurrency($mode);
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
-    ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
 
 /** What the thread's requests share here, as the statics of an app are shared. */
 final class Shop
@@ -39,17 +40,31 @@ final class Shop
     public static int $inside = 0;
     public static int $most = 0;
     public static int $warmed = 0;
-}
+    private static ?Mutex $lock = null;
+    private static ?Semaphore $limit = null;
+    private static ?Once $warm = null;
 
-$lock = new Mutex();
-$limit = new Semaphore(25);
-$warm = new Once();
+    public static function lock(): Mutex
+    {
+        return self::$lock ??= new Mutex();
+    }
+
+    public static function limit(): Semaphore
+    {
+        return self::$limit ??= new Semaphore(25);
+    }
+
+    public static function warm(): Once
+    {
+        return self::$warm ??= new Once();
+    }
+}
 
 // Read, wait, write: without the lock, two requests read the same stock
 // and one sale is lost. with() gives the lock back however the function
 // ended, also when the request is stopped at its deadline.
-$http->get('/stock/take', static function (Request $req) use ($lock): Response {
-    $left = $lock->with(static function () use ($req): int {
+$http->get('/stock/take', static function (Request $req): Response {
+    $left = Shop::lock()->with(static function () use ($req): int {
         $stock = Shop::$stock;
         sleep((float) ($req->query('s') ?? 0.01));   // a query, a call to another service
         return Shop::$stock = $stock - 1;
@@ -60,8 +75,8 @@ $http->get('/stock/take', static function (Request $req) use ($lock): Response {
 $http->get('/stock', static fn (): Response => Response::json(['left' => Shop::$stock]));
 
 // At most 25 of these run their slow part at a time, on this thread.
-$http->get('/limit', static function (Request $req) use ($limit): Response {
-    $most = $limit->with(static function () use ($req): int {
+$http->get('/limit', static function (Request $req): Response {
+    $most = Shop::limit()->with(static function () use ($req): int {
         Shop::$most = max(Shop::$most, ++Shop::$inside);
         sleep((float) ($req->query('s') ?? 0.1));
         Shop::$inside--;
@@ -71,8 +86,8 @@ $http->get('/limit', static function (Request $req) use ($limit): Response {
 });
 
 // The first request warms up, and those that come meanwhile wait for it.
-$http->get('/warm', static function () use ($warm): Response {
-    $warm->do(static function (): void {
+$http->get('/warm', static function (): Response {
+    Shop::warm()->do(static function (): void {
         sleep(0.05);
         Shop::$warmed++;
     });
@@ -81,8 +96,8 @@ $http->get('/warm', static function () use ($warm): Response {
 
 // A request that ends with the lock it took: by returning, by an exception,
 // or at its deadline, in the middle of a try whose finally never runs.
-$http->get('/leave', static function (Request $req) use ($lock): Response {
-    $lock->lock();
+$http->get('/leave', static function (Request $req): Response {
+    Shop::lock()->lock();
     try {
         if ($req->query('how') === 'throw') {
             throw new RuntimeException('left with the lock');
@@ -94,16 +109,16 @@ $http->get('/leave', static function (Request $req) use ($lock): Response {
         return Response::text('left');
     } finally {
         if ($req->query('how') === 'finally') {
-            $lock->unlock();
+            Shop::lock()->unlock();
         }
     }
 });
 
-$http->get('/held', static function () use ($lock): Response {
-    if (!$lock->tryLock()) {
+$http->get('/held', static function (): Response {
+    if (!Shop::lock()->tryLock()) {
         return Response::text('locked');
     }
-    $lock->unlock();
+    Shop::lock()->unlock();
     return Response::text('free');
 });
 
@@ -296,4 +311,4 @@ $http->get('/refused', static function (): Response {
 
 $http->get('/ping', static fn (): Response => Response::text('pong'));
 
-return $app;
+$http->serve();

@@ -11,8 +11,9 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Adapter;
+use Cairo\Http\Server;
 use Nyholm\Psr7\Response as Psr7Response;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -152,11 +153,10 @@ if (getenv('CAIRO_TEST_REQUEST_FACTORY')) {
     SymfonyRequest::setFactory(static fn (mixed ...$values): AppRequest => new AppRequest(...$values));
 }
 
-$app = new App();
 if (getenv('CAIRO_CONCURRENCY') === 'isolated') {
-    $app->concurrency('isolated');
+    Config::concurrency('isolated');
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 if (getenv('CAIRO_TIMEOUT')) {
     $http->use(Cairo\Middleware::timeout((float) getenv('CAIRO_TIMEOUT')));
 }
@@ -180,14 +180,17 @@ $http->get('/sf/once', Adapter::symfony(new MiniKernel()));
 $http->get('/sf/terminated', Adapter::symfony(new MiniKernel()));
 
 // A PSR-7 body too large to be one answer goes out in pieces.
-$http->get('/psr/large', Adapter::psr15(new class implements RequestHandlerInterface {
+final class LargeHandler implements RequestHandlerInterface
+{
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         return new Psr7Response(200, ['Content-Type' => 'text/plain'], str_repeat("0123456789abcde\n", 3 << 16));
     }
-}));
+}
+
+$http->get('/psr/large', Adapter::psr15(new LargeHandler()));
 
 // Everything else goes to the PSR-15 handler.
 $http->fallback(new EchoHandler());
 
-return $app;
+$http->serve();

@@ -3,7 +3,7 @@
 // The leak detector: logs static properties that hold one request's state
 // but are not request-local, so another request on the thread would read it.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl 'localhost:8080/tenant?name=acme'; curl 'localhost:8080/tenant?name=globex'
 //
 //     level=WARN msg="static changed by a request" route="GET /tenant" static=Tenant::$current
@@ -13,9 +13,10 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\RequestLocal;
 
 final class Tenant
@@ -39,12 +40,11 @@ final class Tenant
 
 RequestLocal::register(Tenant::class, 'local');
 
-$app = new App();
-$app->detectLeaks();
+Config::detectLeaks();
 if (getenv('CAIRO_ISOLATED')) {
-    $app->concurrency('isolated');   // a static leaks from one request to the next there too
+    Config::concurrency('isolated');   // a static leaks from one request to the next there too
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/tenant', function (Request $req): Response {
     Tenant::$current = (string) $req->query('name');
@@ -63,4 +63,4 @@ $http->get('/visit', function (Request $req): Response {
 
 $http->get('/config', fn (Request $req): Response => Response::json(Tenant::config((string) $req->query('key'))));
 
-return $app;
+$http->serve();

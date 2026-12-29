@@ -39,10 +39,10 @@ there. Use isolated mode until the app is known fiber-safe.
 ## WordPress and script apps
 
 ```sh
-cairo serve wordpress/ --threads 16 --timeout 30s
+cairo run --threads 16 --timeout 30s wordpress/
 ```
 
-or a `server.php` with `concurrency('classic')` and `scripts()` (see
+or a `server.php` with `Config::concurrency('classic')` and `scripts()` (see
 [modes.md](modes.md#classic-mode)). `wp-config.php` is never served as a
 file. Settings for every script go in `php.ini` or `auto_prepend_file`, not
 `server.php`.

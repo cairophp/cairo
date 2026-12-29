@@ -35,7 +35,7 @@ func runStreaming(t *testing.T, script string, env ...string) (base string, stop
 	t.Helper()
 	addr := freeAddr()
 	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, "serve", "../examples/streaming/"+script, "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/streaming/"+script)
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {

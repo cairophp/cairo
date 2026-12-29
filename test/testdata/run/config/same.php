@@ -45,7 +45,9 @@ function parameters(string $class, string $method): array
 $app = clone Main::$app;   // with nothing set yet
 $names = [];
 foreach ((new ReflectionClass(Config::class))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-    $names[] = $method->getName();
+    if ($method->getName() !== 'configured') {   // it asks, and sets nothing
+        $names[] = $method->getName();
+    }
     if (parameters(Config::class, $method->getName()) !== parameters($app::class, $method->getName())) {
         echo "the parameters of {$method->getName()}() are not App's\n";
     }

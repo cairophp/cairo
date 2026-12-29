@@ -56,18 +56,18 @@ final class InventoryService implements InventoryInterface
 
 ```php
 <?php // server.php
-use Cairo\{App, Middleware};
+use Cairo\Grpc\Server;
+use Cairo\Middleware;
 
 require __DIR__ . '/gen/autoload.php';
 require __DIR__ . '/src/InventoryService.php';
 
-$app = new App();
-$app->grpc(':9000')
-    ->service(InventoryService::class)  // its interface names the service; no .proto file needed
+$grpc = new Server(':9000');
+$grpc->service(InventoryService::class)  // its interface names the service; no .proto file needed
     ->use(Middleware::requestId())
     ->use(Middleware::timeout(5))       // earlier of this and the client's deadline
     ->maxDuration(30);                  // cap for clients with no or a later deadline
-return $app;
+$grpc->serve();
 ```
 
 - Unary: `(Request, Context): Reply`. Server streaming:
@@ -146,5 +146,5 @@ try {
 ```sh
 grpcurl -plaintext localhost:9000 list                       # needs ->reflection()
 grpcurl -plaintext -d '{"sku":"MUG-01"}' localhost:9000 inventory.v1.Inventory/GetItem
-cairo php client.php                                          # the generated client works in scripts
+cairo run client.php                                          # the generated client works in scripts
 ```

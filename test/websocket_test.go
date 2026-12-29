@@ -25,7 +25,7 @@ func runWebSocket(t *testing.T, env ...string) (addr string, stop func()) {
 	t.Helper()
 	addr = freeAddr()
 	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, "serve", "../examples/websocket/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/websocket/server.php")
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {

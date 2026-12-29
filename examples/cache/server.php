@@ -7,8 +7,8 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Cache;
+use Cairo\Http\Server;
 use Cairo\Http\{Request, Response};
 
 use function Cairo\sleep;
@@ -19,8 +19,7 @@ final class Calls
     public static int $n = 0;
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Slow to build, the same for everyone: fresh for 1 s, then served stale for
 // up to 10 s more while it is rebuilt.
@@ -55,4 +54,4 @@ $http->post('/stock', function (): Response {
 
 $http->get('/calls', fn (): Response => Response::text((string) Calls::$n));
 
-return $app;
+$http->serve();

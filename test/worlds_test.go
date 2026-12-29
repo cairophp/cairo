@@ -15,7 +15,7 @@ import (
 func startWorlds(t *testing.T, mode string, threads int) string {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/worlds/server.php", "--threads", fmt.Sprint(threads))
+	cmd := exec.Command(cairoBin, "run", "--threads", fmt.Sprint(threads), "../examples/worlds/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_MODE="+mode)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

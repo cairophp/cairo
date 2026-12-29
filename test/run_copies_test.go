@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,37 @@ func TestRunFindsHandlersOfComposerFiles(t *testing.T) {
 				p.ended(p.stop(), 0, "")
 			})
 		}
+	}
+}
+
+// Closures of one line look the same but for where they stand on it: nested,
+// side by side, in a function, in a method and in a file that the program
+// includes. Each thread has for each route the one that the program gave it.
+func TestRunTellsClosuresOfOneLineApart(t *testing.T) {
+	for _, opcache := range []string{"1", "0"} {
+		t.Run("opcache="+opcache, func(t *testing.T) {
+			t.Parallel()
+			p := serveProgram(t, "", []string{"--threads", "3", "-d", "opcache.enable=" + opcache, "-d", "opcache.enable_cli=" + opcache, "testdata/run/oneline/server.php"})
+			for range 6 { // more than there are threads
+				for path, want := range map[string]string{
+					"/nested": "nested", "/inner": "innermost", "/a": "a", "/b": "b", "/c": "c",
+					"/pair/0": "function 1", "/pair/1": "function 2", "/pair/2": "method 1", "/pair/3": "method 2",
+					"/file/1": "file 1", "/file/2": "file 2",
+					"/assigns": "assigned and assigned", "/typo": "[]",
+				} {
+					if got := p.get(path); got != want {
+						t.Errorf("%s: %q, want %q", path, got, want)
+					}
+				}
+			}
+			if status := p.stop(); status != 0 {
+				t.Errorf("exit status %d\n%s", status, p.logs.String())
+			}
+			// A variable that the program had not is none on the threads, not a null.
+			if n := strings.Count(p.logs.String(), "Undefined variable $typo"); n != 6 {
+				t.Errorf("%d warnings of 6 requests that read a variable nobody set\n%s", n, p.logs.String())
+			}
+		})
 	}
 }
 

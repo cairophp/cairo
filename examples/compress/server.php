@@ -7,10 +7,10 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Events;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Http\Stream;
 
 use function Cairo\sleep;
@@ -25,8 +25,7 @@ function page(): string
     return "<!DOCTYPE html>\n<html lang=\"en\"><head><title>Posts</title></head><body>\n{$items}</body></html>\n";
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 // skipPrivate: a signed-in user's own pages (Cache-Control private or
 // no-store, to a request with a cookie or credentials) leave uncompressed.
 $http->compress(skipPrivate: true);
@@ -101,4 +100,4 @@ $http->get('/events', fn (): Response => Response::events(function (Events $even
 // Files are compressed by their type, like any answer.
 $http->static('assets', __DIR__ . '/assets');
 
-return $app;
+$http->serve();

@@ -9,16 +9,17 @@
 // request that was canceled or is past its deadline still reaches the
 // database.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl -i 'localhost:8080/forgot?db=sqlite'
 //     curl 'localhost:8080/state?db=sqlite'     # not in a transaction, no rows
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\Pool;
 
@@ -115,9 +116,9 @@ function begin(string $db, string $note): PDO
     return $pdo;
 }
 
-$app = (new App())->concurrency(getenv('CAIRO_CONCURRENCY') ?: 'fibers');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
-    ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 0.5)));
+Config::concurrency(getenv('CAIRO_CONCURRENCY') ?: 'fibers');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 0.5)));
 
 // The code throws between beginTransaction() and commit(), and nothing
 // rolls back.
@@ -312,4 +313,4 @@ $http->get('/state', function (Request $req): Response {
     ]);
 });
 
-return $app;
+$http->serve();

@@ -20,7 +20,7 @@ import (
 func TestRecycledThreadsThatDrainHaveABound(t *testing.T) {
 	addr := freeAddr()
 	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, "serve", "../examples/supervise/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "serve", "testdata/supervise/server.php", "--threads", "1", "--offload-threads", "1")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_MAX_REQUESTS=3")
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {

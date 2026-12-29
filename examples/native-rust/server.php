@@ -16,7 +16,7 @@
 // The other direction: with MONITOR_WATCH_MS set (30000 is every half
 // minute), src/watch.rs checks the services beside the requests, from the
 // server's start to its stop, and calls the two handlers that this file
-// declares with $app->handle(): one tells it what to watch, and one is
+// declares with handle(): one tells it what to watch, and one is
 // told when a service goes down or comes back.
 //
 // A route that Rust answers by itself, with no PHP thread: /badge/{up}/{total}
@@ -27,15 +27,16 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Http\RustRoute;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\NativeException;
 
 use function Cairo\async;
 use function Cairo\await;
+use function Cairo\handle;
 use function Native\Monitor\check;
 use function Native\Monitor\summary;
 use function Native\Monitor\uptime;
@@ -58,26 +59,25 @@ function services(): array
 }
 
 $services = services();
-$app = new App();
 
 // What the watcher in Rust calls. Each runs as a request does, in a fiber
 // of a PHP thread, so it can use whatever the app's PHP uses.
-$app->handle('monitor.services', function () use ($services): array {
+handle('monitor.services', function () use ($services): array {
     $list = [];
     foreach ($services as $name => $service) {
         $list[] = ['name' => $name] + $service;
     }
     return $list;
 });
-$app->handle('monitor.changed', function (array $change) use ($services): void {
+handle('monitor.changed', function (array $change) use ($services): void {
     if (isset($services[$change['service'] ?? ''])) {
         // Where a real app sends a mail or a message.
         error_log(sprintf('monitor: %s is %s', $change['service'], ($change['up'] ?? false) === true ? 'up' : 'down'));
     }
 });
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
-    ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
 
 // /status checks every service at once: each check waits in Rust while
 // its fiber is suspended, so all of them take as long as the slowest.
@@ -121,4 +121,4 @@ $http->get('/uptime', function (Request $req): Response {
 // Answered in Rust, with no PHP: an SVG of the uptime for a README.
 $http->get('/badge/{up}/{total}', new RustRoute('monitor.badge'));
 
-return $app;
+$http->serve();

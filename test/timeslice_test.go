@@ -38,8 +38,7 @@ func serveSlices(t *testing.T, args ...string) func(path string) string {
 func serveSlicesAt(t *testing.T, args ...string) string {
 	t.Helper()
 	addr := freeAddr()
-	args = append([]string{"serve", "../examples/timeslice/server.php", "--threads", "1", "--offload-threads", "1"}, args...)
-	cmd := exec.Command(cairoBin, args...)
+	cmd := exec.Command(cairoBin, commandLine(append(args, "--threads", "1", "--offload-threads", "1", "../examples/timeslice/server.php")...)...)
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

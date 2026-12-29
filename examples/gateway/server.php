@@ -3,7 +3,7 @@
 // A gRPC service in front of another: each call asks the Greeter that
 // BACKEND names, and the gateway decides what its own caller learns.
 //
-//     BACKEND=localhost:9000 CAIRO_GRPC=:9001 cairo serve server.php
+//     BACKEND=localhost:9000 CAIRO_GRPC=:9001 cairo run server.php
 //
 // What a call to the backend ends with is the backend's status, a
 // Cairo\Grpc\ClientException: its text is the backend's, or names the
@@ -13,16 +13,19 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Context;
+use Cairo\Grpc;
 use Cairo\Grpc\ClientException;
 use Cairo\Grpc\Code;
 use Cairo\Grpc\Exception as GrpcException;
 use Cairo\Grpc\ServerStream;
+use Cairo\Http\Server;
 use Helloworld\CountRequest;
 use Helloworld\GreeterClient;
 use Helloworld\HelloReply;
 use Helloworld\HelloRequest;
+
+use function Cairo\go;
 
 require __DIR__ . '/../greeter/gen/autoload.php';
 
@@ -56,13 +59,13 @@ final class Gateway
     }
 }
 
-$app = new App();
-
-$app->grpc(getenv('CAIRO_GRPC') ?: ':9001')
-    ->proto(__DIR__ . '/../greeter/proto/helloworld.proto')
+$grpc = new Grpc\Server(getenv('CAIRO_GRPC') ?: ':9001');
+$grpc->proto(__DIR__ . '/../greeter/proto/helloworld.proto')
     ->service('helloworld.Greeter', Gateway::class);
 
 // The calls by method and status code, for Prometheus.
-$app->http(getenv('CAIRO_OPS') ?: '127.0.0.1:9100')->metrics();
+$ops = new Server(getenv('CAIRO_OPS') ?: '127.0.0.1:9100');
+$ops->metrics();
 
-return $app;
+go(fn () => $ops->serve());
+$grpc->serve();

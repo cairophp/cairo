@@ -17,7 +17,7 @@ import (
 func startCache(t *testing.T) func(path string, header ...string) (string, http.Header) {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/cache/server.php", "--threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "../examples/cache/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

@@ -9,22 +9,25 @@
 // JSON text), and so does a call of the handler datadog.who from Go
 // (cairo.Call()).
 //
-//   cairo serve examples/datadog/server.php     (php.ini: extension=ddtrace)
+//   cairo run examples/datadog/server.php     (php.ini: extension=ddtrace)
 //   curl localhost:8080/who/7
 //   grpcurl -plaintext -import-path examples/greeter/proto -proto helloworld.proto \
 //       -d '{"name": "7"}' localhost:9090 helloworld.Greeter/SayHello
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Channel;
+use Cairo\Config;
 use Cairo\Context;
+use Cairo\Grpc;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\async;
 use function Cairo\await;
 use function Cairo\go;
+use function Cairo\handle;
 use function Cairo\sleep;
 
 if (!extension_loaded('ddtrace')) {
@@ -91,16 +94,16 @@ final class Greeter
     }
 }
 
-$app = new App();
-$app->threads(1);
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::threads(1);
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/who/{id}', fn (Request $req): Response => Response::json(who($req->param('id'))));
 
-$app->grpc(getenv('CAIRO_GRPC') ?: ':9090')
-    ->proto(__DIR__ . '/../greeter/proto/helloworld.proto')
+$grpc = new Grpc\Server(getenv('CAIRO_GRPC') ?: ':9090');
+$grpc->proto(__DIR__ . '/../greeter/proto/helloworld.proto')
     ->service('helloworld.Greeter', Greeter::class);
 
-$app->handle('datadog.who', fn (array $args): array => who((string) ($args['id'] ?? '')));
+handle('datadog.who', fn (array $args): array => who((string) ($args['id'] ?? '')));
 
-return $app;
+go(fn () => $grpc->serve());
+$http->serve();

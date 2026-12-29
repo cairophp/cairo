@@ -48,7 +48,7 @@ func TestStaticServesOnlyItsFiles(t *testing.T) {
 	}
 
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/public/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/public/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_STATIC_DIR="+dir)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

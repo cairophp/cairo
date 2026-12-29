@@ -1,26 +1,20 @@
 <?php
 
-// Reloading the code of a running server.
+// New code for a running program.
 //
-//   cairo serve examples/reload/server.php --watch
+//     cairo run --watch examples/reload/server.php
 //
-// With --watch, Cairo looks at the files of the app and gives the server the
-// new code when one changes: change greeting.php while this runs, and the
-// next request has it. Without it, `kill -USR1 <pid>` does the same once, for
-// a deploy. Either way no request is refused: each PHP thread is replaced by
-// one that has read the code anew, and finishes the requests it holds
-// (/slow) with the code they began with. Code that does not start (a parse
-// error) replaces nothing.
-//
-// What this file declares (the servers, their routes, the settings) is built
-// once, when the process starts. Change that, and --watch starts the
-// process anew, while the signal says so in the log and changes nothing.
+// With --watch, Cairo looks at the files of the program and starts it anew
+// when one changes: change greeting.php while this runs, and the next
+// request has it. Without it, `kill -USR1 <pid>` does the same once. The
+// program starts from its first line, in the same process, once the requests
+// that it holds (/slow) have had their answers with the code they began with.
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Http\Stream;
 
 use function Cairo\offload;
@@ -28,15 +22,7 @@ use function Cairo\sleep;
 
 require __DIR__ . '/greeting.php';
 
-$app = new App();
-if (getenv('CAIRO_CONCURRENCY') === 'isolated') {
-    $app->concurrency('isolated');
-}
-// A thread that is recycled reads the code on disk too, and one that cannot
-// start leaves the old thread in its place.
-$app->maxRequests((int) (getenv('CAIRO_MAX_REQUESTS') ?: 0));
-
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/{$}', fn (): Response => Response::text(greeting()));
 
@@ -48,21 +34,11 @@ $http->get('/slow', fn (Request $req): Response => Response::stream(function (St
     $out->write(greeting());
 }, headers: ['Content-Type' => 'text/plain; charset=utf-8']));
 
-// The offload threads get the new code too.
+// The offload threads have the new code too.
 $http->get('/offload', fn (): Response => Response::text(offload('greeting')));
 
-// Which directory this run of the file is in: a deploy that points a link
-// at a new release and reloads is served from there.
+// Which directory the program runs in: a deploy that points a link at a new
+// release and sends the signal is served from there.
 $http->get('/where', fn (): Response => Response::text(basename(__DIR__)));
 
-// A fatal error, which ends the thread: the thread that starts in its place
-// reads server.php from disk.
-$http->get('/crash', function (): Response {
-    ini_set('memory_limit', '16M');
-    $hog = [];
-    while (true) {
-        $hog[] = str_repeat('x', 1 << 20);
-    }
-});
-
-return $app;
+$http->serve();

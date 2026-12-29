@@ -8,14 +8,15 @@
 // in flight then runs in a world of its own on the ONE app: no request
 // sees what another one set, and the thread has the app's memory once.
 //
-//     cairo serve shared.php
+//     cairo run shared.php
 //     curl 'localhost:8080/login?name=ada'
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\World;
 
 use function Cairo\{async, await, sleep};
@@ -180,28 +181,55 @@ function visit(Kernel $kernel, string $name): Response
     ]);
 }
 
-$kernel = new Kernel(new Auth());
-$kernel->auth->set('region', 'eu');   // set before keep(): where every world starts
-$values = World::keep(array_values(reach($kernel)));
-$seats = new Seats();   // not the app's: a kept object would have its idle worlds once per world
+/** The app of this thread, booted when a request first needs it, and the idle worlds on it. */
+final class Booted
+{
+    private static ?self $here = null;
 
-$app = new App();
-$app->concurrency(getenv('CAIRO_MODE') ?: 'fibers');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+    public readonly Kernel $kernel;
+    public readonly Seats $seats;   // not the app's: a kept object would have its idle worlds once per world
+    public readonly int $values;
+
+    private function __construct()
+    {
+        $this->kernel = new Kernel(new Auth());
+        $this->kernel->auth->set('region', 'eu');   // set before keep(): where every world starts
+        $this->values = World::keep(array_values(reach($this->kernel)));
+        $this->seats = new Seats();
+    }
+
+    /** Ask outside every world: a world has statics of its own. */
+    public static function here(): self
+    {
+        return self::$here ??= new self();
+    }
+
+    /** Run $fn on the app in an idle world, or in a new one. */
+    public static function visit(callable $fn, bool $fresh = false): Response
+    {
+        $app = self::here();
+        $run = static fn (): Response => $fn($app->kernel);
+        return $fresh ? (new World())->run($run) : $app->seats->run($run);
+    }
+}
+
+Config::concurrency(getenv('CAIRO_MODE') ?: 'fibers');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // In a world that the request has to itself and the next request takes
 // over: "before" is what the world's last request left in the app.
-$http->get('/login', fn (Request $req): Response => $seats->run(
-    static fn (): Response => visit($kernel, (string) $req->query('name'))
+$http->get('/login', fn (Request $req): Response => Booted::visit(
+    static fn (Kernel $kernel): Response => visit($kernel, (string) $req->query('name'))
 ));
 
 // In a new world: the app as it was booted, for every request.
-$http->get('/fresh', fn (Request $req): Response => (new World())->run(
-    static fn (): Response => visit($kernel, (string) $req->query('name'))
+$http->get('/fresh', fn (Request $req): Response => Booted::visit(
+    static fn (Kernel $kernel): Response => visit($kernel, (string) $req->query('name')),
+    fresh: true
 ));
 
 // keep() is for the code outside every world, which booted the app.
-$http->get('/inside', fn (): Response => $seats->run(static function () use ($kernel): Response {
+$http->get('/inside', fn (): Response => Booted::visit(static function (Kernel $kernel): Response {
     try {
         World::keep([$kernel]);
         return Response::json(['error' => null]);
@@ -210,11 +238,11 @@ $http->get('/inside', fn (): Response => $seats->run(static function () use ($ke
     }
 }));
 
-// Outside every world the app is as server.php left it. An object that is
-// kept already is not kept twice.
-$http->get('/outside', fn (): Response => Response::json(state($kernel) + [
-    'requests' => $kernel->thread['requests'], 'values' => $values,
-    'again' => World::keep(array_values(reach($kernel))),
+// Outside every world the app is as it was booted. An object that is kept
+// already is not kept twice.
+$http->get('/outside', fn (): Response => Response::json(state(Booted::here()->kernel) + [
+    'requests' => Booted::here()->kernel->thread['requests'], 'values' => Booted::here()->values,
+    'again' => World::keep(array_values(reach(Booted::here()->kernel))),
 ]));
 
-return $app;
+$http->serve();

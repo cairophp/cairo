@@ -50,6 +50,12 @@ static bool of_the_runtime(const zend_string *name)
 		&& strcmp(file, ".") != 0 && strcmp(file, "..") != 0;
 }
 
+bool cairo_runtime_runs(void)
+{
+	const zend_string *file = zend_get_executed_filename_ex();
+	return file != NULL && of_the_runtime(file);
+}
+
 // open_basedir is the admin's rule for the files that an app's code may
 // touch, and the runtime's files are in a directory of the engine's own,
 // outside it. PHP opens them as it opens what it trusts itself, an uploaded

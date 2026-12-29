@@ -644,10 +644,14 @@ static int sleep_out(clockid_t clock, int flags, const struct timespec *req, str
 // A library's sleep (a retry, SQLite's busy wait): the fiber waits it out.
 int nanosleep(const struct timespec *req, struct timespec *rem)
 {
-	if (req == NULL || nb_listed() == 0) {
+	int flags = req == NULL ? 0 : nb_listed_sleep();
+	if (flags == 0) {
 		return NB_WATCHED("sleep", sleep_out(CLOCK_MONOTONIC, 0, req, rem));
 	}
-	int w = nb_park(NULL, 0, timespec_ms(req), NB_RAW);
+	// SQLite is told by no return value that nobody waits for its lock any
+	// more (the context ended). It counts the time that it asked to sleep,
+	// so with sleeps that take none it is at its limit, and out, at once.
+	int w = (flags & NB_SLEEPS) && EG(exception) != NULL ? NB_ENDED : nb_park(NULL, 0, timespec_ms(req), NB_RAW);
 	if (w == NB_DECLINED) {
 		return sleep_out(CLOCK_MONOTONIC, 0, req, rem);
 	}

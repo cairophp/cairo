@@ -43,6 +43,7 @@
 #include "nonblock_each.h"
 #include "nonblock_free.h"
 #include "nonblock_roots.h"
+#include "nonblock_sqlite.h"
 #include "pending.h"
 #include "_cgo_export.h"
 #include "own.h"
@@ -57,6 +58,7 @@ typedef struct {
 	char name[128];   // as listed, lower case: "ext", "ext:function", "ext:class::method", "pdo:driver"
 	char driver[32];  // of a PDO entry
 	bool wrapped;     // its functions are wrapped for the gate
+	bool sqlite;      // SQLite's, through PDO or ext/sqlite3
 } nb_entry;
 
 // A function is under the entry that names it when the thread has that
@@ -237,13 +239,9 @@ static int entry_of(const zend_execute_data *ex, const nb_fn *f)
 	return e != NB_NONE && nb_on[e] != 0 ? e : -1;
 }
 
-int nb_listed(void)
-{
-	int entry;
-	return nb_listed_under(&entry);
-}
-
-int nb_listed_under(int *entry)
+// The flags of the entry that the call which is being made is under, and
+// which one it is.
+static int listed_under(int *entry)
 {
 	*entry = -1;
 	if (!nb_any || tsrm_get_ls_cache() == NULL || EG(active_fiber) == NULL) {
@@ -277,7 +275,29 @@ int nb_listed_under(int *entry)
 		return 0;
 	}
 	*entry = e;
-	return nb_on[e];
+	return nb_flags_of(e);
+}
+
+int nb_listed(void)
+{
+	int entry;
+	return nb_listed_under(&entry);
+}
+
+int nb_listed_under(int *entry)
+{
+	int flags = listed_under(entry);
+	if (flags & NB_SLEEPS) {
+		*entry = -1;
+		return 0;
+	}
+	return flags;
+}
+
+int nb_listed_sleep(void)
+{
+	int entry;
+	return listed_under(&entry);
 }
 
 // ---- turns ----
@@ -331,7 +351,7 @@ void nb_gate_next(zend_long gate)
 
 int nb_flags_of(int e)
 {
-	return nb_any ? nb_on[e] : 0;
+	return !nb_any || (nb_entries[e].sqlite && nb_sqlite_shares()) ? 0 : nb_on[e];
 }
 
 bool nb_gated(int e)
@@ -603,6 +623,7 @@ static int entry_index(const char *name, bool wrap)
 		nb_entry *e = &nb_entries[nb_entry_count];
 		memset(e, 0, sizeof(*e));
 		snprintf(e->name, sizeof(e->name), "%s", name);
+		e->sqlite = strcmp(name, "pdo:sqlite") == 0 || (mn == 7 && memcmp(name, "sqlite3", 7) == 0);
 		if (pdo) {
 			snprintf(e->driver, sizeof(e->driver), "%s", rest);
 			mark_module(m, nb_entry_count, NB_DRIVER, false);
@@ -750,7 +771,7 @@ PHP_FUNCTION(cairo_nonblocking)
 			continue;
 		}
 		zend_long flags = Z_LVAL_P(v) & 0xff, places = Z_LVAL_P(v) >> 8;
-		if (!(flags & (NB_CONCURRENT | NB_TURNS | NB_EACH)) || flags > 31 || places < 0 || places > NB_PLACES) {
+		if (!(flags & (NB_CONCURRENT | NB_TURNS | NB_EACH)) || flags > 63 || places < 0 || places > NB_PLACES) {
 			continue;
 		}
 		if (flags & NB_TURNS) {
@@ -851,6 +872,7 @@ static void nb_startup(void)
 {
 	nb_slot = cairo_reserved_pointer();
 	nb_free_startup();
+	nb_sqlite_startup();
 }
 
 // The fibers that still waited never run again and their stacks are freed

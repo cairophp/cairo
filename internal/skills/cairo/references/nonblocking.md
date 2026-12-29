@@ -29,9 +29,10 @@ is done by Go and suspends only the fiber, also without ext/openssl.
 |---|---|
 | A gate for each connection | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, redis (phpredis), ssh2, sqlsrv, odbc, amqp; PDO dblib, odbc, sqlsrv, firebird |
 | Taking turns | imap, oci8, PDO oci (max 16 at once), snmp, grpc, smbclient, gnupg |
+| Its waits for a lock only | SQLite, through PDO or sqlite3 (a gate for each connection; not with `cache=shared`) |
 
-Not listed: SQLite and dba (file waits; list them yourself if locks are held
-long). PDO MySQL and PostgreSQL use their own hooks.
+Reading, writing and syncing an SQLite file stays on the thread: it is disk
+work. Not listed: dba. PDO MySQL and PostgreSQL use their own hooks.
 
 ## Listing other extensions
 

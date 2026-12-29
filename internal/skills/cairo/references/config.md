@@ -75,7 +75,7 @@ hooks:                         # all are on; name the ones to turn off, or `hook
 non_blocking:                  # nonBlocking(): C extensions that Cairo does not list itself
   - my_ext                     # a name alone takes turns, the safe level
   - {name: my_client, per_connection: true}
-  - {name: "pdo:sqlite", concurrent: true, max: 16}
+  - {name: my_db, concurrent: true, max: 16}
 blocking: [mongodb]            # blocking(): off the list, their waits hold the thread
 
 http:

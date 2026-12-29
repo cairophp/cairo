@@ -22,16 +22,22 @@ extern const cairo_extension cairo_nonblock;
 #define NB_RAW 4          // PHP code speaks the protocol: nb_park() leaves the sockets as they are (a recv or a send that a context ends cuts its own)
 #define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: a socket below a stream is the entry's that connected it
 #define NB_EACH 16        // one fiber of a thread at a time on each connection, the object a call is made on (nonblock_each.c)
+#define NB_SLEEPS 32      // the library's sleeps and nothing else: SQLite sleeps between two looks at a lock, and its other calls are the disk's
 
 // The entry's flags when the call that is being made is a listed
-// extension's, in a fiber; 0 for every other call. errno stays as it was.
+// extension's, in a fiber; 0 for every other call, and for every call of an
+// entry with NB_SLEEPS. errno stays as it was.
 int nb_listed(void);
+
+// nb_listed() for a sleep, which an entry with NB_SLEEPS has listed.
+int nb_listed_sleep(void);
 
 // nb_listed(), and which entry of the process it is: -1 when there is none
 // or when it is not a function's (an object that goes).
 int nb_listed_under(int *entry);
 
-// An entry's flags on this thread; 0: not listed here.
+// An entry's flags on this thread; 0: not listed here, or SQLite's while
+// connections share a cache (nonblock_sqlite.c).
 int nb_flags_of(int entry);
 
 enum { NB_READY = 1, NB_DECLINED = 0, NB_TIMEOUT = -1, NB_ENDED = -2 };

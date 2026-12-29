@@ -5,10 +5,11 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
+use Cairo\Http\Server;
 
-$app = (new App())->concurrency('isolated');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency('isolated');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // The client has "first" before the handler has made "second".
 $http->get('/flush', function (): void {
@@ -58,4 +59,4 @@ $http->get('/finish', function (): void {
     file_put_contents((string) getenv('CAIRO_FINISHED'), $finished ? "finished, then worked\n" : "not finished\n");
 });
 
-return $app;
+$http->serve();

@@ -110,7 +110,7 @@ func buildCairo(bin string) error {
 // that start no server of their own ask.
 func serveGreeter() (stop func(), err error) {
 	httpAddr, grpcAddr = freeAddr(), freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/greeter/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/greeter/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+httpAddr, "CAIRO_GRPC="+grpcAddr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

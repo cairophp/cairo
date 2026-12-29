@@ -14,7 +14,7 @@ import (
 func startShared(t *testing.T, mode string) string {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/worlds/shared.php", "--threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "../examples/worlds/shared.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_MODE="+mode)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -125,11 +125,12 @@ func TestWorldKeepGivesEachRequestItsOwnApp(t *testing.T) {
 	if outside.Requests != n+5 {
 		t.Errorf("the thread's ArrayObject counted %d requests, want all %d", outside.Requests, n+5)
 	}
-	// The app's two objects have 9 declared properties, and the example's
-	// one class with a static has 1: the enum case and the ArrayObject are
-	// left as they are, and keeping the same objects again adds nothing.
-	if outside.Values != 10 || outside.Again != outside.Values {
-		t.Errorf("a world has %d values, and %d after the objects were kept again, want 10 both times", outside.Values, outside.Again)
+	// The app's two objects have 9 declared properties, and the example's two
+	// classes with a static have 1 each (Seat, Booted): the enum case and the
+	// ArrayObject are left as they are, and keeping the same objects again
+	// adds nothing.
+	if outside.Values != 11 || outside.Again != outside.Values {
+		t.Errorf("a world has %d values, and %d after the objects were kept again, want 11 both times", outside.Values, outside.Again)
 	}
 }
 

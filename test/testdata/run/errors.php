@@ -27,7 +27,10 @@ switch ($argv[1]) {
         $s->get('/', fn () => Response::text((string) fwrite($f, 'x')));
         break;
     case 'same line':
-        $s->get('/a', fn () => Response::text('x'))->get('/b', fn () => Response::text('y'));
+        ini_set('opcache.enable', '0');   // so PHP compiles the file at each include
+        $routes = include __DIR__ . '/twice.php';
+        include __DIR__ . '/twice.php';
+        $s->get('/b', $routes[1]);
         break;
     case 'no name':
         $o = new class {

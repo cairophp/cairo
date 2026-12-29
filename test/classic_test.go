@@ -50,11 +50,11 @@ func eachClassic(t *testing.T, threads int, test func(t *testing.T, base string)
 	}
 }
 
-// startScripts runs cairo serve with args and env added, and returns the
+// startScripts serves what args name, with env added, and returns the
 // base URL once addr answers.
 func startScripts(t *testing.T, addr string, args, env []string) string {
 	t.Helper()
-	cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+	cmd := exec.Command(cairoBin, commandLine(args...)...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

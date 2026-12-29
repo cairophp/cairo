@@ -95,12 +95,18 @@ $twice = fn (int $n): int => $n * 2;
 $fact = function (int $n) use (&$fact): int {
     return $n < 2 ? 1 : $n * $fact($n - 1);
 };
+$steps = function (int $n) use ($level, &$steps): \Generator {   // a generator uses variables as any closure
+    yield $n * 2;
+    if ($n > 1 && $level === Level::High) {
+        yield from $steps($n - 1);
+    }
+};
 $pool = new Pool(static fn (): \PDO => new \PDO('sqlite::memory:'), 2);
 
 $s = new Server(getenv('CAIRO_HTTP'));
 $s->get('/users/{id}', [$users, 'show']);
 $s->get('/calls', fn (): Response => Response::text((string) $users->calls()));
-$s->get('/state', function () use ($level, $when, $bag, $twice, $fact, $pool): Response {
+$s->get('/state', function () use ($level, $when, $bag, $twice, $fact, $steps, $pool): Response {
     return Response::json([
         'constants' => LIMIT . SHOP_NAME,
         'precision' => ini_get('precision'),
@@ -112,6 +118,7 @@ $s->get('/state', function () use ($level, $when, $bag, $twice, $fact, $pool): R
         'date' => $when->format('c'),
         'bag' => $bag['a'],
         'closures' => $twice(4) + $fact(4),
+        'generator' => iterator_to_array($steps(3), false),
         'pool' => $pool->with(static fn (\PDO $db): int => (int) $db->query('select 40 + 2')->fetchColumn()),
         'cwd' => getcwd(),
         'mode' => PHP_SAPI,

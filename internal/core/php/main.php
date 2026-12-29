@@ -169,6 +169,13 @@ namespace Cairo\Internal {
             return self::$app;
         }
 
+        /** Whether cairo.yml sets $setting, or declares a server of that kind. */
+        public static function configured(string $setting): bool
+        {
+            $app = self::settings('Cairo\Config::configured()');
+            return $app === null || isset(self::$first[$setting]) || $app->configured($setting);
+        }
+
         /** The program has set $setting: its own thread takes it, whether a server follows or not. */
         public static function changed(string $setting): void
         {

@@ -7,12 +7,13 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
-$app = (new App())->concurrency(getenv('CAIRO_CONCURRENCY') ?: 'isolated');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency(getenv('CAIRO_CONCURRENCY') ?: 'isolated');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 if (getenv('STRICT_ERRORS')) {
     // As Laravel does: every warning is an exception.
@@ -39,4 +40,4 @@ $http->route('*', '/filter', static function (): void {
     require __DIR__ . '/../classic/site/filter.php';
 });
 
-return $app;
+$http->serve();

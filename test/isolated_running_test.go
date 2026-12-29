@@ -15,7 +15,7 @@ import (
 func startRunning(t *testing.T, threads string, env ...string) string {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/isolated/server.php", "--threads", threads, "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", threads, "--offload-threads", "1", "../examples/isolated/server.php")
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_MAX_RUNNING=1"), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

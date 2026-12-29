@@ -837,6 +837,17 @@ namespace Cairo {
         public static function blocking(array $extensions): void
         {
         }
+
+        /**
+         * Whether cairo.yml sets what $setter sets ('threads'), or, for
+         * 'http' and 'grpc', whether it declares such a server (which a
+         * server made with no address is): for code that has a default of
+         * its own and leaves to the file what the file sets. Ask it before
+         * the first serve(), as you would set the setting.
+         */
+        public static function configured(string $setter): bool
+        {
+        }
     }
 }
 

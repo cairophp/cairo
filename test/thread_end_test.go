@@ -14,7 +14,7 @@ import (
 func startSuperviseLogged(t *testing.T) (addr string, stop func() string) {
 	t.Helper()
 	addr = freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/supervise/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "serve", "testdata/supervise/server.php", "--threads", "1", "--offload-threads", "1")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	logs := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = os.Stderr, logs

@@ -4,15 +4,16 @@
 // yielding is named in the log, since every other request on its thread
 // waits meanwhile. Measured in Go, with no code in the handlers.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl localhost:8080/heavy
 //
 //     level=WARN msg="heavy route: move its CPU work to offload()" route="GET /heavy" longest_run_ms=80
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\{offload, sleep};
 
@@ -26,9 +27,8 @@ function burn(float $seconds): int
     return $n;
 }
 
-$app = new App();
-$app->heavyRoutes((float) (getenv('CAIRO_HEAVY') ?: 0.05));
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::heavyRoutes((float) (getenv('CAIRO_HEAVY') ?: 0.05));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // 80 ms of PHP in one stretch: logged.
 $http->get('/heavy', fn (): Response => Response::text((string) burn(0.08)));
@@ -47,4 +47,4 @@ $http->get('/yields', function (): Response {
 // The same 80 ms on an offload thread: the request thread is free meanwhile.
 $http->get('/offloaded', fn (): Response => Response::text((string) offload('burn', 0.08)));
 
-return $app;
+$http->serve();

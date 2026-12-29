@@ -12,12 +12,13 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
-$app = (new App())->concurrency(getenv('CAIRO_CONCURRENCY') ?: 'fibers');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency(getenv('CAIRO_CONCURRENCY') ?: 'fibers');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/files/{name}', static function (Request $req): Response {
     $file = __DIR__ . '/files/' . $req->param('name');
@@ -34,4 +35,4 @@ $seen = static fn (Request $req): Response => Response::json([
 $http->get('/tree/{top}', $seen);
 $http->get('/tree/{top}/{rest...}', $seen);
 
-return $app;
+$http->serve();

@@ -49,7 +49,7 @@ func serveIn(t *testing.T, dir, addr string, args []string, env ...string) nonbl
 func serveArgsIn(t *testing.T, dir, addr string, args []string, env ...string) nonblockingServer {
 	t.Helper()
 	s := nonblockingServer{addr: addr, logs: &syncBuffer{}}
-	cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+	cmd := exec.Command(cairoBin, commandLine(args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, s.logs

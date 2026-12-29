@@ -3,15 +3,16 @@
 // Request-local statics: Tenant::$current holds a separate value for each
 // request, though many requests run on one PHP thread at once.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl 'localhost:8080/tenant?name=acme'
 //     curl 'localhost:8080/locale?set=fr_FR'
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\RequestLocal;
 
 use function Cairo\{async, await, offload, sleep};
@@ -63,9 +64,8 @@ if (class_exists(Locale::class)) {
     Locale::setDefault('de_DE');
 }
 
-$app = new App();
-$app->concurrency(getenv('CAIRO_MODE') ?: 'fibers');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency(getenv('CAIRO_MODE') ?: 'fibers');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Sets the tenant, waits while other requests run on the thread, then
 // reads it back from an async() task: always its own.
@@ -149,4 +149,4 @@ $http->get('/late', function (Request $req): Response {
 });
 $http->get('/late/read', fn (): Response => Response::json(Tenant::$late));
 
-return $app;
+$http->serve();

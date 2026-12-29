@@ -6,11 +6,11 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Context;
 use Cairo\Http\Events;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Http\Stream;
 use Cairo\Middleware;
 
@@ -23,8 +23,7 @@ final class Seen
     public static array $log = [];
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // A time limit for requests, when the environment sets one: streams with
 // noTimeout() outlast it.
@@ -137,4 +136,4 @@ $http->get('/file/outside', fn (): Response => Response::file(__FILE__));
 
 $http->get('/seen', fn (): Response => Response::json(Seen::$log));
 
-return $app;
+$http->serve();

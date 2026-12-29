@@ -1,11 +1,11 @@
 <?php
 
 // Time slices: a request that computes does not keep its PHP thread from the
-// requests that share it. After 5 ms of PHP (App::timeSlice()) its fiber
+// requests that share it. After 5 ms of PHP (Config::timeSlice()) its fiber
 // gives way to the thread's other fibers, and goes on when they have had
 // their turn, with slices a quarter as long from then on.
 //
-//     cairo serve --threads 1 server.php
+//     cairo run --threads 1 server.php
 //     curl 'localhost:8080/compute?ms=1000' &   # a second of PHP
 //     curl localhost:8080/quick                  # answered meanwhile
 //
@@ -13,9 +13,9 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 
 use function Cairo\sleep;
@@ -27,8 +27,7 @@ require __DIR__ . '/stretches.php';
 require __DIR__ . '/traced.php';
 require __DIR__ . '/turns.php';
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 if (getenv('CAIRO_TIMEOUT')) {
     // A deadline for every request: one that still computes then is stopped.
     $http->use(Middleware::timeout((float) getenv('CAIRO_TIMEOUT')));
@@ -133,4 +132,4 @@ $http->get('/errors', fn (Request $req): Response => Response::text(
     (string) lastErrors((string) $req->query('id'), (int) $req->query('ms'))
 ));
 
-return $app;
+$http->serve();

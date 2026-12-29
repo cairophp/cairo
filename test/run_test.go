@@ -248,7 +248,7 @@ func TestRunCopiesWhatHandlersUse(t *testing.T) {
 			want, _ := json.Marshal(map[string]any{
 				"constants": "7demo", "precision": "5", "zone": "Africa/Cairo", "env": "secret",
 				"statics": map[string]int{"made": 2}, "global": 15, "enum": true,
-				"date": "2026-01-02T03:04:05+02:00", "bag": 1, "closures": 32, "pool": 42, "cwd": cwd,
+				"date": "2026-01-02T03:04:05+02:00", "bag": 1, "closures": 32, "generator": []int{6, 4, 2}, "pool": 42, "cwd": cwd,
 			})
 			for range 6 {
 				var got map[string]any
@@ -368,7 +368,7 @@ func TestRunServesFoldersAndApps(t *testing.T) {
 		t.Errorf("a folder: exit status %d", status)
 	}
 
-	p = serveProgram(t, "", []string{"--threads", "2", "../examples/reload/server.php"})
+	p = serveProgram(t, "", []string{"--threads", "2", "testdata/reload/server.php"})
 	if status, body := getBody(t, "http://"+p.addr+"/"); status != 200 || body == "" {
 		t.Errorf("an App: %d %q", status, body)
 	}
@@ -377,16 +377,49 @@ func TestRunServesFoldersAndApps(t *testing.T) {
 	}
 }
 
-// The commands that `cairo run` replaces name it for a file that makes its
-// own servers.
-func TestOldCommandsNameRun(t *testing.T) {
-	for _, command := range []string{"serve", "php"} {
-		cmd := exec.Command(cairoBin, command, "testdata/run/yml/server.php")
-		cmd.Env = append(os.Environ(), "CAIRO_HTTP="+freeAddr())
-		out, err := cmd.CombinedOutput()
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || !strings.Contains(string(out), "`cairo run`") {
-			t.Errorf("cairo %s: %v %s", command, err, out)
-		}
+// `cairo php` names `cairo run` for a file that makes its own servers.
+func TestPHPNamesRunForServers(t *testing.T) {
+	cmd := exec.Command(cairoBin, "php", "testdata/run/yml/server.php")
+	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+freeAddr())
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(string(out), "`cairo run`") {
+		t.Errorf("%v %s", err, out)
+	}
+}
+
+// `cairo serve` runs such a file as a program too, with its options on either
+// side: with no file named it is what the images start.
+func TestServeRunsAProgram(t *testing.T) {
+	file, err := filepath.Abs("testdata/run/yml/server.php")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := t.TempDir()
+	if err := os.Symlink(file, filepath.Join(app, "server.php")); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{"named": {file, "--threads", "2"}, "the image's": nil} {
+		t.Run(name, func(t *testing.T) {
+			addr := freeAddr()
+			cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+			cmd.Dir = app
+			cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_OTHER="+freeAddr())
+			var out strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, os.Stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if err := waitFor(addr, 10*time.Second); err != nil {
+				_ = cmd.Process.Kill()
+				t.Error(err)
+			} else if status, _ := getBody(t, "http://"+addr+"/"); status != 200 {
+				t.Errorf("status %d", status)
+			}
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			if err := cmd.Wait(); err != nil || out.String() != "serving\nend\n" {
+				t.Errorf("%v, and the program printed %q", err, out.String())
+			}
+		})
 	}
 }

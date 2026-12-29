@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
+use Cairo\Grpc;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\Grpc\Code;
 use Cairo\Grpc\Exception as GrpcException;
@@ -20,6 +22,7 @@ use Helloworld\SlowHelloRequest;
 use function Cairo\all;
 use function Cairo\async;
 use function Cairo\await;
+use function Cairo\go;
 use function Cairo\offload;
 use function Cairo\sleep;
 
@@ -88,11 +91,10 @@ function burn(float $seconds): int
     return $n;
 }
 
-$app = new App();
-$app->threads('auto');          // request threads: many fibers each
-$app->offloadThreads('auto');   // CPU threads for Cairo\offload()
+Config::threads('auto');          // request threads: many fibers each
+Config::offloadThreads('auto');   // CPU threads for Cairo\offload()
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
+$http = (new Server(getenv('CAIRO_HTTP') ?: ':8080'))
     // Go runs this before PHP.
     ->use(Middleware::requestId());
 
@@ -365,13 +367,13 @@ $http->get('/cpu', function (Request $req): Response {
     return Response::json(['iterations' => offload('burn', $seconds)]);
 });
 
-// More routes, one file per feature: each returns fn (Cairo\Http\Server $http, Cairo\App $app).
+// More routes, one file per feature: each returns fn (Cairo\Http\Server $http).
 foreach (glob(__DIR__ . '/routes/*.php') ?: [] as $file) {
-    (require $file)($http, $app);
+    (require $file)($http);
 }
 
-$grpc = $app->grpc(getenv('CAIRO_GRPC') ?: ':9000')
-    ->maxDuration(30)
+$grpc = new Grpc\Server(getenv('CAIRO_GRPC') ?: ':9000');
+$grpc->maxDuration(30)
     ->use(Middleware::requestId());
 
 // The interface that Greeter implements names the service, and the generated
@@ -384,4 +386,6 @@ if (getenv('CAIRO_GRPC_REFLECTION') === '1') {
     $grpc->reflection();
 }
 
-return $app;
+// Each serve() waits until its server has stopped: one in a task, one here.
+go(fn () => $grpc->serve());
+$http->serve();

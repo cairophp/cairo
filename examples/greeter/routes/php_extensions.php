@@ -21,7 +21,7 @@ return function ($http): void {
         $status = function_exists('opcache_get_status') ? opcache_get_status(false) : false;
         return Response::json([
             'sapi' => PHP_SAPI,
-            // pcntl is for the scripts of `cairo php`: a server has none of its functions.
+            // A program has PHP's pcntl, but for what forks or waits for a signal with the thread.
             'pcntl' => array_values(array_filter(get_defined_functions()['internal'], static fn (string $f): bool => str_starts_with($f, 'pcntl_'))),
             'extensions' => $loaded,
             'opcache' => [

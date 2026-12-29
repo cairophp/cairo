@@ -1,17 +1,17 @@
 # HTTP servers
 
-Everything here is declared in `server.php` on an `Http\Server` from
-`$app->http(':8080')`, or on the `new Http\Server(':8080')` of a program
-([programs.md](programs.md)). Several servers (ports) per app are fine.
+Everything here is set on a `new Http\Server(':8080')`, before its
+`serve()` ([programs.md](programs.md)); in an older file, on what
+`$app->http(':8080')` returns. Several servers (ports) per app are fine.
 Listen on `:8080` (all interfaces) in containers, not `127.0.0.1`.
 
 ## Routes
 
 ```php
 use Cairo\Context;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/', fn (): Response => Response::text("home\n"));       // see the trap below
 $http->get('/users/{id}', fn (Request $r): Response => Response::json(['id' => $r->param('id')]));
 $http->post('/users', [UserController::class, 'store']);           // instantiated once per thread
@@ -161,7 +161,7 @@ $http->compress(encodings: ['zstd', 'br', 'gzip'], minBytes: 2048,
 ```
 
 Go compresses routes, files, streams (piece by piece) and classic scripts
-(`cairo serve dir/ --compress`). Skipped: bodies under 1 KiB, non-text
+(`cairo run --compress dir/`). Skipped: bodies under 1 KiB, non-text
 types, Server-Sent Events, ranges, answers with their own
 `Content-Encoding` or `no-transform`, WebSockets. Never compress in PHP.
 A page with a secret (a CSRF token, account data) next to text the client
@@ -240,12 +240,12 @@ $http->get('/feed', fn (): Response => Response::eventsFrom(['news']))->noTimeou
 ## HTTPS and HTTP/2
 
 ```php
-$http = $app->http(':443');
+$http = new Server(':443');
 $http->tls('/certs/fullchain.pem', '/certs/privkey.pem');                  // re-read on change
 // or
 $http->autoTls(['example.com'], '/var/lib/cairo/certs', email: 'ops@example.com')
      ->redirectHttp(':80');                                                 // 308 to https
-$app->http(':8080')->h2c();                                                 // HTTP/2 cleartext behind an LB
+$internal = (new Server(':8080'))->h2c();                                   // HTTP/2 cleartext behind an LB
 ```
 
 TLS 1.2 minimum; HTTP/2 automatic with TLS. `autoTls()` accepts Let's
@@ -256,12 +256,14 @@ balancer use plain HTTP and read the proxy's headers.
 ## Monitoring endpoints (Go answers)
 
 ```php
-$app->http('127.0.0.1:9100')->metrics('/metrics')->health('/healthz', '/readyz');
-$app->tracing(service: 'orders', endpoint: 'http://otel-collector:4318', sample: 0.1);
+$ops = (new Server('127.0.0.1:9100'))->metrics('/metrics')->health('/healthz', '/readyz');
+go(fn () => $ops->serve());         // beside the server that the file waits in
+
+Config::tracing(service: 'orders', endpoint: 'http://otel-collector:4318', sample: 0.1);
 ```
 
 Metrics are only collected once `metrics()` is declared. `/readyz` is 503
-from the moment of a stop signal; `cairo serve --drain 5s` keeps serving
+from the moment of a stop signal; `cairo run --drain 5s` keeps serving
 meanwhile. Tracing continues incoming `traceparent`; pass
 `$ctx->value('traceparent')` on outgoing curl calls; `Grpc\Client` does it
 itself. Keep these endpoints off the public port.

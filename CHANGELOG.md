@@ -204,17 +204,24 @@ change the PHP API; patch versions do not.
   (`Atomic::named()`, `Map::named()`, `Channel::named()`). What cannot be
   copied (an open database connection, a file, a variable by reference)
   stops the program at `serve()`, with an error that names the handler, the
-  variable and what to use instead. With `--threads 1` nothing is copied and
+  variable and what to use instead. A handler can be written anywhere,
+  several on one line and one inside another too. With `--threads 1` nothing is copied and
   everything is shared, on one CPU. `offload()` runs its job in place in a
   script, and in a program until its servers have started. On SIGTERM the servers answer what is in
   flight, the code after `serve()` runs, and what those requests deferred
   is finished before the process ends; an exception that nobody
   catches, in the file or in a task of it, ends the program with status 255
   once the requests in flight are answered. `--watch`, SIGUSR1 and `cairo
-  admin reload` start it anew in place. A folder is served as `cairo serve`
+  admin reload` start it anew in place, and under `--watch` a program that
+  ended by itself, with an error or without, runs again at the next change.
+  In a program's servers `fastcgi_finish_request()` and `headers_send()` are
+  there as in any server. A folder is served as `cairo serve`
   serves it, and so is a file that returns a `Cairo\App`; `cairo serve` and
-  `cairo php` work as before. `examples/run` has two HTTP servers, a gRPC
-  server, a background task and a script.
+  `cairo php` work as before, and `cairo serve`, which is what the images
+  start, runs a file that makes its own servers as `cairo run` does. `examples/run` has two HTTP servers, a gRPC
+  server, a background task and a script, and the other examples are
+  programs too: none has a `Cairo\App` any more, but `examples/serve`, which
+  shows how a framework's runner serves one.
 
 - **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
   itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,
@@ -236,7 +243,9 @@ change the PHP API; patch versions do not.
   too. `cairo.yml` sets most of them without code; a setting that is in both
   places is an error that names the two, and an option of `cairo run`
   (`--threads`, `--time-slice`, `--race`) wins over either. A call after the
-  servers have started, or in a request, is an error. A script that found a
+  servers have started, or in a request, is an error.
+  `Config::configured('threads')` says whether a setting has a value already,
+  for a package that sets what the app left open. A script that found a
   race with the detector on exits with status 66. `Cairo\handle()` declares
   a handler that Go and Rust code calls, as `$app->handle()` does.
 

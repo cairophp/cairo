@@ -4,7 +4,7 @@
 // session, a random seed. In isolated mode a thread serves one request at a
 // time, so PHP's own sessions (session_start(), $_SESSION) work there.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl -c jar 'localhost:8080/login?as=alice'
 //     curl -b jar localhost:8080/me        # alice
 //     curl localhost:8080/me               # nobody
@@ -14,16 +14,18 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 /** Sessions in the thread's memory, to show a save handler that server.php sets. */
 final class MemorySessions implements SessionHandlerInterface, SessionIdInterface, SessionUpdateTimestampHandlerInterface
 {
     /** @var array<string, string> */
     public array $data = [];
+    public bool $inUse = false;
 
     public function open(string $path, string $name): bool
     {
@@ -88,16 +90,16 @@ $handler = getenv('SESSIONS');
 if ($handler === 'memory') {
     session_set_save_handler($store);
 }
-$begin = static function () use ($store, &$handler): void {
-    if ($handler === 'lazy') {
+$begin = static function () use ($store, $handler): void {
+    if ($handler === 'lazy' && !$store->inUse) {
         session_set_save_handler($store);
-        $handler = 'set';
+        $store->inUse = true;
     }
     session_start();
 };
 
-$app = (new App())->concurrency(getenv('CAIRO_MODE') ?: 'isolated');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency(getenv('CAIRO_MODE') ?: 'isolated');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 $http->get('/login', function () use ($begin): void {
     $begin();
@@ -236,4 +238,4 @@ $http->get('/unclosed', function (): Response {
     return Response::text('ok');
 });
 
-return $app;
+$http->serve();

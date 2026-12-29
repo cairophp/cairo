@@ -7,17 +7,17 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 
-$app = (new App())
-    ->concurrency('classic')
-    ->threads((int) (getenv('CAIRO_THREADS') ?: 4));
+Config::concurrency('classic');
+Config::threads((int) (getenv('CAIRO_THREADS') ?: 4));
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 if (($timeout = (float) getenv('CAIRO_TIMEOUT')) > 0) {
     $http->use(Middleware::timeout($timeout));
 }
 $http->scripts(__DIR__ . '/site');
 
-return $app;
+$http->serve();

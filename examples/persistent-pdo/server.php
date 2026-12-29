@@ -6,19 +6,18 @@
 // it, and otherwise a connection of its own, which closes with its PDO.
 //
 //     CAIRO_TEST_PGSQL='pgsql:host=127.0.0.1;dbname=app' CAIRO_TEST_PGSQL_USER=app \
-//     CAIRO_TEST_PGSQL_PASSWORD=secret cairo serve server.php
+//     CAIRO_TEST_PGSQL_PASSWORD=secret cairo run server.php
 //     curl 'localhost:8080/connection?db=pgsql&sleep=0.1'
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\{all, async, await};
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 /** Opens a PDO for db (pgsql or mysql) from the environment the tests use. */
 function connect(string $db): PDO
@@ -66,4 +65,4 @@ $http->get('/tasks', function (Request $req): Response {
 
 $http->get('/ping', fn (): Response => Response::text('pong'));
 
-return $app;
+$http->serve();

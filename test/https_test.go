@@ -88,7 +88,7 @@ func trusting(t *testing.T, certPEM []byte) *tls.Config {
 func startHTTPS(t *testing.T, addr string, env ...string) *syncBuffer {
 	t.Helper()
 	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, "serve", "../examples/https/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/https/server.php")
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr), env...)
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {

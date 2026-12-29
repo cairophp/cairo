@@ -15,25 +15,25 @@
 //
 // A request whose client left while it waited is never run, in any mode.
 //
-//     MODE=isolated MAX_QUEUE_WAIT=2 cairo serve --threads 1 server.php
+//     MODE=isolated MAX_QUEUE_WAIT=2 cairo run --threads 1 server.php
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
-$app = new App();
 if (getenv('MODE') === 'isolated') {
-    $app->concurrency('isolated');
+    Config::concurrency('isolated');
 } elseif (($inFlight = (int) getenv('MAX_IN_FLIGHT')) > 0) {
-    $app->maxInFlight(requests: $inFlight);
+    Config::maxInFlight(requests: $inFlight);
 }
 if (($after = getenv('NEWEST_FIRST_AFTER')) !== false) {
-    $app->newestFirstAfter((float) $after);
+    Config::newestFirstAfter((float) $after);
 }
-$app->maxQueueWait((float) getenv('MAX_QUEUE_WAIT'));
+Config::maxQueueWait((float) getenv('MAX_QUEUE_WAIT'));
 
 /** The names of the requests that began, in the order they began. */
 final class Began
@@ -42,7 +42,7 @@ final class Began
     public static array $names = [];
 }
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Keeps its thread busy for ?ms= milliseconds, as a page that computes.
 $http->get('/work', static function (Request $req): Response {
@@ -69,4 +69,4 @@ $http->get('/after', static function (Request $req): Response {
 // example with one thread to read it.
 $http->get('/began', static fn (): Response => Response::json(Began::$names));
 
-return $app;
+$http->serve();

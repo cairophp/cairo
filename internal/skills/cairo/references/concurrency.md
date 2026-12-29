@@ -1,6 +1,6 @@
 # Concurrency, context and request state
 
-All of this works in every mode (fibers, isolated, classic, `cairo php`):
+All of this works in every mode (fibers, isolated, classic) and in scripts:
 it is the scheduler of a PHP thread. Where no scheduler runs (inside an
 `offload()` job, a script's shutdown functions) `go()` and `async()` run
 their task to the end, `offload()` runs in place, `sleep()` blocks, and a `Channel` that
@@ -244,7 +244,7 @@ $http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
 - **It is bounded**, because it is memory outside `memory_limit`: 1,024
   names of a kind (`\OverflowException`), 1 MiB for a value with its key
   (`\LengthException`), 64 MiB in all (`\OverflowException`). Other limits:
-  `$app->sharedLimits(names: 4096, value: '4M', memory: '256M')` before the
+  `Config::sharedLimits(names: 4096, value: '4M', memory: '256M')` before the
   first value is shared, or `shared:` in cairo.yml. Never make a name from
   request data (`Atomic::named("user:$id")`): use one `Map` with the id as
   the key.
@@ -407,19 +407,19 @@ value set in a task stays in the task. Deferred callbacks run last-first.
 For code that keeps request state in a static you cannot change:
 
 ```php
-Cairo\RequestLocal::register(Tenant::class, 'current');   // in server.php, before serving
+Cairo\RequestLocal::register(Tenant::class, 'current');   // in server.php, before serve()
 ```
 
-Each request starts with the value the static had at boot; what it sets is
+Each request starts with the value the static had when the server started; what it sets is
 its own (and its tasks') and is dropped at its end. Any visibility works.
 Costs ~15 ns per switch between requests. Unregistered statics stay
-shared: find them with `$app->detectLeaks(ignore: ['Vendor\Thing::$cache'])`
+shared: find them with `Config::detectLeaks(ignore: ['Vendor\Thing::$cache'])`
 (development only; ~3 ms per request on a Laravel app).
 
 ### Finding races
 
 ```sh
-cairo serve --race server.php     # or CAIRO_RACE=on, diagnostics.detect_races, $app->detectRaces()
+cairo run --race server.php       # or CAIRO_RACE=on, diagnostics.detect_races, Config::detectRaces()
 ```
 
 Run the app's tests or a load test with requests at the same time against
@@ -434,7 +434,7 @@ has a line for each property:
   of a service that requests share. Use locals, `Context` values,
   `RequestLocal::register()` (a static), or pass it as an argument.
 
-`$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
+`Config::detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
 static properties and the declared properties of objects that more than one
 task uses, not globals, function statics or dynamic properties, not two
 requests that write one key of an array in a shared property, and only races
@@ -494,10 +494,10 @@ computed. A fiber that has had a whole slice goes on with slices a quarter
 as long (1 ms at least) until it waits.
 
 ```php
-$app->timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 seconds
+Config::timeSlice(0.005);   // the default; 0 turns slices off; 0.001 to 60 seconds
 ```
 
-`cairo serve --time-slice 5ms` and `CAIRO_TIME_SLICE` set the same.
+`cairo run --time-slice 5ms` and `CAIRO_TIME_SLICE` set the same.
 
 - A slice ends only in PHP code of the app: at a loop's jump, as a function
   begins, after a call returns. Never inside a C function (`usort()`'s

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// reloadApp is examples/reload, served from a copy that a test can change.
+// reloadApp is testdata/reload, served from a copy that a test can change.
 type reloadApp struct {
 	t      *testing.T
 	dir    string // where the copy is
@@ -24,14 +24,14 @@ type reloadApp struct {
 	client *http.Client
 }
 
-// copyReload copies examples/reload to dir.
+// copyReload copies testdata/reload to dir.
 func copyReload(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"server.php", "greeting.php"} {
-		code, err := os.ReadFile(filepath.Join("../examples/reload", name))
+		code, err := os.ReadFile(filepath.Join("testdata/reload", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func copyReload(t *testing.T, dir string) {
 	}
 }
 
-// startReload serves a copy of examples/reload.
+// startReload serves a copy of testdata/reload.
 func startReload(t *testing.T, args ...string) *reloadApp {
 	t.Helper()
 	dir := t.TempDir()
@@ -49,7 +49,7 @@ func startReload(t *testing.T, args ...string) *reloadApp {
 	return serveReload(t, dir, nil, args...)
 }
 
-// serveReload serves the copy of examples/reload in dir, which may be a
+// serveReload serves the copy of testdata/reload in dir, which may be a
 // link to it.
 func serveReload(t *testing.T, dir string, env []string, args ...string) *reloadApp {
 	t.Helper()

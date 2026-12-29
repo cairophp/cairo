@@ -6,14 +6,15 @@
 // booted app and runs in that app's world (Cairo\World), so no request sees
 // what another one set, and an app finds what its last request left.
 //
-//     cairo serve server.php
+//     cairo run server.php
 //     curl 'localhost:8080/tenant?name=acme'
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\RequestLocal;
 use Cairo\World;
 
@@ -49,10 +50,15 @@ final class Apps
     /** @var list<World> */
     private array $idle = [];
     private int $booted = 0;
+    private static ?self $here = null;
 
-    public function __construct()
+    /**
+     * The apps of this thread, which boots each when a request first needs
+     * it. Ask outside every world: a world has statics of its own.
+     */
+    public static function here(): self
     {
-        $this->idle[] = $this->boot();
+        return self::$here ??= new self();
     }
 
     /**
@@ -86,16 +92,14 @@ final class Apps
 Tenant::$region = 'eu';   // set before the first world: where every world starts
 Trace::$id = 'boot';
 RequestLocal::register(Trace::class, 'id');   // before the first World
-$apps = new Apps();
 
-$app = new App();
-$app->concurrency(getenv('CAIRO_MODE') ?: 'fibers');
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+Config::concurrency(getenv('CAIRO_MODE') ?: 'fibers');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Sets the tenant in the app's statics, waits while other requests run on
 // the thread, and reads it back from an async() task: always its own.
 // "before" is what the app's last request left.
-$http->get('/tenant', fn (Request $req): Response => $apps->handle(static function () use ($req): Response {
+$http->get('/tenant', fn (Request $req): Response => Apps::here()->handle(static function () use ($req): Response {
     $before = ['tenant' => Tenant::$current, 'trace' => Trace::$id];
     Tenant::$current = Trace::$id = (string) $req->query('name');
     $served = ++Container::$instance->served;
@@ -109,7 +113,7 @@ $http->get('/tenant', fn (Request $req): Response => $apps->handle(static functi
 
 // A class that is loaded after the server started, by whichever app needs
 // it first: every other app still finds its statics as declared.
-$http->get('/late', fn (Request $req): Response => $apps->handle(static function () use ($req): Response {
+$http->get('/late', fn (Request $req): Response => Apps::here()->handle(static function () use ($req): Response {
     require_once __DIR__ . '/late.php';
     sleep(0.05);   // other apps load it meanwhile, before any has used it
     $name = (string) $req->query('name');
@@ -124,7 +128,7 @@ $http->get('/late', fn (Request $req): Response => $apps->handle(static function
 // A package that registers a stream wrapper, a stream filter and a class
 // alias once, behind a static: every app does so, and the thread has the
 // names from the first. A warning is an exception here, as in a framework.
-$http->get('/package', fn (): Response => $apps->handle(static function (): Response {
+$http->get('/package', fn (): Response => Apps::here()->handle(static function (): Response {
     require_once __DIR__ . '/package.php';
     set_error_handler(static fn (int $no, string $message) => throw new ErrorException($message, 0, $no));
     try {
@@ -156,7 +160,7 @@ $http->get('/package', fn (): Response => $apps->handle(static function (): Resp
 
 // A task that takes an app of its own runs in that app's world, and the
 // request that started it stays in its own.
-$http->get('/nested', fn (Request $req): Response => $apps->handle(static function () use ($req, $apps): Response {
+$http->get('/nested', fn (Request $req): Response => ($apps = Apps::here())->handle(static function () use ($req, $apps): Response {
     Tenant::$current = (string) $req->query('name');
     $outer = Container::$instance->number;
     $inner = await(async(static fn (): array => $apps->handle(static function (): array {
@@ -169,7 +173,7 @@ $http->get('/nested', fn (Request $req): Response => $apps->handle(static functi
 }));
 
 // A fiber the app makes itself runs in the world of the code that resumed it.
-$http->get('/fiber', fn (Request $req): Response => $apps->handle(static function () use ($req): Response {
+$http->get('/fiber', fn (Request $req): Response => Apps::here()->handle(static function () use ($req): Response {
     $fiber = new Fiber(static function () use ($req): void {
         Tenant::$current = (string) $req->query('name');
         Fiber::suspend();
@@ -186,4 +190,4 @@ $http->get('/outside', fn (): Response => Response::json([
     'tenant' => Tenant::$current, 'region' => Tenant::$region, 'app' => Container::$instance?->number,
 ]));
 
-return $app;
+$http->serve();

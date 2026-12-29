@@ -87,6 +87,7 @@ PHP_FUNCTION(cairo_main_begin)
 	runs = true;
 	program = id;
 	cairo_local_program((zend_long)id);
+	cairo_code_begin();
 	RETURN_LONG((zend_long)id);
 }
 
@@ -166,13 +167,15 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_load, 0, 0, 3)
 	ZEND_ARG_INFO(0, functions)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_code_closure, 0, 0, 6)
+ZEND_BEGIN_ARG_INFO_EX(arginfo_code_closure, 0, 0, 8)
 	ZEND_ARG_INFO(0, file)
+	ZEND_ARG_INFO(0, scope)
+	ZEND_ARG_INFO(0, self)
 	ZEND_ARG_INFO(0, mark)
 	ZEND_ARG_INFO(0, function)
 	ZEND_ARG_INFO(0, class)
-	ZEND_ARG_INFO(0, scope)
-	ZEND_ARG_INFO(0, self)
+	ZEND_ARG_INFO(0, nth)
+	ZEND_ARG_INFO(0, count)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_variables, 0, 0, 2)

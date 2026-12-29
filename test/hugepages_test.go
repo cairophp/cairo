@@ -56,7 +56,7 @@ func startHugePages(t *testing.T, args ...string) int {
 func serveWithPages(t *testing.T, bin string, env []string, log io.Writer, args ...string) int {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(bin, append([]string{"serve", "../examples/overload/server.php", "--threads", "1"}, args...)...)
+	cmd := exec.Command(bin, commandLine(append(args, "--threads", "1", "../examples/overload/server.php")...)...)
 	cmd.Env = append(append(os.Environ(), env...), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {

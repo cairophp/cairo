@@ -2,7 +2,7 @@
 # declares the routes; everything else is here, and the environment fills
 # what changes from one machine to the next (${NAME:-default}).
 #
-#     cd examples/config && cairo serve
+#     cd examples/config && cairo run
 #     curl localhost:8080/settings
 
 cairo: "0.19"

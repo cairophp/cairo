@@ -22,7 +22,7 @@ func TestDetectLeaks(t *testing.T) {
 	for _, mode := range []string{"fibers", "isolated"} {
 		t.Run(mode, func(t *testing.T) {
 			addr := freeAddr()
-			cmd := exec.Command(cairoBin, "serve", "../examples/leaks/server.php", "--threads", "1")
+			cmd := exec.Command(cairoBin, "run", "--threads", "1", "../examples/leaks/server.php")
 			cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 			if mode == "isolated" {
 				cmd.Env = append(cmd.Env, "CAIRO_ISOLATED=1")

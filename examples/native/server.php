@@ -12,7 +12,7 @@
 // Native::call('geo.distance', ['from' => ..., 'to' => ...]) is the same
 // call with the name as a string.
 //
-// And the other way: Go calls PHP. $app->handle() declares a handler by
+// And the other way: Go calls PHP. handle() declares a handler by
 // name, which the app's Go code calls with cairo.Call(). geo/stores.go asks
 // for the stores when the server has started (cairo.OnStart) and keeps a
 // copy in Go, which geo.nearest reads.
@@ -28,14 +28,15 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Context;
 use Cairo\Http\GoRoute;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Middleware;
 use Cairo\NativeException;
 
+use function Cairo\handle;
 use function Native\Geo\distance;
 use function Native\Geo\geocode;
 use function Native\Geo\nearest;
@@ -55,19 +56,18 @@ function point(?string $text): array
     return ['lat' => (float) $parts[0], 'lng' => (float) $parts[1]];
 }
 
-$app = new App();
 
 // What Go asks for with cairo.Call(ctx, "stores.all", nil, &list). A
 // handler runs as a request does, in a fiber, under the caller's deadline:
 // in an app these are rows of its database.
-$app->handle('stores.all', fn (array $args, Context $ctx): array => [
+handle('stores.all', fn (array $args, Context $ctx): array => [
     ['name' => 'Zamalek', 'lat' => 30.0609, 'lng' => 31.2197],
     ['name' => 'Alexandria', 'lat' => 31.2001, 'lng' => 29.9187],
     ['name' => 'Aswan', 'lat' => 24.0889, 'lng' => 32.8998],
 ]);
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')
-    ->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 5)));
 
 // /distance?from=30.04,31.24&to=31.20,29.92
 $http->get('/distance', function (Request $req): Response {
@@ -110,4 +110,4 @@ $http->get('/geocode', function (Request $req): Response {
     }
 });
 
-return $app;
+$http->serve();

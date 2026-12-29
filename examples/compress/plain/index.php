@@ -1,6 +1,6 @@
 <?php
 
-// Served with no declaration: cairo serve examples/compress/plain --compress
+// Served with no declaration: cairo run --compress examples/compress/plain
 
 declare(strict_types=1);
 

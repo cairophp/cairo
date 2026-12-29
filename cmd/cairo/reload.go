@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -94,6 +95,33 @@ func watch(ctx context.Context, engine *core.Engine, log *slog.Logger, paths []s
 			ask(restart, log, because, why)
 		})
 	}()
+}
+
+// nextChange waits, under --watch, for a file to change after the program
+// has ended by itself: with an error in the code that was just saved, most
+// often. It reports false when there is nothing to watch, and when a signal
+// ends the wait.
+func nextChange(paths []string, seen filewatch.Snapshot, log *slog.Logger, why error) bool {
+	if paths == nil {
+		return false
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	log.Info("waiting for a change to run the program again", "status", cmp.Or(why, error(&core.MainStatus{})))
+	changed := make(chan string, 1)
+	go filewatch.Watch(ctx, paths, seen, watchInterval, func(files []string) {
+		select {
+		case changed <- files[0]:
+		default:
+		}
+	})
+	select {
+	case because := <-changed:
+		log.Info("restarting in place", "because", because)
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // newProgram is why a program's new code needs a new process.

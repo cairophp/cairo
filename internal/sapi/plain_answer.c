@@ -340,11 +340,13 @@ static const zend_function_entry functions[] = {
 	PHP_FE_END
 };
 
-// What classic PHP code calls where a server runs it: not on the command
-// line (cairo php), whose SAPI shares the module and has neither, as PHP's.
+// What classic PHP code calls where a server runs it: a program has them
+// (cairo run), whose servers can run in any mode, and where it answers no
+// request they return false. Not PHP's own command line (cairo php), whose
+// SAPI shares the module and has neither, as PHP's.
 void cairo_plain_answer_startup(void)
 {
-	if (!cairo_terminal()) {
+	if (!cairo_command_line()) {
 		zend_register_functions(NULL, functions, NULL, MODULE_PERSISTENT);
 	}
 }

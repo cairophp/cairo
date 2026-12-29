@@ -217,7 +217,7 @@ func TestRustExampleWatches(t *testing.T) {
 	}
 	t.Cleanup(func() { log.Close() })
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/native-rust/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/native-rust/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "MONITOR_SERVICES=db="+up.Addr().String(), "MONITOR_WATCH_MS=20")
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {

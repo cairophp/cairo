@@ -6,7 +6,7 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Http\Server;
 use Cairo\Http\{Request, Response, UploadedFile};
 
 use function Cairo\sleep;
@@ -17,8 +17,7 @@ final class Held
     public static string $path = '';
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 if (($max = (int) getenv('CAIRO_MAX_BODIES')) > 0) {
     $http->maxBodies($max);
 }
@@ -44,4 +43,4 @@ $http->get('/foreign', function (): Response {
     return Response::json(['path' => Held::$path !== '', 'is_upload' => is_uploaded_file(Held::$path), 'moved' => $moved]);
 });
 
-return $app;
+$http->serve();

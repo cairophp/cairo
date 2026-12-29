@@ -6,16 +6,17 @@
 // WebSocket that subscribed and to every Server-Sent Events client of
 // Response::eventsFrom(), which holds no PHP at all.
 //
-//   cairo serve examples/websocket/server.php
+//   cairo run examples/websocket/server.php
 //   then, in a browser's console on http://localhost:8080/ :
 //     ws = new WebSocket('ws://localhost:8080/chat?name=amira'); ws.onmessage = e => console.log(e.data); ws.send('hello')
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Http\Topic;
 use Cairo\Http\WebSocket;
 use Cairo\Middleware;
@@ -29,11 +30,10 @@ final class Seen
     public static array $log = [];
 }
 
-$app = new App();
 if (($mode = getenv('CAIRO_CONCURRENCY')) !== false) {
-    $app->concurrency($mode);   // 'isolated': a socket then holds its PHP thread, /news still holds none
+    Config::concurrency($mode);   // 'isolated': a socket then holds its PHP thread, /news still holds none
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 if (($limit = getenv('CAIRO_WRITE_TIMEOUT')) !== false) {
     $http->timeouts(write: (float) $limit);
 }
@@ -150,4 +150,4 @@ $http->fallback(fn (Request $req): Response => Response::websocket(
     static fn (WebSocket $ws) => $ws->send('you are at ' . $req->path()),
 ));
 
-return $app;
+$http->serve();

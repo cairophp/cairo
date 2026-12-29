@@ -130,7 +130,7 @@ return function ($http): void {
     // A task that nobody awaited does not wait on: the request's context ends
     // once the request is answered, and the task's sleep with it. The second
     // route tells how that sleep ended.
-    $left = new Channel(1);
+    $left = Channel::named('ctx.left-running', 1);
     $http->get('/ctx/left-running', function () use ($left): Response {
         async(function () use ($left): void {
             try {
@@ -142,15 +142,14 @@ return function ($http): void {
         });
         return Response::text("answered\n");
     });
-    $http->get('/ctx/left-running/ended', function () use ($left): Response {
-        [, $how] = select([$left], 5);
-        return Response::json(['task' => $how]);
+    $http->get('/ctx/left-running/ended', function (Request $req, Context $ctx) use ($left): Response {
+        return Response::json(['task' => $ctx->withTimeout(5)->run(static fn (): string => $left->recv())]);
     });
 
     // Cleanup after the request's context has ended (its client left): the
     // context refuses every wait from then on, and withoutCancel() gives the
     // goodbye a time of its own. The second route tells how each went.
-    $bye = new Channel(1);
+    $bye = Channel::named('ctx.without-cancel', 1);
     $http->get('/ctx/without-cancel', function (Request $req, Context $ctx) use ($bye): Response {
         $addr = (string) $req->query('addr');
         $ask = static function (Context $c, string $secs) use ($addr): array {
@@ -180,9 +179,8 @@ return function ($http): void {
         }
         return Response::text("slept\n");
     });
-    $http->get('/ctx/without-cancel/said', function () use ($bye): Response {
-        [, $said] = select([$bye], 5);
-        return Response::json($said ?? []);
+    $http->get('/ctx/without-cancel/said', function (Request $req, Context $ctx) use ($bye): Response {
+        return Response::json($ctx->withTimeout(5)->run(static fn (): array => $bye->recv()));
     });
 
     // withoutCancel() bounds what runs under it: it takes no time that is

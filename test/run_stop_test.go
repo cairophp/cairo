@@ -20,12 +20,12 @@ func TestRunRefusesWhatCannotBeCopied(t *testing.T) {
 		{"reference", "errors.php:17", "$n is used by reference, and the threads share no variables"},
 		{"channel", "errors.php:23", "$c: a Cairo\\Channel belongs to the program's thread. Give it a name"},
 		{"file", "errors.php:27", "$f: an open file or socket belongs to the program's thread"},
-		{"same line", "errors.php:30", "two closures that look the same: put each on a line of its own"},
-		{"no name", "errors.php:36", "$o: an object of a class with no name"},
-		{"closure of no name", "errors.php:40", "a closure of a class with no name cannot be made on another thread. Give the class a name"},
-		{"late server", "errors.php(47)", "the program's servers have started"},
-		{"late route", "errors.php(52)", "the program's servers have started"},
-		{"twice", "errors.php(58)", "this server is served already"},
+		{"same line", "twice.php:7", "two closures that look the same: put each on a line of its own"},
+		{"no name", "errors.php:39", "$o: an object of a class with no name"},
+		{"closure of no name", "errors.php:43", "a closure of a class with no name cannot be made on another thread. Give the class a name"},
+		{"late server", "errors.php(50)", "the program's servers have started"},
+		{"late route", "errors.php(55)", "the program's servers have started"},
+		{"twice", "errors.php(61)", "this server is served already"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -210,6 +210,45 @@ func TestRunStartsAnewForNewCode(t *testing.T) {
 			}
 			p.ended(p.stop(), 0, "run one\nrun two\n")
 		})
+	}
+}
+
+// With --watch, a program that ends by itself is run again at the next change
+// of its files: an error in the code that was just saved ends no watching.
+func TestRunWatchesOnAfterAnError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "server.php")
+	save := func(code string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("<?php\n"+code), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := func(answer string) string {
+		return `$api = new Cairo\Http\Server(getenv('CAIRO_HTTP'));
+$api->get('/', fn () => Cairo\Http\Response::text('` + answer + `'));
+$api->serve();`
+	}
+	save(server("one"))
+	p := serveProgram(t, "", []string{"--watch", "--threads", "2", file})
+	waits := func(times int) {
+		t.Helper()
+		waitUntil(t, "the program waits for a change", func() bool {
+			return strings.Count(p.logs.String(), "waiting for a change") == times
+		})
+	}
+	for i, broken := range []string{"$api = ;", "throw new LogicException();", "exit(0);"} {
+		save(broken)
+		waits(i + 1)
+		text := "after " + broken
+		save(server(text))
+		if err := waitForAnswer("http://"+p.addr+"/", text, 10*time.Second); err != nil {
+			t.Fatalf("%v\n%s", err, p.logs.String())
+		}
+	}
+	save("exit(3);")
+	waits(4)
+	if status := p.stop(); status != 3 {
+		t.Errorf("a stopped wait ended with status %d, want the program's own, 3", status)
 	}
 }
 

@@ -20,7 +20,7 @@ change. Know what is covered before you pick a library.
 Outgoing TLS (`https://` streams, `tls://`, `stream_socket_enable_crypto()`)
 is done by Go and suspends only the fiber, also without ext/openssl.
 
-`$app->hooks(Hook::ALL & ~Hook::LOADED)` keeps only your own list;
+`Config::hooks(Hook::ALL & ~Hook::LOADED)` keeps only your own list;
 `Hook::NONE` turns all off (never in fiber mode).
 
 ## C extensions listed once they are loaded
@@ -36,12 +36,14 @@ long). PDO MySQL and PostgreSQL use their own hooks.
 ## Listing other extensions
 
 ```php
-$app->nonBlocking(['my_ext']);                                   // taking turns: always safe
-$app->nonBlocking(['ftp'], perConnection: true);                 // a gate per connection
-$app->nonBlocking(['sockets'], concurrent: true, max: 16);       // all at once, at most 16
-$app->nonBlocking(['sockets:socket_read'], concurrent: true);    // one function at its own level
-$app->nonBlocking(['pdo:dblib']);                                // a PDO driver
-$app->blocking(['memcached', 'pdo:odbc']);                       // take an entry off every list
+use Cairo\Config;
+
+Config::nonBlocking(['my_ext']);                                 // taking turns: always safe
+Config::nonBlocking(['ftp'], perConnection: true);               // a gate per connection
+Config::nonBlocking(['sockets'], concurrent: true, max: 16);     // all at once, at most 16
+Config::nonBlocking(['sockets:socket_read'], concurrent: true);  // one function at its own level
+Config::nonBlocking(['pdo:dblib']);                              // a PDO driver
+Config::blocking(['memcached', 'pdo:odbc']);                     // take an entry off every list
 ```
 
 In `cairo.yml` the same lists are `non_blocking:` and `blocking:`, and
@@ -81,8 +83,8 @@ of one request), for single calls:
 | A curl handle | no: `easy handle already used in multi handle` | one handle per fiber |
 
 Cairo 0.16.0 and older did not list phpredis: tasks that shared a `Redis`
-object read each other's replies. On such a binary add
-`$app->nonBlocking(['redis'], perConnection: true)`. Never give phpredis
+object read each other's replies. Upgrade such a binary (its `App` has
+`$app->nonBlocking(['redis'], perConnection: true)`). Never give phpredis
 `concurrent: true` with a shared client.
 
 A deadline or a client that leaves, during a wait, **closes that
@@ -91,7 +93,7 @@ connection**. Its next use fails; reconnect.
 ## Databases
 
 - **MySQL/MariaDB**: PDO MySQL and mysqli, hooked. One connection per fiber
-  (`Cairo\Pool`). `mysqlnd.collect_statistics` is off under `cairo serve`
+  (`Cairo\Pool`). `mysqlnd.collect_statistics` is off in a server
   (its counters take a process-wide lock under ZTS: +9% to +27% requests/s
   without them); leave it off.
 - **PostgreSQL**: PHP's `pdo_pgsql` on libpq, hooked. New connections have
@@ -130,9 +132,9 @@ connection**. Its next use fails; reconnect.
 ## Finding what still blocks
 
 ```php
-$app->detectBlocking(0.1);   // log what holds its thread > 100 ms, with its stack: a C call, not a PHP loop (time slices)
-$app->heavyRoutes(0.05);     // warn per route that runs PHP > 50 ms without yielding
-$app->slowRequests(1.0);     // log requests > 1 s with where the time went
+Config::detectBlocking(0.1); // log what holds its thread > 100 ms, with its stack: a C call, not a PHP loop (time slices)
+Config::heavyRoutes(0.05);   // warn per route that runs PHP > 50 ms without yielding
+Config::slowRequests(1.0);   // log requests > 1 s with where the time went
 ```
 
 ```

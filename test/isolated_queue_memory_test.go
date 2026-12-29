@@ -38,7 +38,7 @@ func rssOf(t *testing.T, pid int) int64 {
 // thread is busy for as long as it likes.
 func TestIsolatedQueuedBodiesLeaveWithTheirClients(t *testing.T) {
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/isolated/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/isolated/server.php")
 	// Go's heap keeps no more than a little garbage of the bodies it read, so
 	// the process's growth is what is still held.
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "GOGC=10")

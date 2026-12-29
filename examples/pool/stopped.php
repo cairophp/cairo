@@ -6,8 +6,8 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Context;
+use Cairo\Http\Server;
 use Cairo\Http\{Request, Response};
 use Cairo\Middleware;
 use Cairo\Pool;
@@ -41,8 +41,8 @@ function spin(): never
     }
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080')->use(Middleware::timeout(0.5));
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
+$http->use(Middleware::timeout(0.5));
 
 $pool = new Pool(static fn (): Conn => new Conn(), max: 2, acquireTimeout: 0.3);
 $never = new Pool(static fn (): Conn => spin(), max: 2, acquireTimeout: 0.3);
@@ -107,4 +107,4 @@ $http->get('/busy', static function () use ($pool): Response {
     }));
 });
 
-return $app;
+$http->serve();

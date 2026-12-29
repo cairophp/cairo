@@ -2,9 +2,8 @@
 
 `cairo run file.php` runs a PHP file once, from top to bottom, in a fiber
 of its own: a script, or a program that starts servers itself, as Go's `main()`
-does. No `Cairo\App`, no `return`. It is in the runtime (the image, or a
-standalone binary) after 0.20; check with `cairo help`. The cairo CLI may
-not hand it on yet.
+does. Cairo 0.20 and older have no `cairo run`, and neither has an older
+cairo CLI (`cairo upgrade --cli`).
 
 ## A server
 
@@ -17,7 +16,7 @@ use function Cairo\go;
 
 $hits = Atomic::named('hits', 0);               // shared by every thread
 
-$api = new Http\Server(':8080');                // the methods of $app->http()
+$api = new Http\Server(':8080');
 $api->get('/', fn () => Response::text('hit ' . $hits->add(1)));
 
 $admin = new Http\Server('127.0.0.1:8081');
@@ -49,8 +48,8 @@ echo "stopped\n";                               // runs once, on the way out
    open file or socket (one task owns it and reads a `Channel::named()`),
    `use (&$x)` (`Atomic::named()`), a `Channel` or lock with no name, an
    object of an anonymous class, a closure made in one.
-5. **One handler closure on a line**: two look-alikes on one line of a
-   function, or of the file's own code, cannot be told apart.
+5. **The files are read again by each thread**, without running them: one
+   that changed since the program started has it start anew.
 6. `--threads 1` runs the requests on the program's own thread: every
    variable is shared, on one CPU.
 
@@ -66,7 +65,7 @@ are written to standard error.
 
 `session_start()` and `set_time_limit()` work in the program's own code. In
 a request's handler they need `Config::concurrency('isolated')` (sessions) or
-`'classic'` (both), as with `Cairo\App`.
+`'classic'` (both).
 
 ## How it ends
 
@@ -112,9 +111,13 @@ restart the program in place.
 | You have | Run |
 |---|---|
 | A script, or a file with `new Http\Server(...)` | `cairo run file.php` |
-| A file that returns a `Cairo\App` | `cairo serve server.php` (`cairo run` serves it too) |
-| A site as a folder | `cairo serve public/` or `cairo run public/` |
+| A site as a folder (WordPress, a set of scripts) | `cairo run public/` |
 | Symfony's `public/index.php` | `cairo serve public/index.php`; `cairo run` would print one page |
+| `cairo.yml` with an `app.entry`, or `server.php` here | `cairo run` |
+
+`cairo serve` and `cairo php` are the older commands. They work as before,
+and `cairo serve` runs a file that makes its own servers as a program too (it
+is what the images start); write `cairo run`.
 
 ## Settings
 
@@ -130,18 +133,44 @@ Config::maxMemory('256M');
 Config::slowRequests(1.0);
 ```
 
-Its methods are those of `Cairo\App` with the same names (`hooks()`,
-`timeSlice()`, `maxInFlight()`, `detectBlocking()`, `detectRaces()`,
-`tracing()`, ...). A call after the servers have started, or in a request, is
+The others: `offloadThreads()`, `maxInFlight()`, `maxRunning()`,
+`maxQueueWait()`, `newestFirstAfter()`, `maxRequests()`, `timeSlice()`,
+`sharedLimits()`, `heavyRoutes()`, `detectBlocking()`, `detectLeaks()`,
+`detectRaces()`, `tracing()`, `resetAfterRequest()`, `hooks()`,
+`nonBlocking()`, `blocking()`. A call after the servers have started, or in a request, is
 a `LogicException`. `cairo.yml` sets most of them without code; one that is in
 both is an error that names both places, and an option of `cairo run`
 (`--threads`, `--time-slice`, `--race`) wins over either. With one thread
 nothing is recycled (`maxRequests()`, `maxMemory()`).
 
 `Cairo\handle('orders.paid', fn (array $args, Context $ctx) => ...)` declares
-a handler that Go or Rust code in the binary calls, as `$app->handle()` does.
+a handler that Go or Rust code in the binary calls.
 
 A server in `cairo.yml` gives its settings to the program's server on the same
 address. `new Http\Server()` with no address is the first `http:` server of
 `cairo.yml` (`Grpc\Server()` the first `grpc:` one), so the address is written
 once and `--listen` changes it.
+
+## A file that returns a `Cairo\App`
+
+The older way to declare servers. It works until 1.0, and `cairo run` and
+`cairo serve` both serve it:
+
+```php
+$app = new Cairo\App();
+$app->threads(8);                       // Config::threads(8)
+$app->http(':8080')->get('/', $home);   // $api = new Http\Server(':8080'); $api->get('/', $home);
+return $app;                            // $api->serve();
+```
+
+- **Every PHP thread runs the whole file**, so nothing in it may happen once
+  only, and a variable is each thread's from the start.
+- `$app->http()` and `$app->grpc()` return the same servers as `new
+  Http\Server()` and `new Grpc\Server()`, `$app->handle()` is
+  `Cairo\handle()`, and every other method is one of `Cairo\Config` with the
+  same name.
+- To move one to a program: make the servers with `new`, the settings with
+  `Config::`, replace `return $app` by the `serve()` calls (all but the last
+  in `go()`), then start it with `cairo run --threads 2`: what a handler
+  cannot take along is named by the error at the start. `PHP_SAPI` is then
+  `cli` in the handlers too.

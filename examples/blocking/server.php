@@ -1,24 +1,24 @@
 <?php
 
-// Dev-mode blocking detector: App::detectBlocking() logs, with a backtrace,
+// Dev-mode blocking detector: Config::detectBlocking() logs, with a backtrace,
 // every request that keeps its PHP thread busy longer than the threshold
 // without giving it up. On a fiber thread that stalls every other request
 // on it, so run with it on in development and fix what it reports.
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 
 use function Cairo\async;
 use function Cairo\await;
 use function Cairo\sleep;
 
-$app = new App();
-$app->detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0.1));
+Config::detectBlocking((float) (getenv('CAIRO_DETECT_BLOCKING') ?: 0.1));
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Fine: sleep() yields, the thread serves others meanwhile.
 $http->get('/ok', function (): Response {
@@ -27,7 +27,7 @@ $http->get('/ok', function (): Response {
 });
 
 // Fine: a loop that computes gives way to the thread's other requests at
-// the end of each time slice (App::timeSlice(), 5 ms). With `--time-slice 0`
+// the end of each time slice (Config::timeSlice(), 5 ms). With `--time-slice 0`
 // it keeps the thread, and is reported.
 $http->get('/spin', function (): Response {
     $end = microtime(true) + 0.3;
@@ -100,4 +100,4 @@ $http->get('/hash', function (): Response {
     return Response::text(password_hash('secret', PASSWORD_BCRYPT, ['cost' => 12]));
 });
 
-return $app;
+$http->serve();

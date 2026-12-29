@@ -90,7 +90,7 @@ func TestGRPCGatewayKeepsTheBackendsStatus(t *testing.T) {
 
 	grpcAt, ops := freeAddr(), freeAddr()
 	var log syncBuffer
-	cmd := exec.Command(cairoBin, "serve", "../examples/gateway/server.php", "--threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "../examples/gateway/server.php")
 	cmd.Env = append(os.Environ(), "BACKEND="+lis.Addr().String(), "CAIRO_GRPC="+grpcAt, "CAIRO_OPS="+ops)
 	cmd.Stdout, cmd.Stderr = &log, &log
 	if err := cmd.Start(); err != nil {

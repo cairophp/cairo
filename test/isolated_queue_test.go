@@ -15,7 +15,7 @@ import (
 // the queue: it never runs, and the one behind it does not wait for it.
 func TestIsolatedQueuedRequestThatLeaves(t *testing.T) {
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/isolated/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/isolated/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

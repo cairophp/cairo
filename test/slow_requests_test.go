@@ -161,7 +161,7 @@ func TestSlowRequestsCountOffload(t *testing.T) {
 func startSlow(t *testing.T) (string, *syncBuffer) {
 	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/slow/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/slow/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	logs := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = os.Stderr, logs

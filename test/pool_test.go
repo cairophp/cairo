@@ -20,7 +20,7 @@ func startPool(t *testing.T) (fetch func(path string, into any) string, addr str
 func startPoolThreads(t *testing.T, threads int) (fetch func(path string, into any) string, addr string) {
 	t.Helper()
 	addr = freeAddr()
-	cmd := exec.Command(cairoBin, "serve", "../examples/pool/server.php", "--threads", strconv.Itoa(threads))
+	cmd := exec.Command(cairoBin, "run", "--threads", strconv.Itoa(threads), "../examples/pool/server.php")
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

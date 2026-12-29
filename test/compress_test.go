@@ -31,7 +31,7 @@ func startCompress(t *testing.T, args ...string) string {
 		args = append(args, "--listen", addr)
 	}
 	logs := &syncBuffer{}
-	cmd := exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+	cmd := exec.Command(cairoBin, commandLine(args...)...)
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {
@@ -225,7 +225,7 @@ func TestPlainScriptsAreCompressed(t *testing.T) {
 		t.Errorf("Content-Encoding %q, %d bytes of %d", res.Header.Get("Content-Encoding"), sent, size)
 	}
 
-	out, err := exec.Command(cairoBin, "serve", "../examples/compress/server.php", "--compress").CombinedOutput()
+	out, err := exec.Command(cairoBin, "serve", "testdata/two-servers/server.php", "--compress").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "--compress") {
 		t.Errorf("a declaration served with --compress: %v\n%s", err, out)
 	}

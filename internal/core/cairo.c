@@ -519,14 +519,22 @@ static cairo_fiber_state *cairo_owner_state(void)
 	return d != NULL ? &d->state : NULL;
 }
 
+static bool tells_deadline(const zend_object *exception)
+{
+	return exception != NULL && zend_string_equals_literal(exception->ce->name, "Cairo\\Context\\DeadlineExceeded");
+}
+
 void cairo_throw_deadline(void)
 {
 	// Interned for the request: an autoloader that loads the class may keep
 	// the name (a frame of the exception's trace), which lives on after it.
 	zend_string *name = zend_string_init_interned("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
 	zend_class_entry *ce = zend_lookup_class(name);
-	if (ce != NULL && EG(exception) != NULL && EG(exception)->ce == ce) {
-		return;   // the interrupt told it while the class was loading
+	// The interrupt told it while the class was loading. PHP takes one as a
+	// class loader returns too, and the lookup then finds no class: it ends
+	// at the first exception.
+	if (tells_deadline(EG(exception))) {
+		return;
 	}
 	zend_throw_exception(ce != NULL ? ce : zend_ce_exception, "context deadline exceeded", 0);
 }
@@ -562,7 +570,7 @@ static int64_t cairo_should_stop(void)
 // ended, a call that waits after it, the interrupt), the code has been told.
 static void cairo_on_throw(zend_object *exception)
 {
-	if (exception != NULL && zend_string_equals_literal(exception->ce->name, "Cairo\\Context\\DeadlineExceeded")) {
+	if (tells_deadline(exception)) {
 		cairo_fiber_state *st = cairo_owner_state();
 		if (st != NULL) {
 			st->told = cairo_monotonic();

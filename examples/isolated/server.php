@@ -6,7 +6,8 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Config;
+use Cairo\Http\Server;
 use Cairo\Resettable;
 
 /** A service with per-request state, reset after every request. */
@@ -30,13 +31,12 @@ final class CurrentUser implements Resettable
 
 // CAIRO_MAX_RUNNING: with more threads than CPUs, how many of them run a
 // request at a time; a thread that waits gives its place away.
-$app = (new App())
-    ->concurrency('isolated')
-    ->maxRunning(threads: (int) getenv('CAIRO_MAX_RUNNING'))
-    ->maxRequests((int) getenv('CAIRO_MAX_REQUESTS'))
-    ->resetAfterRequest(CurrentUser::get());
+Config::concurrency('isolated');
+Config::maxRunning(threads: (int) getenv('CAIRO_MAX_RUNNING'));
+Config::maxRequests((int) getenv('CAIRO_MAX_REQUESTS'));
+Config::resetAfterRequest(CurrentUser::get());
 
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // Global state that would be clobbered if requests ran side by side: each
 // request stores its own value, sleeps (other requests queue meanwhile), and
@@ -124,4 +124,4 @@ $http->post('/files', function (): void {
     echo json_encode($_FILES);
 });
 
-return $app;
+$http->serve();

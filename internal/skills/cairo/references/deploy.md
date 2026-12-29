@@ -24,7 +24,7 @@ fileinfo filter gd gmp hash iconv intl json mbstring mysqli mysqlnd openssl
 pcntl (scripts only) pcre PDO pdo_mysql pdo_pgsql pdo_sqlite posix random
 session SimpleXML sockets sodium sqlite3 tokenizer xml xmlreader xmlwriter
 zip zlib, and OPcache (the tracing JIT on by default where built in). It
-cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
+cannot load extensions (`dl()` off, static musl). `cairo run -m` lists them.
 
 ## More extensions
 
@@ -36,7 +36,7 @@ cannot load extensions (`dl()` off, static musl). `cairo php -m` lists them.
 | A Zend extension (Xdebug), or one shipped only as a `.so` (ionCube) | the native image or the glibc binary, which load it as a file (ZTS build for that PHP) |
 
 Extensions must be thread-safe (ZTS). In the native image, `php` is the
-official image's CLI: run app commands as `cairo php ...` (or
+official image's CLI: run app commands as `cairo run ...` (or
 `docker run my-app php artisan ...`, where `php` is cairo's argument). The
 `php` image lacks mbstring, intl, gd, zip, bcmath, pcntl, mysqli, PDO MySQL
 until you add them.
@@ -57,9 +57,10 @@ COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 - Tags: `{{minor}}` (newest {{minor}}.x, newest PHP), `{{minor}}-php8.4`, `{{version}}`,
   `{{version}}-php8.4` (frozen), `latest`/`php8.4` (avoid). Pin `{{minor}}` or
   `{{minor}}-php8.6`.
-- Runs `cairo serve` in `/app` as user `cairo` (uid 1000): `cairo.yml`'s
-  `app.entry`, else `server.php` ({{minor}}; before it `serve server.php`).
-  Other command: `docker run my-app serve app/server.php --threads 4`.
+- Runs the app in `/app` as user `cairo` (uid 1000): `cairo.yml`'s
+  `app.entry`, else `server.php`. The image's command is `serve`, which runs
+  a file that makes its own servers as `cairo run` does.
+  Other command: `docker run my-app run --threads 4 app/server.php`.
 - The server must listen on `:8080`, not `127.0.0.1`: in `cairo.yml`,
   `listen: ${CAIRO_LISTEN:-127.0.0.1:8000}` and `ENV CAIRO_LISTEN=:8080` in
   the image (what `cairo docker` of the CLI writes).
@@ -124,19 +125,19 @@ undefined function".
 
 ## Threads and memory
 
-- `$app->threads(n)` / `--threads`: request threads (default one per CPU
+- `Config::threads(n)` / `--threads`: request threads (default one per CPU
   the process may use: the machine's, or a container's CPU limit).
   Fiber mode: follow CPUs (1 to 1.5 per core). Isolated/classic: threads =
   concurrent requests; start at ~4 per core for I/O-heavy apps and watch
   p99.
-- `$app->offloadThreads(n)`: CPU jobs, as many as the request threads by default. Named, they boot the
+- `Config::offloadThreads(n)`: CPU jobs, as many as the request threads by default. Named, they boot the
   app at the start; unnamed, each boots it at its first job.
 - Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
   memory) ends the whole thread: its in-flight requests get 500, the thread
   is replaced.
-- `$app->maxInFlight(requests: 500)`: cap requests per thread; extra
+- `Config::maxInFlight(requests: 500)`: cap requests per thread; extra
   requests wait in Go.
-- `$app->maxRunning(threads: 4)` (isolated mode, off by default): with many
+- `Config::maxRunning(threads: 4)` (isolated mode, off by default): with many
   threads for the requests that wait, at most that many run a request at a
   time (about the number of CPUs); a thread that waits gives its place away. For
   apps whose requests mostly compute and sometimes wait long: the fast
@@ -144,10 +145,10 @@ undefined function".
   waits a while and computes little: there it costs throughput at full load.
 - Overload (more requests than the server can run): requests wait for a
   thread (isolated/classic) or for a place of `maxInFlight()` (fiber mode).
-  `$app->newestFirstAfter(0.1)` (the default): once the oldest has waited
+  `Config::newestFirstAfter(0.1)` (the default): once the oldest has waited
   that long, the newest goes first, so the clients that are still there get
   answers, and every fourth turn stays the oldest's as long as no client
-  gives up; `0` keeps arrival order. `$app->maxQueueWait(2.0)` (off by
+  gives up; `0` keeps arrival order. `Config::maxQueueWait(2.0)` (off by
   default): a request that waited that long gets a 503 with `Retry-After`
   (gRPC: UNAVAILABLE) and is not run. In fiber mode set `maxInFlight()` for
   both to apply. A request whose client left while it waited is never run.
@@ -158,11 +159,11 @@ undefined function".
   turns (a p99 of seconds beside a fine median), and as long as the
   overload lasts where many clients give up; with it it gets a 503 in time. Do not turn newest-first off to fix a p99: with
   clients that keep coming, arrival order answers almost nobody.
-- `$app->maxRequests(10_000)->maxMemory('256M')`: recycle a thread after n
+- `Config::maxRequests(10_000)`, `Config::maxMemory('256M')`: recycle a thread after n
   requests or when `memory_get_usage()` passes the limit; no request is
   cut. Frequent `php thread not recycled yet` logs mean very long requests
   (streams, sockets) outlive the limits.
-- Huge pages: `cairo serve` asks the kernel for 2 MiB pages for opcache's
+- Huge pages: the server asks the kernel for 2 MiB pages for opcache's
   memory, the compiled scripts and the JIT's code (6% less CPU for a
   Laravel request, 2 to 3% for Symfony), at a few MiB more memory in
   use, and runs its code (Cairo's and PHP's) from a copy on such pages (1
@@ -176,7 +177,7 @@ undefined function".
   an eBPF profiler such as Parca or Pyroscope, a uprobe or `bpftrace` on a
   function of the binary) finds none for code that moved, and a security
   agent that reports executable memory with no file reports the copy.
-- Scheduling: `cairo serve` runs its threads under Linux's batch policy
+- Scheduling: the server runs its threads under Linux's batch policy
   (`SCHED_BATCH`, no privilege needed), so that Go's threads, which wake
   for every request and every answer, wait for a free CPU instead of
   interrupting PHP: 3 to 10% more requests a second on 2 CPUs at full load,
@@ -192,20 +193,25 @@ undefined function".
 ## Reload and stop
 
 ```sh
-cairo serve server.php --watch                     # dev: reload on file change (250 ms poll)
-cairo serve server.php --watch-path src --watch-path config
-kill -USR1 <pid>                                   # deploy in place: new threads, no dropped request
-cairo serve server.php --grace 30s --drain 5s      # SIGTERM: /readyz 503 for 5 s, then 30 s for in-flight
+cairo run --watch server.php                       # dev: new code on file change (250 ms poll)
+cairo run --watch-path src --watch-path config server.php
+kill -USR1 <pid>                                   # new code in place, the same process id
+cairo run --grace 30s --drain 5s server.php        # SIGTERM: /readyz 503 for 5 s, then 30 s for in-flight
 ```
 
-- Reload starts one trial thread with the code on disk; if it fails (parse
-  error, exception in `server.php`) nothing changes and the log says why.
-  Then threads are replaced a quarter at a time. Long requests keep their
-  old thread and code until they end.
-- A changed declaration (routes, servers, addresses) cannot reload:
-  `--watch` restarts the process in place, `SIGUSR1` refuses it. A changed
-  `.env`, `cairo.yml` or its php.ini also restarts under `--watch`.
-- With a `cairo.yml`, `cairo admin reload|stop|stats|logs -f` from the
+- A program runs once, so new code needs a new start: the requests in
+  flight are answered, `serve()` returns, the code after it runs, and the
+  process begins again in place. **Until it listens again (the boot of the
+  app) new connections are refused**: in production have two instances behind
+  a proxy or rolling deploys, and restart one at a time.
+- Code that fails at the start ends the process (status 255) after a
+  `SIGUSR1`: check it before (`cairo run -l server.php` finds a parse error
+  of that file, CI the rest). Under `--watch` it waits for the next change.
+- A file that returns a `Cairo\App` (the older way) reloads with no
+  connection refused: a trial thread runs the new code first, and code that
+  fails changes nothing. Changed routes or servers need a restart there too:
+  `--watch` does it, `SIGUSR1` refuses them.
+- With a `cairo.yml`, `cairo admin reload|drain|stop|stats|logs -f` from the
   app's directory does the same through the admin socket.
 - `--watch` looks at `*.php`, `*.twig`, `*.yaml`, `*.yml`, `.env*`,
   `composer.lock` under the app dir (not `vendor`, `node_modules`,
@@ -214,9 +220,10 @@ cairo serve server.php --grace 30s --drain 5s      # SIGTERM: /readyz 503 for 5 
 ## Observability
 
 ```php
-$app->http('127.0.0.1:9100')->metrics()->health();   // Prometheus + /healthz, /readyz, no PHP
-$app->tracing(service: 'orders');                     // OTLP over HTTP; OTEL_* env vars work
-$app->slowRequests(1.0);                              // where a slow request's time went
+$ops = (new Http\Server('127.0.0.1:9100'))->metrics()->health();   // Prometheus + /healthz, /readyz, no PHP
+go(fn () => $ops->serve());
+Config::tracing(service: 'orders');                   // OTLP over HTTP; OTEL_* env vars work
+Config::slowRequests(1.0);                            // where a slow request's time went
 $http->use(Middleware::accessLog());                  // or log in the proxy
 ```
 
@@ -229,7 +236,7 @@ Logs: structured `time=... level=... msg=...` lines on stderr.
 They load like any extension (native image or glibc binary, ZTS build).
 Cairo 0.16.0 and older could not run Datadog's tracer with tracing on
 (Cairo held 5 of PHP's 6 reserved pointers): upgrade, do not work around.
-For a span per request only, prefer `$app->tracing()` (OTLP; a Datadog
+For a span per request only, prefer `Config::tracing()` (OTLP; a Datadog
 Agent takes OTLP).
 
 ddtrace by mode (checked with 1.27.2):
@@ -259,15 +266,17 @@ were not run (they see one PHP request per thread outside classic mode).
 ## Commands and workers
 
 ```sh
-cairo php artisan migrate --force                  # `cairo run` takes the same scripts after 0.20
-cairo php bin/console messenger:consume async
-cairo php artisan queue:work            # SIGTERM finishes the current job
-cairo php composer.phar install --no-dev
-cairo php -d memory_limit=512M report.php
+cairo run artisan migrate --force
+cairo run bin/console messenger:consume async
+cairo run artisan queue:work            # SIGTERM finishes the current job
+cairo run composer.phar install --no-dev
+cairo run -d memory_limit=512M report.php
 ```
 
-One process per worker; scale with the supervisor. `async()` in a script
-overlaps waits (each task its own connection).
+One process per worker; scale with the supervisor. `go()` in a script
+overlaps waits (each task its own connection). A worker that belongs to the
+server can be a `go()` task in `server.php` instead: it runs once, and the
+process ends when it fails.
 
 ## Production checklist
 
@@ -278,7 +287,7 @@ overlaps waits (each task its own connection).
 - [ ] `metrics()`/`health()` on a private address; gRPC `reflection()` off on public ports.
 - [ ] Threads sized for the mode; `memory_limit` × threads fits the machine.
 - [ ] `maxRequests()`/`maxMemory()` if anything leaks.
-- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production; `cairo serve --race` in CI only.
+- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production; `cairo run --race` in CI only.
 - [ ] Secrets from the environment; `display_errors` off.
 - [ ] A supervisor restarts the process (one process, many threads; a C crash takes all).
 - [ ] Stop timeout ≥ drain + grace; `--drain` behind a load balancer.

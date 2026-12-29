@@ -5,7 +5,7 @@
 
 declare(strict_types=1);
 
-use Cairo\App;
+use Cairo\Http\Server;
 use Cairo\Http\{Request, Response};
 use Cairo\Pool;
 use Cairo\PoolTimeout;
@@ -22,8 +22,7 @@ final class Conn
     public function __construct() { self::$opened++; }
 }
 
-$app = new App();
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 // One connection for the whole thread, so a second request has to wait. With
 // an acquireTimeout, a request whose client goes away stops waiting at once.
@@ -175,4 +174,4 @@ $http->get('/turns', function (Request $req): Response {
     return Response::json(['bytes' => memory_get_usage() - $before, 'stats' => $pool->stats()]);
 });
 
-return $app;
+$http->serve();

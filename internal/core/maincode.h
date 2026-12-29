@@ -13,6 +13,10 @@ PHP_FUNCTION(cairo_code_closure);
 PHP_FUNCTION(cairo_code_variables);
 PHP_FUNCTION(cairo_error_handler);
 
+// The program begins on this thread: the code of its files is kept from here
+// on, until cairo_code_put() has what its handlers lead to.
+void cairo_code_begin(void);
+
 // Ends a file's code, once it has run or nothing needs it: PHP's own steps
 // but the last, which frees the op_array itself.
 void cairo_code_end(zend_op_array *op);

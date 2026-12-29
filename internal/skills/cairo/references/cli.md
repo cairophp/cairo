@@ -21,14 +21,14 @@ version and the Cairo of the app; the runtime prints `cairo v{{version}}`.
   file it downloads. Commit `cairo.yml` and `cairo.lock`; never edit the lock
   by hand: a command rewrites it when it is missing or when `cairo.yml` asks
   for another release or PHP.
-- On Linux, `cairo serve|php|funcs ...` becomes `cairo-runtime serve|php|funcs ...`
+- On Linux, `cairo run|serve|php|funcs ...` becomes `cairo-runtime run|serve|php|funcs ...`
   of the locked release, with `CAIRO_CONFIG` set to the app's `cairo.yml`
   (same process id: signals and systemd reach the runtime).
 - On macOS and Windows (or `CAIRO_RUNTIME=docker`), the same command runs in
   `ghcr.io/cairophp/cairo:<release>-php<X.Y>` with the app at `/app`, the
   servers' ports published (a `127.0.0.1` server is published on the
   machine's loopback) and the `${NAME}`s of `cairo.yml` passed in.
-- Outside an app, `serve`, `php` and `funcs` use the newest runtime the CLI
+- Outside an app, `run`, `serve`, `php` and `funcs` use the newest runtime the CLI
   installed (Linux): `php artisan cairo:serve` and Octane still work.
 
 ## Commands
@@ -36,8 +36,8 @@ version and the Cairo of the app; the runtime prints `cairo v{{version}}`.
 ```sh
 cairo init [--laravel [--octane] | --symfony] [--php 8.4] [--cairo {{minor}}] [--force] [--no-composer]
 cairo install                     # the runtime of cairo.lock (Docker: pull the image)
-cairo serve --watch               # the runtime's serve, flags unchanged
-cairo php artisan migrate         # the runtime's PHP command line
+cairo run --watch                 # the app's server (app.entry of cairo.yml); flags before the file
+cairo run artisan migrate         # any script; an app on Cairo 0.20 has `cairo serve` and `cairo php` instead
 cairo status | reload | drain | stop | logs [-f]   # the running server, through its admin API
 cairo upgrade [VERSION]           # the app to the newest Cairo, or VERSION
 cairo upgrade --cli               # the CLI itself, nothing of the app
@@ -113,8 +113,8 @@ start the runtime with it.
 
 ## For an agent
 
-- In an app with `cairo.yml`, use the CLI's commands (`cairo serve`,
-  `cairo php`, `cairo upgrade`), not a runtime from elsewhere: they run the
+- In an app with `cairo.yml`, use the CLI's commands (`cairo run`,
+  `cairo install`, `cairo upgrade`), not a runtime from elsewhere: they run the
   release the app pins.
 - Never download a runtime by hand for an app that has a lock: `cairo install`
   checks it against the lock, the release's `SHA256SUMS` and its

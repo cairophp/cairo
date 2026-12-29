@@ -5,30 +5,30 @@
 // tasks. An error that the code expects is caught in the task and sent on
 // the channel; an exception that leaves a task ends its request.
 //
-//     cairo serve examples/tasks/server.php
+//     cairo run examples/tasks/server.php
 //     curl 'localhost:8080/prices?ids=1,2,3'
 //     curl -i localhost:8080/fail
 
 declare(strict_types=1);
 
-use Cairo\App;
 use Cairo\Channel;
+use Cairo\Config;
 use Cairo\Context;
 use Cairo\Context\Canceled;
 use Cairo\Context\TaskFailed;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Http\Server;
 use Cairo\Sync\Group;
 use Cairo\Sync\WaitGroup;
 
 use function Cairo\go;
 use function Cairo\sleep;
 
-$app = new App();
 if (($mode = getenv('CAIRO_MODE')) !== false && $mode !== '') {
-    $app->concurrency($mode);
+    Config::concurrency($mode);
 }
-$http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
+$http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 
 /** A price that takes a moment to look up, and that an unknown id has none of. */
 function price(int $id): int
@@ -285,4 +285,4 @@ $http->get('/fail/late', function (): Response {
     return Response::text("answered first\n");
 });
 
-return $app;
+$http->serve();

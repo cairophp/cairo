@@ -24,7 +24,7 @@ type raceServer struct {
 func runRaces(t *testing.T, env []string, args ...string) *raceServer {
 	t.Helper()
 	s := &raceServer{addr: freeAddr(), logs: &syncBuffer{}}
-	s.cmd = exec.Command(cairoBin, append([]string{"serve"}, args...)...)
+	s.cmd = exec.Command(cairoBin, commandLine(args...)...)
 	s.cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+s.addr), env...)
 	s.cmd.Stdout, s.cmd.Stderr = os.Stderr, s.logs
 	if err := s.cmd.Start(); err != nil {

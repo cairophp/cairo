@@ -43,7 +43,7 @@ func startFrameworks(t *testing.T, mode string, env ...string) string {
 		}
 	}
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "serve", dir+"/server.php", "--threads", "1", "--offload-threads", "1")
+	cmd := exec.Command(cairoBin, commandLine(dir+"/server.php", "--threads", "1", "--offload-threads", "1")...)
 	cmd.Env = append(append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_CONCURRENCY="+mode), env...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {

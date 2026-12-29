@@ -1,15 +1,15 @@
 # Modes: how requests share a PHP thread
 
-Cairo runs PHP five ways. In all of them a hooked wait suspends only the
-fiber that waits, and `Cairo\async()`, `await()`, `all()`, channels,
+Cairo runs PHP in one of these ways. In all of them a hooked wait suspends only the
+fiber that waits, and `Cairo\go()`, `async()`, `await()`, channels,
 `select()`, contexts and `offload()` work. What changes is whether other
 **requests** run on the thread meanwhile.
 
-| | Fibers (default) | Isolated | Classic | No declaration | `cairo php` |
+| | Fibers (default) | Isolated | Classic | A folder | A script |
 |---|---|---|---|---|---|
-| Start | `cairo serve server.php` | `->concurrency('isolated')` | `->concurrency('classic')` + `$http->scripts($dir)` | `cairo serve public/` or `cairo serve public/index.php` | `cairo php file.php` |
+| Start | `cairo run server.php` | `Config::concurrency('isolated')` | `Config::concurrency('classic')` + `$http->scripts($dir)` | `cairo run public/` | `cairo run file.php` |
 | Requests on a thread at once | many, a fiber each | one | one, in a new PHP request | one, PHP's own SAPI request | the script |
-| App boots | once per thread | once per thread | every request | every request | once |
+| App boots | once, handlers copied to each thread | once, handlers copied to each thread | every request | every request | once |
 | Globals and statics | shared by the thread's requests | kept between requests (you reset) | fresh per request | fresh per request | the script's |
 | `$_GET`, `$_POST`, `$_SERVER`, `echo`, `header()` | no: use `Request`, return `Response` | yes | yes | yes | CLI's |
 | `session_start()` | throws `Error` | yes, closed after each request | yes | yes | yes |
@@ -59,9 +59,9 @@ Tools for code you cannot change:
 - `Cairo\RequestLocal::register(Auth::class, 'current')` in `server.php`
   (before the server starts): each request gets its own value of that
   static. See [concurrency.md](concurrency.md#request-state).
-- `$app->detectLeaks()` logs statics that a request changed (development
+- `Config::detectLeaks()` logs statics that a request changed (development
   only, it reads every static after each request).
-- `cairo serve --race` logs statics, and properties of shared services, that
+- `cairo run --race` logs statics, and properties of shared services, that
   two tasks race for, with the lines that read, changed and wrote each
   (development and CI; the server exits with status 66 when it found one).
   See [concurrency.md](concurrency.md#finding-races).
@@ -74,9 +74,9 @@ table, a template cache) is fine.
 ## Isolated mode
 
 ```php
-$app->concurrency('isolated')
-    ->threads(16)                                            // = requests at once
-    ->resetAfterRequest($currentUser, fn () => Cache::flushLocal());
+Config::concurrency('isolated');
+Config::threads(16);                                         // = requests at once
+Config::resetAfterRequest($currentUser, fn () => Cache::flushLocal());
 
 $http->get('/legacy', function (): void {
     header('Content-Type: application/json');
@@ -112,9 +112,15 @@ again, and its functions, constants and globals are its own.
 
 ```php
 <?php // server.php
-$app = (new Cairo\App())->concurrency('classic')->threads(8);
-$app->http(':8080')->scripts(__DIR__ . '/wordpress');
-return $app;
+use Cairo\Config;
+use Cairo\Http\Server;
+
+Config::concurrency('classic');
+Config::threads(8);
+
+$http = new Server(':8080');
+$http->scripts(__DIR__ . '/wordpress');
+$http->serve();
 ```
 
 `scripts($dir, $front = 'index.php')` routes like nginx `try_files` +
@@ -131,7 +137,7 @@ never sent as files.
 - `async()`/`await()` inside a script do overlap.
 - When **every** route is `scripts()`, each request is PHP's own SAPI
   request with no Cairo PHP around it (as fast as nginx+FPM).
-  `server.php` then runs only to make the declaration: what it sets in PHP
+  `server.php` only sets the server up then: what it sets in PHP
   (`ini_set()`, constants, required files) does **not** reach scripts. Put
   such settings in `php.ini` or `auto_prepend_file`. Its Go-side settings
   (middleware, deadline, cache, sendfile) still apply.
@@ -140,34 +146,27 @@ never sent as files.
   (C libraries such as libpq do not see a `putenv()`).
 - Each request opens new DB connections unless you use persistent ones
   (`PDO::ATTR_PERSISTENT`), which stay with the thread.
-- The deadline is `Middleware::timeout()` (or `--timeout` with no
-  declaration). Without either, a folder served with no declaration uses
+- The deadline is `Middleware::timeout()` (or `--timeout` for a folder).
+  Without either, a folder uses
   `max_execution_time` of `php.ini` as the deadline, in wall time, and
   `set_time_limit()` does not change it.
 
-## No declaration
+## A folder
 
 ```sh
-cairo serve wordpress/                             # a folder = document root
-cairo serve public/index.php --listen :80 --threads 16 --timeout 30s --compress
+cairo run wordpress/                               # a folder = document root
+cairo run --listen :80 --threads 16 --timeout 30s --compress public/
 ```
 
-Classic mode with no `server.php`: Cairo reads the file with the tokenizer
-(never runs it) to see whether it declares a `Cairo\App`. Settings come from
+Classic mode with no `server.php`. Settings come from
 flags: `--listen` (`:8080`), `--threads` (size like `pm.max_children`),
 `--timeout`, `--compress`, `--php-ini`, `--watch`. No other Go middleware.
 
-## `cairo run`
+## Scripts
 
-A file that runs once as a program, in fiber mode: a script, or servers it
-starts itself ([programs.md](programs.md)). `PHP_SAPI` is `cli` in the
-program and in its handlers, there is one fiber for the file and one for
-each request, and handlers on several threads work on copies of the
-program's variables. `cairo.yml`'s `app.mode` is for the requests.
-
-## `cairo php`
-
-The binary is PHP's CLI: `PHP_SAPI` is `cli`, `$argv`, STDIN/STDOUT, exit
+`cairo run file.php` with a file that starts no server
+([programs.md](programs.md#a-script)); `cairo php file.php` is the older
+command for it. The binary is PHP's CLI: `PHP_SAPI` is `cli`, `$argv`, STDIN/STDOUT, exit
 codes, `#!` line, no time limit. The script is the first fiber of a
 scheduler:
 
@@ -178,7 +177,7 @@ scheduler:
 - A deadlock (every fiber waiting on something nothing can wake) ends the
   command with status 255 and a message, instead of hanging.
 - Programs with their own fiber event loop (amphp v3/Revolt) must run with
-  `CAIRO_SCHEDULER=off cairo php worker.php`.
+  `CAIRO_SCHEDULER=off cairo php worker.php` (not `cairo run`).
 - `pcntl` signals work (`pcntl_signal`, `pcntl_async_signals`,
   `pcntl_alarm`), not `pcntl_fork()`. A handler that waits needs the script
   to wait with its thread (one fiber).
@@ -191,4 +190,4 @@ scheduler:
 ## Mixing modes
 
 One mode per app. To run a legacy part isolated beside a fiber-mode API,
-run two `cairo serve` processes on two ports behind a proxy.
+run two processes on two ports behind a proxy.

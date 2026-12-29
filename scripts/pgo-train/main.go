@@ -117,7 +117,7 @@ type server struct {
 }
 
 func start(bin, ini, dir, addr string) (*server, error) {
-	cmd := exec.Command(bin, "serve", "--php-ini", ini, "server.php")
+	cmd := exec.Command(bin, "run", "--php-ini", ini, "server.php")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr

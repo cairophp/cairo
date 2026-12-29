@@ -12,11 +12,11 @@ import (
 
 // The admin API of a server that has a cairo.yml: cairo admin in the app's
 // directory finds its socket, reports the server, reloads its code, and
-// stops it as SIGTERM would.
+// stops it as SIGTERM would. (A program's reload: TestRunStartsAnewForNewCode.)
 func TestAdminAPI(t *testing.T) {
 	addr := freeAddr()
 	env := append(os.Environ(), "CAIRO_HTTP="+addr, "XDG_RUNTIME_DIR="+t.TempDir())
-	s := serveWithAdmin(t, "../examples/config", addr, env)
+	s := serveWithAdmin(t, appWithFile(t, "testdata/reload/server.php", "threads: 2\n"), addr, env)
 	var info struct {
 		PID     int
 		Mode    string
@@ -42,15 +42,8 @@ func TestAdminAPI(t *testing.T) {
 // A socket that cairo.yml names is where the server listens, in a directory
 // it makes for its user alone, and where cairo admin looks with no --socket.
 func TestAdminSocketOfTheFile(t *testing.T) {
-	entry, err := filepath.Abs("../examples/config/server.php")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, addr := t.TempDir(), freeAddr()
-	yml := "app:\n  entry: " + entry + "\nthreads: 1\nhttp:\n  - listen: " + addr + "\nadmin:\n  socket: run/admin.sock\n"
-	if err := os.WriteFile(filepath.Join(dir, "cairo.yml"), []byte(yml), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addr := freeAddr()
+	dir := appWithFile(t, "../examples/config/server.php", "threads: 1\nhttp:\n  - listen: "+addr+"\nadmin:\n  socket: run/admin.sock\n")
 	s := serveWithAdmin(t, dir, addr, os.Environ())
 	if _, err := os.Stat(filepath.Join(dir, "run", "admin.sock")); err != nil {
 		t.Fatalf("no socket where cairo.yml names it: %v", err)
@@ -62,6 +55,21 @@ func TestAdminSocketOfTheFile(t *testing.T) {
 	s.stop()
 }
 
+// appWithFile is a directory with a cairo.yml of the settings given, whose
+// entry is a file of another directory.
+func appWithFile(t *testing.T, entry, settings string) string {
+	t.Helper()
+	entry, err := filepath.Abs(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cairo.yml"), []byte("app:\n  entry: "+entry+"\n"+settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 type adminServer struct {
 	t      *testing.T
 	cmd    *exec.Cmd
@@ -71,10 +79,10 @@ type adminServer struct {
 	err    error
 }
 
-// serveWithAdmin runs cairo serve in dir until the test ends.
+// serveWithAdmin runs cairo run in dir until the test ends.
 func serveWithAdmin(t *testing.T, dir, addr string, env []string) *adminServer {
 	t.Helper()
-	s := &adminServer{t: t, cmd: exec.Command(cairoBin, "serve"), dir: dir, env: env, exited: make(chan struct{})}
+	s := &adminServer{t: t, cmd: exec.Command(cairoBin, "run"), dir: dir, env: env, exited: make(chan struct{})}
 	s.cmd.Dir, s.cmd.Env = dir, env
 	s.cmd.Stdout, s.cmd.Stderr = os.Stderr, os.Stderr
 	if err := s.cmd.Start(); err != nil {

@@ -405,6 +405,12 @@ change the PHP API; patch versions do not.
   an answer that could not come, and the new start with it, for the whole of
   `--grace` (30 s). Such a request is answered with an error at once.
 
+- **`nonBlocking()` with an extension that has an interface no longer
+  crashes the server.** With `json` or `session` on the list, for example,
+  the first class of the app that implemented `JsonSerializable` or
+  `SessionHandlerInterface` after the server had started ended the process
+  with a segmentation fault.
+
 - **A `streamBody()` route leaves its connection as it was.** A request of
   such a route that had no body, and whose client took more than a second to
   read the answer, left the connection with an ended context: its next

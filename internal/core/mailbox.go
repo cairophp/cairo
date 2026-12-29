@@ -89,12 +89,13 @@ func mailboxOf(tid int) *mailbox {
 	return (*mailbox)(unsafe.Pointer(C.cairo_mailbox_of(C.int(tid))))
 }
 
-// Whether an event begins a call, or calls the thread for a shared lock that
-// its tasks wait for (shared_lock.go), as loop.h has it.
+// Whether an event begins a call, calls the thread for a shared lock that
+// its tasks wait for (shared_lock.go) or tells it to end, as loop.h has it.
 const (
 	eventOther = int(C.CAIRO_EVENT)
 	eventCall  = int(C.CAIRO_EVENT_CALL)
 	eventLock  = int(C.CAIRO_EVENT_LOCK)
+	eventLeave = int(C.CAIRO_EVENT_LEAVE)
 )
 
 var errNoMemory = errors.New("cairo: no memory to queue an event for a PHP thread")

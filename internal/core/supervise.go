@@ -377,7 +377,7 @@ func (e *Engine) swap(old, nt *thread, reason string) {
 	old.retired = true
 	old.sendMu.Unlock()
 	close(old.swapped)
-	e.post(old, map[string]string{"type": "retire"}) // after every request queued to old
+	e.post(old, eventLeave, map[string]string{"type": "retire"}) // after every request queued to old
 	e.log.Log(context.Background(), old.level(), "recycling php thread", "thread", old.id, "reason", reason, "served", old.box.served.Load()-old.bootMark, "replacement", nt.id)
 }
 

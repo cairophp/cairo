@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"syscall"
@@ -65,15 +66,37 @@ type lentConn struct {
 
 func (c *lentConn) lend(r *response, pace time.Duration) { c.r, c.pace = r, pace }
 
-// settle ends what lend began: nothing is held back any more.
+// settle ends what lend began. Where the body was not written (the answer to
+// a HEAD, or one that something else is sent in place of) it is given back,
+// before the client is waited for.
 func (c *lentConn) settle() {
-	r := c.r
-	c.r = nil
-	if len(c.held) > 0 { // no body was written: the answer to a HEAD
-		r.free()
-		_, _ = c.writeRest(c.held)
+	if c.r != nil {
+		c.r.free()
+		c.r = nil
 	}
+	if err := c.writeHeld(); err != nil {
+		_ = c.Close() // the next answer would begin in the middle of this one
+	}
+}
+
+// writeHeld writes what was held back.
+func (c *lentConn) writeHeld() error {
+	if len(c.held) == 0 {
+		return nil
+	}
+	held := c.held
 	c.held = nil
+	_, err := c.writeRest(held)
+	return err
+}
+
+// ReadFrom is how net/http has a file sent (sendfile(2)): what was written
+// before it goes first.
+func (c *lentConn) ReadFrom(r io.Reader) (int64, error) {
+	if err := c.writeHeld(); err != nil {
+		return 0, err
+	}
+	return c.TCPConn.ReadFrom(r)
 }
 
 // Write holds back what comes before the end of the lent body. The write

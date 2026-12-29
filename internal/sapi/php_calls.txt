@@ -81,6 +81,7 @@ cairo_output_end	Cairo\Http\Adapter, Cairo\Internal\HttpOutput
 cairo_owner	Cairo\Grpc\Client, Cairo\Net\Listener, php/net.php
 cairo_park	Cairo\Internal\Waits
 cairo_parked	Cairo\Context, Cairo\Internal\Scheduler
+cairo_parked_beside	Cairo\Internal\Scheduler
 cairo_parked_by	Cairo\Internal\Scheduler
 cairo_parked_under	Cairo\Internal\Waits
 cairo_plain_call	Cairo\Internal\PlainRequest

@@ -35,6 +35,10 @@ $s->get('/task', function (Request $r, Context $ctx) use ($seconds) {
     });
     return Response::text('answered');
 });
+$s->get('/sleeps', function (Request $r, Context $ctx) use ($late) {
+    go(fn () => $ctx->withoutCancel(60)->run($late));   // a wait on the thread
+    return Response::text('answered');
+});
 go(fn () => Channel::named('nobody sends')->recv());   // the program's own: it ends with the program
 $s->serve();
 echo "the end\n";

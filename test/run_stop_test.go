@@ -241,6 +241,7 @@ func TestRunFinishesWhatRequestsLeft(t *testing.T) {
 		{"/left", "1", "10s", true},
 		{"/deferred", "1", "10s", true},
 		{"/task", "1", "10s", true},
+		{"/sleeps", "1", "10s", true},
 		{"/deferred", "30", "1s", false},
 	}
 	for _, c := range cases {

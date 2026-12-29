@@ -337,11 +337,13 @@ namespace Cairo\Internal {
                     $this->start($this->pending->dequeue());
                     continue;
                 }
-                // A fiber that still waits for Go counts too: PHP would destroy
-                // it in the middle of its request when the thread ends. A script
-                // that nothing can wake any more would wait for ever.
+                // A fiber that goes on after its request counts too, whether it
+                // waits for Go or on this thread: PHP would destroy it in the
+                // middle of its work when the thread ends, and its context has
+                // a deadline (withoutCancel()). A script that nothing can wake
+                // any more would wait for ever.
                 if ($this->leaving && $this->io === [] && $idle && $this->pending->isEmpty()
-                    && ($this->active === 0 || ($this->script && \cairo_stuck()))) {
+                    && ($this->active === 0 ? !\cairo_parked_beside(0) : $this->script && \cairo_stuck())) {
                     if ($this->classic && $this->served > 0 && !$this->told) {
                         \cairo_thread_again();
                     }
@@ -480,7 +482,7 @@ namespace Cairo\Internal {
         public function finishBeside(int $id): void
         {
             $this->drive(function () use ($id): bool {
-                if ($this->active > (isset($this->requests[$id]) ? 1 : 0)) {
+                if ($this->active > (isset($this->requests[$id]) ? 1 : 0) || \cairo_parked_beside($id)) {
                     return false;
                 }
                 foreach ($this->io as $fiber) {

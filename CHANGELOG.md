@@ -444,6 +444,18 @@ change the PHP API; patch versions do not.
   which left one that nobody uses in the store for each of them. A program
   of `cairo run` begins none by itself.
 
+- **A task that goes on after its request is no longer cut while it
+  sleeps.** A task under `withoutCancel()` may run on once its request was
+  answered. When its PHP thread ended meanwhile, Cairo waited for such a
+  task only where it waited for Go: one that slept, or read a pipe or a
+  socket with PHP's own functions, ended in the middle of its work with
+  nothing in the log. That is at every stop, where a thread is replaced
+  (`maxRequests()`, `maxMemory()`, a reload), and in classic mode at the end
+  of every request. The thread now ends after the task, which has the
+  seconds it asked for, and at a stop no more than `--grace`. A task of
+  `Context::background()` belongs to no request and is not waited for.
+  In classic mode the thread takes its next request once the task is over.
+
 - **One class can serve two gRPC services that both have streaming
   methods.** The interface that `cairo gen` wrote for each had a constant
   `STREAMING`, and PHP refuses a class that gets one constant from two

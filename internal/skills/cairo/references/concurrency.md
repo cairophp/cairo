@@ -324,6 +324,13 @@ try {
 }
 ```
 
+A task that must go on after the answer runs under it too:
+`go(fn () => $ctx->withoutCancel(30)->run($work))`. A stop, a reload and a
+thread that is recycled wait for it (a stop for `--grace` at most), a crash
+does not: work that must not be lost goes in a queue. A script of a folder
+ends its tasks with the request, and in classic mode the thread waits for
+them before its next request.
+
 How the request deadline (`Middleware::timeout()`, gRPC deadline) ends
 code:
 

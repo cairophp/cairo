@@ -81,6 +81,10 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_parked_under, 0, 0, 1)
 	ZEND_ARG_INFO(0, request)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_parked_beside, 0, 0, 1)
+	ZEND_ARG_INFO(0, request)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_parked_by, 0, 0, 2)
 	ZEND_ARG_INFO(0, fiber)
 	ZEND_ARG_INFO(0, request)
@@ -92,6 +96,7 @@ PHP_FUNCTION(cairo_wake);
 PHP_FUNCTION(cairo_parked);
 PHP_FUNCTION(cairo_parked_under);
 PHP_FUNCTION(cairo_parked_by);
+PHP_FUNCTION(cairo_parked_beside);
 
 // At request shutdown, once the stacks of the fibers are freed: forgets the
 // waits, which were on them, and frees the tables and the timers. A wait

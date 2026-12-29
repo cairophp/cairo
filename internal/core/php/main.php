@@ -50,6 +50,8 @@ namespace Cairo\Internal {
         private static array $asked = [];
         /** @var array<string, array<string, list<array{0: string, 1: list<mixed>, 2: string}>>> what cairo.yml sets of a server, by its kind and address, until the program makes it */
         private static array $inFile = ['http' => [], 'grpc' => []];
+        /** @var array<string, string> the address of cairo.yml's first server of a kind */
+        private static array $first = [];
 
         /** @param array<string, mixed> $info */
         public static function run(array $info): void
@@ -57,6 +59,7 @@ namespace Cairo\Internal {
             foreach (['http', 'grpc'] as $kind) {
                 foreach (Runtime::$config[$kind] ?? [] as $server) {
                     self::$inFile[$kind][$server['listen']] = $server['calls'];
+                    self::$first[$kind] ??= $server['listen'];
                 }
                 if (Runtime::$config !== null) {
                     Runtime::$config[$kind] = [];
@@ -114,20 +117,21 @@ namespace Cairo\Internal {
         }
 
         /**
-         * A server that the program makes: the App it belongs to, and what
-         * cairo.yml sets of it.
+         * A server that the program makes: the App it belongs to, its
+         * address, and what cairo.yml sets of it.
          *
-         * @return array{App, list<array{0: string, 1: list<mixed>, 2: string}>}
+         * @return array{App, string, list<array{0: string, 1: list<mixed>, 2: string}>}
          */
-        public static function server(string $kind, object $server, string $listen): array
+        public static function server(string $kind, object $server, ?string $listen): array
         {
             if (self::$app === null) {
                 throw new \LogicException('a program makes its servers before it serves: start the file with `cairo run`, and make no server in a request');
             }
+            $listen ??= self::$first[$kind] ?? throw new \LogicException("cairo.yml declares no $kind server: name the address to listen on");
             self::$app->adopt($kind, $server);
             $calls = self::$inFile[$kind][$listen] ?? [];
             unset(self::$inFile[$kind][$listen]);
-            return [self::$app, $calls];
+            return [self::$app, $listen, $calls];
         }
 
         /** Refuses what comes after the threads have their copies of the servers. */
@@ -141,7 +145,7 @@ namespace Cairo\Internal {
         /** serve() of a server: returns once it has stopped, its last requests answered. */
         public static function serve(string $kind, object $server): void
         {
-            if (self::$app === null || Context::current()->requestId !== self::$id) {
+            if (self::$app === null || !self::isCaller()) {
                 throw new \LogicException('serve() is for the program that made the server');
             }
             $index = self::$app->indexOf($kind, $server);
@@ -169,10 +173,25 @@ namespace Cairo\Internal {
             }
         }
 
+        /** shutdown() of a server: returns once its last requests are answered, or the context of the caller has ended. */
+        public static function shutdown(string $kind, object $server): void
+        {
+            if (self::$app === null || !self::isCaller()) {
+                throw new \LogicException('shutdown() is for the program that made the server: a handler asks it to, on a channel with a name');
+            }
+            Scheduler::instance()->call('server.shutdown', ['kind' => $kind, 'index' => self::$app->indexOf($kind, $server)]);
+        }
+
+        /** Whether the code that runs is the program's, in its file or in a task, and no request's. */
+        public static function isCaller(): bool
+        {
+            return self::$id !== 0 && Context::current()->requestId === self::$id;
+        }
+
         /**
          * The program has ended, and this thread also answers its requests:
-         * those in flight are answered first, as they are where the
-         * requests have threads of their own.
+         * those in flight are answered first, and what they left running is
+         * finished, as it is where the requests have threads of their own.
          */
         public static function finish(): void
         {
@@ -180,7 +199,10 @@ namespace Cairo\Internal {
                 return;
             }
             self::$over = true;
-            (new Context(self::$id, null))->withoutCancel(PHP_INT_MAX)->run(static fn () => $scheduler->call('server.stop', []));
+            (new Context(self::$id, null))->withoutCancel(PHP_INT_MAX)->run(static function () use ($scheduler): void {
+                $scheduler->call('server.stop', []);
+                $scheduler->finishBeside(self::$id);
+            });
         }
 
         /** Go gets the declaration, and the threads that answer start. */

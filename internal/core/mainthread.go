@@ -33,7 +33,7 @@ type mainRun struct {
 	status int           // PHP's exit status, once done is closed
 
 	mu    sync.Mutex
-	takes map[os.Signal]bool // the signals that it handles itself
+	takes map[os.Signal]int // how many handle a signal in it: pcntl, a channel
 }
 
 // poolMain is of the program's thread, which takes no request but itself.
@@ -45,7 +45,7 @@ func goMainBegin(id *C.longlong) C.int {
 	tid, _ := e.allocTid()
 	t := e.newThread(tid, poolMain, 0)
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &mainRun{thread: t, call: e.nextID.Add(1), cancel: cancel, done: make(chan struct{}), takes: map[os.Signal]bool{}}
+	m := &mainRun{thread: t, call: e.nextID.Add(1), cancel: cancel, done: make(chan struct{}), takes: map[os.Signal]int{}}
 	t.calls[m.call] = &call{id: m.call, thread: t, ctx: ctx}
 	e.main = m
 	setLook()
@@ -130,12 +130,17 @@ type MainStatus struct{ Status int }
 
 func (s *MainStatus) Error() string { return fmt.Sprintf("the program ended with status %d", s.Status) }
 
-// MainTakes notes whether the program handles s itself (pcntl_signal()):
-// Cairo does nothing for it meanwhile.
+// MainTakes notes that something in the program handles s from now on, or no
+// longer does (pcntl_signal(), Cairo\Signal::notify()): Cairo does nothing for
+// s while anything does.
 func MainTakes(s syscall.Signal, takes bool) {
 	if e := engine; e != nil && e.main != nil {
 		e.main.mu.Lock()
-		e.main.takes[s] = takes
+		if takes {
+			e.main.takes[s]++
+		} else {
+			e.main.takes[s]--
+		}
 		e.main.mu.Unlock()
 	}
 }
@@ -147,7 +152,7 @@ func (e *Engine) MainHandles(s os.Signal) bool {
 	}
 	e.main.mu.Lock()
 	defer e.main.mu.Unlock()
-	return e.main.takes[s]
+	return e.main.takes[s] > 0
 }
 
 // StopMain asks the program to end, once its servers have stopped, and waits

@@ -8,6 +8,7 @@
 
 #include "cairo.h"
 #include "extension.h"
+#include "fiber_data.h"
 #include "fiber_local.h"
 #include "fiber_output.h"
 #include "loop.h"
@@ -99,6 +100,23 @@ PHP_FUNCTION(cairo_main_cancel)
 	}
 }
 
+// cairo_main_beside(Fiber $fiber): bool
+// Whether $fiber runs for a request that the program's thread answers, and
+// not for the program.
+PHP_FUNCTION(cairo_main_beside)
+{
+	zval *fiber;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_OBJECT(fiber)
+	ZEND_PARSE_PARAMETERS_END();
+	if (Z_OBJCE_P(fiber) != zend_ce_fiber) {
+		zend_wrong_parameter_class_error(1, "Fiber", fiber);
+		RETURN_THROWS();
+	}
+	const cairo_fiber_data *d = cairo_fiber_data_of(&((const zend_fiber *)Z_OBJ_P(fiber))->context);
+	RETURN_BOOL(d != NULL && d->request != 0 && d->request != program);
+}
+
 // However the program ended, exit() in one of its tasks included, but for a
 // fatal error, after which no fiber can run.
 void cairo_main_ended(void)
@@ -120,6 +138,10 @@ void cairo_main_ended(void)
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_none, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_fiber, 0, 0, 1)
+	ZEND_ARG_INFO(0, fiber)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_file, 0, 0, 1)
@@ -155,6 +177,7 @@ ZEND_END_ARG_INFO()
 static const zend_function_entry functions[] = {
 	PHP_FE(cairo_main_begin, arginfo_none)
 	PHP_FE(cairo_main_cancel, arginfo_none)
+	PHP_FE(cairo_main_beside, arginfo_fiber)
 	PHP_FE(cairo_main_script, arginfo_file)
 	PHP_FE(cairo_code_put, arginfo_packed)
 	PHP_FE(cairo_code_get, arginfo_none)

@@ -206,13 +206,30 @@ change the PHP API; patch versions do not.
   stops the program at `serve()`, with an error that names the handler, the
   variable and what to use instead. With `--threads 1` nothing is copied and
   everything is shared, on one CPU. On SIGTERM the servers answer what is in
-  flight and the code after `serve()` runs; an exception that nobody
+  flight, the code after `serve()` runs, and what those requests deferred
+  is finished before the process ends; an exception that nobody
   catches, in the file or in a task of it, ends the program with status 255
   once the requests in flight are answered. `--watch`, SIGUSR1 and `cairo
   admin reload` start it anew in place. A folder is served as `cairo serve`
   serves it, and so is a file that returns a `Cairo\App`; `cairo serve` and
   `cairo php` work as before. `examples/run` has two HTTP servers, a gRPC
   server, a background task and a script.
+
+- **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
+  itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,
+  Signal::INT)` has those signals sent on a channel, and Cairo then does
+  nothing of its own for them. `shutdown()` on an HTTP or gRPC server of
+  `cairo run` stops that server: it answers what is in flight (`--grace`),
+  its `serve()` returns, and `shutdown()` with it, while the other servers go
+  on. So a program can stop its servers in the order it wants, finish a job
+  between two of them, or stop because a request asked for it on a
+  `Channel::named()`. A signal that comes while the program computes waits in
+  the channel, nothing interrupts the code, and pcntl is not needed.
+
+- **`new Http\Server()` and `new Grpc\Server()` with no address** listen where
+  the first server of their kind in cairo.yml does, with its settings, as
+  `$app->http()` does for a declaration. The address is written once, and
+  `cairo run --listen` changes it.
 
 ### Changed
 
@@ -397,6 +414,15 @@ change the PHP API; patch versions do not.
   `STREAMING`, and PHP refuses a class that gets one constant from two
   interfaces. The list is in the service's own class now
   (`OrdersProto::STREAMING`). Run `cairo gen` again.
+
+- **A script that takes its signal handler off, or puts another in its
+  place, is no longer ended by that signal.** Cairo brings a signal to the
+  script's thread with a second one, which could come when the script had
+  handled the signal already and had given it back (`SIG_DFL`) or had
+  ended: the script then ended as if it had no handler, sometimes after it
+  had printed all of its output. A signal that arrived while
+  `pcntl_signal()` replaced a handler did the same. `cairo php` of 0.20.0
+  has this bug too.
 
 - **A server that starts anew because a PHP thread died does not wait for
   that thread.** Where a request ended its thread and none could start in its

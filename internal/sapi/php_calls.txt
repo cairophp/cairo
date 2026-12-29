@@ -68,6 +68,7 @@ cairo_locale_reset	php/request_state.php
 cairo_locks_job_ended	Cairo\Internal\OffloadWorker
 cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\Deadlock, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, internal/core/php/runtime.php, php/blocking.php, php/request_state.php
 cairo_main_begin	Cairo\Internal\Main
+cairo_main_beside	Cairo\Internal\Scheduler
 cairo_main_cancel	Cairo\Internal\Main, Cairo\Internal\Spawned
 cairo_main_script	internal/core/php/main.php
 cairo_next_event	Cairo\Internal\OffloadWorker, Cairo\Internal\Scheduler, internal/core/php/runtime.php
@@ -165,7 +166,7 @@ headers_list	Cairo\Internal\HttpOutput
 hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits, Cairo\Pool
 http_response_code	Cairo\Internal\HttpOutput
 implode	Cairo\Internal\Deadlock, Cairo\Internal\Form, Cairo\Internal\GrpcServices, Cairo\Internal\MainCode, Cairo\Internal\Superglobals, php/blocking.php, php/net.php
-in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues
+in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues, Cairo\Internal\Notified
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server
 interface_exists	Cairo\Internal\GrpcServices

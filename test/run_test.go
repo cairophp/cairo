@@ -324,6 +324,35 @@ func TestRunReadsCairoYML(t *testing.T) {
 	}
 }
 
+// A server with no address has that of cairo.yml's first server, or of
+// --listen in its place, and is told where cairo.yml has none.
+func TestRunAddressFromCairoYML(t *testing.T) {
+	dir, addr, given := t.TempDir(), freeAddr(), freeAddr()
+	for name, text := range map[string]string{
+		"cairo.yml":  "http:\n  - listen: " + addr + "\n    health: true\n  - listen: 127.0.0.1:1\n",
+		"empty.yml":  "threads: 1\n",
+		"server.php": "<?php\n$s = new Cairo\\Http\\Server();\n$s->get('/', fn () => Cairo\\Http\\Response::text('hi'));\n$s->serve();\necho 'end';\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "server.php")
+	for at, args := range map[string][]string{addr: nil, given: {"--listen", given}} {
+		p := runProgram(t, "", append(args, "--config", filepath.Join(dir, "cairo.yml"), file))
+		p.listens(at)
+		if status, _ := getBody(t, "http://"+at+"/healthz"); status != 200 {
+			t.Errorf("%v: the server has not the settings of cairo.yml: /healthz is %d", args, status)
+		}
+		p.ended(p.stop(), 0, "end")
+	}
+	p := runProgram(t, "", []string{"--config", filepath.Join(dir, "empty.yml"), file})
+	p.ended(p.end(), 255, "")
+	if want := "cairo.yml declares no http server: name the address to listen on"; !strings.Contains(p.logs.String(), want) {
+		t.Errorf("no %q in the log:\n%s", want, p.logs.String())
+	}
+}
+
 // A folder is a site, and a file with a Cairo\App is served as before.
 func TestRunServesFoldersAndApps(t *testing.T) {
 	site, addr := t.TempDir(), freeAddr()

@@ -15,6 +15,7 @@ array_merge	Cairo\Internal\Superglobals
 array_pad	Cairo\Internal\HttpOutput
 array_pop	Cairo\Context, Cairo\Internal\MainObjects, Cairo\Internal\MainValues, Cairo\Pool
 array_push	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
+array_replace	Cairo\Internal\Superglobals
 array_search	Cairo\AppServers, Cairo\Internal\Scheduler
 array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks, Cairo\Internal\MainCode

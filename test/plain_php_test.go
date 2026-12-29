@@ -109,6 +109,25 @@ func TestPlainPHPAnswers(t *testing.T) {
 	})
 }
 
+// A request's $_SERVER has what the app put there as its thread started,
+// under the request's own keys. In fiber mode, where apps read the thread's
+// $_SERVER in a request before each had its own, the process's environment
+// stays in it, but for names that are a request's headers.
+func TestPlainPHPServerVariables(t *testing.T) {
+	for _, mode := range []struct{ name, want string }{
+		{"fibers", `["env","file",null,"GET",1]`}, {"isolated", `[null,"file",null,"GET",1]`}, {"classic", `[null,"file",null,"GET",1]`},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			p := serveProgram(t, "", []string{"--threads", "2", "testdata/server-vars/server.php"},
+				"CAIRO_CONCURRENCY="+mode.name, "FROM_ENV=env", "HTTP_FROM_ENV=env", "REQUEST_METHOD=env")
+			for range 3 {
+				p.wants("/", plainAnswer{200, "Content-Type: application/json", mode.want})
+			}
+		})
+	}
+}
+
 func TestPlainPHPReadsForms(t *testing.T) {
 	eachPlainMode(t, func(p *program, _ bool) {
 		post := func(contentType, body, want string) {

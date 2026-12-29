@@ -13,6 +13,8 @@ namespace Cairo\Internal {
     {
         /** @var ?array<string, mixed> what the app put in $_SERVER as its thread started */
         private static ?array $thread = null;
+        /** @var ?array<string, mixed> fiber mode: all that $_SERVER had as the thread started, the process's environment too */
+        private static ?array $before = null;
         /**
          * The request fill() last built for, by event id, and its build: a
          * framework adapter that builds its request from the same values
@@ -25,7 +27,9 @@ namespace Cairo\Internal {
         /** Isolated and classic mode: the thread runs one request at a time, and they are its own. */
         public static function fill(array $event): void
         {
+            $thread = self::$thread ??= self::ofThread();
             [$_GET, $_POST, $_COOKIE, $_SERVER, $_FILES, $_REQUEST] = self::of($event);
+            $_SERVER += $thread;
             \cairo_input_for_filter($_GET, $_POST, $_COOKIE, $_SERVER);   // for filter_input()
             \cairo_http_body((string) ($event['body'] ?? ''));              // for php://input
         }
@@ -33,28 +37,38 @@ namespace Cairo\Internal {
         /**
          * Fiber mode: the running request has superglobals, headers and a
          * page of its own from here on, which change places with those of
-         * the thread's other requests (fiber_request.c).
+         * the thread's other requests (fiber_request.c). Before requests had
+         * one, $_SERVER was the thread's here, with the process's
+         * environment in it, and apps read their settings there: it stays,
+         * under the request's own keys. No HTTP_ name does: in a request
+         * that is a header of its client.
          */
         public static function begin(array $event): void
         {
-            \cairo_request_begin((string) ($event['body'] ?? ''), ...self::of($event));
+            self::$before ??= array_filter(
+                $_SERVER,
+                static fn (int|string $key): bool => is_string($key) && !str_starts_with($key, 'HTTP_'),
+                ARRAY_FILTER_USE_KEY,
+            );
+            $of = self::of($event);
+            $of[3] = array_replace(self::$before, $of[3]);
+            \cairo_request_begin((string) ($event['body'] ?? ''), ...$of);
         }
 
-        /** @return array{array, array, array, array, array, array} $_GET, $_POST, $_COOKIE, $_SERVER, $_FILES and $_REQUEST */
+        /** @return array{array, array, array, array, array, array} $_GET, $_POST, $_COOKIE, $_SERVER (the request's own keys), $_FILES and $_REQUEST */
         private static function of(array $event): array
         {
-            $thread = self::$thread ??= self::ofThread();
             $g = self::build($event);
             self::$filled = [(int) $event['id'], $g];
             // PHP reads a form for POST alone. The adapters take a body's
             // fields for the other methods too, as the frameworks do.
             $post = $event['method'] === 'POST' ? $g['post'] : [];
-            return [$g['get'], $post, $g['cookies'], $g['server'] + $thread, $g['files'], array_merge($g['get'], $post)];
+            return [$g['get'], $post, $g['cookies'], $g['server'], $g['files'], array_merge($g['get'], $post)];
         }
 
         /**
-         * What the app put in $_SERVER as its thread started: Symfony's
-         * runtime and Dotenv put the app's settings there, and read them
+         * Isolated and classic mode: what the app put in $_SERVER as its
+         * thread started: Symfony's runtime and Dotenv put the app's settings there, and read them
          * there. The process's own environment is left out: getenv() has it,
          * and copying it into every request measured 2.6% of a real request.
          * A classic request does this each time (its statics die with it),

@@ -141,6 +141,26 @@ func TestPHPSignalsStopAWorker(t *testing.T) {
 	}
 }
 
+// A signal that comes just before a sleep begins is not left waiting until the
+// sleep is over, a sleep that it ends is followed by its handler and by no
+// other code, and its handler runs once. With no scheduler the first is as
+// PHP has it: a signal in the last moment before the sleep waits for its end.
+func TestPHPSignalsThatComeBeforeASleep(t *testing.T) {
+	const handled = " sleeps ended before the handler ran, 0 not handled once\n"
+	want := map[string]string{
+		"scheduler":    "0 handled only after the sleep, 0" + handled,
+		"no scheduler": ", 0" + handled,
+	}
+	for mode, env := range signalModes {
+		t.Run(mode, func(t *testing.T) {
+			got := runCLI(t, cliRun{args: []string{"php", "testdata/signals/gaps.php", "2000"}, env: env})
+			if got.status != 0 || !strings.HasSuffix(got.stdout, want[mode]) {
+				t.Errorf("status %d, stdout %q, want it to end in %q, stderr %q", got.status, got.stdout, want[mode], got.stderr)
+			}
+		})
+	}
+}
+
 // Code that never waits is interrupted where it runs: under the scheduler
 // that is inside its fiber.
 func TestPHPSignalsInterruptBusyCode(t *testing.T) {

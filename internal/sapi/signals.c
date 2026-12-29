@@ -13,11 +13,14 @@
 //     pending, the thread is interrupted, and kicked out of a system call it
 //     may be in (an interrupted sleep() returns early, as under PHP). The
 //     fiber that runs, at its next safe point, or else the fiber that
-//     Cairo\Internal\Signals keeps for it, raises the signal on its own
-//     thread: this time it goes to PHP's handler, and pcntl runs the
-//     script's on the way out.
+//     Cairo\Internal\Signals keeps for it, hands the signal to PHP's
+//     handler, and pcntl runs the script's on the way out.
 //   - With no scheduler the kick itself goes to PHP's handler, as if the
 //     system had chosen that thread.
+//
+// A kick says in its siginfo that it is one, so no signal of somebody
+// else's is taken for it, nor it for a signal: each signal runs its handler
+// once.
 //
 // pcntl is left out of a server: a handler there would take the signals that
 // stop it. What forks or waits for a signal with its thread is left out of
@@ -30,6 +33,8 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <php.h>
 #include <SAPI.h>
@@ -46,27 +51,48 @@ typedef void (*handler)(int, siginfo_t *, void *);
 
 static handler go_handlers[SIGNALS + 1];    // Go's handler of each signal
 static handler php_handlers[SIGNALS + 1];   // PHP's, of each signal the script handles
-static pthread_t script_thread;
-static _Atomic uint64_t pending;   // signals Go received, for a fiber to raise
-static _Atomic uint64_t kicked;    // the next one on the script's thread is Go's kick
+static _Atomic pid_t script_thread;
+static _Atomic uint64_t pending;   // signals Go received, for the script's thread to hand to PHP
 static atomic_bool scheduled;      // the script's fibers handle its signals
-static __thread volatile sig_atomic_t raising;   // the signal this thread raises for PHP
+static char kick_mark;             // a kick has its address in its siginfo
 static zif_handler pcntl_signal_original;
+
+// PHP's handler notes signo for pcntl, with what a signal has that a thread
+// sent to itself.
+static void hand_to_php(int signo, void *context)
+{
+	siginfo_t info;
+	memset(&info, 0, sizeof(info));
+	info.si_signo = signo;
+	info.si_code = SI_TKILL;
+	info.si_pid = getpid();
+	info.si_uid = getuid();
+	nb_script_signals++;
+	php_handlers[signo](signo, &info, context);
+}
+
+// Go's kick, on the script's thread. Where a fiber was faster and has handled
+// the signal, the kick is late: the wait it ended is made again (nb_again()).
+static void kicked(int signo, void *context)
+{
+	if (!(atomic_load(&pending) & BIT(signo)) || tsrm_get_ls_cache() == NULL) {
+		return;
+	}
+	if (atomic_load(&scheduled)) {
+		// A fiber handles the signal, and before the code after the wait runs.
+		nb_script_signals++;
+		zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
+	} else {
+		atomic_fetch_and(&pending, ~BIT(signo));
+		hand_to_php(signo, context);
+	}
+}
 
 static void cairo_signal_handler(int signo, siginfo_t *info, void *context)
 {
 	int saved = errno;
-	if (raising == signo) {
-		nb_script_signals++;
-		php_handlers[signo](signo, info, context);
-	} else if ((atomic_load(&kicked) & BIT(signo)) && pthread_equal(pthread_self(), script_thread)) {
-		atomic_fetch_and(&kicked, ~BIT(signo));
-		nb_script_signals++;   // the wait this ends is not made again (nb_again())
-		// Under the scheduler the kick only ends a system call: a fiber raises the signal.
-		if (!atomic_load(&scheduled)) {
-			atomic_fetch_and(&pending, ~BIT(signo));
-			php_handlers[signo](signo, info, context);
-		}
+	if (info->si_code == SI_QUEUE && info->si_value.sival_ptr == &kick_mark) {
+		kicked(signo, context);
 	} else {
 		go_handlers[signo](signo, info, context);
 	}
@@ -84,6 +110,21 @@ static handler cairo_signal_installed(int signo)
 	return sa.sa_sigaction;
 }
 
+// Ends the system call that the script's thread may be in. The kick is the
+// signal itself, so a call ends or goes on as the script's handler has it
+// (pcntl_signal()'s $restart_syscalls).
+static void kick(int signo)
+{
+	siginfo_t info;
+	memset(&info, 0, sizeof(info));
+	info.si_signo = signo;
+	info.si_code = SI_QUEUE;
+	info.si_pid = getpid();
+	info.si_uid = getuid();
+	info.si_value.sival_ptr = &kick_mark;
+	syscall(SYS_rt_tgsigqueueinfo, info.si_pid, atomic_load(&script_thread), signo, &info);
+}
+
 int cairo_signal_deliver(int signo)
 {
 	if (signo < 1 || signo > SIGNALS || cairo_signal_installed(signo) != cairo_signal_handler) {
@@ -91,22 +132,30 @@ int cairo_signal_deliver(int signo)
 	}
 	atomic_fetch_or(&pending, BIT(signo));
 	cairo_vm_interrupt(0);
-	atomic_fetch_or(&kicked, BIT(signo));
-	pthread_kill(script_thread, signo);
+	kick(signo);
 	return 1;
 }
 
-// Raises what is pending on the calling thread, the script's: each signal is
-// handled by PHP before pthread_kill() returns.
+// Hands PHP what is pending, on the script's thread. No other signal comes in
+// between, as none does in a handler that the system calls: PHP's handlers
+// share their lists. A signal that the script handles no longer does what it
+// does without a handler.
 static void cairo_signals_raise_pending(void)
 {
 	uint64_t signals = atomic_exchange(&pending, 0);
+	sigset_t all, before;
+	sigfillset(&all);
 	for (int signo = 1; signals != 0; signo++, signals >>= 1) {
-		if (signals & 1) {
-			raising = signo;
-			pthread_kill(pthread_self(), signo);
-			raising = 0;
+		if (!(signals & 1)) {
+			continue;
 		}
+		if (cairo_signal_installed(signo) != cairo_signal_handler) {
+			raise(signo);
+			continue;
+		}
+		pthread_sigmask(SIG_SETMASK, &all, &before);
+		hand_to_php(signo, NULL);
+		pthread_sigmask(SIG_SETMASK, &before, NULL);
 	}
 }
 
@@ -136,12 +185,17 @@ static void cairo_signals_interrupt(int tid)
 	}
 }
 
-int cairo_signals_interrupt_again(void)
+int cairo_signals_ask_again(int with_kick)
 {
-	if (atomic_load(&pending) == 0 || !atomic_load(&scheduled)) {
+	uint64_t signals = atomic_load(&pending);
+	if (signals == 0 || !atomic_load(&scheduled)) {
 		return 0;
 	}
 	cairo_vm_interrupt(0);
+	int signo = __builtin_ctzll(signals) + 1;
+	if (with_kick && cairo_signal_installed(signo) == cairo_signal_handler) {
+		kick(signo);
+	}
 	return 1;
 }
 
@@ -188,7 +242,7 @@ static ZEND_NAMED_FUNCTION(cairo_pcntl_signal)
 	bool handled = signo != 0 && cairo_signal_installed(signo) == cairo_signal_handler;
 	if (signo != 0 && handles) {
 		// Go listens before PHP's handler is there: no signal falls between the two.
-		script_thread = pthread_self();
+		atomic_store(&script_thread, (pid_t)syscall(SYS_gettid));
 		goSignalListen(signo);
 		if (go_handlers[signo] == NULL) {
 			// A signal the process ignored when it started: Go took it just now.

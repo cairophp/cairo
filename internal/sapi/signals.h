@@ -11,8 +11,9 @@ extern const cairo_extension cairo_signals;
 // script's thread. Returns 0 when the script no longer handles the signal.
 int cairo_signal_deliver(int signo);
 
-// Interrupts the script's thread again while a signal still waits for one
-// of its fibers. Returns 0 when none does.
-int cairo_signals_interrupt_again(void);
+// Interrupts the script's thread again while a signal still waits for one of
+// its fibers, and ends the system call it may be in when with_kick says so.
+// Returns 0 when no signal waits.
+int cairo_signals_ask_again(int with_kick);
 
 #endif

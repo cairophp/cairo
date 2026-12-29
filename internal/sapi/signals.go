@@ -58,8 +58,12 @@ func goSignalStop(signo C.int) {
 func deliverSignals() {
 	// While a signal waits for a fiber, the thread is asked again: the
 	// interrupt may have found it inside Cairo's own code, where no handler
-	// runs, and asking again from there would spin.
+	// runs, and asking again from there would spin. The kick may have come
+	// just before that code began to wait, so some of the asks bring another:
+	// after 1 ms, 2, 4 and so on, because a call that is made again for each
+	// signal would never end with one every millisecond.
 	var again <-chan time.Time
+	var asked uint
 	for {
 		select {
 		case sig := <-signalsIn:
@@ -75,10 +79,11 @@ func deliverSignals() {
 			case signalsWoke <- struct{}{}:
 			default:
 			}
-			again = time.After(time.Millisecond)
+			again, asked = time.After(time.Millisecond), 0
 		case <-again:
 			again = nil
-			if C.cairo_signals_interrupt_again() != 0 {
+			asked++
+			if C.cairo_signals_ask_again(C.int(powerOfTwo(asked))) != 0 {
 				again = time.After(time.Millisecond)
 			}
 		}
@@ -94,4 +99,12 @@ func waitForSignal(ctx context.Context, _ []byte) (any, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// powerOfTwo is 1 for 1, 2, 4 and so on, and 0 for any other number.
+func powerOfTwo(n uint) int {
+	if n&(n-1) == 0 {
+		return 1
+	}
+	return 0
 }

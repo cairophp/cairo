@@ -994,6 +994,14 @@ change the PHP API; patch versions do not.
   `X-Request-Id` of `Middleware::requestId()` was replaced by one that PHP
   named, where an answer in one piece has both, and a hint that named it
   (`earlyHints()`) took it away from the answer.
+- **A signal that comes just before a script sleeps reaches its handler.** In
+  a script of `cairo php` under the scheduler, a signal that arrived in the
+  moment before a `sleep()` or another wait of the thread could stay
+  unhandled until that wait was over, a `sleep()` that a signal ended could
+  be followed by the script's next statements before the handler, and a
+  handler could run twice for one signal: together about 1 of 100 signals
+  sent at that moment. A worker's SIGTERM could so be seen a whole sleep
+  late.
 
 ## [0.20.0] - 2026-12-24
 

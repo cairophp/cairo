@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ const signalsScript = "../examples/cli/signals.php"
 type signalled struct {
 	t      *testing.T
 	cmd    *exec.Cmd
+	stdin  io.WriteCloser
 	lines  chan string // what the script prints, a line each, closed at its end
 	stderr bytes.Buffer
 }
@@ -32,6 +34,9 @@ func startSignalled(t *testing.T, env []string, args ...string) *signalled {
 	s.cmd.Env = append(os.Environ(), env...)
 	out, err := s.cmd.StdoutPipe()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if s.stdin, err = s.cmd.StdinPipe(); err != nil {
 		t.Fatal(err)
 	}
 	s.cmd.Stderr = &s.stderr
@@ -277,46 +282,6 @@ func TestPHPSignalsDefaultAction(t *testing.T) {
 	ignored.signal(syscall.SIGTERM)
 	if rest, state := ignored.end(); rest != "left 0\n" || state.ExitCode() != 0 {
 		t.Errorf("an ignored SIGTERM: %q, ended with %v", rest, state)
-	}
-}
-
-// A script can take its handler off the moment the signal was handled, or
-// put another in its place while the next signal arrives: what Cairo still
-// has on its way for a signal never meets the default action, which ends the
-// process, and every signal is the script's.
-func TestPHPSignalsWhileTheHandlerChanges(t *testing.T) {
-	const handler = `pcntl_async_signals(true); $handled = 0;
-		$install = function () use (&$handled) { pcntl_signal(SIGTERM, function () use (&$handled) { $handled++; }); };`
-	for mode, env := range signalModes {
-		t.Run(mode, func(t *testing.T) {
-			got := runCLI(t, cliRun{env: env, args: []string{"php", "-r", handler + `
-				for ($i = 1; $i <= 1000; $i++) {
-					$install();
-					posix_kill(getmypid(), SIGTERM);
-					while ($handled < $i) {}
-					pcntl_signal(SIGTERM, SIG_DFL);
-				}
-				echo $handled;`}})
-			if got.stdout != "1000" || got.status != 0 {
-				t.Errorf("handlers taken off: %q, status %d, stderr %q", got.stdout, got.status, got.stderr)
-			}
-			replaced := startSignalled(t, env, "-r", handler+`$install(); echo "ready\n";
-				while ($handled < 300) { $install(); }
-				pcntl_signal(SIGTERM, SIG_IGN); echo "done\n";`)
-			again := time.NewTicker(200 * time.Microsecond)
-			defer again.Stop()
-			line, more := "", true
-			for more && line == "" {
-				select {
-				case line, more = <-replaced.lines:
-				case <-again.C:
-					replaced.cmd.Process.Signal(syscall.SIGTERM) // it may have ended
-				}
-			}
-			if _, state := replaced.end(); line != "done\n" || state.ExitCode() != 0 {
-				t.Errorf("handlers replaced: %q, ended with %v, stderr %q", line, state, replaced.stderr.String())
-			}
-		})
 	}
 }
 

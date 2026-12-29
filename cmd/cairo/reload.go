@@ -51,6 +51,9 @@ func reloadOnSignal(engine *core.Engine, log *slog.Logger, restart chan<- struct
 		for {
 			select {
 			case <-asked:
+				if engine.MainHandles(syscall.SIGUSR1) {
+					continue // and Cairo does nothing for it
+				}
 				if engine.HasMain() {
 					ask(restart, log, "signal", newProgram)
 					continue

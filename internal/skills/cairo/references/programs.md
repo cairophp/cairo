@@ -65,7 +65,9 @@ the file.
 
 - SIGTERM or SIGINT: the servers answer what is in flight (`--grace`),
   `serve()` returns, the code after it runs. A wait on a channel that only
-  handlers send to is ended then.
+  handlers send to is ended then. A program that wants a signal for itself
+  handles it with `pcntl_signal()` in the file, not in a request's handler:
+  Cairo then does nothing for that signal, until `SIG_DFL` gives it back.
 - The last line or `exit()`: the same, with the script's status; tasks that
   still run end with it.
 - An uncaught exception in the file or in a task: logged, the requests in

@@ -130,12 +130,12 @@ type MainStatus struct{ Status int }
 
 func (s *MainStatus) Error() string { return fmt.Sprintf("the program ended with status %d", s.Status) }
 
-// MainTakes notes that the program handles s itself (pcntl_signal()): the
-// servers do not stop for it.
-func MainTakes(s syscall.Signal) {
+// MainTakes notes whether the program handles s itself (pcntl_signal()):
+// Cairo does nothing for it meanwhile.
+func MainTakes(s syscall.Signal, takes bool) {
 	if e := engine; e != nil && e.main != nil {
 		e.main.mu.Lock()
-		e.main.takes[s] = true
+		e.main.takes[s] = takes
 		e.main.mu.Unlock()
 	}
 }

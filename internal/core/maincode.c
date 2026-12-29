@@ -223,7 +223,7 @@ static void declare_late(const zend_op_array *op, const HashTable *classes, cons
 				do_bind_class(name, o->op2_type == IS_CONST ? Z_STR_P(RT_CONSTANT(o, o->op2)) : NULL);
 			}
 		} else if (o->opcode == ZEND_DECLARE_FUNCTION && o->op2.num < op->num_dynamic_func_defs) {
-			const zval *name = RT_CONSTANT(o, o->op1);
+			zval *name = RT_CONSTANT(o, o->op1);
 			zend_op_array *f = op->dynamic_func_defs[o->op2.num];
 			if (line_of(functions, Z_STR_P(name)) == (zend_long)f->line_start && !zend_hash_exists(EG(function_table), Z_STR_P(name))) {
 				do_bind_function((zend_function *)f, name);
@@ -305,12 +305,12 @@ PHP_FUNCTION(cairo_code_closure)
 	zend_string *file;
 	zend_long want;
 	zend_class_entry *scope = NULL;
-	zend_object *self = NULL;
+	zval *self = NULL;
 	ZEND_PARSE_PARAMETERS_START(4, 4)
 		Z_PARAM_STR(file)
 		Z_PARAM_LONG(want)
 		Z_PARAM_CLASS_OR_NULL(scope)
-		Z_PARAM_OBJ_OR_NULL(self)
+		Z_PARAM_OBJECT_OR_NULL(self)
 	ZEND_PARSE_PARAMETERS_END();
 	zend_function *found = NULL;
 	const zend_op_array *code = files == NULL ? NULL : zend_hash_find_ptr(files, file);
@@ -324,7 +324,12 @@ PHP_FUNCTION(cairo_code_closure)
 		look_in(EG(function_table), file, (zend_ulong)want, &found);
 	}
 	if (found != NULL && EG(exception) == NULL) {
-		zend_create_closure(return_value, found, scope, self != NULL ? self->ce : scope, self);
+		zend_class_entry *called = self != NULL ? Z_OBJCE_P(self) : scope;
+#if PHP_VERSION_ID >= 80600
+		zend_create_closure(return_value, found, scope, called, self != NULL ? Z_OBJ_P(self) : NULL);
+#else
+		zend_create_closure(return_value, found, scope, called, self);
+#endif
 	}
 }
 

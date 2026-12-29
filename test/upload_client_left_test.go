@@ -98,6 +98,35 @@ return $app;`
 	}
 }
 
+// The same of a program that serves by itself (cairo run), whose servers are
+// no declaration's: what is left of its uploads goes with the process.
+func TestAProgramLeavesNoUpload(t *testing.T) {
+	const code = `<?php
+use Cairo\Http\{Request, Response, Server};
+$http = new Server(getenv('CAIRO_HTTP'));
+$http->post('/', function (Request $req, Cairo\Context $ctx): Response {
+    $ctx->withoutCancel(5)->run(fn () => Cairo\sleep(0.4));
+    return Response::text('late');
+});
+$http->serve();`
+	for _, threads := range []string{"1", "2"} {
+		t.Run("threads "+threads, func(t *testing.T) {
+			dir, tmp := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.php"), []byte(code), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			p := serveProgram(t, dir, []string{"--threads", threads, "main.php"}, "TMPDIR="+tmp)
+			leaveAfterUpload(t, "http://"+p.addr+"/", 150*time.Millisecond)
+			if status := p.stop(); status != 0 {
+				t.Errorf("exit status %d", status)
+			}
+			if left, _ := filepath.Glob(filepath.Join(tmp, "cairo-uploads-*")); len(left) != 0 {
+				t.Errorf("the program left %v", left)
+			}
+		})
+	}
+}
+
 // leaveAfterUpload sends a form with two files to url, and leaves after d.
 func leaveAfterUpload(t *testing.T, url string, d time.Duration) {
 	t.Helper()

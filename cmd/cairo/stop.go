@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cairophp/cairo/internal/httpserver"
 	"github.com/cairophp/cairo/internal/sapi"
 )
 
@@ -35,16 +34,6 @@ func stopServers(ctx context.Context, servers []server) {
 		wg.Go(func() { _ = s.Shutdown(ctx) })
 	}
 	wg.Wait()
-}
-
-// removeUploads deletes what the HTTP servers kept of uploads for PHP, which
-// has ended.
-func removeUploads(servers []server) {
-	for _, s := range servers {
-		if h, ok := s.(*httpserver.Server); ok {
-			h.RemoveUploads()
-		}
-	}
 }
 
 // tlsLinger bounds what a process that ends waits for a peer that is slow to

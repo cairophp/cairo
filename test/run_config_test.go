@@ -38,6 +38,24 @@ func TestConfigSetsWhatAppSets(t *testing.T) {
 	p.ended(p.end(), 0, "compared 21\n")
 }
 
+// The example: its threads, and a report of a slow request.
+func TestConfigExample(t *testing.T) {
+	p := serveProgram(t, "", []string{"../examples/run/settings.php"})
+	if got := p.get("/report"); got != "done" {
+		t.Errorf("/report: %s", got)
+	}
+	waitUntil(t, "the slow request's line", func() bool {
+		return strings.Contains(p.logs.String(), "slow request") && strings.Contains(p.logs.String(), "/report")
+	})
+	if !strings.Contains(p.logs.String(), "request_threads=2") {
+		t.Errorf("not 2 threads:\n%s", p.logs.String())
+	}
+	if status, got := getBody(t, "http://"+p.addr+"/late"); status != 409 || !strings.HasPrefix(got, "Cairo\\Config::threads()") {
+		t.Errorf("/late: %d %s", status, got)
+	}
+	p.ended(p.stop(), 0, "")
+}
+
 // What a program sets is what the threads that serve it have, in each mode.
 func TestConfigReachesTheServers(t *testing.T) {
 	for _, mode := range []string{"fibers", "isolated", "classic"} {

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"log/slog"
 	"os"
 	"regexp"
 	"slices"
@@ -69,6 +72,38 @@ func isProgram(asked bool, file string) (bool, error) {
 		return false, err
 	}
 	return asked || makesServers.Match(code), nil
+}
+
+// noScheduler says whether the user wants no Cairo scheduler around a script:
+// one that brings its own event loop for fibers.
+func noScheduler() bool { return os.Getenv("CAIRO_SCHEDULER") == "off" }
+
+// withoutScheduler runs the script of `cairo run` as PHP's own command line
+// does. What only a program or its servers have is refused instead of being
+// without effect.
+func withoutScheduler(fs *flag.FlagSet, script core.CLI) error {
+	file := script.Args[0]
+	if code, err := os.ReadFile(file); err != nil {
+		return err
+	} else if makesServers.Match(code) {
+		return fmt.Errorf("CAIRO_SCHEDULER=off is for a script: %s makes servers, whose requests are the scheduler's", file)
+	}
+	var refused error
+	fs.Visit(func(f *flag.Flag) {
+		if !slices.Contains([]string{"config", "php-ini", "d"}, f.Name) {
+			refused = fmt.Errorf("--%s has no effect with CAIRO_SCHEDULER=off, which runs the script as PHP's command line does", f.Name)
+		}
+	})
+	if refused != nil {
+		return refused
+	}
+	script.Mode, script.Logger = core.CLIFile, slog.New(slog.NewTextHandler(os.Stderr, nil))
+	status, err := core.RunCLI(script)
+	finishTLS(context.Background())
+	if err == nil && status != 0 {
+		err = exitError{status, &core.MainStatus{Status: status}}
+	}
+	return err
 }
 
 // ended is how the command ends for err: a program's status is its own.

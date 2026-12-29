@@ -235,6 +235,13 @@ serialization); a task's exception reaches the caller once the others have
 ended. A task has Laravel's `Context` of the request but not its user or
 route: pass what it needs in. `Cairo\async()`/`await()` work too.
 
+A task has its transactions to itself, as it has its connection: it is not
+inside a transaction that the request has open, it cannot see what that one
+has written so far, and its own `DB::transaction()` commits by itself. Up to
+cairophp/laravel 0.5.1 the tasks of `Cairo\async()` and `Cairo\go()` shared
+one count of open transactions, and rows written in several tasks at once
+could be lost: there, use `Concurrency::run()` for tasks that write.
+
 ### Deadlines and clients that leave
 
 Past `timeout` (counted from the request's head, so a slow upload and the

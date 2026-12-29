@@ -3,6 +3,7 @@
 //
 //	cairo serve server.php [--threads N] [--offload-threads N]
 //	cairo serve public/ [--listen :8080]
+//	cairo run server.php
 //	cairo php artisan migrate
 package main
 
@@ -45,7 +46,7 @@ func main() {
 	if args, ok := phpCommand(os.Args, os.Stdin); ok {
 		exit(php(args, typedCairoPHP(os.Args)))
 	}
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) { // -h: the flags are printed
 		if ended := (*core.MainStatus)(nil); !errors.As(err, &ended) { // a program says itself why it ended
 			fmt.Fprintln(os.Stderr, "cairo:", err)
 		}
@@ -207,7 +208,11 @@ func (d *declarations) metrics() bool {
 // serve runs an app's servers. With program, FILE is a program (`cairo run`):
 // a script, or one that makes its servers and serves them itself.
 func serve(args []string, program bool) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	name := "serve"
+	if program {
+		name = "run"
+	}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	threads := fs.Int("threads", 0, "PHP request threads (overrides server.php; default: one per CPU core)")
 	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs, which then load the app at the start (overrides server.php; default: one per CPU core, each loading the app at its first job)")
 	grace := fs.Duration("grace", 30*time.Second, "how long to wait for in-flight requests on shutdown")
@@ -238,6 +243,12 @@ func serve(args []string, program bool) error {
 	file = cmp.Or(file, proj.entry(), "server.php")
 	if program, err = isProgram(program, file); err != nil {
 		return err
+	}
+	if program && noScheduler() {
+		run := core.CLI{Args: append([]string{file}, script...), NoScheduler: true}
+		run.INIPath, run.NoINI, run.INI = proj.ini(*phpIni)
+		run.INI += string(defines)
+		return withoutScheduler(fs, run)
 	}
 	*grace = proj.duration(fs, "grace", *grace, limit(proj, func(l config.Limits) *config.Duration { return l.Grace }))
 	*drain = proj.duration(fs, "drain", *drain, limit(proj, func(l config.Limits) *config.Duration { return l.Drain }))

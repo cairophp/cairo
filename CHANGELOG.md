@@ -221,7 +221,9 @@ change the PHP API; patch versions do not.
   start, runs a file that makes its own servers as `cairo run` does. `examples/run` has two HTTP servers, a gRPC
   server, a background task and a script, and the other examples are
   programs too: none has a `Cairo\App` any more, but `examples/serve`, which
-  shows how a framework's runner serves one.
+  shows how a framework's runner serves one. `CAIRO_SCHEDULER=off cairo run
+  worker.php` runs a script with no fiber scheduler, for a library with an
+  event loop of its own, and refuses a file that makes servers.
 
 - **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
   itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,

@@ -182,3 +182,38 @@ func TestRunTasksTakeTurns(t *testing.T) {
 		})
 	}
 }
+
+// CAIRO_SCHEDULER=off has `cairo run` run a script as PHP's command line does,
+// for a library with an event loop of its own for fibers. What needs the
+// scheduler is refused: a file that makes servers, and the options of one.
+func TestRunWithoutTheScheduler(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, code string) string {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte("<?php\n"+code), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	script := write("script.php", `echo Fiber::getCurrent() === null ? 'main' : 'fiber', ' ', implode(',', array_slice($argv, 1)), ' ', ini_get('precision'); exit(3);`)
+	server := write("server.php", `use Cairo\Http\Server; (new Server('127.0.0.1:0'))->serve();`)
+	off := []string{"CAIRO_SCHEDULER=off"}
+	for _, c := range []struct {
+		name        string
+		run         cliRun
+		status      int
+		out, errors string
+	}{
+		{"on", cliRun{args: []string{"run", "-d", "precision=9", script, "a", "-b"}}, 3, "fiber a,-b 9", ""},
+		{"off", cliRun{args: []string{"run", "-d", "precision=9", script, "a", "-b"}, env: off}, 3, "main a,-b 9", ""},
+		{"off, a server", cliRun{args: []string{"run", server}, env: off}, 1, "", "makes servers"},
+		{"off, an option of a server", cliRun{args: []string{"run", "--threads", "2", script}, env: off}, 1, "", "--threads has no effect with CAIRO_SCHEDULER=off"},
+		{"help", cliRun{args: []string{"run", "-h"}}, 0, "", "Usage of run:"},
+	} {
+		got := runCLI(t, c.run)
+		if got.status != c.status || got.stdout != c.out || !strings.Contains(got.stderr, c.errors) || strings.Contains(got.stderr, "help requested") {
+			t.Errorf("%s: status %d, %q and %.300q, want %d, %q and %q", c.name, got.status, got.stdout, got.stderr, c.status, c.out, c.errors)
+		}
+	}
+}

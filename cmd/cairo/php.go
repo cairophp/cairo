@@ -164,7 +164,7 @@ func parsePHP(args []string, typed bool) (core.CLI, bool, error) {
 		p.run.INIPath, p.run.NoINI, ini = proj.ini(os.Getenv("CAIRO_PHP_INI"))
 		p.run.INI = ini + p.run.INI
 	}
-	p.run.NoScheduler = os.Getenv("CAIRO_SCHEDULER") == "off"
+	p.run.NoScheduler = noScheduler()
 	switch {
 	case p.run.Mode == core.CLILint:
 		if p.script != "" {

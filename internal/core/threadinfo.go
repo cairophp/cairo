@@ -37,6 +37,8 @@ func threadInfo(tid int) []byte {
 	}
 	info := map[string]any{
 		"mode": mode, "server": e.serverFile, "thread": tid, "script": e.script, "php": phpAtStart, "classes": phpOnUse,
+		"program":  e.program,
+		"alone":    e.alone,
 		"reloaded": e.reloads.Load() > 0,
 		"late":     mode == "offload" && e.lateOffload,
 	}

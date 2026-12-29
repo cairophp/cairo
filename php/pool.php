@@ -26,12 +26,12 @@ namespace Cairo {
      *     $pdo = $db->get();                        // this fiber's, until it ends
      *     $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1'));   // only for the callback
      *
-     * Build pools in server.php: every PHP thread runs it, so every thread
-     * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned, or until its request ends: at its
-     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
-     * With $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout).
+     * Make a pool where the servers are made: every PHP thread has a pool of
+     * its own, with its own $max connections. When all connections are in
+     * use, get() suspends the fiber until one is returned, or until its
+     * request ends: at its deadline, or when it is cancelled (a
+     * Cairo\Context\ContextException). With $acquireTimeout the wait also
+     * ends after that many seconds (a PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
@@ -43,6 +43,7 @@ namespace Cairo {
      * the first is off by what the system's clock was set by meanwhile, and
      * the second leaves out the time a machine was suspended.
      */
+    #[\Cairo\Internal\Copied(except: ['idle', 'open', 'waiters'])]
     final class Pool
     {
         /** @var list<PoolEntry> */

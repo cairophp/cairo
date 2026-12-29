@@ -10,7 +10,9 @@
  * then runs the fiber scheduler: each request runs in its own Fiber, and a
  * fiber that waits on Go-backed I/O is suspended so the thread can run others.
  * Under `cairo php` there is no server.php: the script of the command line
- * runs under the scheduler as the thread's one request, in a fiber.
+ * runs under the scheduler as the thread's one request, in a fiber. Under
+ * `cairo run` the boot thread runs the program (main.php), and the others
+ * have its servers from it.
  */
 
 declare(strict_types=1);
@@ -29,6 +31,7 @@ namespace Cairo\Internal {
         Runtime::$config = $info['config'] ?? null;
         $onUse = autoload($info);
         if ($info['mode'] === 'cli') {
+            Runtime::$commandLine = true;
             load($info);
             // Cairo's files are removed once the script begins (goCLILoaded),
             // so what a first use would load is loaded now.
@@ -46,6 +49,22 @@ namespace Cairo\Internal {
             \cairo_see_new_code();
         }
         if ($info['late'] && !firstJob()) {
+            return;
+        }
+        if ($info['program']) {
+            load($info);
+            if ($info['mode'] === 'declare') {
+                Main::run($info);
+                return;
+            }
+            Runtime::$mode = $info['mode'];
+            try {
+                $app = MainCode::unpack(\cairo_code_get());
+            } catch (ProgramChanged $e) {
+                \cairo_log('cairo: ' . $e->getMessage());
+                \cairo_spec('');   // this thread ends here, and the process starts anew
+            }
+            serve($app);
             return;
         }
         $entry = $info['entry'] ?? null;
@@ -67,7 +86,7 @@ namespace Cairo\Internal {
             return;   // the file served its App itself
         }
         if (!$app instanceof App) {
-            throw new \RuntimeException($info['server'] . ' must return a Cairo\App');
+            throw new \RuntimeException($info['server'] . ' must return a Cairo\App (a file that makes its own servers, or none, is a program: `cairo run`)');
         }
         serve($app);
     }

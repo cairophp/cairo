@@ -10,7 +10,9 @@
 // server.php); a request starts with copies of them, and a fiber bound to no
 // request runs with the values of whoever resumed it. A request's store is
 // referenced by the request, until cairo_local_end(), and by each fiber
-// bound to it, so it lives as long as any of its fibers.
+// bound to it, so it lives as long as any of its fibers. The fibers of a
+// program (`cairo run`) are bound to the boot store itself: what the program
+// sets is where the requests that run beside it on its thread start.
 //
 // A registered ini setting (cairo_local_ini()) is a request's own the same
 // way, for what PHP keeps there and PHP-FPM would take back at the end of a
@@ -60,6 +62,7 @@ static __thread HashTable cairo_requests;  // request id -> its store, until the
 REQUEST_FLAG(cairo_requests_init);
 REQUEST_STRUCTS(cairo_local_store, cairo_boot, 1);
 REQUEST_PTR(cairo_local_store *, cairo_live);  // whose values are in the slots; NULL: the boot store
+REQUEST_PTR(zend_long, cairo_program);  // the request that is this thread's program, 0 on any other thread
 REQUEST_PTR(cairo_local_store *, cairo_dead);  // unreferenced, freed at the next safe point
 REQUEST_PTR(uint32_t, cairo_stores);  // the stores that requests have, until each is freed
 REQUEST_STRUCTS(zend_ini_entry *, cairo_inis, CAIRO_LOCAL_INI_MAX);  // the registered ini settings
@@ -439,7 +442,7 @@ static zend_always_inline void cairo_free_dead(void)
 
 static void cairo_release(cairo_local_store *s)
 {
-	if (s == NULL || --s->refs > 0) {
+	if (s == NULL || s == cairo_boot || --s->refs > 0) {
 		return;
 	}
 	if (s->ended) {
@@ -474,7 +477,11 @@ static zend_never_inline cairo_local_store *cairo_new_store(void)
 		val_share(&list_at(&s->values, i), from);
 	}
 	for (uint32_t i = 0; i < cairo_ini_count; i++) {
-		// What the thread set before its first request, as for the statics.
+		// What the thread set before its first request, as for the statics,
+		// or its program until now.
+		if (cairo_ini_live == cairo_boot) {
+			cairo_ini_keep(&cairo_boot->ini[i], cairo_inis[i]);
+		}
 		if (cairo_boot->ini[i] != NULL) {
 			str_share(&s->ini[i], cairo_boot->ini[i]);
 		}
@@ -515,7 +522,8 @@ static void cairo_values_move(zval *const *slots, size_t count, zval *out, size_
 }
 
 // Moves the values of the store that runs out of the slots, and those of
-// next (NULL: the boot store) in.
+// next in (NULL: the boot store's, for PHP's main context, which leaves the
+// settings as they are).
 static void cairo_local_move(cairo_local_store *next)
 {
 	if (UNEXPECTED(cairo_switch_test_fault != NULL)) {
@@ -526,10 +534,12 @@ static void cairo_local_move(cairo_local_store *next)
 	}
 	cairo_local_store *out = cairo_running();
 	cairo_local_store *in = next != NULL ? next : cairo_boot;
-	cairo_values_move(list_span(&cairo_slots), list_span(&out->values), list_span(&in->values));
-	cairo_live = next;
-	if (out != cairo_boot && out->refs == 0) {
-		cairo_queue_dead(out);  // what it kept of the settings goes with it
+	if (in != out) {
+		cairo_values_move(list_span(&cairo_slots), list_span(&out->values), list_span(&in->values));
+		cairo_live = in != cairo_boot ? in : NULL;
+		if (out != cairo_boot && out->refs == 0) {
+			cairo_queue_dead(out);  // what it kept of the settings goes with it
+		}
 	}
 	if (next != NULL && cairo_ini_count > 0) {
 		cairo_ini_enter(next);
@@ -701,6 +711,11 @@ PHP_FUNCTION(cairo_local_register)
 	cairo_requests_table();
 }
 
+void cairo_local_program(zend_long request)
+{
+	cairo_program = request;
+}
+
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 {
 	if (cairo_state_count > 0) {
@@ -722,7 +737,9 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 	}
 	cairo_free_dead();
 	cairo_local_store *s = NULL;
-	if (request != 0) {
+	if (request != 0 && request == cairo_program) {
+		s = cairo_boot;
+	} else if (request != 0) {
 		s = zend_hash_index_find_ptr(&cairo_requests, (zend_ulong)request);
 		if (s == NULL) {
 			s = cairo_new_store();  // the request's reference

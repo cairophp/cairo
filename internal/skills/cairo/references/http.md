@@ -1,8 +1,9 @@
 # HTTP servers
 
 Everything here is declared in `server.php` on an `Http\Server` from
-`$app->http(':8080')`. Several servers (ports) per app are fine. Listen on
-`:8080` (all interfaces) in containers, not `127.0.0.1`.
+`$app->http(':8080')`, or on the `new Http\Server(':8080')` of a program
+([programs.md](programs.md)). Several servers (ports) per app are fine.
+Listen on `:8080` (all interfaces) in containers, not `127.0.0.1`.
 
 ## Routes
 

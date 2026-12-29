@@ -1,5 +1,5 @@
-// Signals for the scripts of `cairo php`: PHP's own pcntl says what a signal
-// does, and Go is who receives it.
+// Signals for the scripts of `cairo php` and `cairo run`: PHP's own pcntl says
+// what a signal does, and Go is who receives it.
 //
 // A signal for the process lands on any of its threads, most often one of
 // Go's, where PHP has nobody to record it for: PHP's handler passes it on
@@ -216,6 +216,23 @@ static bool cairo_signal_interpose(int signo)
 	return sigaction(signo, &sa, NULL) == 0;
 }
 
+// A signal that the script gave back (SIG_DFL) is Go's again on every thread:
+// PHP leaves a handler of its own there for some signals, and on a thread that
+// runs PHP that one ends the process, with a program's requests in flight.
+static void cairo_signal_give_back(int signo)
+{
+	handler php = cairo_signal_installed(signo);
+	if (php == NULL || go_handlers[signo] == NULL || php == go_handlers[signo]) {
+		return;
+	}
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = go_handlers[signo];
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+	sigfillset(&sa.sa_mask);
+	sigaction(signo, &sa, NULL);
+}
+
 // Under the scheduler the script's first handler starts the fiber that
 // handles signals while no other fiber runs.
 static void cairo_signals_start_fiber(void)
@@ -228,9 +245,14 @@ static void cairo_signals_start_fiber(void)
 }
 
 // pcntl_signal(), which stays PHP's: around it Go begins or ends to listen
-// for the signal.
+// for the signal. The signals are the script's, whose thread is the first: one
+// that answers a program's requests is replaced, and has none.
 static ZEND_NAMED_FUNCTION(cairo_pcntl_signal)
 {
+	if (cairo_thread_id() > 0) {
+		zend_throw_error(NULL, "pcntl_signal() is for the program: call it in the file that `cairo run` runs, not where a request is answered");
+		return;
+	}
 	int signo = 0;
 	bool handles = false;
 	if (ZEND_NUM_ARGS() >= 2) {
@@ -262,7 +284,8 @@ static ZEND_NAMED_FUNCTION(cairo_pcntl_signal)
 	} else if (handles && handled) {
 		return;   // refused: the handler from before stays
 	}
-	goSignalStop(signo);   // SIG_DFL, SIG_IGN, or no handler after all
+	cairo_signal_give_back(signo);   // SIG_DFL, SIG_IGN, or no handler after all
+	goSignalStop(signo);
 }
 
 // cairo_signals_watch(bool $on): void says whether the fiber of
@@ -310,7 +333,7 @@ static void cairo_signals_startup(void)
 	if (pcntl == NULL) {
 		return;   // a PHP built without it
 	}
-	if (strcmp(sapi_module.name, "cli") != 0) {
+	if (!cairo_terminal()) {
 		for (const zend_function_entry *fe = pcntl->functions; fe != NULL && fe->fname != NULL; fe++) {
 			cairo_signals_remove(fe->fname);
 		}

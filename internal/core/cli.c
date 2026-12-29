@@ -31,6 +31,8 @@
 
 #include "cairo.h"
 #include "cli.h"
+#include "maincode.h"
+#include "mainthread.h"
 #include "extra_modules.h"
 #include "fixedmap.h"
 #include "module.h"
@@ -222,7 +224,7 @@ PHP_FUNCTION(cairo_cli_script_stack)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 		Z_PARAM_BOOL(on)
 	ZEND_PARSE_PARAMETERS_END();
-	if (on && cli_pending != NULL && !cli_stack_lent) {
+	if (on && (cli_pending != NULL || cairo_main_runs()) && !cli_stack_lent) {
 		cli_fiber_stack = EG(fiber_stack_size);
 		EG(fiber_stack_size) = CLI_SCRIPT_STACK;
 		cli_stack_lent = true;
@@ -256,6 +258,49 @@ static int cli_global_home(zval *global)
 static void cli_globals_home(void)
 {
 	zend_hash_apply(&EG(symbol_table), cli_global_home);
+}
+
+// unsafe: PHP returns the code of a file in the request's memory, for its
+// caller to free.
+MAKES_MEM(compile_filename);
+
+// cairo_main_script(string $file): mixed
+// Runs the program's file at the bottom of its stack, so its variables are
+// the globals, as a script's are. What it throws goes on to the caller.
+PHP_FUNCTION(cairo_main_script)
+{
+	zend_string *path;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(path)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!cairo_main_runs()) {
+		zend_throw_error(NULL, "cairo_main_script(): only a program's thread runs its file");
+		return;
+	}
+	zend_hash_clean(&EG(included_files));   // the first is the program's, as with PHP
+	cli_register_file_handles();
+	CG(skip_shebang) = 1;   // and for what the file includes, as under php
+	OWN_MEM(zend_op_array, op);
+	mem_made(op, compile_filename, ZEND_REQUIRE, path);
+	if (mem_count(op) == 0) {
+		return;
+	}
+	zend_execute_data *caller = EG(current_execute_data);
+	EG(current_execute_data) = NULL;
+	bool fatal = false;
+	cairo_main_file(true);
+	zend_try {
+		zend_execute(&mem_at(op, 0), return_value);
+	} zend_catch {
+		fatal = true;
+	} zend_end_try();
+	cairo_main_file(false);
+	EG(current_execute_data) = caller;
+	if (fatal) {
+		cli_globals_home();
+		zend_bailout();
+	}
+	cairo_code_end(&mem_at(op, 0));
 }
 
 // cairo_cli_script(): void

@@ -67,7 +67,7 @@ namespace Cairo\Sync {
         /** The map called $name: the first thread to ask for a name makes it. */
         public static function named(string $name): self
         {
-            return self::$named[$name] ??= new self(Shared::named('sync.map.named', ['name' => $name]));
+            return self::$named[$name] ??= \Cairo\Internal\Main::named(new self(Shared::named('sync.map.named', ['name' => $name])), [self::class, 'named'], $name);
         }
 
         // A value crosses as it is when it is null or a scalar, and as

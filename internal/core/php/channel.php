@@ -54,7 +54,7 @@ namespace Cairo {
         {
             $ch = new self($capacity);
             $ch->share(Internal\SharedChannel::named($name, $capacity));
-            return $ch;
+            return Internal\Main::named($ch, [self::class, 'named'], $name, $capacity);
         }
 
         /** @internal the channel behind Context::done() */

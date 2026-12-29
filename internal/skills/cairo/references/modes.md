@@ -157,6 +157,14 @@ Classic mode with no `server.php`: Cairo reads the file with the tokenizer
 flags: `--listen` (`:8080`), `--threads` (size like `pm.max_children`),
 `--timeout`, `--compress`, `--php-ini`, `--watch`. No other Go middleware.
 
+## `cairo run`
+
+A file that runs once as a program, in fiber mode: a script, or servers it
+starts itself ([programs.md](programs.md)). `PHP_SAPI` is `cli` in the
+program and in its handlers, there is one fiber for the file and one for
+each request, and handlers on several threads work on copies of the
+program's variables. `cairo.yml`'s `app.mode` is for the requests.
+
 ## `cairo php`
 
 The binary is PHP's CLI: `PHP_SAPI` is `cli`, `$argv`, STDIN/STDOUT, exit

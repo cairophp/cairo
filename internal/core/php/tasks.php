@@ -160,6 +160,9 @@ namespace Cairo\Internal {
             }
             \cairo_log('cairo: a task of go() failed' . $at . ': ' . $e);
             $context->fail($e);
+            if ($context->requestId === Main::$id) {
+                \cairo_main_cancel();
+            }
         }
     }
 }

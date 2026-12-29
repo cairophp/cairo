@@ -127,6 +127,13 @@ build:                         # read by the CLI to build the app's runtime
 - `ini:` may not set `max_execution_time` or `max_input_time`: Cairo's
   deadline is `Middleware::timeout()`.
 
+## A program with a cairo.yml
+
+`cairo run` ([programs.md](programs.md)) reads the same file. `new
+Http\Server(':8080')` has the settings of the file's server on `:8080`; a
+server of the file that the program never makes is not served, and the log
+says so.
+
 ## server.php with a cairo.yml
 
 ```php

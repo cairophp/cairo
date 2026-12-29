@@ -19,7 +19,7 @@
 static void disabled_startup(void)
 {
 	char *list = NULL;
-	if (strcmp(sapi_module.name, "cli") == 0) {
+	if (cairo_terminal()) {
 		return;
 	}
 	if (cfg_get_string("disable_functions", &list) == FAILURE || list == NULL || *list == '\0') {

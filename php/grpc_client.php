@@ -25,6 +25,7 @@ namespace Cairo\Grpc {
      * (sent with every call), timeout (seconds, default 30). A relative path
      * is one from the directory that the code is in when it makes the client.
      */
+    #[\Cairo\Internal\Copied]
     final class Client
     {
         /** @var array{protos: list<string>, cafile: string, cert: string, key: string} as Go reads them */

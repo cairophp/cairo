@@ -242,7 +242,7 @@ static bool wanted(void)
 		return false;
 	}
 	arg += strlen(arg) + 1;
-	if (arg >= end || strcmp(arg, "serve") != 0) {
+	if (arg >= end || (strcmp(arg, "serve") != 0 && strcmp(arg, "run") != 0)) {
 		return false;
 	}
 	bool on = !switched_off(getenv("CAIRO_HUGE_PAGES"));

@@ -69,7 +69,7 @@ namespace Cairo\Sync {
          */
         public static function named(string $name): self
         {
-            return self::$named[$name] ??= SharedLocks::share(new self(), SharedLocks::MUTEX, $name, 1);
+            return self::$named[$name] ??= \Cairo\Internal\Main::named(SharedLocks::share(new self(), SharedLocks::MUTEX, $name, 1), [self::class, 'named'], $name);
         }
     }
 
@@ -130,6 +130,7 @@ namespace Cairo\Sync {
             if ($lock === null) {
                 $lock = SharedLocks::share(new self($permits), SharedLocks::SEMAPHORE, $name, $permits);
                 self::$named[$name] = [$lock, $permits];
+                \Cairo\Internal\Main::named($lock, [self::class, 'named'], $name, $permits);
             } elseif ($has !== $permits) {
                 throw new \LogicException("the shared semaphore '$name' has $has permits, and was asked for with $permits");
             }

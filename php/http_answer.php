@@ -39,7 +39,7 @@ namespace Cairo\Internal {
         /** @param array<string, mixed> $event */
         public function answer(array $event): void
         {
-            $isolated = $this->app->isolated();
+            $isolated = $this->scheduler->isolated;
             $id = (int) $event['id'];
             try {
                 // Inside the try: parsing a request's input can warn (past

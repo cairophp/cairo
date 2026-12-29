@@ -67,9 +67,11 @@ namespace Cairo\Internal {
             // itself what a thread needs of it. Constants that the program has
             // of them are there already.
             set_error_handler(static fn (int $level, string $message): bool => str_ends_with($message, ' already defined') || str_contains($message, ' already defined, '), E_WARNING);
+            Main::$copies = true;
             foreach ($program['composer'] as $file) {
                 required($file);
             }
+            Main::$copies = false;
             restore_error_handler();
             $lines = array_column($program['classes'], 1, 2);
             $load = static function (string $file) use ($lines, $program): void {

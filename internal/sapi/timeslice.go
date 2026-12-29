@@ -47,6 +47,7 @@ func init() {
 		if err := wire.Unmarshal(payload, &declared); err != nil {
 			return nil, err
 		}
+		C.cairo_timeslice_stop() // Config::timeSlice() names another than the program began with
 		_, err := declared.watch()
 		return nil, err
 	})

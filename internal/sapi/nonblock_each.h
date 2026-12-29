@@ -34,6 +34,9 @@ void nb_each_leave(const void *conn);
 // waits of a call on no connection are nobody else's.
 bool nb_each_inside(const void *conn);
 
+// Whether a fiber of the thread is inside a call on any connection.
+bool nb_each_in_use(void);
+
 void nb_each_shutdown(void);      // the request shuts down
 
 // From nonblock.c. nb_gate_wait() parks the fiber at a gate until

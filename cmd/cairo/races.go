@@ -14,8 +14,9 @@ import (
 // The race detector of cairo serve. It has to be there before PHP compiles
 // any code, so --race, CAIRO_RACE and cairo.yml turn it on before PHP
 // starts. An App that asks for it in server.php (App::detectRaces()) is
-// known only once PHP has run that file: the process then starts anew in
-// place, before a request thread or a listener is there.
+// known only once PHP has run that file, and a program's
+// Config::detectRaces() once the program comes to it: the process then
+// starts anew in place, before a request thread or a listener is there.
 type raceDetector struct {
 	on       bool // in this process
 	settled  bool // the flag or the environment says which, whatever the App asks
@@ -55,6 +56,10 @@ func raceFromEnv() bool {
 // start turns the detector on and returns the php.ini lines it needs.
 func (r *raceDetector) start() string {
 	if !r.on {
+		sapi.OnRacesAsked(func() bool {
+			r.declared = !r.settled
+			return r.declared
+		})
 		return ""
 	}
 	sapi.DetectRaces()

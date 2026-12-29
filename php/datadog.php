@@ -25,7 +25,7 @@ namespace Cairo\Internal {
     use DDTrace\SpanStack;
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        if (\extension_loaded('ddtrace') && \function_exists('DDTrace\install_hook') && !$scheduler->app()->classic()) {
+        if (\extension_loaded('ddtrace') && \function_exists('DDTrace\install_hook') && !$scheduler->classic) {
             Datadog::start();
         }
     });

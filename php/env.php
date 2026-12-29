@@ -28,7 +28,7 @@ namespace Cairo\Internal {
     });
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        if ($scheduler->app()->classic()) {
+        if ($scheduler->classic) {
             return;   // each request is a PHP request, whose own table ends with it
         }
         \cairo_env_local(Env::class, 'changes');

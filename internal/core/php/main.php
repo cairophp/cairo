@@ -5,8 +5,8 @@
  * that thread's scheduler (Scheduler::main()), so what it and its tasks wait
  * for suspends their fibers. It may make servers and serve them: at the
  * first serve() the threads that answer their requests start, each with a
- * copy of the handlers (main_code.php). With one thread the requests run
- * beside the program.
+ * copy of the handlers (main_code.php). With one thread, in fiber mode, the
+ * requests run beside the program.
  */
 
 declare(strict_types=1);
@@ -30,6 +30,18 @@ namespace Cairo\Internal {
         public static ?\WeakMap $named = null;
         /** @var array<string, array{\Closure(App): mixed, \Closure(mixed): void}> what an extension keeps for a whole thread: what reads it here, and what sets it on another thread */
         public static array $also = [];
+        /** The process runs a program, whichever thread this is. */
+        public static bool $program = false;
+        /** A thread that answers a program's requests runs Composer's files: what they set, the program has set. */
+        public static bool $copies = false;
+        /** @var array<string, list<\Closure(App): void>> what onSetting() was given, by the setting */
+        private static array $settles = [];
+        /** @var list<\Closure(Scheduler): void> what onAlone() was given */
+        private static array $aloneStarts = [];
+        /** How many request threads the command line names (--threads); 0: none. */
+        private static int $threads = 0;
+        /** Its own thread answers the servers' requests, beside the program. */
+        private static bool $alone = false;
         /** The program's file runs in it. */
         private static ?\Fiber $file = null;
         /** Closed at the file's first wait, or its first serve(): the serve() calls of its tasks begin then. Null after. */
@@ -66,15 +78,10 @@ namespace Cairo\Internal {
                 }
             }
             self::$app = new App();
-            // The program's own thread has what cairo.yml sets too, and runs
-            // the tasks side by side whatever mode the requests have.
-            if (Runtime::$config !== null) {
-                Runtime::$config['app'] = array_values(array_filter(Runtime::$config['app'], static fn (array $call): bool => $call[0] !== 'concurrency'));
-            }
-            $app = $info['alone'] ? self::$app : new App();
             Runtime::$config = null;
+            self::$threads = $info['threads'];
             self::$id = \cairo_main_begin();
-            $scheduler = new Scheduler($app);
+            $scheduler = new Scheduler(self::$app, true);
             self::$began = new Channel();
             self::$version = MainCode::version($info['server']);
             $_SERVER['PHP_SELF'] = $_SERVER['SCRIPT_NAME'] = $_SERVER['SCRIPT_FILENAME'] = $_SERVER['PATH_TRANSLATED'] = $_SERVER['argv'][0];
@@ -138,8 +145,60 @@ namespace Cairo\Internal {
         public static function open(App $app): void
         {
             if (self::$declared && $app === self::$app) {
-                throw new \LogicException('the program\'s servers have started: make every server, with its routes and services, before the first serve(), or before the program waits for something while a task serves');
+                throw new \LogicException('the program\'s servers have started: make every setting, and every server with its routes and services, before the first serve(), or before the program waits for something while a task serves');
             }
+        }
+
+        /**
+         * The App that a setting of the program's goes to, which $what sets.
+         * Null on a thread that answers its requests, while that loads what
+         * the program loaded: its copy of the App has the setting.
+         */
+        public static function settings(string $what): ?App
+        {
+            if (self::$copies) {
+                return null;
+            }
+            if (!self::$program) {
+                throw new \LogicException("$what is for a program, a file that `cairo run` runs: the settings of a folder are in cairo.yml, and a Cairo\App has a method for each");
+            }
+            if (!self::isCaller()) {
+                throw new \LogicException("$what is for the program itself, before its servers start: a request cannot change it");
+            }
+            self::open(self::$app);
+            return self::$app;
+        }
+
+        /** The program has set $setting: its own thread takes it, whether a server follows or not. */
+        public static function changed(string $setting): void
+        {
+            foreach (self::$settles[$setting] ?? [] as $settle) {
+                $settle(self::$app);
+            }
+        }
+
+        /**
+         * $settle has the program's own thread take $setting (the name of
+         * App's method) when the program sets it: that thread's scheduler
+         * started with what cairo.yml says.
+         *
+         * @param \Closure(App): void $settle
+         */
+        public static function onSetting(string $setting, \Closure $settle): void
+        {
+            self::$settles[$setting][] = $settle;
+        }
+
+        /**
+         * $start runs as the program's servers start, where its own thread
+         * answers their requests: what Scheduler::onStart() is for on every
+         * other thread that does.
+         *
+         * @param \Closure(Scheduler): void $start
+         */
+        public static function onAlone(\Closure $start): void
+        {
+            self::$aloneStarts[] = $start;
         }
 
         /** serve() of a server: returns once it has stopped, its last requests answered. */
@@ -195,9 +254,10 @@ namespace Cairo\Internal {
          */
         public static function finish(): void
         {
-            if (!self::$declared || ($scheduler = Scheduler::instance())->app() !== self::$app) {
+            if (!self::$alone) {
                 return;
             }
+            $scheduler = Scheduler::instance();
             self::$over = true;
             (new Context(self::$id, null))->withoutCancel(PHP_INT_MAX)->run(static function () use ($scheduler): void {
                 $scheduler->call('server.stop', []);
@@ -216,11 +276,19 @@ namespace Cairo\Internal {
                     \cairo_log("cairo: cairo.yml has settings for the $kind server on $listen, which the program does not make");
                 }
             }
-            $alone = Scheduler::instance()->app() === self::$app;
+            $spec = self::$app->spec();
+            $alone = (self::$threads ?: $spec['threads']) === 1 && !$spec['isolated'];
             // Alone, an offload thread needs the program's files all the same.
             \cairo_code_put(MainCode::pack($alone ? null : self::$app, (string) get_included_files()[0]));
-            \cairo_spec(json_encode(self::$app->spec(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            if ($alone) {
+                foreach (self::$aloneStarts as $start) {
+                    $start(Scheduler::instance());
+                }
+                $spec['alone'] = true;
+            }
+            \cairo_spec(json_encode($spec, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             self::$declared = true;
+            self::$alone = $alone;
             if (self::$began !== null) {
                 self::begin();
             }

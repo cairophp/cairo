@@ -74,15 +74,16 @@ namespace Cairo\Internal {
         /** @var array<int, mixed> handler id => resolved handler */
         private array $resolved = [];
 
+        /** @internal The thread runs one request at a time (App::isolated()). A program's own thread never does. */
+        public readonly bool $isolated;
         /** Isolated mode: requests waiting for the one in progress to finish. */
-        private readonly bool $isolated;
         private \SplQueue $pending;
         private bool $busy = false;
         /**
-         * Classic mode: this PHP request takes one request, and leaves the
-         * thread to a fresh PHP request for the next (classic.h).
+         * @internal Classic mode: this PHP request takes one request, and
+         * leaves the thread to a fresh PHP request for the next (classic.h).
          */
-        private readonly bool $classic;
+        public readonly bool $classic;
         /** Go asked the thread to leave (retire, shutdown): no fresh PHP request follows. */
         private bool $told = false;
 
@@ -105,7 +106,8 @@ namespace Cairo\Internal {
         /** The script's fiber, for as long as the script runs: PHP destroys a suspended fiber that nothing holds. */
         private ?\Fiber $main = null;
 
-        public function __construct(private readonly App $app)
+        /** @param bool $program the thread is a program's own (Main): its tasks run side by side, whatever mode the requests have */
+        public function __construct(private readonly App $app, bool $program = false)
         {
             $this->waits = new Waits();
             $this->work = function (\Closure|array|Task|Spawned $job): void {
@@ -117,14 +119,15 @@ namespace Cairo\Internal {
             $this->jobs = new Jobs($this->waits);
             $this->later = new \SplQueue();
             $this->pending = new \SplQueue();
-            $this->isolated = $app->isolated();
-            $this->classic = $app->classic();
+            $this->isolated = !$program && $app->isolated();
+            $this->classic = !$program && $app->classic();
             if (!$this->isolated) {
                 // Requests run side by side here: an output buffer is its fiber's.
                 \cairo_fiber_buffers();
             }
-            // A classic thread is fresh at each request: nothing to recycle.
-            [$this->maxRequests, $this->maxMemory] = $this->classic ? [0, 0] : $app->recycleLimits();
+            // A classic thread is fresh at each request, and a program's own
+            // is never replaced: nothing to recycle.
+            [$this->maxRequests, $this->maxMemory] = $this->classic || $program ? [0, 0] : $app->recycleLimits();
             self::$instance = $this;
             foreach (self::$makers as $type => $make) {
                 $answer = $make($this);

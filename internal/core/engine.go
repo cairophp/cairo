@@ -122,7 +122,7 @@ type Engine struct {
 	main    *mainRun // the server file runs as a program (mainthread.go)
 	program bool     // Options.Program
 	args    []string // Options.Args
-	alone   bool     // the program's thread is the request thread
+	threads int      // Options.Threads
 
 	bootDone   chan error
 	lifeMu     sync.Mutex // orders thread starts against Shutdown
@@ -243,10 +243,6 @@ type Options struct {
 	// Program runs ServerFile as a program (`cairo run`), which need not
 	// serve anything.
 	Program bool
-	// Alone has the program's own thread answer its requests, as the one
-	// request thread: they share its variables. Only in fiber mode, where
-	// they run beside it.
-	Alone bool
 	// Args is the program's $argv: its file as it was named, then its
 	// arguments.
 	Args []string
@@ -295,7 +291,7 @@ func Start(opts Options) (_ *Engine, failed error) {
 		entryArgs:   opts.EntryArgs,
 		program:     opts.Program,
 		args:        opts.Args,
-		alone:       opts.Program && opts.Alone,
+		threads:     opts.Threads,
 		bootDone:    make(chan error, 1),
 		shutdownCh:  make(chan struct{}),
 		stopped:     make(chan struct{}),
@@ -352,7 +348,7 @@ func Start(opts Options) (_ *Engine, failed error) {
 	e.offload = make([]atomic.Pointer[thread], no)
 	var all []*thread
 	for i := 0; i < nw+no; i++ {
-		if e.alone && i == 0 {
+		if e.spec.Alone && i == 0 {
 			e.workers[0].Store(e.main.thread)
 			continue
 		}
@@ -578,7 +574,7 @@ func goCairoSpec(tid C.int, data *C.char, n C.int) *C.char {
 	// A program's thread says nothing when it found other files than the
 	// program began with. Alone, an offload thread has the files and no server.
 	changed := e.program && len(raw) == 0
-	if changed || (!e.alone && !bytes.Equal(raw, e.rawSpec)) {
+	if changed || (!e.spec.Alone && !bytes.Equal(raw, e.rawSpec)) {
 		t := e.table[int(tid)].Load()
 		t.differs.Store(true)
 		if t.place.Load() == placeSpare {

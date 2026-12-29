@@ -3,7 +3,7 @@ array_column	Cairo\Internal\MainCode
 array_diff	Cairo\Internal\MainCode, php/net.php
 array_diff_key	Cairo\Internal\MainState, Cairo\Internal\NonBlocking
 array_fill_keys	Cairo\Internal\Runtime, Cairo\Internal\Waits
-array_filter	Cairo\App, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\MainState, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
+array_filter	Cairo\App, Cairo\Internal\MainCode, Cairo\Internal\MainState, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
 array_intersect_key	Cairo\Internal\MainState
 array_is_list	Cairo\Internal\Leaks
 array_key_exists	Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\MainState, Cairo\Internal\Scheduler
@@ -20,7 +20,7 @@ array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks, Cairo\Internal\MainCode
 array_unique	internal/core/php/runtime.php
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
-array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\Main, Cairo\Internal\MainCode
+array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\MainCode
 array_walk_recursive	Cairo\Internal\Form
 base64_decode	Cairo\Internal\Superglobals
 basename	Cairo\Http\Server, Cairo\Internal\MainCode, Cairo\Internal\Plain

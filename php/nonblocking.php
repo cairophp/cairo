@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Cairo\Internal {
 
+    use Cairo\App;
     use Cairo\Context;
 
     /** The list a request thread gives to cairo_nonblocking(): name => flags. */
@@ -181,16 +182,29 @@ namespace Cairo\Internal {
     }
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
+        settleNonBlocking($scheduler->app());
+    });
+    foreach (['hooks', 'nonBlocking', 'blocking', 'detectBlocking'] as $setting) {
+        Main::onSetting($setting, static function (App $app): void {
+            Hooks::$flags = null;
+            if (settleNonBlocking($app) < 0) {
+                throw new \LogicException('Cairo\Config: a task of the program is in a call of an extension that takes turns: make the settings of hooks and extensions before the tasks start');
+            }
+        });
+    }
+
+    /** The thread's list, as $app says; -1 and as it was when a fiber is inside a call that takes turns. */
+    function settleNonBlocking(App $app): int
+    {
         // With the hook off nothing is listed, and detectBlocking() still
         // names the function behind a call that held the thread.
-        $app = $scheduler->app();
         $on = ($app->hookFlags() & \Cairo\Hook::EXTENSIONS) !== 0;
         $loaded = ($app->hookFlags() & \Cairo\Hook::LOADED) !== 0;
-        \cairo_nonblocking(
+        return \cairo_nonblocking(
             $on ? NonBlocking::entries($app->nonBlockingList(), $app->blockingList(), $loaded) : [],
             $app->blockingAfter(),
         );
-    });
+    }
 
     // An offload thread runs one job at a time and waits with it: nothing is
     // listed there.

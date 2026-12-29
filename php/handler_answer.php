@@ -8,6 +8,36 @@
 
 declare(strict_types=1);
 
+namespace Cairo {
+
+    /**
+     * Declares a handler that the app's Go code calls by name, with
+     * cairo.Call(ctx, 'orders.paid', $in, &$out): a consumer of a queue or a
+     * timer that Go runs (cairo.OnStart) and whose work is PHP's. A program
+     * (`cairo run`) calls it before its servers start.
+     *
+     *     handle('orders.paid', function (array $order, Context $ctx) use ($orders): array {
+     *         return ['ok' => $orders->markPaid((int) $order['id'])];
+     *     });
+     *
+     * A call runs as a request does: in a fiber of its own, under a context
+     * that ends with the caller's, and it counts against
+     * Config::maxInFlight(). What the handler returns goes back to Go as a
+     * copy. An exception fails the call: a Cairo\NativeException with its
+     * kind, anything else as "php" with its message, and its trace in the log.
+     *
+     * A name is lowercase words of letters, digits and underscores joined by
+     * dots, 64 bytes at most. Go reaches the handlers declared here and
+     * nothing else of the app's PHP.
+     *
+     * @param callable(array<mixed>, Context): mixed $handler
+     */
+    function handle(string $name, callable $handler): void
+    {
+        Internal\Main::settings('Cairo\handle()')?->handle($name, $handler);
+    }
+}
+
 namespace Cairo\Internal {
 
     use Cairo\Context;

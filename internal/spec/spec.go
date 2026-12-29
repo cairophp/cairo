@@ -41,6 +41,9 @@ type Spec struct {
 	// in place of running the server file. The app's declaration was made
 	// by that function, and nothing of the server file runs before a request.
 	Entry bool `json:"entry"`
+	// Alone has the program's own thread (`cairo run`) answer its servers'
+	// requests, as the one request thread: they share its variables.
+	Alone bool `json:"alone"`
 	// Extensions is what each extension declared, under its name ("http",
 	// "grpc", "timing", "blocking"). An extension reads its own with Section.
 	Extensions map[string]json.RawMessage `json:"extensions"`

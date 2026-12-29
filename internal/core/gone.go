@@ -21,11 +21,12 @@ import (
 // code that never waits is stopped where it runs. A context that was
 // cancelled first (its client left) still has its deadline, and the code
 // is stopped there all the same. The caller counted the call among those
-// of its thread that are gone, for as long as this takes.
+// of its thread that are gone, for as long as this takes; release gives back
+// what the request has until PHP is done with it.
 func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
 	c := &r.call
 	t := c.thread
-	e.post(t, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
+	e.post(t, eventOther, map[string]any{"type": "cancel", "id": c.id, "error": CtxError(ctx)})
 	var late <-chan time.Time
 	if at, ok := ctx.Deadline(); ok {
 		timer := time.NewTimer(time.Until(at))
@@ -40,7 +41,7 @@ func (e *Engine) abandon(ctx context.Context, r *request, release func()) {
 			if a != nil {
 				a.free() // nobody waits for the answer any more
 			}
-			release() // the slot is free once PHP is done with the request
+			release()
 			r.free()
 			return
 		case <-late:

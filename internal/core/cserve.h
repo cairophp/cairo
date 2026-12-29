@@ -13,15 +13,15 @@
 // (cairo_cserve()), and from its next PHP request on, it takes its call in
 // C before PHP starts the request (cairo_thread_run() in cairo.c), so that
 // PHP's own code fills $_GET, $_POST, $_COOKIE and $_FILES from what the
-// server gives it. An event that is not a call is the runtime's: that PHP
-// request runs the runtime as any other, which takes the event.
+// server gives it. The thread's end is the runtime's: that PHP request runs
+// the runtime as any other, which takes the event.
 
 // cairo_cserve(): bool
 PHP_FUNCTION(cairo_cserve);
 
-// Takes the calling thread's next event for the PHP request that it starts
-// next: true when it is a call that the extension serves in C, which has
-// begun it (its begin), false when that PHP request runs the runtime.
+// Takes the calling thread's next call for the PHP request that it starts
+// next: true when the extension serves it in C and has begun it (its begin),
+// false when that PHP request runs the runtime.
 // Before cairo_startgate_startup().
 bool cairo_cserve_take(int tid);
 

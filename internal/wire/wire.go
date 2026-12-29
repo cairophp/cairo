@@ -84,6 +84,16 @@ type TailEvent interface {
 	Tail() []byte
 }
 
+// KeptEvent is an Event with something that PHP reads while it has the
+// request (the files of a form), and that the caller of Dispatch takes away
+// once Dispatch has returned. Where that is before PHP is done, because the
+// caller's context ended, the engine calls Keep before it returns: what the
+// event holds then stays until the engine calls done.
+type KeptEvent interface {
+	Event
+	Keep() (done func())
+}
+
 // Lent is the body of an answer in memory that its reader has to give back,
 // for one goroutine at a time. It can be a string of PHP's, which counts
 // against the memory of a PHP thread, and whose thread waits for it before

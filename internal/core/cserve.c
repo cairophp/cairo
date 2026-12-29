@@ -20,8 +20,8 @@ static char server_context;
 // The calling request thread's next PHP requests are served in C, by the
 // extension that has a cairo_cserver. False when none has, and once the
 // thread has come to its loop: how its requests are served is settled by
-// then, and a PHP request that runs for an event that is not a call is the
-// runtime's, which takes the event.
+// then, and the PHP request that runs for the thread's end is the runtime's,
+// which takes that event.
 PHP_FUNCTION(cairo_cserve)
 {
 	ZEND_PARSE_PARAMETERS_NONE();

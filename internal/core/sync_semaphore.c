@@ -22,7 +22,7 @@
 
 // What goLock is asked to do, and how many kinds of shared lock there are.
 // Keep in sync with shared_lock.go.
-enum { LOCK_TRY, LOCK_RELEASE, LOCK_RELEASE_UP_TO, LOCK_AVAILABLE, LOCK_NEW_HOLDER, LOCK_END_HOLDER };
+enum { LOCK_TRY, LOCK_WANT, LOCK_LEAVE, LOCK_RELEASE, LOCK_RELEASE_UP_TO, LOCK_AVAILABLE, LOCK_NEW_HOLDER, LOCK_END_HOLDER };
 enum { LOCK_KINDS = 3 };
 
 // What one task holds of a semaphore.
@@ -39,7 +39,8 @@ typedef struct waiter {
 	zend_long id;          // of its wait (parked.h)
 	zend_long n;
 	zend_object *context;  // whose the permits will be: borrowed from the frame that waits
-	bool granted;
+	bool granted;         // of a shared lock's: never, it takes them itself (wait_shared())
+	bool missed;          // of a shared lock's: it ran as the first, and others had taken the permits
 } waiter;
 
 typedef struct semaphore {
@@ -49,9 +50,10 @@ typedef struct semaphore {
 	struct semaphore *next, *prev;  // among those of the thread that something is held of
 	// 1 + Go's number of the lock that the threads share by a name
 	// (share()), and its kind there: 0 for the thread's own. The free
-	// permits and the line of such a lock are Go's (shared_lock.go), and
-	// what is here is whose of this thread's tasks its permits are.
+	// permits of such a lock are Go's (shared_lock.go), and what is here is
+	// whose of this thread's tasks its permits are, and which of them wait.
 	uint32_t shared;
+	struct semaphore *next_waited, *prev_waited;  // among the thread's shared ones that a task waits for
 	int kind;
 	bool listed, mutex;
 	zend_object std;
@@ -91,8 +93,20 @@ static void unlist(semaphore *s)
 	s->listed = false;
 }
 
+// The thread's shared semaphores that a fiber waits for, which Go calls the
+// thread for: each is on it while it has a wait.
+REQUEST_PTR(semaphore *, waited);
+
 static void enqueue(semaphore *s, waiter *w)
 {
+	if (s->shared != 0 && s->first == NULL) {
+		s->prev_waited = NULL;
+		s->next_waited = waited;
+		if (waited != NULL) {
+			waited->prev_waited = s;
+		}
+		waited = s;
+	}
 	w->next = NULL;
 	w->prev = s->last;
 	*(s->last != NULL ? &s->last->next : &s->first) = w;
@@ -103,6 +117,12 @@ static void dequeue(semaphore *s, waiter *w)
 {
 	*(w->prev != NULL ? &w->prev->next : &s->first) = w->next;
 	*(w->next != NULL ? &w->next->prev : &s->last) = w->prev;
+	if (s->shared != 0 && s->first == NULL) {
+		*(s->prev_waited != NULL ? &s->prev_waited->next_waited : &waited) = s->next_waited;
+		if (s->next_waited != NULL) {
+			s->next_waited->prev_waited = s->prev_waited;
+		}
+	}
 }
 
 // Notes n permits more as context's. Before the count of free permits
@@ -165,7 +185,7 @@ static uint64_t this_holder(void)
 {
 	if (holder_id == 0) {
 		int64_t made = 0;
-		goLock(LOCK_NEW_HOLDER, 0, 0, 0, 0, &made);
+		goLock(cairo_thread_id(), LOCK_NEW_HOLDER, 0, 0, 0, 0, &made);
 		holder_id = (uint64_t)made;
 	}
 	return holder_id;
@@ -175,7 +195,7 @@ void cairo_semaphore_request_end(void)
 {
 	if (holder_id != 0) {
 		int64_t none = 0;
-		goLock(LOCK_END_HOLDER, 0, 0, 0, holder_id, &none);
+		goLock(cairo_thread_id(), LOCK_END_HOLDER, 0, 0, 0, holder_id, &none);
 		holder_id = 0;
 	}
 }
@@ -185,7 +205,7 @@ void cairo_semaphore_request_end(void)
 static int64_t shared_step(const semaphore *s, int what, zend_long n)
 {
 	int64_t out = 0;
-	return goLock(what, s->kind, (int)(s->shared - 1), n, this_holder(), &out) ? out : -1;
+	return goLock(cairo_thread_id(), what, s->kind, (int)(s->shared - 1), n, this_holder(), &out) ? out : -1;
 }
 
 // How many permits the tasks of this thread hold.
@@ -212,8 +232,30 @@ static void grant(semaphore *s)
 	}
 }
 
+// Wakes the fiber that waited longest for a shared lock, which asks Go for
+// its permits when it runs (wait_shared()). They stay free until then: this
+// thread goes on with the fiber that runs, which may want them again before
+// it waits, and another thread may have use for them meanwhile.
+static void wake_front(semaphore *s)
+{
+	if (s->first != NULL) {
+		cairo_parked_wake(s->first->id);
+	}
+}
+
+void cairo_semaphore_called(int64_t ref)
+{
+	for (semaphore *s = waited; s != NULL; s = s->next_waited) {
+		if (s->kind == (int)(ref >> 32) && s->shared - 1 == (uint32_t)ref) {
+			wake_front(s);
+			return;
+		}
+	}
+}
+
 // n permits that nobody holds any more are free again. A shared lock's go
-// back to Go, which wakes whoever is next in line, on any thread.
+// back to Go, which calls the thread whose turn it is, and this thread's own
+// next wait asks for them too, which needs no wake-up of a thread.
 static void freed(semaphore *s, zend_long n)
 {
 	if (n <= 0) {
@@ -221,6 +263,7 @@ static void freed(semaphore *s, zend_long n)
 	}
 	if (s->shared != 0) {
 		shared_step(s, LOCK_RELEASE_UP_TO, n);
+		wake_front(s);
 		return;
 	}
 	s->free += n;
@@ -348,40 +391,102 @@ static bool wait_for(semaphore *s, zval *this, zend_long n, zend_object **holder
 	return false;
 }
 
+// The wait for n permits of a shared lock where no fiber of a request waits:
+// a Go operation that sync.php makes, which has a place of its own in Go's
+// line.
+static bool shared_elsewhere(semaphore *s, zend_long n)
+{
+	zend_function *wait = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("cairo\\internal\\sharedlock"));
+	if (wait == NULL) {
+		zend_throw_error(NULL, "Cairo\\Internal\\sharedLock() is not declared");
+		return false;
+	}
+	OWN_ARGS(args, 4);
+	OWN_VAL(none);
+	ZVAL_LONG(arg(args, 0), s->kind);
+	ZVAL_LONG(arg(args, 1), (zend_long)s->shared - 1);
+	ZVAL_LONG(arg(args, 2), n);
+	ZVAL_LONG(arg(args, 3), (zend_long)this_holder());
+	return own_call_known(wait, NULL, args, &none);
+}
+
+// The wait of a fiber for n permits of a shared lock. The first of the
+// thread's waits asks Go, which keeps one place for the thread and calls it
+// when there may be some; those behind it wait for it to leave. Another
+// thread can release them, so nobody looks whether the wait can end
+// (deadlock.h).
+static bool wait_shared(semaphore *s, zend_long n, zend_object *holder)
+{
+	cairo_under u;
+	int where = cairo_under_of(EG(active_fiber) != NULL ? cairo_fiber_current() : NULL, &u);
+	if (where == CAIRO_UNDER_ENDED) {
+		return false;
+	}
+	OWN_OBJ(context);  // held for the length of the wait: the note after it names it
+	if (holder != NULL) {
+		obj_share(&context, holder);
+	}
+	if (where == CAIRO_UNDER_ELSEWHERE) {
+		if (!shared_elsewhere(s, n)) {
+			return false;
+		}
+		note(s, holder, n);
+		return true;
+	}
+	OWN_MEM(waiter, made);
+	mem_new_zeroed(made, 1);
+	waiter *w = mem_give(made);  // the fiber that waits lets go of it when it runs again
+	w->id = cairo_under_wait_id();
+	enqueue(s, w);
+	bool took = false;
+	for (;;) {
+		if (s->first == w && (took = shared_step(s, LOCK_WANT, n) == 1)) {
+			break;
+		}
+		cairo_park_fiber(w->id, u.context, u.request, u.until, PARKED, NULL);
+		if (EG(exception) != NULL || cairo_under_ended(&u)) {
+			break;
+		}
+		w->missed = s->first == w;  // unless it has them now
+	}
+	if (took) {
+		note(s, holder, n);
+	}
+	bool first = s->first == w;
+	dequeue(s, w);
+	mem_drop(w);
+	if (s->first == NULL) {
+		if (!took) {
+			shared_step(s, LOCK_LEAVE, 0);
+		}
+	} else if (first && held_here(s) < s->permits) {
+		wake_front(s);  // the next asks for itself; where this thread has them all, their release wakes it
+	}
+	return took;
+}
+
+// Whether a task that has not waited may ask for permits of a shared lock:
+// not past one of this thread that ran and found them taken again. One that
+// was only woken has lost nothing yet: it runs when this fiber waits.
+static bool may_pass(const semaphore *s)
+{
+	return s->first == NULL || !s->first->missed;
+}
+
 // Takes n permits of a lock that the threads share, for the task whose
-// context is holder. Go has the permits: they are taken with one call when
-// they are free and nobody waits, and the wait for them is a Go operation
-// that sync.php makes, so only the fiber waits, under its context. A fatal
-// error before they are noted here ends the PHP request, and Go releases
-// what a request that is over still holds.
+// context is holder. Go has the permits, and the wait for them is the
+// fiber's, as for the thread's own lock. A fatal error before they are noted
+// here ends the PHP request, and Go releases what a request that is over
+// still holds.
 static bool acquire_shared(semaphore *s, zend_long n, zend_object *holder)
 {
-	int64_t took = shared_step(s, LOCK_TRY, n);
+	int64_t took = may_pass(s) ? shared_step(s, LOCK_TRY, n) : 0;
 	if (took < 0) {
 		zend_throw_error(NULL, "no such shared lock");
 		return false;
 	}
 	if (took == 0) {
-		zend_function *wait = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("cairo\\internal\\sharedlock"));
-		if (wait == NULL) {
-			zend_throw_error(NULL, "Cairo\\Internal\\sharedLock() is not declared");
-			return false;
-		}
-		OWN_OBJ(context);  // held for the length of the wait: the note after it names it
-		if (holder != NULL) {
-			obj_share(&context, holder);
-		}
-		OWN_ARGS(args, 4);
-		OWN_VAL(none);
-		ZVAL_LONG(arg(args, 0), s->kind);
-		ZVAL_LONG(arg(args, 1), (zend_long)s->shared - 1);
-		ZVAL_LONG(arg(args, 2), n);
-		ZVAL_LONG(arg(args, 3), (zend_long)this_holder());
-		if (!own_call_known(wait, NULL, args, &none)) {
-			return false;
-		}
-		note(s, holder, n);  // while the context is held
-		return true;
+		return wait_shared(s, n, holder);
 	}
 	note(s, holder, n);
 	return true;
@@ -406,7 +511,7 @@ static bool acquire(semaphore *s, zval *this, zend_long n, zend_object **holder)
 static bool try_acquire(semaphore *s, zend_long n)
 {
 	if (s->shared != 0) {
-		int64_t took = shared_step(s, LOCK_TRY, n);
+		int64_t took = may_pass(s) ? shared_step(s, LOCK_TRY, n) : 0;
 		if (took < 0) {
 			zend_throw_error(NULL, "no such shared lock");
 		} else if (took == 1) {

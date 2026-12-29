@@ -9,10 +9,13 @@ use Cairo\App;
 use Cairo\Context;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Sync\Atomic;
+use Cairo\Sync\Map;
 use Cairo\Sync\Mutex;
 use Cairo\Sync\Semaphore;
 use Cairo\Sync\WaitGroup;
 
+use function Cairo\go;
 use function Cairo\offload;
 use function Cairo\sleep;
 
@@ -21,6 +24,7 @@ if (($mode = getenv('CAIRO_MODE')) !== false && $mode !== '') {
     $app->concurrency($mode);
 }
 $app->threads((int) (getenv('CAIRO_THREADS') ?: 2));
+$thread = Atomic::named('threads')->add(1);   // each thread runs this file
 $http = $app->http(getenv('CAIRO_HTTP') ?: ':8080');
 
 /** A job of an offload thread: what it finds of the lock, and it ends with a permit. */
@@ -77,6 +81,36 @@ $http->get('/wait', static function (Request $req, Context $ctx): Response {
     $lock->unlock();
     return Response::text('locked');
 });
+
+// A task that fails ends the request's wait for the lock.
+$http->get('/failed', static function (): Response {
+    go(static function (): void {
+        sleep(0.05);
+        throw new RuntimeException('a task that failed');
+    });
+    try {
+        Mutex::named('lock')->lock();
+    } catch (Context\TaskFailed $e) {
+        return Response::text($e->getPrevious()?->getMessage() ?? '');
+    }
+    return Response::text('locked');
+});
+
+// Adds one to a value that the threads share, in two steps, 100 times.
+$http->get('/add', static function () use ($thread): Response {
+    for ($i = 0; $i < 100; $i++) {
+        Mutex::named('sum')->with(static function (): void {
+            $sum = Map::named('sums')->load('sum') ?? 0;
+            if ($sum % 50 === 0) {
+                sleep(0.0001);
+            }
+            Map::named('sums')->store('sum', $sum + 1);
+        });
+    }
+    return Response::text((string) $thread);
+});
+
+$http->get('/sum', static fn (): Response => Response::json(Map::named('sums')->load('sum')));
 
 // A task that ends with the lock and a permit.
 $http->get('/leak', static function (): Response {

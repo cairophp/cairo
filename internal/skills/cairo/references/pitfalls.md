@@ -53,7 +53,7 @@
 | `LogicException` "the shared channel '…' has a capacity of N, and was asked for with M" | Two places ask for one name with different capacities; the first decided | One constant for the capacity |
 | The log says "a task ended with a Cairo\Sync\Mutex locked, which was unlocked for it" | Code took `lock()` and left without `unlock()` (an exception, a deadline, an early return) | `$lock->with($fn)`, which unlocks on every way out |
 | `async()` tasks sharing one `Redis` (phpredis) object get each other's values | Cairo ≤ 0.16.0 did not gate phpredis | Upgrade (gated by default), or `$app->nonBlocking(['redis'], perConnection: true)` |
-| Load test shows a p99 of many seconds with a fine median | Newest-first under overload: the requests that lost their place wait | `maxQueueWait(1..3)`: they get a 503 in time; do not set `newestFirstAfter(0)` |
+| Load test shows a p99 of many seconds with a fine median | Newest-first under overload: the requests that lost their place wait for the oldest's turns, every fourth | `maxQueueWait(1..3)`: they get a 503 in time; do not set `newestFirstAfter(0)` |
 | Under overload every request times out, CPU at 100% | Requests served in arrival order are all as old as the client's timeout | Keep `newestFirstAfter()` on (default); cap fiber mode with `maxInFlight()`; shed with `maxQueueWait()` |
 | `503` with `Retry-After` under upload load | `maxBodies()` budget (256 MiB) used up | Raise `maxBodies()` to what memory allows |
 | Laravel served via `$http->fallback($kernel)` leaks state | Nothing resets the app between requests | `cairophp/laravel` or the Octane driver |

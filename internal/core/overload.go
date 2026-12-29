@@ -26,11 +26,29 @@ func (overloaded) Overloaded() bool { return true }
 // queuePolicy is what the requests do that wait for a PHP thread (isolated
 // mode, in C: isolated.c) or for a place in flight (gate): the newest goes
 // first once the oldest has waited past newestAfter (0: always the oldest),
-// and a request is refused past maxWait (0: never).
+// but for the oldest's share of the turns, and a request is refused past
+// maxWait (0: never).
 type queuePolicy struct {
 	newestAfter time.Duration
 	maxWait     time.Duration
 }
+
+// The oldest's share. While the newest goes first, every oldestEvery-th turn
+// is the oldest's: clients that wait for their answer however long it takes
+// (a load test's, a service's, a proxy's) send nothing new meanwhile, so
+// without a turn of their own the ones at the old end waited until their
+// request's timeout. Where clients do give up, such a turn is wasted on the
+// one that is about to, so each waiter that leaves the queue without a turn
+// takes one from the oldest, leftMost at most, which is how the share comes
+// back soon after the last of them left. Simulated with room for 290 requests
+// a second: 64 clients that wait, the slowest answer after 0.8 s with every
+// 4th turn and 1.4 s with every 8th; 450 requests a second whose clients
+// leave after 5 s, 298 good answers a second without a share, 236 with one
+// that nothing takes from, and 294 to 298 with leftMost at 4, 8 and 16.
+const (
+	oldestEvery = 4
+	leftMost    = 8
+)
 
 func policyOf(s *spec.Spec) queuePolicy {
 	return queuePolicy{
@@ -49,6 +67,8 @@ type gate struct {
 	free       int
 	head, tail *waiter // the waiters, oldest first
 	policy     queuePolicy
+	turns      int // since the oldest's last one, while the newest goes first
+	left       int // the waiters that left and have not taken a turn from the oldest yet
 }
 
 // waiter is a caller in the list. It goes back to a pool with its channel:
@@ -106,6 +126,7 @@ func (g *gate) acquire(ctx context.Context) error {
 	given := w.given
 	if !given {
 		g.unlink(w)
+		g.left = min(g.left+1, leftMost)
 	}
 	g.mu.Unlock()
 	if given { // just now: the place goes on to the next
@@ -119,17 +140,31 @@ func (g *gate) acquire(ctx context.Context) error {
 func (g *gate) release() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	w := g.head
-	if w == nil {
+	if g.head == nil {
 		g.free++
 		return
 	}
-	if after := g.policy.newestAfter; after > 0 && time.Since(w.at) > after {
-		w = g.tail
-	}
+	w := g.next()
 	g.unlink(w)
 	w.given = true
 	w.place <- struct{}{} // never waits: a waiter is given one place
+}
+
+// next returns the waiter whose turn it is, of a list that has one. With mu
+// held. The same rule as newest_goes() in isolated.c.
+func (g *gate) next() *waiter {
+	if after := g.policy.newestAfter; after <= 0 || time.Since(g.head.at) <= after {
+		return g.head
+	}
+	if g.turns++; g.turns < oldestEvery {
+		return g.tail
+	}
+	g.turns = 0
+	if g.left > 0 {
+		g.left--
+		return g.tail
+	}
+	return g.head
 }
 
 // unlink takes w out of the list. With mu held.

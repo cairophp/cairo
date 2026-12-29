@@ -40,7 +40,10 @@ struct waiting {
 static waiting *head, *tail;
 static LIBC_MEM(waiting_slot) buckets;   // a power of two of them, or none
 static size_t nwaiting;
-static int64_t newest_after;      // cairo_isolated_policy()
+static int64_t newest_after;      // cairo_isolated_policy(), and the next two
+static int oldest_every, left_most;
+static int turns;                 // since the oldest's last one, while the newest goes first
+static int left;                  // the requests that left and have not taken a turn from the oldest yet
 static LIBC_MEM(int) ring;        // the free slots, first in, first out
 static int nslots, first, nfree;
 static LIBC_MEM(bool) busy;
@@ -164,6 +167,8 @@ int cairo_isolated_start(int n)
 	nfree = nslots;
 	limit = 0;
 	running = 0;
+	turns = 0;
+	left = 0;
 	for (int i = 0; i < nslots; i++) {
 		libc_mem_at(ring, i) = i;
 	}
@@ -174,10 +179,12 @@ int cairo_isolated_start(int n)
 	return failed ? -1 : 0;
 }
 
-void cairo_isolated_policy(int64_t newest_after_ns)
+void cairo_isolated_policy(int64_t newest_after_ns, int every, int most)
 {
 	pthread_mutex_lock(&mu);
 	newest_after = newest_after_ns;
+	oldest_every = every;
+	left_most = most;
 	pthread_mutex_unlock(&mu);
 }
 
@@ -195,20 +202,31 @@ static int64_t now_ns(void)
 	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
-// Takes the request that is to run next out of the list: the oldest, or
-// the newest once the oldest has waited past newest_after. Returns the slot
+// Whether the next turn is the newest request's: once the oldest has waited
+// past newest_after, but for the oldest's share of the turns. The same as
+// gate.next() in overload.go. With mu held and a request in the list.
+static bool newest_goes(void)
+{
+	if (newest_after <= 0 || now_ns() - head->at <= newest_after) {
+		return false;
+	}
+	if (++turns < oldest_every) {
+		return true;
+	}
+	turns = 0;
+	if (left > 0) {
+		left--;
+		return true;
+	}
+	return false;
+}
+
+// Takes the request that is to run next out of the list. Returns the slot
 // of the table that holds it, for its caller to take it from at once, or
 // NULL when none waits. With mu held.
 static waiting_slot *next_waiting(void)
 {
-	waiting *w = head;
-	if (w == NULL) {
-		return NULL;
-	}
-	if (newest_after > 0 && now_ns() - w->at > newest_after) {
-		w = tail;
-	}
-	return unlisted(w);
+	return head == NULL ? NULL : unlisted(newest_goes() ? tail : head);
 }
 
 int cairo_isolated_remove(int64_t id)
@@ -224,6 +242,9 @@ int cairo_isolated_remove(int64_t id)
 	if (w != NULL) {
 		taken_from(gone, unlisted(w));
 		found = true;
+		if (left < left_most) {
+			left++;
+		}
 	}
 	pthread_mutex_unlock(&mu);
 	return found;

@@ -78,18 +78,18 @@ func began(t *testing.T, addr string) []string {
 	return names
 }
 
-// holdAndQueue has one request hold the thread for 600 ms and three more
-// arrive behind it, a, b and c, 50 ms apart, and returns the order in which
-// the four began.
-func holdAndQueue(t *testing.T, addr string) []string {
+// holdAndQueue has one request hold the thread for 900 ms and the named ones
+// arrive behind it, 50 ms apart, and returns the order in which all of them
+// began.
+func holdAndQueue(t *testing.T, addr string, names ...string) []string {
 	t.Helper()
-	done := make(chan int, 4)
-	go func() { s, _ := work(context.Background(), addr, "hold", "600"); done <- s }()
-	for _, name := range []string{"a", "b", "c"} {
+	done := make(chan int, 1+len(names))
+	go func() { s, _ := work(context.Background(), addr, "hold", "900"); done <- s }()
+	for _, name := range names {
 		time.Sleep(50 * time.Millisecond) // they arrive in this order
 		go func() { s, _ := work(context.Background(), addr, name, "10"); done <- s }()
 	}
-	for range 4 {
+	for range 1 + len(names) {
 		if s := <-done; s != http.StatusOK {
 			t.Fatalf("a request was answered %d, want 200", s)
 		}
@@ -98,20 +98,56 @@ func holdAndQueue(t *testing.T, addr string) []string {
 }
 
 // Under overload the newest request goes first: three requests wait behind
-// one that holds the thread for 600 ms, and when it is free the oldest has
+// one that holds the thread for 900 ms, and when it is free the oldest has
 // waited past the 200 ms of newestFirstAfter(), so they run newest first.
 // With the setting at 0 they run in the order they came.
 func TestNewestWaitingRequestGoesFirst(t *testing.T) {
 	for mode, env := range overloadModes {
 		t.Run(mode, func(t *testing.T) {
 			addr := startOverload(t, append(env, "NEWEST_FIRST_AFTER=0.2")...)
-			if got, want := holdAndQueue(t, addr), []string{"hold", "c", "b", "a"}; !slices.Equal(got, want) {
+			if got, want := holdAndQueue(t, addr, "a", "b", "c"), []string{"hold", "c", "b", "a"}; !slices.Equal(got, want) {
 				t.Errorf("the requests began in the order %v, want %v", got, want)
 			}
 		})
 		t.Run(mode+", oldest first", func(t *testing.T) {
 			addr := startOverload(t, append(env, "NEWEST_FIRST_AFTER=0")...)
-			if got, want := holdAndQueue(t, addr), []string{"hold", "a", "b", "c"}; !slices.Equal(got, want) {
+			if got, want := holdAndQueue(t, addr, "a", "b", "c"), []string{"hold", "a", "b", "c"}; !slices.Equal(got, want) {
+				t.Errorf("the requests began in the order %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Every fourth turn is the oldest request's while the newest goes first, so
+// that a client that waits for its answer gets it, however long the
+// overload lasts.
+func TestOldestWaitingRequestHasItsTurns(t *testing.T) {
+	for mode, env := range overloadModes {
+		t.Run(mode, func(t *testing.T) {
+			addr := startOverload(t, append(env, "NEWEST_FIRST_AFTER=0.2")...)
+			got := holdAndQueue(t, addr, "a", "b", "c", "d", "e", "f", "g", "h", "i")
+			if want := []string{"hold", "i", "h", "g", "a", "f", "e", "d", "b", "c"}; !slices.Equal(got, want) {
+				t.Errorf("the requests began in the order %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Where clients give up while they wait, the oldest is the one that is about
+// to: a request whose client left takes the oldest's next turn, which is the
+// newest's then.
+func TestRequestThatLeftTakesATurnFromTheOldest(t *testing.T) {
+	for mode, env := range overloadModes {
+		t.Run(mode, func(t *testing.T) {
+			addr := startOverload(t, append(env, "NEWEST_FIRST_AFTER=0.2")...)
+			go func() {
+				time.Sleep(25 * time.Millisecond) // the thread is held now
+				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+				defer cancel()
+				work(ctx, addr, "gone", "10")
+			}()
+			got := holdAndQueue(t, addr, "a", "b", "c", "d", "e", "f", "g", "h", "i")
+			if want := []string{"hold", "i", "h", "g", "f", "e", "d", "c", "a", "b"}; !slices.Equal(got, want) {
 				t.Errorf("the requests began in the order %v, want %v", got, want)
 			}
 		})

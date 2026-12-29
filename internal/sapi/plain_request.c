@@ -19,6 +19,7 @@
 #include "extension.h"
 #include "plain_answer.h"
 #include "plain_request.h"
+#include "server_vars.h"
 #include "wire.h"
 #include "own.h"
 
@@ -29,28 +30,11 @@ REQUEST_PTR(HashTable *, script);
 REQUEST_PTR(const char *, cookie);
 static __thread size_t posted;   // what read_post gave of the body
 
-static zval *field(HashTable *ht, const char *key)
-{
-	return ht != NULL ? zend_hash_str_find(ht, key, strlen(key)) : NULL;
-}
-
-// The string under key, NUL-terminated, or "" (len 0).
-static const char *str(HashTable *ht, const char *key, size_t *len)
-{
-	zval *v = field(ht, key);
-	if (v == NULL || Z_TYPE_P(v) != IS_STRING) {
-		*len = 0;
-		return "";
-	}
-	*len = Z_STRLEN_P(v);
-	return Z_STRVAL_P(v);
-}
-
 // The first value of request header name (Go has it canonical), or NULL.
 static const char *header(const char *name)
 {
-	zval *hs = field(Z_ARRVAL_P(ev), "headers");
-	zval *list = hs != NULL && Z_TYPE_P(hs) == IS_ARRAY ? field(Z_ARRVAL_P(hs), name) : NULL;
+	zval *hs = cairo_event_field(Z_ARRVAL_P(ev), "headers");
+	zval *list = hs != NULL && Z_TYPE_P(hs) == IS_ARRAY ? cairo_event_field(Z_ARRVAL_P(hs), name) : NULL;
 	zval *first = list != NULL && Z_TYPE_P(list) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(list), 0) : NULL;
 	return first != NULL && Z_TYPE_P(first) == IS_STRING ? Z_STRVAL_P(first) : NULL;
 }
@@ -68,11 +52,11 @@ static void request_info(void)
 {
 	HashTable *e = Z_ARRVAL_P(ev);
 	size_t n;
-	SG(request_info).request_method = str(e, "method", &n);
-	SG(request_info).query_string = read_by_php(str(e, "query", &n));
-	SG(request_info).request_uri = read_by_php(str(e, "path", &n));
+	SG(request_info).request_method = cairo_event_str(e, "method", &n);
+	SG(request_info).query_string = read_by_php(cairo_event_str(e, "query", &n));
+	SG(request_info).request_uri = read_by_php(cairo_event_str(e, "path", &n));
 	SG(request_info).content_type = header("Content-Type");
-	str(e, "body", &n);
+	cairo_event_str(e, "body", &n);
 	SG(request_info).content_length = (zend_long)n;   // what Go read, as nginx gives PHP-FPM
 	cookie = header("Cookie");
 	php_handle_auth_data(header("Authorization"));
@@ -83,7 +67,7 @@ static void request_info(void)
 // hooks and the hard stop read (wire.Event).
 static void deadline(void)
 {
-	zval *at = field(Z_ARRVAL_P(ev), "deadline");
+	zval *at = cairo_event_field(Z_ARRVAL_P(ev), "deadline");
 	if (at != NULL && Z_TYPE_P(at) == IS_LONG && Z_LVAL_P(at) > 0) {
 		cairo_stack_set_deadline(Z_LVAL_P(at));
 	}
@@ -105,7 +89,7 @@ static void begin(int64_t id, const char *event, size_t len)
 		val_drop(ev);
 		return;
 	}
-	zval *sc = field(Z_ARRVAL_P(ev), "script");
+	zval *sc = cairo_event_field(Z_ARRVAL_P(ev), "script");
 	script = sc != NULL && Z_TYPE_P(sc) == IS_ARRAY ? Z_ARRVAL_P(sc) : NULL;
 	if (script == NULL) {
 		val_drop(ev);
@@ -113,112 +97,6 @@ static void begin(int64_t id, const char *event, size_t len)
 	}
 	request_info();
 	deadline();
-}
-
-static void put(zval *arr, const char *key, const char *val, size_t len)
-{
-	php_register_variable_safe(key, val, len, arr);
-}
-
-// REMOTE_ADDR and REMOTE_PORT from Go's host:port ([v6]:port).
-static void put_remote(zval *arr)
-{
-	size_t n;
-	const char *remote = str(Z_ARRVAL_P(ev), "remote", &n);
-	const char *colon = zend_memrchr(remote, ':', n);
-	if (colon == NULL) {
-		put(arr, "REMOTE_ADDR", remote, n);
-		put(arr, "REMOTE_PORT", "", 0);
-		return;
-	}
-	size_t hl = (size_t)(colon - remote);
-	if (hl >= 2 && remote[0] == '[' && remote[hl - 1] == ']') {
-		put(arr, "REMOTE_ADDR", remote + 1, hl - 2);
-	} else {
-		put(arr, "REMOTE_ADDR", remote, hl);
-	}
-	put(arr, "REMOTE_PORT", colon + 1, n - hl - 1);
-}
-
-// How much of a Host header is the host: all before its port. An IPv6
-// address is in brackets, which it keeps, and its colons are no port's.
-static size_t host_name(const char *host, size_t n)
-{
-	const char *end = n > 0 && host[0] == '[' ? memchr(host, ']', n) : NULL;
-	if (end != NULL) {
-		return (size_t)(end - host) + 1;
-	}
-	const char *colon = memchr(host, ':', n);
-	return colon != NULL ? (size_t)(colon - host) : n;
-}
-
-// One request header as CGI names it: HTTP_X_Y, or CONTENT_TYPE and
-// CONTENT_LENGTH as they are, with its values joined by ", ".
-static void put_header(zval *arr, zend_string *name, HashTable *values)
-{
-	char key[256];
-	bool plain = zend_string_equals_literal_ci(name, "Content-Type") || zend_string_equals_literal_ci(name, "Content-Length");
-	size_t off = plain ? 0 : 5;
-	if (ZSTR_LEN(name) + off >= sizeof(key)) {
-		return;   // Go's header limit lets no such name through
-	}
-	memcpy(key, "HTTP_", off);
-	for (size_t i = 0; i < ZSTR_LEN(name); i++) {
-		char c = ZSTR_VAL(name)[i];
-		key[off + i] = c == '-' ? '_' : (char)toupper((unsigned char)c);
-	}
-	key[off + ZSTR_LEN(name)] = '\0';
-	OWN_TEXT(val);
-	bool more = false;
-	zval *item;
-	EACH_VAL(values, item) {
-		if (Z_TYPE_P(item) == IS_STRING) {
-			if (more) {
-				smart_str_appendl(text_of(&val), ", ", 2);
-			}
-			smart_str_appendl(text_of(&val), Z_STRVAL_P(item), Z_STRLEN_P(item));
-			more = true;
-		}
-	}
-	put(arr, key, text_span(&val));
-}
-
-static void put_headers(zval *arr)
-{
-	zval *hs = field(Z_ARRVAL_P(ev), "headers");
-	if (hs == NULL || Z_TYPE_P(hs) != IS_ARRAY) {
-		return;
-	}
-	zend_ulong idx;
-	zend_string *name;
-	zval *values;
-	EACH_KEY_VAL(Z_ARRVAL_P(hs), idx, name, values) {
-		if (Z_TYPE_P(values) != IS_ARRAY) {
-			continue;
-		}
-		if (name != NULL) {
-			put_header(arr, name, Z_ARRVAL_P(values));
-			continue;
-		}
-		// PHP keeps a name that is a whole number as an integer key: the
-		// header is named by the number, with its sign.
-		OWN_STR(number);
-		str_new(&number, zend_long_to_str, (zend_long)idx);
-		put_header(arr, str_of(&number), Z_ARRVAL_P(values));
-	}
-}
-
-// key is a, then sep and b when there is a b.
-static void put_joined(zval *arr, const char *key, const char *a, size_t an, const char *sep, const char *b, size_t bn)
-{
-	OWN_TEXT(s);
-	smart_str_appendl(text_of(&s), a, an);
-	if (bn > 0) {
-		smart_str_appends(text_of(&s), sep);
-		smart_str_appendl(text_of(&s), b, bn);
-	}
-	smart_str_0(text_of(&s));
-	put(arr, key, text_span(&s));
 }
 
 // $_SERVER with the keys a classic script had before (Superglobals::build()
@@ -229,46 +107,22 @@ static void server_vars(zval *arr)
 	if (Z_TYPE_P(ev) != IS_ARRAY) {
 		return;   // begin() refused the event
 	}
-	HashTable *e = Z_ARRVAL_P(ev);
-	size_t n, pn, qn, nn, pin;
-	const char *path = str(e, "path", &pn), *query = str(e, "query", &qn);
-	const char *name = str(script, "name", &nn), *info = str(script, "path_info", &pin);
-	const char *v = str(e, "method", &n);
-	put(arr, "REQUEST_METHOD", v, n);
-	// As the client wrote it, which Go sends when it is not the decoded
-	// path: a script prints REQUEST_URI, and decodes it once itself.
-	size_t rn;
-	const char *raw = str(e, "raw_path", &rn);
-	put_joined(arr, "REQUEST_URI", rn > 0 ? raw : path, rn > 0 ? rn : pn, "?", query, qn);
-	put(arr, "SCRIPT_NAME", name, nn);
-	if (pin > 0) {
-		put(arr, "PATH_INFO", info, pin);
-	}
-	put(arr, "QUERY_STRING", query, qn);
-	v = str(e, "proto", &n);
-	put(arr, "SERVER_PROTOCOL", v, n);
-	zval *tls = field(e, "tls");
-	bool https = tls != NULL && Z_TYPE_P(tls) == IS_TRUE;
-	if (https) {
-		put(arr, "HTTPS", "on", 2);   // nginx sends none for a plain request, and PHP-FPM has none
-	}
-	put_remote(arr);
-	v = str(e, "host", &n);
-	put(arr, "SERVER_NAME", v, host_name(v, n));
-	if (n > 0) {
-		put(arr, "HTTP_HOST", v, n);   // Go keeps the Host header apart from the others
-	}
-	put_headers(arr);
-	v = str(script, "file", &n);
-	put(arr, "SCRIPT_FILENAME", v, n);
-	put_joined(arr, "PHP_SELF", name, nn, "", info, pin);
-	v = str(script, "root", &n);
-	put(arr, "DOCUMENT_ROOT", v, n);
-	v = str(script, "port", &n);
-	put(arr, "SERVER_PORT", v, n);
-	put(arr, "SERVER_SOFTWARE", "Cairo", 5);
-	put(arr, "GATEWAY_INTERFACE", "CGI/1.1", 7);
-	put(arr, "REQUEST_SCHEME", https ? "https" : "http", https ? 5 : 4);
+	HashTable *event = Z_ARRVAL_P(ev);
+	size_t n, nn, pin;
+	const char *name = cairo_event_str(script, "name", &nn), *info = cairo_event_str(script, "path_info", &pin);
+	cairo_server_vars_line(arr, event, name, nn, pin > 0 ? info : NULL, pin);
+	bool https = cairo_server_vars_tls(arr, event);
+	cairo_server_vars_peer(arr, event);
+	const char *v = cairo_event_str(script, "file", &n);
+	cairo_server_var(arr, "SCRIPT_FILENAME", v, n);
+	cairo_server_var_joined(arr, "PHP_SELF", name, nn, "", info, pin);
+	v = cairo_event_str(script, "root", &n);
+	cairo_server_var(arr, "DOCUMENT_ROOT", v, n);
+	v = cairo_event_str(script, "port", &n);
+	cairo_server_var(arr, "SERVER_PORT", v, n);
+	cairo_server_var(arr, "SERVER_SOFTWARE", "Cairo", 5);
+	cairo_server_var(arr, "GATEWAY_INTERFACE", "CGI/1.1", 7);
+	cairo_server_var(arr, "REQUEST_SCHEME", https ? "https" : "http", https ? 5 : 4);
 }
 
 static char *read_cookies(void)
@@ -279,7 +133,7 @@ static char *read_cookies(void)
 static size_t read_post(char *buf, size_t len)
 {
 	size_t n;
-	const char *body = Z_TYPE_P(ev) == IS_ARRAY ? str(Z_ARRVAL_P(ev), "body", &n) : "";
+	const char *body = Z_TYPE_P(ev) == IS_ARRAY ? cairo_event_str(Z_ARRVAL_P(ev), "body", &n) : "";
 	if (Z_TYPE_P(ev) != IS_ARRAY || posted >= n) {
 		return 0;
 	}
@@ -326,7 +180,7 @@ static void serve(void)
 		return;
 	}
 	size_t n;
-	const char *file = str(script, "file", &n);
+	const char *file = cairo_event_str(script, "file", &n);
 	// As Cairo's classic answer has it: not the header that PHP adds at
 	// start, and the script's output in a buffer, so that header() works
 	// after echo. The cookie of a session that session.auto_start began is
@@ -417,13 +271,13 @@ static PHP_FUNCTION(cairo_plain_call)
 	}
 	array_init(return_value);
 	add_assoc_long(return_value, "id", call);
-	zval *v = field(Z_ARRVAL_P(ev), "deadline");
+	zval *v = cairo_event_field(Z_ARRVAL_P(ev), "deadline");
 	if (v != NULL && Z_TYPE_P(v) == IS_LONG) {
 		add_assoc_long(return_value, "deadline", Z_LVAL_P(v));
 	} else {
 		add_assoc_null(return_value, "deadline");
 	}
-	v = field(Z_ARRVAL_P(ev), "values");
+	v = cairo_event_field(Z_ARRVAL_P(ev), "values");
 	if (v != NULL && Z_TYPE_P(v) == IS_ARRAY) {
 		arr_put_shared(return_value, "values", v);
 	} else {

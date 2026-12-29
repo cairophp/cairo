@@ -63,55 +63,12 @@ namespace Cairo\Internal {
             if (self::$filled !== null && self::$filled[0] === (int) ($event['id'] ?? 0)) {
                 return self::$filled[1];
             }
-            $headers = $event['headers'] ?? [];
             parse_str((string) ($event['query'] ?? ''), $get);
-            $cookies = [];
-            $server = [
-                'REQUEST_METHOD' => $event['method'],
-                // The path as the client wrote it, as under every PHP server:
-                // an app prints it, and decodes it once itself.
-                'REQUEST_URI' => ($event['raw_path'] ?? $event['path']) . (($event['query'] ?? '') !== '' ? '?' . $event['query'] : ''),
-                'SCRIPT_NAME' => '',
-                'PATH_INFO' => $event['path'],
-                'QUERY_STRING' => (string) ($event['query'] ?? ''),
-                'SERVER_PROTOCOL' => (string) ($event['proto'] ?? 'HTTP/1.1'),
-                'REQUEST_TIME_FLOAT' => microtime(true),
-                'REQUEST_TIME' => time(),
-            ];
-            // Not there for plain HTTP, as under PHP-FPM: isset() is how much
-            // code asks for it.
-            if (!empty($event['tls'])) {
-                $server['HTTPS'] = 'on';
-            }
-            // A server on a Unix socket has no port of its own.
-            $server['SERVER_PORT'] = (string) ($event['port'] ?? (!empty($event['tls']) ? 443 : 80));
-            [$host, $port] = self::split((string) ($event['remote'] ?? ''));
-            $server['REMOTE_ADDR'] = $host;
-            $server['REMOTE_PORT'] = $port;
-            $server['SERVER_NAME'] = self::hostName((string) ($event['host'] ?? ''));
-            // Go keeps the Host header apart from the others.
-            if (($event['host'] ?? '') !== '') {
-                $server['HTTP_HOST'] = (string) $event['host'];
-            }
-            // Go lets through only the names that are letters, digits and "-",
-            // so no two of them make one key here.
-            foreach ($headers as $name => $values) {
-                $key = strtoupper(str_replace('-', '_', (string) $name));
-                // Cookie headers are joined as one header's cookies are.
-                $value = implode($key === 'COOKIE' ? '; ' : ', ', (array) $values);
-                if ($key === 'CONTENT_TYPE' || $key === 'CONTENT_LENGTH') {
-                    $server[$key] = $value;
-                } else {
-                    $server['HTTP_' . $key] = $value;
-                }
-                if ($key === 'COOKIE') {
-                    $cookies = \cairo_cookies($value);   // by PHP's own rules
-                }
-            }
+            $server = \cairo_server_vars($event);
             return [
                 'get' => $get,
                 'post' => Form::fields($event),
-                'cookies' => $cookies,
+                'cookies' => isset($server['HTTP_COOKIE']) ? \cairo_cookies($server['HTTP_COOKIE']) : [],   // by PHP's own rules
                 'server' => $server + self::authorization($server['HTTP_AUTHORIZATION'] ?? ''),
                 'files' => Form::superglobal($event['files'] ?? []),
             ];
@@ -129,25 +86,6 @@ namespace Cairo\Internal {
                 return count($pair) === 2 ? ['PHP_AUTH_USER' => $pair[0], 'PHP_AUTH_PW' => $pair[1]] : [];
             }
             return strncasecmp($header, 'Digest ', 7) === 0 ? ['PHP_AUTH_DIGEST' => substr($header, 7)] : [];
-        }
-
-        /** A Host header without its port. An IPv6 address keeps its brackets. */
-        private static function hostName(string $host): string
-        {
-            if ($host !== '' && $host[0] === '[' && ($end = strpos($host, ']')) !== false) {
-                return substr($host, 0, $end + 1);
-            }
-            return explode(':', $host)[0];
-        }
-
-        /** @return array{string, string} */
-        private static function split(string $addr): array
-        {
-            $i = strrpos($addr, ':');
-            if ($i === false) {
-                return [$addr, ''];
-            }
-            return [trim(substr($addr, 0, $i), '[]'), substr($addr, $i + 1)];
         }
     }
 }

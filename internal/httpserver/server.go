@@ -24,10 +24,9 @@ import (
 
 // Dispatcher sends a call to PHP and returns PHP's answer: its status and
 // headers (decodeAnswer) and the response body. A large body is lent, not
-// copied: release is then not nil, and frees it. Nothing of the body may be
-// read after that (response.free, response.own).
+// copied: lent is then not nil (response.keep, response.free, response.own).
 type Dispatcher interface {
-	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, release func(), err error)
+	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, lent wire.Lent, err error)
 }
 
 var paramRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}`)
@@ -76,6 +75,9 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	s := &Server{srv: srv, log: log, intake: in}
 	if s.ln, err = net.Listen("tcp", decl.Listen); err != nil {
 		return nil, err
+	}
+	if decl.TLS == nil {
+		s.ln, srv.ConnContext = lentListener{s.ln}, withLentConn
 	}
 	if decl.RedirectHTTP != "" {
 		if s.redirect, err = newRedirect(decl.RedirectHTTP, s.ln.Addr(), secure, srv.ErrorLog); err != nil {
@@ -408,7 +410,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 			// PHP has answered: what the request held is free for the next
 			// one, however long this client takes to read its answer.
 			ev.release()
-			if st := ev.end(); st != nil {
+			if st := ev.end(&resp); st != nil {
 				resp.free()
 				st.finish(err != nil || resp.status >= http.StatusInternalServerError)
 				return
@@ -504,28 +506,36 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 	ev.script, _ = req.Context().Value(scriptKey{}).(*script)
 }
 
-// response is PHP's answer to one request. With release, its body is lent
-// (Dispatcher): the request frees it when it has written it, and what
-// outlives the request takes a copy first.
+// response is PHP's answer to one request. With lent, its body is not its
+// own (Dispatcher): the request gives it back when it has written it, what
+// may wait for the client keeps it first, and what outlives the request
+// takes a copy.
 type response struct {
-	status  int
-	header  http.Header
-	body    []byte
-	release func()
-	packed  *packed // the body compressed, for a response that is kept (compress_cache.go)
+	status int
+	header http.Header
+	body   []byte
+	lent   wire.Lent
+	packed *packed // the body compressed, for a response that is kept (compress_cache.go)
 }
 
 // free ends the use of a lent body.
 func (r *response) free() {
-	if r.release != nil {
-		r.release()
-		r.body, r.release = nil, nil
+	if r.lent != nil {
+		r.lent.Release()
+		r.body, r.lent = nil, nil
+	}
+}
+
+// keep has the body in memory that can be held while a client is waited for.
+func (r *response) keep() {
+	if r.lent != nil {
+		r.body = r.lent.Keep(0)
 	}
 }
 
 // own makes the body the response's own, so that it can be kept.
 func (r *response) own() {
-	if r.release != nil {
+	if r.lent != nil {
 		body := bytes.Clone(r.body)
 		r.free()
 		r.body = body
@@ -537,28 +547,40 @@ var errBadResponse = errors.New("bad php response")
 // callPHP returns a value, not a pointer: uncached routes then allocate
 // nothing for it.
 func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
-	raw, body, release, err := php.DispatchLent(ctx, ev)
+	raw, body, lent, err := php.DispatchLent(ctx, ev)
 	if err != nil {
 		return response{}, err
 	}
 	status, header, err := decodeAnswer(raw)
 	if err != nil {
-		if release != nil {
-			release()
+		if lent != nil {
+			lent.Release()
 		}
 		return response{}, fmt.Errorf("%w: %w", errBadResponse, err)
 	}
 	if status == 0 {
 		status = http.StatusOK
 	}
-	return response{status: status, header: header, body: body, release: release}, nil
+	return response{status: status, header: header, body: body, lent: lent}, nil
 }
 
 // write sends the response. Its header may be the cache's, so the map is
 // never handed over; a value slice is, because decodeAnswer left it no room
-// to be appended to in place.
-func (r *response) write(w http.ResponseWriter, pace time.Duration) {
+// to be appended to in place. req is nil where w does not write the body to
+// the request's connection as it is.
+func (r *response) write(w http.ResponseWriter, req *http.Request, pace time.Duration) {
 	r.head(w.Header())
+	var conn *lentConn
+	if req != nil && r.lent != nil && len(r.body) >= lentMin {
+		conn = lentConnOf(req)
+	}
+	if conn != nil {
+		conn.lend(r, pace)
+		defer conn.settle()
+		pace = 0 // conn's
+	} else {
+		r.keep()
+	}
 	w.WriteHeader(r.status)
 	_, _ = writePaced(w, w, r.body, pace)
 }

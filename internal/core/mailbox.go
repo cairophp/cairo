@@ -119,9 +119,17 @@ func (t *thread) push(kind int, id int64, data []byte) error {
 }
 
 // pushCall is push for the event that begins call id, which is data and then
-// tail: both are copied into the one message.
-func (t *thread) pushCall(id int64, data, tail []byte) error {
+// tail: both are copied into the one message, but for a tail that is pinned,
+// which the thread copies out of its place when it takes the event.
+func (t *thread) pushCall(id int64, data, tail []byte, pinned bool) error {
 	if t.gone {
+		return nil
+	}
+	if pinned {
+		if C.cairo_inbox_lend(C.int(t.id), C.int64_t(id), (*C.char)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)),
+			(*C.char)(unsafe.Pointer(unsafe.SliceData(tail))), C.size_t(len(tail))) != 0 {
+			return errNoMemory
+		}
 		return nil
 	}
 	if C.cairo_inbox_call(C.int(t.id), C.int64_t(id), (*C.char)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)),

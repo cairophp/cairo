@@ -22,17 +22,14 @@ type lendingPHP struct {
 
 const lentText = "the body PHP answered with"
 
-func (p *lendingPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(), error) {
+func (p *lendingPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, wire.Lent, error) {
 	body := []byte(lentText)
 	p.lent.Add(1)
 	meta := p.meta
 	if meta == nil {
 		meta = wire.AppendHeader(wire.AppendInt(nil, 200), nil)
 	}
-	return meta, body, func() {
-		p.released.Add(1)
-		copy(body, strings.Repeat("!", len(body)))
-	}, nil
+	return meta, body, &loan{body, func() { p.released.Add(1) }}, nil
 }
 
 func (p *lendingPHP) check(t *testing.T) {

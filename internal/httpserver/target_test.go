@@ -19,7 +19,7 @@ type seenPHP struct {
 	event []byte
 }
 
-func (p *seenPHP) DispatchLent(ctx context.Context, ev wire.Event) ([]byte, []byte, func(), error) {
+func (p *seenPHP) DispatchLent(ctx context.Context, ev wire.Event) ([]byte, []byte, wire.Lent, error) {
 	p.event = ev.AppendWire(nil, 1, 0)
 	return p.fakePHP.DispatchLent(ctx, ev)
 }

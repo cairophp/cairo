@@ -122,6 +122,12 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
+// The same with a string of PHP's as the body. A large one is not copied:
+// Go reads the string itself and gives it back (lend.h). The caller keeps
+// its own count of the string, and nobody writes into a string that has two.
+struct _zend_string;
+int cairo_answer_str(int64_t id, const char *meta, size_t n, struct _zend_string *body);
+
 // Call id's PHP is over on the calling thread, with what ran after its
 // answer. In isolated and classic mode the thread is given its next request
 // only now (nothing in fiber mode). A cairo_cserver calls it once the PHP of

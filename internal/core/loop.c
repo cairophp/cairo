@@ -16,6 +16,7 @@
 
 #include "cserve.h"
 #include "extension.h"
+#include "lend.h"
 #include "loop.h"
 #include "fibers.h"
 #include "isolated.h"
@@ -148,6 +149,32 @@ int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n)
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn)
 {
 	return queue_event(tid, CAIRO_EVENT_CALL, id, (piece){data, n}, (piece){tail, tn});
+}
+
+int cairo_inbox_lend(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn)
+{
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (n > INT32_MAX || tn > INT32_MAX || !libc_tailed_new(m, n + sizeof(tail))) {
+		return -1;
+	}
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, kind, CAIRO_EVENT_CALL);
+	libc_tailed_set(m, len, (uint32_t)n);
+	libc_tailed_set(m, blen, (uint32_t)tn);
+	libc_tailed_write(m, data, 0, data, n);
+	libc_tailed_write(m, data, n, (const char *)&tail, sizeof(tail));
+	cairo_inbox_queue(tid, libc_tailed_give(m));
+	return 0;
+}
+
+// Decodes event m, whose body its sender may have kept (cairo_inbox_lend()).
+static int decode_event(const cairo_msg *m, zval *out)
+{
+	const char *tail = NULL;
+	if (m->blen > 0) {
+		memcpy(&tail, m->data + m->len, sizeof(tail));
+	}
+	return cairo_wire_decode_event(m->data, m->len, tail, m->blen, out);
 }
 
 void cairo_inbox_queue(int tid, cairo_msg *m)
@@ -680,6 +707,7 @@ PHP_FUNCTION(cairo_next_event)
 	cairo_mailbox *box = &boxes[tid];
 	int64_t now = mono_ns();
 	int handed = came_back(box, tid, now);
+	cairo_lend_collect();
 	int64_t wait = turn ? cairo_parked_tick(now) : 0;
 	if (turn && EG(active_fiber) == NULL) {
 		int64_t trim = cairo_fibers_trim(now);
@@ -717,7 +745,7 @@ PHP_FUNCTION(cairo_next_event)
 	took(box, tid, m, now);
 	int ok = m->kind == CAIRO_EVENT_JOB || m->kind == CAIRO_EVENT_DONE
 		? cairo_offload_event(tid, m, return_value)
-		: cairo_wire_decode_event(m->data, m->len, return_value);
+		: decode_event(m, return_value);
 	if (ok != SUCCESS) {
 		ok = fail_alone(m, ok, return_value);
 	}

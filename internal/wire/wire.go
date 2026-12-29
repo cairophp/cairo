@@ -69,12 +69,27 @@ type Event interface {
 }
 
 // TailEvent is an Event whose last entry is raw bytes that AppendWire leaves
-// out: it ends with AppendTail, and the engine copies Tail's bytes behind
-// what AppendWire appended, straight into the message for the thread. A
-// large body is then copied once, and not into the event's buffer first.
+// out: it ends with AppendTail, and the engine puts Tail's bytes behind what
+// AppendWire appended, straight in the message for the thread, or has the
+// thread read a large body where it is. Nobody writes to those bytes until
+// the request is over.
 type TailEvent interface {
 	Event
 	Tail() []byte
+}
+
+// Lent is the body of an answer in memory that its reader has to give back,
+// for one goroutine at a time. It can be a string of PHP's, which counts
+// against the memory of a PHP thread, and whose thread waits for it before
+// it ends: nobody waits for a client while it is lent.
+type Lent interface {
+	// Keep returns the body from byte from on, in memory that may be held
+	// for as long as a client takes to read it: it is copied if need be.
+	// The body as it was is not read any more.
+	Keep(from int) []byte
+	// Release gives the body back, or what Keep returned. Calling it again
+	// does nothing.
+	Release()
 }
 
 // AppendTail appends the tag and length of n raw bytes that come behind b.

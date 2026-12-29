@@ -37,9 +37,11 @@ const (
 	mostParts = 6
 )
 
-// aloneTests measure what a thread of PHP does with a CPU in milliseconds, so
-// they run once everything else has ended.
-var aloneTests = regexp.MustCompile(`^TestTimeSlice`)
+// aloneTests run once everything else has ended: those that measure what a
+// thread of PHP does with a CPU in milliseconds, and the one that keeps every
+// CPU busy for ten seconds, beside which 50 queries of a second each took
+// three.
+var aloneTests = regexp.MustCompile(`^Test(TimeSlice|LargeBodiesToAndFrom)`)
 
 // partsOf is the tests that this run is for and in how many processes at
 // once they run.

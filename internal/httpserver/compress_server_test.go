@@ -21,7 +21,7 @@ type pagePHP struct {
 	header http.Header
 }
 
-func (p *pagePHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(), error) {
+func (p *pagePHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, wire.Lent, error) {
 	p.calls.Add(1)
 	return wire.AppendHeader(wire.AppendInt(nil, 200), p.header), []byte(page), nil, nil
 }

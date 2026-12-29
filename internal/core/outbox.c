@@ -96,6 +96,12 @@ void cairo_msg_free(cairo_msg *list)
 	}
 }
 
+void cairo_outbox_answer(int tid, cairo_msg *m)
+{
+	cairo_loop_answered(tid);
+	push(m);
+}
+
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn)
 {
 	int tid = cairo_thread_id();
@@ -113,8 +119,7 @@ int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_
 	libc_tailed_set(m, blen, (uint32_t)bn);
 	libc_tailed_write(m, data, 0, meta, n);
 	libc_tailed_write(m, data, n, body, bn);
-	cairo_loop_answered(tid);
-	push(libc_tailed_give(m));
+	cairo_outbox_answer(tid, libc_tailed_give(m));
 	return 0;
 }
 

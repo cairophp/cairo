@@ -105,6 +105,11 @@ int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n);
 // which may be none).
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn);
 
+// The same with a body that is not copied: the thread reads it where it is
+// when it takes the event, so its memory stays as it is until the call is
+// answered, or the thread has ended and its inbox was drained.
+int cairo_inbox_lend(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn);
+
 // The same for a message that its sender made and filled, and gives away
 // here (libc_tailed_give(); the thread frees it).
 void cairo_inbox_queue(int tid, cairo_msg *m);

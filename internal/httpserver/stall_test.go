@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ func serveRoute(t *testing.T, r Route, php Dispatcher, srv served) (addr string,
 		defer func() { done <- struct{}{} }()
 		h.ServeHTTP(w, req)
 	}))
+	ts.Listener = smallBuffers{ts.Listener}
 	startAsNew(ts)
 	t.Cleanup(ts.Close)
 	return ts.Listener.Addr().String(), done
@@ -56,7 +58,12 @@ func startAsNew(ts *httptest.Server) {
 // request sends head on a new connection, of which nothing is read.
 func request(t *testing.T, addr, head string) net.Conn {
 	t.Helper()
-	conn, err := net.Dial("tcp", addr)
+	return requestFrom(t, net.Dialer{}, addr, head)
+}
+
+func requestFrom(t *testing.T, from net.Dialer, addr, head string) net.Conn {
+	t.Helper()
+	conn, err := from.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +143,6 @@ func TestLargeAnswerToAClientThatReads(t *testing.T) {
 	}
 }
 
-// A listener of topics that does not keep up is dropped. Its handler in Go
-// returns then, and the writer of its events must be done with the
-// connection before that: under the race detector this fails otherwise.
 // The time is each write's, not the answer's: a client that reads all the
 // time, but needs longer for the whole of it, gets it all, on a server that
 // compresses (and leaves this answer as it is) and on one that does not.
@@ -150,8 +154,16 @@ func TestLargeAnswerToAClientThatReadsSlowly(t *testing.T) {
 	for name, addr := range map[string]string{"plain": plain, "compressing": compressing} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			conn := request(t, addr, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-			_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+			// As over a network, and from the start: a window that closes under
+			// segments of 64 KiB opens again only at one of TCP's probes, which
+			// can come later than the stall.
+			from := net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+				return raw.Control(func(fd uintptr) {
+					_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_MAXSEG, 1400)
+					_ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 32<<10)
+				})
+			}}
+			conn := requestFrom(t, from, addr, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 			got, piece := 0, make([]byte, 32<<10)
 			for {
 				time.Sleep(testStall / 10)
@@ -167,6 +179,9 @@ func TestLargeAnswerToAClientThatReadsSlowly(t *testing.T) {
 	}
 }
 
+// A listener of topics that does not keep up is dropped. Its handler in Go
+// returns then, and the writer of its events must be done with the
+// connection before that: under the race detector this fails otherwise.
 func TestTopicsListenerThatDoesNotRead(t *testing.T) {
 	const topic = "t.stalled"
 	answer := make(chan *topicsAnswer, 1)

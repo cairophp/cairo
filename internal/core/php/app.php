@@ -406,9 +406,11 @@ namespace Cairo {
          * right at (Hook::LOADED). With $perConnection: sockets, ftp, ldap,
          * gearman, http, memcached, mongodb, ssh2, sqlsrv, odbc, amqp and
          * PDO's dblib, odbc, sqlsrv and firebird drivers. Taking turns:
-         * imap, oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg. A
-         * line here gives one of them the level you name, and blocking()
-         * takes it off the list.
+         * imap, oci8, PDO's oci driver, snmp, grpc, smbclient and gnupg.
+         * SQLite, through PDO or sqlite3, is listed for its waits for a
+         * lock, and reads, writes and syncs its file on the thread. A line
+         * here gives one of them the level you name, and blocking() takes
+         * it off the list.
          *
          * @param list<string> $extensions
          * @param int $max fibers of a thread inside at once, 1 to 64; 0: any number

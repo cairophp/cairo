@@ -456,6 +456,20 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A request that waits for an SQLite lock no longer stops the thread.**
+  SQLite waits for another connection's lock by sleeping and looking again,
+  and that sleep held the PHP thread. When the request that had the lock ran
+  on the same thread, it could not go on and give the lock back, so both
+  stood still until SQLite's timeout, a minute with PDO's default, and then
+  one failed with "database is locked". Only the waiting task sleeps now,
+  through PDO and through the `sqlite3` extension, with no line in the app,
+  and a wait ends when its request's deadline does. Reading, writing and
+  syncing the file stays on the thread, so a commit costs what it did.
+  Once connections share a cache (`cache=shared`), SQLite's waits hold the
+  thread as before, also when `nonBlocking()` names SQLite, where such
+  connections could hang the thread for good.
+  `blocking(['pdo:sqlite', 'sqlite3'])` brings the old behaviour back.
+
 - **PHP code can open a server on a Unix socket.**
   `stream_socket_server('unix:///run/app.sock')` failed with "Failed to
   parse address", in a server and in a script, and so did a connect to a

@@ -24,6 +24,8 @@ namespace Cairo\Internal {
         public const PIPES = 8;
         /** One fiber of a thread at a time on each connection: the object a call is made on, or the connection it belongs to. */
         public const EACH = 16;
+        /** Only the library's sleeps: its other calls are the disk's, and stay on the thread. */
+        public const SLEEPS = 32;
 
         /**
          * Reviewed: these functions keep no lock and nothing of the thread
@@ -72,8 +74,12 @@ namespace Cairo\Internal {
          * on one they share, the objects that share a connection being
          * tied to it (nonblock_roots.c). The others keep something for the
          * whole thread, or failed with many connecting at once, and take
-         * turns, which was right for every one of them. Not SQLite or dba:
-         * a listed sync is a Go operation, and no level made them faster.
+         * turns, which was right for every one of them. SQLite is
+         * here for its sleeps, which are its wait for a lock: a fiber that
+         * holds one and waits could not run to give it back while another
+         * slept on the thread. Its syncs stay on the thread, because a
+         * listed one is a Go operation and made a commit take half as long
+         * again. Not dba: no level made it faster.
          * redis (phpredis) is here for its gate alone: its waits are those
          * of PHP's streams, which suspend the fiber listed or not, so a
          * client that fibers share was read by one while another had sent
@@ -87,6 +93,7 @@ namespace Cairo\Internal {
             'pdo:sqlsrv' => self::EACH, 'pdo:firebird' => self::EACH,
             'memcached' => self::EACH, 'mongodb' => self::EACH, 'redis' => self::EACH, 'ssh2' => self::EACH,
             'sqlsrv' => self::EACH, 'odbc' => self::EACH, 'amqp' => self::EACH,
+            'pdo:sqlite' => self::EACH | self::SLEEPS, 'sqlite3' => self::EACH | self::SLEEPS,
             'imap' => self::TURNS, 'pdo:oci' => self::TURNS, 'oci8' => self::TURNS, 'snmp' => self::TURNS,
             'grpc' => self::TURNS, 'smbclient' => self::TURNS, 'gnupg' => self::TURNS,
         ];

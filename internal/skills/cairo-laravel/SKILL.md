@@ -142,8 +142,10 @@ if (!self::$loaded) {                 // the request's own
 Ask PHP instead (`require_once`, `function_exists()`, `defined()`), or name
 a path that runs it in `warm`. The same in boot is fine: boot runs once.
 
-**Output.** `echo`, `print_r()`, `dd()` and `dump()` write to the server's
-output, not the client: return a response (`response()->json()`, a view).
+**Output.** `echo`, `print_r()` and `dump()` write to the server's output,
+not the client: return a response (`response()->json()`, a view). `dd()`
+shows its page in the browser from Cairo {{version}} on; before, it ended
+the PHP thread.
 
 ### Connection pools
 
@@ -376,7 +378,7 @@ Either way:
 1. Which package serves the app (`composer.json`) and which mode?
 2. Nothing per request into a function `static`, a global, `ini_set()`,
    `setlocale()` or the time zone.
-3. No `echo`/`dd()` as the answer; return a response.
+3. No `echo`/`dump()` as the answer; return a response.
 4. Code that `require`s or declares in a request uses `require_once` /
    `function_exists()`.
 5. Long CPU work goes to a queue or `Cairo\offload()`; waits are fine.

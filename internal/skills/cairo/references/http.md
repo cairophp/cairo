@@ -203,9 +203,9 @@ $http->get('/events', fn (Request $req): Response => Response::events(function (
 - `->streamBody()` gives the handler the body as it arrives
   (`$req->read()` returns pieces, `null` at the end); `body()` is then
   empty and `post_max_size` does not apply.
-- In isolated mode `echo` + `flush()` streams; `fastcgi_finish_request()`
-  ends the answer and code runs on. In fiber mode, work after the answer
-  goes in `Context::defer()`.
+- `echo` + `flush()` streams, in every mode (fiber mode from {{version}});
+  `fastcgi_finish_request()` ends the answer and code runs on. Work after
+  the answer also goes in `Context::defer()`.
 
 ## WebSockets and topics
 

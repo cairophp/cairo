@@ -75,7 +75,9 @@ $s->get('/', function (): Response {
         return Response::text('refused: ' . strtok($e->getMessage(), ':'));
     }
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
-    return Response::text(session_id() . ' ' . $_SESSION['visits']);
+    $answer = session_id() . ' ' . $_SESSION['visits'];
+    session_write_close();   // Kept has no lock, and the visitor's next request may be on another thread
+    return Response::text($answer);
 });
 $s->get('/limit', fn (): Response => Response::text(var_export(@set_time_limit(5), true)));
 $s->serve();

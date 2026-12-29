@@ -1086,6 +1086,10 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 void cairo_shutdown(void)
 {
 	php_request_shutdown(NULL);
+	// A program's thread has a slot as a request thread has: whoever
+	// interrupts it must find nothing once its globals are freed below.
+	cairo_request_ended();
+	cairo_interrupt_unregister();
 	php_module_shutdown();
 	sapi_shutdown();
 #ifdef ZTS

@@ -383,6 +383,7 @@ func serve(args []string) error {
 	if err := engine.Shutdown(ctx); err != nil {
 		log.Warn("php shutdown", "err", err)
 	}
+	removeUploads(servers)
 	// The last spans get a few seconds: a collector that is down must not
 	// hold the process for the rest of the grace time.
 	flush, cancelFlush := context.WithTimeout(ctx, 5*time.Second)

@@ -217,6 +217,10 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 				r.free()
 			} else {
 				c.thread.box.gone.Add(1)
+				if kept, ok := ev.(wire.KeptEvent); ok {
+					slot, done := release, kept.Keep()
+					release = func() { slot(); done() }
+				}
 				go e.abandon(ctx, r, release)
 			}
 			if p != nil {

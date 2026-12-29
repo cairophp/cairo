@@ -1021,6 +1021,13 @@ change the PHP API; patch versions do not.
   while its script ran, the next request on that PHP thread was not served
   as the others are, and a form with files in it reached its script with
   empty `$_POST` and `$_FILES`.
+- **An upload stays for code that runs on after its client left.** The files
+  of a form were removed as soon as the client left or the deadline passed,
+  also under code that went on: one that computes, or that runs under
+  `withoutCancel()`, as every request of the Laravel runtime does. An
+  `UploadedFile` then read as empty and could not be moved. They are removed
+  once PHP is done with the request, as under PHP-FPM, also on a server that
+  stops meanwhile.
 - **A reload leaves no PHP thread behind.** In the same two kinds of app, a
   script that waited through Cairo (`Cairo\sleep()`, a task, a channel) while
   the code was reloaded kept its replaced thread, with the app's memory, for

@@ -130,6 +130,30 @@ namespace Cairo {
         {
         }
 
+        /** @internal What timeSlice() set, in seconds. */
+        public function slice(): float
+        {
+        }
+
+        /**
+         * The limits of what the PHP threads share by a name
+         * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's
+         * memory_limit, so it is bounded, and a call that would pass a
+         * limit throws: $names of each kind (1,024 unless set, 65,536 at
+         * most; \OverflowException), $value bytes for one value with its
+         * key (1 MiB unless set, 1 KiB to 1 GiB; \LengthException) and
+         * $memory bytes for all values together (64 MiB unless set, 1 MiB
+         * at least; \OverflowException). A size is bytes, or a string
+         * such as '256M'. Call it before the first value is shared: the
+         * limits are the process's, set once, and a reload that names
+         * others is another declaration.
+         *
+         *     $app->sharedLimits(memory: '256M');
+         */
+        public function sharedLimits(?int $names = null, int|string|null $value = null, int|string|null $memory = null): static
+        {
+        }
+
         /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */
         public function recycleLimits(): array
         {
@@ -156,6 +180,16 @@ namespace Cairo {
          * it up, for server.php to add its services.
          */
         public function grpc(?string $listen = null): Grpc\Server
+        {
+        }
+
+        /** @internal a server that a program made itself (Internal\Main) */
+        public function adopt(string $kind, Http\Server|Grpc\Server $server): void
+        {
+        }
+
+        /** @internal the place of $server among the App's servers of its kind */
+        public function indexOf(string $kind, object $server): int
         {
         }
     }
@@ -275,6 +309,32 @@ namespace Cairo {
          * @param list<string> $ignore "Class::$property"
          */
         public function detectLeaks(bool $on = true, array $ignore = []): static
+        {
+        }
+
+        /**
+         * Development aid: watch the properties that the tasks of a thread
+         * share, static ones and those of an object that more than one task
+         * uses, and log the ones that they race for, with the three lines of
+         * code that make the race:
+         *
+         *     level=WARN msg="race (stale write)" property=App\Stock::$left read=/app/Cart.php:44 changed=/app/Cart.php:46 written=/app/Cart.php:46
+         *
+         * A stale write is a value made of one that another task changed
+         * meanwhile: the other change is lost. The other report is of a value
+         * that one request gave a property, another request changed, and the
+         * first one used. Each property is logged once, and a server that
+         * found one exits with status 66 when it stops, so a test run against
+         * it fails. The properties in $ignore ('App\Stock::$left') are left
+         * out.
+         *
+         * It is for development and tests: PHP's JIT is off with it. `cairo
+         * serve --race`, CAIRO_RACE=on and cairo.yml's diagnostics.detect_races
+         * turn it on without a line of code, and --race=false turns it off.
+         *
+         * @param list<string> $ignore "Class::$property"
+         */
+        public function detectRaces(bool $on = true, array $ignore = []): static
         {
         }
 
@@ -528,6 +588,37 @@ namespace Cairo {
 }
 
 namespace Cairo {
+    /** @internal how Cairo\Context ends from inside its request, which uses this */
+    trait ContextEnd
+    {   // what left a task of go() and ended this context
+
+        /**
+         * @internal A task under this context let $cause out (tasks.php): the
+         * context whose end is the task's ends, the request's own or the one
+         * of withoutCancel() above the task, and each wait under that one
+         * throws Context\TaskFailed. False where it has ended or been answered.
+         */
+        public function fail(\Throwable $cause): bool
+        {
+        }
+
+        /**
+         * @internal Nothing can wake what waits under this context any more
+         * (deadlock.php): the context that fail() ends does so here, and each
+         * wait under it throws Context\Deadlock.
+         */
+        public function deadlocked(): void
+        {
+        }
+
+        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
+        public function errorOf(string $ended): Context\ContextException
+        {
+        }
+    }
+}
+
+namespace Cairo {
     /**
      * What the current fiber runs under: a deadline, a cancellation and
      * values, as Go's context.Context is for a goroutine.
@@ -545,6 +636,7 @@ namespace Cairo {
      */
     final class Context
     {
+        use ContextEnd;
         /** @internal This context or one above it came from withTimeout() and friends. */
         public readonly bool $scoped;
         /** @internal This context or one above it came from withoutCancel(): the end of its request is not its end. */
@@ -696,12 +788,7 @@ namespace Cairo {
         {
         }
 
-        /** @internal The exception of this context, which ended as $ended: what a wait under it throws. */
-        public function errorOf(string $ended): Context\ContextException
-        {
-        }
-
-        /** @internal how the context ended ('canceled', 'deadline_exceeded' or 'task_failed'), or null while it is live */
+        /** @internal how the context ended ('canceled', 'deadline_exceeded', 'task_failed' or 'deadlock'), or null while it is live */
         public function endedAs(): ?string
         {
         }
@@ -807,16 +894,6 @@ namespace Cairo {
          */
         public function cancel(): void
         {
-        }   // what left a task of go() and ended this context
-
-        /**
-         * @internal A task under this context let $cause out (tasks.php): the
-         * context whose end is the task's ends, the request's own or the one
-         * of withoutCancel() above the task, and each wait under that one
-         * throws Context\TaskFailed. False where it has ended or been answered.
-         */
-        public function fail(\Throwable $cause): bool
-        {
         }
 
         /**
@@ -888,11 +965,27 @@ namespace Cairo\Context {
         {
         }
     }
+
+    /**
+     * Every task of the request waited for another one of them (on a
+     * channel, a lock, a WaitGroup, in await()) and no other code had what
+     * they waited for, so nothing could ever wake them: Go's "all goroutines
+     * are asleep - deadlock!". Cairo has logged where each task waited, and
+     * the request's context has ended: this wait and every later one of the
+     * request throws. Uncaught it is a 500.
+     */
+    final class Deadlock extends ContextException
+    {
+        public function __construct()
+        {
+        }
+    }
 }
 
 namespace Cairo {
     /**
-     * A channel between fibers of one PHP thread, as in Go: send() waits
+     * A channel between fibers, as in Go: of one PHP thread when it is made
+     * with new, of every thread when it is asked for by a name (named()). send() waits
      * until a receiver takes the value (or, with a capacity, until there is
      * room), recv() waits for a value. Waiting suspends only the fiber, and
      * also ends when the request's context ends (Context\DeadlineExceeded or
@@ -911,6 +1004,27 @@ namespace Cairo {
     final class Channel implements \IteratorAggregate, \Countable
     {
         public function __construct(private readonly int $capacity = 0)
+        {
+        }
+
+        /**
+         * The channel that every PHP thread of the server shares under
+         * $name: what one thread sends, a fiber of any thread receives,
+         * each value once. The same name is the same channel wherever it
+         * is asked for, and the first to ask decides its capacity (another
+         * capacity for a name that is there is a \LogicException).
+         *
+         * It is a Channel like any other, but for three things. A value
+         * crosses as a copy: a scalar as it is, anything else through
+         * serialize(), so a closure or a resource cannot be sent. It lives
+         * as long as the server's process, with what is buffered in it,
+         * and counts against the limits of App::sharedLimits(). And
+         * select() takes none: receive from it in a task of its own.
+         *
+         * @param string $name 1 to 255 bytes
+         * @param int $capacity 0 to 65536
+         */
+        public static function named(string $name, int $capacity = 0): self
         {
         }
 
@@ -1217,6 +1331,442 @@ namespace Cairo\Sync {
     }
 }
 
+namespace Cairo\Sync {
+    /**
+     * A lock between the tasks of one PHP thread, as Go's sync.Mutex: one
+     * task has it at a time, and lock() waits for it, in the order the
+     * tasks came. Waiting suspends only the fiber, and ends with the
+     * context it waits under (Context\DeadlineExceeded or Context\Canceled
+     * is thrown, and the lock is not taken):
+     * `$ctx->withTimeout(0.2)->run(fn () => $mutex->lock())` gives up
+     * after 0.2 s.
+     *
+     *     $mutex->with(function () use ($cache, $key) {
+     *         $cache[$key] ??= load($key);   // load() waits: no other task loads the key meanwhile
+     *     });
+     *
+     * Tasks take turns only where they wait, so a lock is for a section
+     * that waits (a query, a call) or that a time slice can end.
+     *
+     * A lock is the task's that took it until it is unlocked, by that task
+     * or by any other, as in Go. A request that is stopped at its deadline
+     * runs no `finally`: with() unlocks then too, and a task that ends
+     * with a lock it took has it unlocked for it, with a line in the log.
+     * The same task locking twice waits for itself.
+     *
+     * A mutex made with `new` belongs to the PHP thread that made it: each
+     * thread of a server has its own. One asked for by a name is the same
+     * for every thread (named()). It can be neither cloned nor serialized.
+     *
+     * @method void lock() Take the lock: waits while another task has it.
+     * @method bool tryLock() Take the lock if it is free and nobody waits for it: false otherwise, without waiting.
+     * @method void unlock() Give the lock back; the task that waited longest has it next. Throws \LogicException when it is not locked.
+     * @method mixed with(callable $fn) Call $fn with the lock taken and return what it returns; the lock goes back however $fn ended.
+     */
+    final class Mutex
+    {
+        /**
+         * The mutex that every PHP thread of the server shares under
+         * $name: one task of one thread has it at a time.
+         *
+         *     Mutex::named('rebuild')->with(fn () => rebuildIndex());
+         *
+         * It is a Mutex in every way but three. The thread that locked it
+         * unlocks it: any task of that thread may, and an unlock on
+         * another thread throws \LogicException. What a request still
+         * holds when it is over, by a fatal error too, is unlocked for
+         * it. And the order is strict among the waits of one thread only:
+         * a lock that is unlocked is free for whoever comes first, until
+         * a thread has waited for about a millisecond, which is then the
+         * next to have it.
+         *
+         * A server has at most 1,024 named mutexes unless
+         * App::sharedLimits() names another number (\OverflowException),
+         * under names of 1 to 255 bytes (\LengthException).
+         */
+        public static function named(string $name): self
+        {
+        }
+    }
+
+    /**
+     * A counting semaphore between the tasks of one PHP thread, as Go's
+     * semaphore.Weighted: $permits tasks at a time, for a limit on what
+     * runs together.
+     *
+     *     $limit = new Semaphore(8);
+     *     foreach ($urls as $url) {
+     *         $wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
+     *     }
+     *
+     * acquire() waits in the order the tasks came: one that asks for
+     * several permits is not passed over by those behind it that ask for
+     * fewer. Waiting suspends only the fiber and ends with its context, as
+     * a Mutex's does. Permits are the task's that took them until they are
+     * released, by that task, by one it started, or by any other; a task
+     * that ends with permits has them released for it, with a line in the
+     * log.
+     *
+     * A semaphore made with `new` belongs to the PHP thread that made it.
+     * One asked for by a name is the same for every thread (named()). It
+     * can be neither cloned nor serialized.
+     *
+     * @method void acquire(int $permits = 1) Take $permits: waits until that many are free and nobody waits ahead.
+     * @method bool tryAcquire(int $permits = 1) Take $permits if they are free and nobody waits: false otherwise, without waiting.
+     * @method void release(int $permits = 1) Give $permits back. Throws \LogicException for more than are held.
+     * @method mixed with(callable $fn, int $permits = 1) Call $fn with $permits taken and return what it returns; they go back however $fn ended.
+     * @method int available() How many permits are free now.
+     */
+    final class Semaphore
+    {
+        /** @param int $permits how many tasks hold one at a time, 1 or more */
+        public function __construct(int $permits)
+        {
+        }
+
+        /**
+         * The semaphore that every PHP thread of the server shares under
+         * $name: $permits tasks at a time on all threads together, for a
+         * limit of the whole server.
+         *
+         *     Semaphore::named('exports', 2)->with(fn () => export($id));   // two exports at a time
+         *
+         * The first thread to ask for a name sets its permits, and another
+         * number for it is a \LogicException. Permits are released on the
+         * thread that took them, as a named Mutex is unlocked
+         * (Mutex::named() has the rest).
+         */
+        public static function named(string $name, int $permits): self
+        {
+        }
+    }
+
+    /**
+     * A condition that tasks wait for, as Go's sync.Cond: wait() gives up
+     * the mutex and suspends the fiber until signal() or broadcast() wakes
+     * it, then takes the mutex again. What it waits for is checked in a
+     * loop, with the mutex held:
+     *
+     *     $cond->mutex->with(function () use ($cond, $queue) {
+     *         while ($queue->isEmpty()) {
+     *             $cond->wait();
+     *         }
+     *         return $queue->dequeue();
+     *     });
+     *
+     * A Channel is the simpler tool for handing values over; a Cond is for
+     * a state that several tasks watch.
+     */
+    final class Cond
+    {
+        public function __construct(public readonly Mutex $mutex = new Mutex())
+        {
+        }
+
+        /**
+         * Unlock the mutex, wait for signal() or broadcast(), and lock it
+         * again. When the context ends first, its exception is thrown and
+         * the mutex is NOT held: wait inside `$cond->mutex->with()`, which
+         * unlocks only what is still locked.
+         */
+        public function wait(): void
+        {
+        }
+
+        /** Wake the task that has waited longest, if any waits. */
+        public function signal(): void
+        {
+        }
+
+        /** Wake every task that waits. */
+        public function broadcast(): void
+        {
+        }
+
+        /** @internal a wait is over */
+        public function forget(int $id): void
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * Runs a function once, as Go's sync.Once: the first do() calls its
+     * function, and every do() that comes while it runs waits for it and
+     * calls nothing.
+     *
+     *     $this->warm->do(fn () => $this->table = loadTable());
+     *
+     * As in Go, a function that throws has run: its exception leaves that
+     * do(), and later calls do nothing. Only a function that its request's
+     * deadline stopped has not run, and the next do() calls its own.
+     *
+     * value() is do() for a function whose result is wanted: the first
+     * call computes it, and every call returns it.
+     *
+     *     $rates = $this->rates->value(fn () => fetchRates());
+     *
+     * A Once made with `new` is once for the PHP thread that made it: each
+     * thread of a server has its own. One asked for by a name is once for
+     * the server (named()).
+     */
+    final class Once
+    {
+        public function __construct()
+        {
+        }
+
+        /**
+         * The Once that every PHP thread of the server shares under
+         * $name: its function runs once for the whole server, on the first
+         * thread that comes, and the tasks of every thread wait for it
+         * meanwhile.
+         *
+         *     Once::named('migrate')->do(fn () => migrate());
+         *
+         * What value() returns crosses to the other threads as a copy: a
+         * scalar as it is, anything else through serialize(), so it must
+         * be a value that can be serialized, and it counts against the
+         * limits of shared values (App::sharedLimits()). It lives as long
+         * as the process: a reload of the code keeps it.
+         */
+        public static function named(string $name): self
+        {
+        }
+
+        /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */
+        public function do(callable $fn): void
+        {
+        }
+
+        /**
+         * What $fn returns, computed once: the first value() calls $fn and
+         * keeps its result, and every later one returns that result and
+         * calls nothing; one that comes while $fn runs waits for it.
+         *
+         * A function that throws has NOT run here: its exception leaves
+         * that value(), and the next call tries its own function. After a
+         * do(), value() returns null.
+         */
+        public function value(callable $fn): mixed
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * An integer, a float or a bool that every PHP thread of the server reads
+     * and writes, as Go's atomic.Int64 and atomic.Bool: a counter, a flag, a
+     * number that must not lose an update. The same name is the same value on
+     * every thread, and each call is one step: no other thread's call happens
+     * in the middle of it.
+     *
+     *     $hits = Atomic::named('hits');
+     *     $http->get('/', fn () => Response::text('visit ' . $hits->add(1)));
+     *
+     *     $open = Atomic::named('checkout.open', true);
+     *     if (!$open->load()) { ... }
+     *
+     * What it holds is decided by the value it was first asked for with: an
+     * int (and with none), a float or a bool, and it takes and gives that
+     * type from then on (a float also takes an int).
+     *
+     * It lives as long as the process does: a reload of the code keeps its
+     * value, and a restart begins again. No call waits. A server has at most
+     * 1,024 of them unless App::sharedLimits() names another number
+     * (\OverflowException), under names of 1 to 255 bytes (\LengthException).
+     *
+     * @template T of int|float|bool
+     */
+    final class Atomic
+    {
+        /**
+         * The value called $name. The first thread to ask for a name makes
+         * it, with $initial as its value (0 with none); after that $initial
+         * only says what the caller takes it to hold, and a value of another
+         * type than it holds is a \LogicException.
+         *
+         * @template V of int|float|bool
+         * @param V|null $initial
+         * @return self<V>
+         */
+        public static function named(string $name, int|float|bool|null $initial = null): self
+        {
+        }
+
+        /**
+         * The value now.
+         *
+         * @return T
+         */
+        public function load(): int|float|bool
+        {
+        }
+
+        /**
+         * Set the value.
+         *
+         * @param T $value
+         */
+        public function store(int|float|bool $value): void
+        {
+        }
+
+        /**
+         * Add $delta, which may be negative: the new value. An int past the
+         * largest integer wraps around, as in Go. Not for a bool
+         * (\LogicException).
+         *
+         * @param T $delta
+         * @return T
+         */
+        public function add(int|float $delta): int|float
+        {
+        }
+
+        /**
+         * Set the value: the one before.
+         *
+         * @param T $value
+         * @return T
+         */
+        public function swap(int|float|bool $value): int|float|bool
+        {
+        }
+
+        /**
+         * Set the value to $new if it is $old now: whether it was. A float is
+         * compared as it is stored, bit for bit: 0.0 is not -0.0.
+         *
+         * @param T $old
+         * @param T $new
+         */
+        public function compareAndSwap(int|float|bool $old, int|float|bool $new): bool
+        {
+        }
+    }
+}
+
+namespace Cairo\Sync {
+    /**
+     * A map that every PHP thread of the server reads and writes, as Go's
+     * sync.Map: a cache that one thread fills for all, a registry, what is
+     * known of each user or key. The same name is the same map on every
+     * thread, and each call is one step.
+     *
+     *     $rates = Map::named('rates');
+     *     $rate = $rates->load('EUR') ?? $rates->loadOrStore('EUR', fetchRate('EUR'));
+     *
+     * A value is copied in and copied out: what load() returns is the
+     * caller's own, and changing it changes nothing in the map until it is
+     * stored again. To change a value by what it is now, without losing
+     * another thread's change, use compareAndSwap() in a loop, or an Atomic
+     * for a number. Anything PHP can serialize can be a value (a closure
+     * and a resource cannot); an object comes out as a copy made by
+     * unserialize(), so its class must be loadable on every thread. Two
+     * values are the same, for compareAndSwap() and compareAndDelete(),
+     * when they are of the same type and their copies are the same: 1 is
+     * not 1.0 or '1', and an array is itself only with its keys in the
+     * same order.
+     *
+     * A key is an int or a string, and the same key as it would be in a PHP
+     * array: '5' is 5.
+     *
+     * The map lives as long as the process does, and nothing leaves it by
+     * itself: delete what is no longer needed. It is memory outside PHP's
+     * memory_limit, so it is bounded: a value with its key is at most 1 MiB
+     * (\LengthException), everything the server shares is at most 64 MiB
+     * (\OverflowException), and a server has at most 1,024 maps. Those are
+     * the limits unless the app names others (App::sharedLimits(), or
+     * `shared:` in cairo.yml). No call waits.
+     */
+    final class Map
+    {
+        /** The map called $name: the first thread to ask for a name makes it. */
+        public static function named(string $name): self
+        {
+        }
+
+        // A value crosses as it is when it is null or a scalar, and as
+        // PHP's serialized text in a list otherwise, which no scalar is
+        // (Go keeps the bytes and never reads them). What Go found comes
+        // back as a list of the one value, and null for nothing. Each
+        // method says so itself: a call of a helper for it was a tenth of
+        // a load.
+
+        /** The value of $key, or $default where the map has none. */
+        public function load(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key. */
+        public function store(int|string $key, mixed $value): void
+        {
+        }
+
+        /**
+         * The value of $key if the map has one, and otherwise $value, which
+         * is then stored: of the threads that call this at once for a new
+         * key, one stores and all get its value. $loaded says whether the
+         * value was there.
+         *
+         * @param-out bool $loaded
+         */
+        public function loadOrStore(int|string $key, mixed $value, ?bool &$loaded = null): mixed
+        {
+        }
+
+        /** Take $key out: its value, or $default where the map had none. */
+        public function loadAndDelete(int|string $key, mixed $default = null): mixed
+        {
+        }
+
+        /** Take $key out. */
+        public function delete(int|string $key): void
+        {
+        }
+
+        /** Set the value of $key: the one before, or $default where the map had none. */
+        public function swap(int|string $key, mixed $value, mixed $default = null): mixed
+        {
+        }
+
+        /** Set the value of $key to $new if it is $old now: whether it was. A key with no value is never swapped. */
+        public function compareAndSwap(int|string $key, mixed $old, mixed $new): bool
+        {
+        }
+
+        /** Take $key out if its value is $old now: whether it was. */
+        public function compareAndDelete(int|string $key, mixed $old): bool
+        {
+        }
+
+        /**
+         * Call $each with every key and its value, until it returns false.
+         * It walks a copy of the map taken when the call began, all of it
+         * in this thread's memory: what other threads store meanwhile is
+         * not in it.
+         *
+         * @param callable(int|string, mixed): mixed $each
+         */
+        public function range(callable $each): void
+        {
+        }
+
+        /** Take every key out. */
+        public function clear(): void
+        {
+        }
+
+        /** How many keys the map has. */
+        public function count(): int
+        {
+        }
+    }
+}
+
 namespace Cairo {
     /**
      * A job for offload() that carries its own input: the object is
@@ -1340,10 +1890,36 @@ namespace Cairo\Http {
         use \Cairo\Configured;
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function serve(): void
+        {
+        }
+
+        /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
+        {
+        }
+
+        /**
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':8080', or with no $listen on the address of cairo.yml's first
+         * HTTP server. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
+         */
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
         }
 
@@ -2244,30 +2820,72 @@ namespace Cairo\Grpc {
     {
         use \Cairo\Configured;
 
+        /**
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
+         */
+        public function serve(): void
+        {
+        }
+
+        /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
+        {
+        }
+
         /** Add Go-side middleware: requestId(), accessLog(), timeout(); see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
         }
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':9000', or with no $listen on the address of cairo.yml's first
+         * gRPC server. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
         }
 
-        /** A .proto file defining the services. Go compiles it at startup. */
+        /**
+         * A .proto file, for services that are registered by their names. Go
+         * compiles it at startup. A service with a generated interface needs
+         * none.
+         */
         public function proto(string $file): static
         {
         }
 
         /**
-         * @param string $name fully qualified service name, e.g. 'helloworld.Greeter'
-         * @param object|class-string $handler an object, or a class created once per thread.
-         *        Each RPC method is called as $handler->Method(array $request, Context $ctx): array
+         * Serve a service. With the interface that `cairo gen` wrote, the
+         * class that implements it is enough, and no .proto file is needed at
+         * run time:
+         *
+         *     $grpc->service(Orders::class)->service(new Stock($pool));
+         *
+         * A class that implements two of these interfaces is registered once
+         * for each: service(OrdersInterface::class, Shop::class). Without
+         * generated code, name the .proto file and the service:
+         * proto('orders.proto')->service('orders.Orders', Orders::class). Each
+         * method is then called with, and returns, protojson arrays.
+         *
+         * @param object|string $name the handler alone; or, with $handler, the generated interface of
+         *        its service or the service's full name in the .proto file ('orders.Orders')
+         * @param object|class-string|null $handler an object, or a class that is made once per thread
          */
-        public function service(string $name, object|string $handler): static
+        public function service(object|string $name, object|string|null $handler = null): static
         {
         }
 
@@ -2351,8 +2969,8 @@ namespace Cairo\Grpc {
      * has finished; send() sends one reply. Generated interfaces type it as
      * ServerStream<Request, Reply>.
      *
-     * @template TRequest of array<string, mixed>|object
-     * @template TReply of array<string, mixed>|object
+     * @template TRequest
+     * @template TReply
      * @implements \IteratorAggregate<int, TRequest>
      */
     final class ServerStream implements \IteratorAggregate
@@ -2363,17 +2981,34 @@ namespace Cairo\Grpc {
         }
 
         /** @return TRequest|null */
-        public function recv(): array|object|null
+        public function recv(): mixed
         {
         }
 
         /** @param TReply $message */
-        public function send(array|object $message): void
+        public function send(mixed $message): void
         {
         }
 
         /** @return \Generator<int, TRequest> */
         public function getIterator(): \Generator
+        {
+        }
+    }
+}
+
+namespace Cairo\Grpc {
+    /**
+     * On each interface that `cairo gen` writes for a service: the service's
+     * name and the generated class with its compiled .proto file. A server
+     * finds it when a class that implements the interface is registered
+     * (Cairo\Grpc\Server::service()).
+     */
+    #[\Attribute(\Attribute::TARGET_CLASS)]
+    final class Service
+    {
+        /** @param class-string $proto */
+        public function __construct(public readonly string $name, public readonly string $proto)
         {
         }
     }
@@ -2409,21 +3044,21 @@ namespace Cairo\Grpc {
          * Calls a unary method and returns the reply as a protojson array.
          * A status other than OK throws Cairo\Grpc\ClientException with its code.
          *
-         * @param array<string, mixed>|object $request an array, or a message with toArray()
+         * @param mixed $request an array, or a message with toArray(); for a method whose message is a
+         *        google.protobuf type, what protojson has for that type (a string for a StringValue)
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
-         * @return array<string, mixed>
+         * @return array<string, mixed> the same: only such a method's reply can be something else
          */
-        public function call(string $method, array|object $request, array $options = []): array
+        public function call(string $method, mixed $request, array $options = []): mixed
         {
         }
 
         /**
          * Like call(), with the reply's headers and trailers.
          *
-         * @param array<string, mixed>|object $request
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
          */
-        public function invoke(string $method, array|object $request, array $options = []): Reply
+        public function invoke(string $method, mixed $request, array $options = []): Reply
         {
         }
 
@@ -2441,10 +3076,9 @@ namespace Cairo\Grpc {
          * Starts a server-streaming call with its one request; read the
          * replies with recv() or foreach.
          *
-         * @param array<string, mixed>|object $request
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
          */
-        public function serverStream(string $method, array|object $request, array $options = [], ?string $class = null): ClientStream
+        public function serverStream(string $method, mixed $request, array $options = [], ?string $class = null): ClientStream
         {
         }
     }
@@ -2456,8 +3090,8 @@ namespace Cairo\Grpc {
      * throws Cairo\Grpc\ClientException). Iterating reads the replies. Generated
      * clients type it as ClientStream<Request, Reply>.
      *
-     * @template TRequest of array<string, mixed>|object
-     * @template TReply of array<string, mixed>|object
+     * @template TRequest
+     * @template TReply
      * @implements \IteratorAggregate<int, TReply>
      */
     final class ClientStream implements \IteratorAggregate
@@ -2472,7 +3106,7 @@ namespace Cairo\Grpc {
         }
 
         /** @param TRequest $message */
-        public function send(array|object $message): void
+        public function send(mixed $message): void
         {
         }
 
@@ -2485,7 +3119,7 @@ namespace Cairo\Grpc {
         }
 
         /** @return TReply|null */
-        public function recv(): array|object|null
+        public function recv(): mixed
         {
         }
 
@@ -2494,7 +3128,7 @@ namespace Cairo\Grpc {
          *
          * @return TReply
          */
-        public function closeAndRecv(): array|object
+        public function closeAndRecv(): mixed
         {
         }
 
@@ -2533,11 +3167,11 @@ namespace Cairo\Grpc {
         {
         }
 
-        public static function encode(array|object $message): mixed
+        public static function encode(mixed $message): mixed
         {
         }
 
-        public static function decode(mixed $message, ?string $class): array|object
+        public static function decode(mixed $message, ?string $class): mixed
         {
         }
     }
@@ -2550,7 +3184,7 @@ namespace Cairo\Grpc {
          * @param array<string, list<string>> $trailers
          */
         public function __construct(
-            public readonly array $message,
+            public readonly mixed $message,
             public readonly array $headers,
             public readonly array $trailers,
         )
@@ -2615,6 +3249,7 @@ namespace Cairo\Net {
     /**
      * A stream connection. Reads and writes wait for at most the timeout set
      * with setTimeout() (none by default), and for the request's deadline.
+     * What a read had taken when that timeout ended it is the next read's.
      */
     final class Conn
     {
@@ -2636,12 +3271,15 @@ namespace Cairo\Net {
         {
         }
 
-        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream. */
+        /** Up to $max bytes (16 MiB at most), as soon as any arrive; '' at end of stream (and, at once, for a $max of 0). */
         public function read(int $max = 65536): string
         {
         }
 
-        /** Exactly $length bytes (16 MiB at most); throws NetException (kind "eof") if the peer closes first. */
+        /**
+         * Exactly $length bytes (16 MiB at most), none being there at once;
+         * throws NetException (kind "eof") if the peer closes first.
+         */
         public function readExactly(int $length): string
         {
         }
@@ -2680,7 +3318,7 @@ namespace Cairo\Net {
         {
         }
 
-        /** The next connection; waits at most $timeout seconds (null: no limit). */
+        /** The next connection; waits at most $timeout seconds (null: no limit), whatever other tasks wait here. */
         public function accept(?float $timeout = null): Conn
         {
         }
@@ -2706,6 +3344,10 @@ namespace Cairo\Net {
         {
         }
 
+        /**
+         * Sends one datagram to $address: a host and a port, or the path of a
+         * unix socket. $timeout covers the lookup of a name, too.
+         */
         public function writeTo(string $data, string $address, ?float $timeout = null): int
         {
         }
@@ -2828,12 +3470,12 @@ namespace Cairo {
      *     $pdo = $db->get();                        // this fiber's, until it ends
      *     $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1'));   // only for the callback
      *
-     * Build pools in server.php: every PHP thread runs it, so every thread
-     * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned, or until its request ends: at its
-     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
-     * With $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout).
+     * Make a pool where the servers are made: every PHP thread has a pool of
+     * its own, with its own $max connections. When all connections are in
+     * use, get() suspends the fiber until one is returned, or until its
+     * request ends: at its deadline, or when it is cancelled (a
+     * Cairo\Context\ContextException). With $acquireTimeout the wait also
+     * ends after that many seconds (a PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
@@ -2899,8 +3541,11 @@ namespace Cairo {
 
         /**
          * @internal A connection that was out is gone (PoolEntry's
-         * destructor, for one that nothing gave back): let the longest
-         * waiting fiber open a new one.
+         * destructor, for one that nothing gave back): the longest waiting
+         * fiber opens a new one. The place is handed to it, as a connection
+         * is: counted as free until that fiber runs, it went to whoever
+         * asked first, and the one that had waited the longest waited again,
+         * behind all the others.
          */
         public function lost(): void
         {
@@ -3103,6 +3748,90 @@ namespace Cairo {
 
         /** @return never */
         public function __serialize(): array
+        {
+        }
+    }
+}
+
+namespace Cairo {
+    /**
+     * Run $fn(...$args) when the function that this call is written in
+     * ends: after its return value is known, when an exception leaves it,
+     * and also when its request is stopped at its deadline, where PHP runs
+     * no finally block. The last deferred runs first. The arguments are
+     * taken now, as in Go. What the function's parameters and variables hold
+     * is let go of after that (at the deadline, and in an arrow function, in
+     * PHP's own order: name what $fn needs in it).
+     *
+     *     $lock->lock();
+     *     defer($lock->unlock(...));
+     *
+     *     $file = fopen($path, 'r');
+     *     defer(fclose(...), $file);
+     *
+     * Each function, method, closure and arrow function has its own: what
+     * a closure defers runs when that closure ends, and what a generator
+     * defers when the generator is done or gone. A loop defers once for
+     * each turn, and all of it runs when the function ends, not the turn.
+     *
+     * Every deferred call runs, whatever became of the others. What one
+     * throws leaves the function, with the exception that was on its way
+     * as its previous. It cannot change what the function returns. A call
+     * that has to wait after the request's deadline (a rollback) does so
+     * under Context::withoutCancel().
+     *
+     * In a script outside every function, $fn runs when the script is over,
+     * as with Context::defer(). So it does in a file that is included, also
+     * by a function, whose code is outside every function. Two calls are refused with a LogicException,
+     * because there is no end that $fn could run at: one that is not
+     * written as a call (a closure made of defer(...), the name in a
+     * variable), and one of server.php outside every function.
+     */
+    function defer(callable $fn, mixed ...$args): void
+    {
+    }
+}
+
+namespace Cairo {
+    /**
+     * A signal that the process gets from outside, and what brings it to a
+     * program: notify() has it sent on a channel, as Go's signal.Notify().
+     */
+    enum Signal: int
+    {
+        /** The terminal has closed. */
+        case HUP = 1;
+        /** Ctrl-C. */
+        case INT = 2;
+        case QUIT = 3;
+        /** For the program to give a meaning; for Cairo alone it is a reload. */
+        case USR1 = 10;
+        case USR2 = 12;
+        /** The process is to stop: what Docker, systemd and `cairo admin stop` send. */
+        case TERM = 15;
+        /** The terminal has another size. */
+        case WINCH = 28;
+
+        /**
+         * From now on each of the signals that arrives is sent on $channel,
+         * and does nothing else: a program that takes TERM or INT ends by
+         * itself, once it has shut its servers down.
+         *
+         *     $stop = new Channel(1);
+         *     Signal::notify($stop, Signal::TERM, Signal::INT);
+         *     go(function () use ($stop, $server) {
+         *         $stop->recv();
+         *         $server->shutdown();
+         *     });
+         *     $server->serve();
+         *
+         * Nothing waits for the channel: a signal that finds it full, or
+         * without a buffer and nobody in recv(), is lost, so give it a
+         * place for each signal that must not be. A signal goes to every
+         * channel that it was asked for on. For the program and its tasks,
+         * not for a request's handler.
+         */
+        public static function notify(Channel $channel, self $signal, self ...$more): void
         {
         }
     }

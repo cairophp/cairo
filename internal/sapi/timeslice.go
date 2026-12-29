@@ -6,6 +6,7 @@ package sapi
 import "C"
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -41,36 +42,58 @@ func init() {
 	registerC(&C.cairo_timeslice)
 	registerPHP("timeslice.php")
 	core.RegisterStart(startTimeSlices)
+	core.RegisterOp("slices.program", func(_ context.Context, payload []byte) (any, error) {
+		var declared timeSlices
+		if err := wire.Unmarshal(payload, &declared); err != nil {
+			return nil, err
+		}
+		_, err := declared.watch()
+		return nil, err
+	})
+}
+
+// timeSlices is what the App declares.
+type timeSlices struct {
+	Seconds float64 `json:"seconds"`
 }
 
 func startTimeSlices(e *core.Engine) error {
-	var declared struct {
-		Seconds float64 `json:"seconds"`
-	}
+	var declared timeSlices
 	if err := e.Spec().Section("slices", &declared); err != nil {
 		return err
 	}
+	// One request has the thread in isolated and classic mode, and a
+	// script of `cairo php` declares nothing.
+	if e.Spec().Isolated {
+		return nil
+	}
+	watched, err := declared.watch()
+	if watched {
+		go func() {
+			<-e.Stopping()
+			C.cairo_timeslice_stop()
+		}()
+	}
+	return err
+}
+
+// watch starts the watcher, unless it runs (a program's does before the
+// program serves) or the slices are off, and reports whether it watches.
+func (declared timeSlices) watch() (bool, error) {
 	if declared.Seconds < 0 || declared.Seconds > 60 {
-		return errors.New("timeSlice must be 0, or between 0.001 and 60 seconds")
+		return false, errors.New("timeSlice must be 0, or between 0.001 and 60 seconds")
 	}
 	slice := wire.Seconds(declared.Seconds)
 	if sliceOverride != nil {
 		slice = *sliceOverride
 	}
-	// One request has the thread in isolated and classic mode, and a
-	// script of `cairo php` declares nothing.
-	if slice <= 0 || e.Spec().Isolated {
-		return nil
+	if slice <= 0 {
+		return false, nil
 	}
-	slice = max(slice, minSlice)
-	if C.cairo_timeslice_start(C.int64_t(slice)) != 0 {
-		return errors.New("time slices: no thread for the watcher")
+	if C.cairo_timeslice_start(C.int64_t(max(slice, minSlice))) != 0 {
+		return false, errors.New("time slices: no thread for the watcher")
 	}
-	go func() {
-		<-e.Stopping()
-		C.cairo_timeslice_stop()
-	}()
-	return nil
+	return true, nil
 }
 
 // minSlice is the shortest slice: the watcher's looks are no closer than

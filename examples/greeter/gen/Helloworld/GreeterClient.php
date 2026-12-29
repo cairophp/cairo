@@ -16,15 +16,7 @@ namespace Helloworld;
 final class GreeterClient
 {
     /** The .proto file and its imports, as a base64 FileDescriptorSet. */
-    public const DESCRIPTORS = 'CvMEChBoZWxsb3dvcmxkLnByb3RvEgpoZWxsb3dvcmxkIiIKDEhlbGxvUmVxdWVzdBISCgRuYW1lGAEgASgJUgRuYW1lIkAK'
-        . 'EFNsb3dIZWxsb1JlcXVlc3QSEgoEbmFtZRgBIAEoCVIEbmFtZRIYCgdzZWNvbmRzGAIgASgBUgdzZWNvbmRzIlQKDENvdW50'
-        . 'UmVxdWVzdBISCgRuYW1lGAEgASgJUgRuYW1lEhQKBWNvdW50GAIgASgFUgVjb3VudBIaCghpbnRlcnZhbBgDIAEoAVIIaW50'
-        . 'ZXJ2YWwiRAoKSGVsbG9SZXBseRIYCgdtZXNzYWdlGAEgASgJUgdtZXNzYWdlEhwKCXJlbWFpbmluZxgCIAEoAVIJcmVtYWlu'
-        . 'aW5nMsgCCgdHcmVldGVyEjwKCFNheUhlbGxvEhguaGVsbG93b3JsZC5IZWxsb1JlcXVlc3QaFi5oZWxsb3dvcmxkLkhlbGxv'
-        . 'UmVwbHkSQQoJU2xvd0hlbGxvEhwuaGVsbG93b3JsZC5TbG93SGVsbG9SZXF1ZXN0GhYuaGVsbG93b3JsZC5IZWxsb1JlcGx5'
-        . 'Ej0KB0NvdW50VXASGC5oZWxsb3dvcmxkLkNvdW50UmVxdWVzdBoWLmhlbGxvd29ybGQuSGVsbG9SZXBseTABEj8KCUpvaW5O'
-        . 'YW1lcxIYLmhlbGxvd29ybGQuSGVsbG9SZXF1ZXN0GhYuaGVsbG93b3JsZC5IZWxsb1JlcGx5KAESPAoEQ2hhdBIYLmhlbGxv'
-        . 'd29ybGQuSGVsbG9SZXF1ZXN0GhYuaGVsbG93b3JsZC5IZWxsb1JlcGx5KAEwAWIGcHJvdG8z';
+    public const DESCRIPTORS = GreeterProto::DESCRIPTORS;
 
     private \Cairo\Grpc\Client $client;
 

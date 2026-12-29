@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -77,9 +78,14 @@ type began interface {
 }
 
 // end is the handler saying that it is about to return: nothing begins to
-// write after it. It returns what PHP began, if anything.
-func (ev *event) end() began {
-	ev.mu.Lock()
+// write after it. It returns what PHP began, if anything. A write of PHP's
+// that is under way waits for the client, so r does not hold PHP's memory
+// meanwhile.
+func (ev *event) end(r *response) began {
+	if !ev.mu.TryLock() {
+		r.keep()
+		ev.mu.Lock()
+	}
 	defer ev.mu.Unlock()
 	ev.ended = true
 	return ev.began
@@ -186,6 +192,9 @@ func OpenStream(ctx context.Context, status int, header map[string][]string) (in
 	st := ev.openStream(status, header)
 	ev.began = st
 	streams.Store(st.id, st)
+	if ev.stops.now() { // stopStreams may not have seen it
+		time.AfterFunc(lateStream, func() { st.stopping.Store(true) })
+	}
 	return st.id, nil
 }
 
@@ -195,7 +204,8 @@ func (ev *event) openStream(status int, header map[string][]string) *stream {
 	st.sends = duplex.NewSendQueue(st.write, st.flush)
 	h := ev.w.Header()
 	for k, vs := range header {
-		h[http.CanonicalHeaderKey(k)] = vs
+		k = http.CanonicalHeaderKey(k)
+		h[k] = append(h[k], vs...) // beside what middleware set, as in an answer in one piece
 	}
 	st.extend()
 	ev.w.WriteHeader(status)
@@ -313,13 +323,13 @@ func Hint(ctx context.Context, status int, header map[string][]string) error {
 		return errors.New("the answer has already begun")
 	}
 	h := ev.w.Header()
+	answers := maps.Clone(h)
 	for k, vs := range header {
 		h[http.CanonicalHeaderKey(k)] = vs
 	}
 	ev.w.WriteHeader(status)
-	for k := range header {
-		delete(h, http.CanonicalHeaderKey(k))
-	}
+	clear(h)
+	maps.Copy(h, answers)
 	return nil
 }
 

@@ -122,6 +122,12 @@ int cairo_thread_id(void);
 // one is longer or there is no memory for the copy.
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn);
 
+// The same with a string of PHP's as the body. A large one is not copied:
+// Go reads the string itself and gives it back (lend.h). The caller keeps
+// its own count of the string, and nobody writes into a string that has two.
+struct _zend_string;
+int cairo_answer_str(int64_t id, const char *meta, size_t n, struct _zend_string *body);
+
 // Call id's PHP is over on the calling thread, with what ran after its
 // answer. In isolated and classic mode the thread is given its next request
 // only now (nothing in fiber mode). A cairo_cserver calls it once the PHP of
@@ -226,6 +232,28 @@ int cairo_reserved_pointer(void);
 // that request's, as under PHP-FPM. Everywhere else the PHP request is the
 // thread's, and serves requests for as long as the thread lives.
 bool cairo_request_is_php(void);
+// This is PHP's command line (`cairo php`), and not a server or a program.
+bool cairo_command_line(void);
+// The code that runs is a program's (`cairo run`): its file, a task of it or
+// what runs as it ends, and no request that its thread answers beside it.
+bool cairo_program_runs(void);
+// Either of a script or a program (`cairo run`), whose PHP goes by "cli".
+bool cairo_terminal(void);
+
+// The task whose code runs on the calling PHP thread, a request's own or one
+// that it started, by a number that the thread gives no other task, and the
+// request it runs for (0: none). 0 for code of no task: server.php, a job of
+// offload(), PHP between the fibers.
+uint64_t cairo_running_task(int64_t *request);
+
+// Whether every request of the calling thread has the one value of the
+// static property in slot: not one that is each request's own
+// (Cairo\RequestLocal).
+bool cairo_static_is_shared(const struct _zval_struct *slot);
+
+// Whether the calling thread has worlds: a Cairo\World was made on it, and
+// the statics of the app's classes have a value in each.
+bool cairo_worlds_on(void);
 
 // Throws Cairo\Context\DeadlineExceeded, as the hard stop at the deadline
 // does.

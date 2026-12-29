@@ -26,12 +26,12 @@ namespace Cairo {
      *     $pdo = $db->get();                        // this fiber's, until it ends
      *     $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1'));   // only for the callback
      *
-     * Build pools in server.php: every PHP thread runs it, so every thread
-     * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned, or until its request ends: at its
-     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
-     * With $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout).
+     * Make a pool where the servers are made: every PHP thread has a pool of
+     * its own, with its own $max connections. When all connections are in
+     * use, get() suspends the fiber until one is returned, or until its
+     * request ends: at its deadline, or when it is cancelled (a
+     * Cairo\Context\ContextException). With $acquireTimeout the wait also
+     * ends after that many seconds (a PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as
@@ -43,6 +43,7 @@ namespace Cairo {
      * the first is off by what the system's clock was set by meanwhile, and
      * the second leaves out the time a machine was suspended.
      */
+    #[\Cairo\Internal\Copied(except: ['idle', 'open', 'waiters'])]
     final class Pool
     {
         /** @var list<PoolEntry> */
@@ -171,33 +172,31 @@ namespace Cairo {
 
         private function acquire(): PoolEntry
         {
-            while (true) {
-                $now = $this->ages ? microtime(true) : 0.0;
-                $tick = $this->ages ? hrtime(true) : 0;
-                while (($entry = array_pop($this->idle)) !== null) {
-                    if (!$this->ages || !$this->expired($entry, $now, $tick)) {
-                        $entry->from = $this;
-                        return $entry;
-                    }
-                    $this->open--;
-                }
-                if ($this->open < $this->max) {
-                    // Counted before it is made: a factory that throws, or
-                    // is unwound at the deadline, takes $entry with it.
-                    $this->open++;
-                    $entry = new PoolEntry($this, $now, $tick);
-                    $entry->conn = ($this->factory)();
+            $now = $this->ages ? microtime(true) : 0.0;
+            $tick = $this->ages ? hrtime(true) : 0;
+            while (($entry = array_pop($this->idle)) !== null) {
+                if (!$this->ages || !$this->expired($entry, $now, $tick)) {
+                    $entry->from = $this;
                     return $entry;
                 }
-                if (($entry = $this->wait()) !== null) {
-                    return $entry;
-                }
-                // A connection was dropped while this fiber waited: open one.
+                $this->open--;
             }
+            if ($this->open < $this->max) {
+                $this->open++;
+                $entry = new PoolEntry($this, $now, $tick);
+            } elseif (($entry = $this->wait())->made) {
+                return $entry;
+            }
+            // $entry is counted already: a factory that throws, or is
+            // unwound at the deadline, takes it along, and its place is free.
+            $entry->conn = ($this->factory)();
+            $entry->made = true;
+            return $entry;
         }
 
         /**
-         * Wait for a returned connection, or null when a slot was freed.
+         * Wait for a returned connection, or for the place of one that was
+         * dropped, whose entry has none yet.
          *
          * The fiber parks on its thread under its context, so the wait ends
          * with the request (its deadline, a client that left) whether the
@@ -205,13 +204,13 @@ namespace Cairo {
          * while a task of its own waits for one gets none back, ever. With an
          * acquireTimeout the wait ends after that time as well.
          */
-        private function wait(): ?PoolEntry
+        private function wait(): PoolEntry
         {
             $ctx = Context::current();
             $fiber = \Fiber::getCurrent();
             if ($fiber === null || $ctx->requestId === 0 || !Scheduler::running()) {
                 if (Scheduler::onStack()) {
-                    return \Cairo\await(\Cairo\async(fn (): ?PoolEntry => $this->wait()));
+                    return \Cairo\await(\Cairo\async(fn (): PoolEntry => $this->wait()));
                 }
                 throw new \LogicException('the pool is exhausted and there is no request fiber to wait in');
             }
@@ -223,7 +222,7 @@ namespace Cairo {
             } finally {
                 unset($this->waiters[$id]);
             }
-            if ($waiter->entry !== null || $waiter->slot) {
+            if ($waiter->entry !== null) {
                 return $waiter->entry;
             }
             if ($ended !== null) {
@@ -297,6 +296,7 @@ namespace Cairo {
                     return;
                 }
             }
+            \cairo_race_handed_on($conn);
             if (($waiter = $this->nextWaiter()) !== null) {
                 $waiter->entry = $entry;   // still out: lost with a waiter that never runs again
                 $waiter->wake();
@@ -314,16 +314,20 @@ namespace Cairo {
 
         /**
          * @internal A connection that was out is gone (PoolEntry's
-         * destructor, for one that nothing gave back): let the longest
-         * waiting fiber open a new one.
+         * destructor, for one that nothing gave back): the longest waiting
+         * fiber opens a new one. The place is handed to it, as a connection
+         * is: counted as free until that fiber runs, it went to whoever
+         * asked first, and the one that had waited the longest waited again,
+         * behind all the others.
          */
         public function lost(): void
         {
-            $this->open--;
-            if (($waiter = $this->nextWaiter()) !== null) {
-                $waiter->slot = true;
-                $waiter->wake();
+            if (($waiter = $this->nextWaiter()) === null) {
+                $this->open--;
+                return;
             }
+            $waiter->entry = new PoolEntry($this, $this->ages ? microtime(true) : 0.0, $this->ages ? hrtime(true) : 0);
+            $waiter->wake();
         }
 
         /** The longest waiting fiber whose request is still alive. */
@@ -356,6 +360,8 @@ namespace Cairo\Internal {
     final class PoolEntry
     {
         public mixed $conn = null;
+        /** Whether it was opened: until then the entry only has a place in the pool. */
+        public bool $made = false;
         public float $idleSince;
         public int $idleTick;
         /** Context::cut() of the fiber that has it, when it took it. */
@@ -377,10 +383,8 @@ namespace Cairo\Internal {
     /** A fiber waiting for one of a Cairo\Pool's connections. */
     final class PoolWaiter
     {
-        /** The connection it was handed. */
+        /** The connection it was handed, or the place of one that was dropped. */
         public ?PoolEntry $entry = null;
-        /** A connection was dropped: it may open a new one. */
-        public bool $slot = false;
 
         public function __construct(public readonly Context $ctx, public readonly Waiter $park)
         {

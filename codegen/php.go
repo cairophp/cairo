@@ -1,6 +1,7 @@
 // Package codegen generates PHP classes from .proto files: one class per
 // message, one class of constants per enum, and per service an interface to
-// implement and a typed client.
+// implement, a typed client and a class with the compiled .proto file, which
+// the server and the client take from there.
 //
 // Cairo already hands PHP each gRPC message as a protojson array, so the
 // generated classes are plain PHP with typed properties plus fromArray() and
@@ -10,7 +11,6 @@ package codegen
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,10 +18,7 @@ import (
 	"strings"
 
 	"github.com/bufbuild/protocompile"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // File is one generated PHP file, relative to the output directory.
@@ -40,8 +37,7 @@ type Options struct {
 // Generate compiles the .proto files and returns the PHP files for them. It
 // also returns autoload.php, a PSR-4 autoloader for the output directory.
 func Generate(protos []string, opts Options) ([]File, error) {
-	var out []File
-	seen := map[string]bool{}
+	made := classes{}
 	for _, p := range protos {
 		abs, err := filepath.Abs(p)
 		if err != nil {
@@ -60,13 +56,19 @@ func Generate(protos []string, opts Options) ([]File, error) {
 			if err := checkProperties(fd.Messages()); err != nil {
 				return nil, err
 			}
-			for _, f := range generateFile(fd) {
-				if !seen[f.Path] {
-					seen[f.Path] = true
-					out = append(out, f)
+			if err := checkMethods(fd.Services()); err != nil {
+				return nil, err
+			}
+			for _, c := range generateFile(fd) {
+				if err := made.add(c); err != nil {
+					return nil, err
 				}
 			}
 		}
+	}
+	out := make([]File, 0, len(made)+1)
+	for _, c := range made {
+		out = append(out, c.File)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	out = append(out, File{Path: "autoload.php", Content: autoload})
@@ -106,14 +108,14 @@ spl_autoload_register(static function (string $class): void {
 });
 `
 
-func generateFile(fd protoreflect.FileDescriptor) []File {
+func generateFile(fd protoreflect.FileDescriptor) []class {
 	ns := phpNamespace(fd)
-	var out []File
+	var out []class
 	var walkMsgs func(protoreflect.MessageDescriptors)
 	var walkEnums func(protoreflect.EnumDescriptors)
 	walkEnums = func(es protoreflect.EnumDescriptors) {
 		for i := 0; i < es.Len(); i++ {
-			out = append(out, enumFile(ns, es.Get(i)))
+			out = append(out, class{enumFile(ns, es.Get(i)), es.Get(i)})
 		}
 	}
 	walkMsgs = func(ms protoreflect.MessageDescriptors) {
@@ -122,7 +124,7 @@ func generateFile(fd protoreflect.FileDescriptor) []File {
 			if m.IsMapEntry() {
 				continue
 			}
-			out = append(out, messageFile(ns, m))
+			out = append(out, class{messageFile(ns, m), m})
 			walkEnums(m.Enums())
 			walkMsgs(m.Messages())
 		}
@@ -130,8 +132,8 @@ func generateFile(fd protoreflect.FileDescriptor) []File {
 	walkEnums(fd.Enums())
 	walkMsgs(fd.Messages())
 	for i := 0; i < fd.Services().Len(); i++ {
-		out = append(out, serviceFile(ns, fd.Services().Get(i)))
-		out = append(out, clientFile(ns, fd.Services().Get(i)))
+		s := fd.Services().Get(i)
+		out = append(out, class{serviceProtoFile(ns, s), s}, class{serviceFile(ns, s), s}, class{clientFile(ns, s), s})
 	}
 	return out
 }
@@ -146,7 +148,7 @@ func wellKnown(m protoreflect.MessageDescriptor) bool {
 
 type field struct {
 	fd       protoreflect.FieldDescriptor
-	prop     string // PHP property: the protojson (lowerCamelCase) name
+	prop     string // PHP property: the protojson (lowerCamelCase) name (propertyName)
 	key      string // the protojson name, as a PHP string
 	phpType  string // declared type
 	def      string // default value
@@ -158,12 +160,7 @@ func fieldsOf(m protoreflect.MessageDescriptor) []field {
 	fs := m.Fields()
 	for i := 0; i < fs.Len(); i++ {
 		fd := fs.Get(i)
-		// json_name is a free string. The key in protojson is always it;
-		// the property is too where PHP can name one so.
-		f := field{fd: fd, prop: string(fd.Name()), key: phpString(fd.JSONName())}
-		if isName(fd.JSONName()) {
-			f.prop = fd.JSONName()
-		}
+		f := field{fd: fd, prop: propertyName(fd), key: phpString(fd.JSONName())}
 		switch {
 		case fd.IsMap(), fd.IsList():
 			f.phpType, f.def = "array", "[]"
@@ -217,7 +214,7 @@ func fromValue(fd protoreflect.FieldDescriptor, v string) string {
 	case protoreflect.StringKind:
 		return "(string) " + v
 	case protoreflect.FloatKind, protoreflect.DoubleKind:
-		return "(float) " + v
+		return "match (" + v + ") {'NaN' => NAN, 'Infinity' => INF, '-Infinity' => -INF, default => (float) " + v + "}"
 	default:
 		return "(int) " + v
 	}
@@ -345,67 +342,15 @@ func docType(fd protoreflect.FieldDescriptor) string {
 	return t
 }
 
-// ---- enums ----
-
-func enumFile(ns string, e protoreflect.EnumDescriptor) File {
-	cls := className(e)
-	var b bytes.Buffer
-	header(&b, ns, e.ParentFile().Path())
-	fmt.Fprintf(&b, "/** %s */\nfinal class %s\n{\n", e.FullName(), cls)
-	vs := e.Values()
-	for i := 0; i < vs.Len(); i++ {
-		fmt.Fprintf(&b, "    public const %s = %d;\n", safeName(string(vs.Get(i).Name())), vs.Get(i).Number())
-	}
-	b.WriteString("\n    private const NAMES = [\n")
-	for i := 0; i < vs.Len(); i++ {
-		fmt.Fprintf(&b, "        %d => '%s',\n", vs.Get(i).Number(), vs.Get(i).Name())
-	}
-	b.WriteString("    ];\n\n")
-	b.WriteString(`    /** The number for a protojson enum value (its name, or a number). */
-    public static function value(int|string $v): int
-    {
-        if (is_int($v)) {
-            return $v;
-        }
-        $n = array_search($v, self::NAMES, true);
-        if ($n === false) {
-            throw new \UnexpectedValueException("unknown ` + string(e.FullName()) + ` value $v");
-        }
-        return $n;
-    }
-
-    public static function name(int $v): string
-    {
-        return self::NAMES[$v] ?? (string) $v;
-    }
-}
-`)
-	return File{Path: filePath(ns, cls), Content: b.String()}
-}
-
 // ---- services ----
 
 func serviceFile(ns string, s protoreflect.ServiceDescriptor) File {
-	cls := safeName(string(s.Name())) + "Interface"
+	cls := serviceClass(s, "Interface")
 	var b bytes.Buffer
 	header(&b, ns, s.ParentFile().Path())
-	fmt.Fprintf(&b, "/**\n * %s. Implement it and register the class:\n *\n *     $grpc->service('%s', MyService::class);\n */\ninterface %s\n{\n",
-		s.FullName(), s.FullName(), cls)
+	fmt.Fprintf(&b, "/**\n * %s. Implement it and register the class:\n *\n *     $grpc->service(MyService::class);\n */\n#[\\Cairo\\Grpc\\Service('%s', %s::class)]\ninterface %s\n{\n",
+		s.FullName(), s.FullName(), serviceClass(s, "Proto"), cls)
 	ms := s.Methods()
-	var streaming []string
-	for i := 0; i < ms.Len(); i++ {
-		m := ms.Get(i)
-		if m.IsStreamingClient() || m.IsStreamingServer() {
-			streaming = append(streaming, fmt.Sprintf("        '%s' => [%s, %s],\n", m.Name(), classConst(m.Input()), classConst(m.Output())))
-		}
-	}
-	if len(streaming) > 0 {
-		b.WriteString("    /** The message classes of the streaming methods: [request, reply]. */\n    public const STREAMING = [\n")
-		for _, l := range streaming {
-			b.WriteString(l)
-		}
-		b.WriteString("    ];\n\n")
-	}
 	for i := 0; i < ms.Len(); i++ {
 		m := ms.Get(i)
 		in, out := msgType(m.Input()), msgType(m.Output())
@@ -429,24 +374,16 @@ func serviceFile(ns string, s protoreflect.ServiceDescriptor) File {
 }
 
 // clientFile is a typed client for a service: one method per RPC, over
-// Cairo\Grpc\Client. It carries the descriptors of the .proto file and its
-// imports, so no .proto file is needed at run time.
+// Cairo\Grpc\Client, with the descriptors of serviceProtoFile, so no .proto file is
+// needed at run time.
 func clientFile(ns string, s protoreflect.ServiceDescriptor) File {
-	cls := safeName(string(s.Name())) + "Client"
+	cls := serviceClass(s, "Client")
 	var b bytes.Buffer
 	header(&b, ns, s.ParentFile().Path())
 	fmt.Fprintf(&b, "/**\n * A client for %s. In a request handler or async() task only the\n * fiber waits for the reply.\n *\n *     $client = new %s('localhost:9000');\n *\n * Options are those of Cairo\\Grpc\\Client (tls, metadata, timeout).\n */\nfinal class %s\n{\n",
 		s.FullName(), cls, cls)
-	b.WriteString("    /** The .proto file and its imports, as a base64 FileDescriptorSet. */\n    public const DESCRIPTORS = ")
-	enc := descriptorSet(s.ParentFile())
-	for i := 0; i < len(enc); i += 96 {
-		end := min(i+96, len(enc))
-		if i > 0 {
-			b.WriteString("\n        . ")
-		}
-		fmt.Fprintf(&b, "'%s'", enc[i:end])
-	}
-	b.WriteString(";\n\n    private \\Cairo\\Grpc\\Client $client;\n\n")
+	fmt.Fprintf(&b, "    /** The .proto file and its imports, as a base64 FileDescriptorSet. */\n    public const DESCRIPTORS = %s::DESCRIPTORS;\n\n    private \\Cairo\\Grpc\\Client $client;\n\n",
+		serviceClass(s, "Proto"))
 	b.WriteString("    /** @param array<string, mixed> $options */\n")
 	b.WriteString("    public function __construct(string $target, array $options = [])\n    {\n")
 	b.WriteString("        $this->client = new \\Cairo\\Grpc\\Client($target, $options + ['descriptors' => self::DESCRIPTORS]);\n    }\n")
@@ -473,11 +410,11 @@ func clientFile(ns string, s protoreflect.ServiceDescriptor) File {
 			continue
 		}
 		arg := "$request->toArray()"
-		if in == "array" {
+		if wellKnown(m.Input()) {
 			arg = "$request"
 		}
 		ret := out + "::fromArray($this->client->call('/%s/%s', %s, $options))"
-		if out == "array" {
+		if wellKnown(m.Output()) {
 			ret = "$this->client->call('/%s/%s', %s, $options)"
 		}
 		fmt.Fprintf(&b, "\n    /**\n     * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options\n     * @throws \\Cairo\\Grpc\\ClientException with the call's status code\n     */\n")
@@ -486,33 +423,6 @@ func clientFile(ns string, s protoreflect.ServiceDescriptor) File {
 	}
 	b.WriteString("}\n")
 	return File{Path: filePath(ns, cls), Content: b.String()}
-}
-
-// descriptorSet is fd and everything it imports, as a base64
-// FileDescriptorSet, dependencies first.
-func descriptorSet(fd protoreflect.FileDescriptor) string {
-	set := &descriptorpb.FileDescriptorSet{}
-	seen := map[string]bool{}
-	var add func(protoreflect.FileDescriptor)
-	add = func(f protoreflect.FileDescriptor) {
-		if seen[f.Path()] {
-			return
-		}
-		seen[f.Path()] = true
-		imports := f.Imports()
-		for i := 0; i < imports.Len(); i++ {
-			add(imports.Get(i).FileDescriptor)
-		}
-		fp := protodesc.ToFileDescriptorProto(f)
-		fp.SourceCodeInfo = nil
-		set.File = append(set.File, fp)
-	}
-	add(fd)
-	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(set)
-	if err != nil {
-		panic(err)
-	}
-	return base64.StdEncoding.EncodeToString(raw)
 }
 
 // classConst is the generated class as a PHP class constant, or null for a
@@ -524,9 +434,15 @@ func classConst(m protoreflect.MessageDescriptor) string {
 	return fqcn(m) + "::class"
 }
 
+// msgType is the type of a method's message in PHP. A well-known type is
+// what protojson has for it, and only these four are always an array.
 func msgType(m protoreflect.MessageDescriptor) string {
-	if wellKnown(m) {
+	switch m.FullName() {
+	case "google.protobuf.Struct", "google.protobuf.ListValue", "google.protobuf.Any", "google.protobuf.Empty":
 		return "array"
+	}
+	if wellKnown(m) {
+		return "mixed" // a string for Timestamp, a number for DoubleValue, ...
 	}
 	return fqcn(m)
 }

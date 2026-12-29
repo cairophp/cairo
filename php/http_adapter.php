@@ -152,13 +152,10 @@ namespace Cairo\Http {
             $event = $req->event();
             $g = \Cairo\Internal\Superglobals::build($event);
             $server = $g['server'];
-            // What a web server says of itself and Go does not: the port it
-            // listens on (as PHP-FPM behind nginx has it, never the
-            // client's Host), no script, and a name for a client that sent
-            // no Host.
+            // What a web server says of itself and Go does not: no script,
+            // and a name for a client that sent no Host.
             $server['SCRIPT_FILENAME'] = '';
             $host = (string) ($event['host'] ?? '');
-            $server['SERVER_PORT'] = (string) ($event['port'] ?? (!empty($event['tls']) ? 443 : 80));
             if ($host === '') {
                 $server['SERVER_NAME'] = $server['HTTP_HOST'] = 'localhost';
             }
@@ -198,11 +195,12 @@ namespace Cairo\Http {
                 \Cairo\Internal\HttpOutput::send($status, $headers, static fn () => $response->sendContent());
                 return new Response($status);
             }
+            $level = ob_get_level();
             ob_start();
             try {
                 $response->sendContent();
             } finally {
-                $body = (string) ob_get_clean();
+                $body = \cairo_output_end($level);
             }
             return new Response($status, $headers, $body);
         }

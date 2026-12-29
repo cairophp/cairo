@@ -66,6 +66,12 @@ bool cairo_fiber_bound(const zend_fiber_context *ctx);
 // function it called would, and so does that one's deadline.
 zend_fiber_context *cairo_fiber_owner(void);
 
+// The Cairo\Context that the fiber of cairo_fiber_owner() is bound to,
+// which ends with the task that runs (Context::own()): the request's, or
+// its task's, whatever Context::run() has named since. NULL for code that
+// is bound to none. No reference is taken.
+zend_object *cairo_fiber_own(void);
+
 // The same for ctx, which need not run: at a fiber switch, the fiber that
 // is switched to (PHP has named its caller by then).
 zend_fiber_context *cairo_fiber_owner_of(zend_fiber_context *ctx);
@@ -118,6 +124,10 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_reuse, 0, 0, 3)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_fiber_idle, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_suspend, 0, 0, 0)
+	ZEND_ARG_INFO(0, task)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_ready, 0, 0, 1)

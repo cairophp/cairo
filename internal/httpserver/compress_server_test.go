@@ -21,7 +21,7 @@ type pagePHP struct {
 	header http.Header
 }
 
-func (p *pagePHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(), error) {
+func (p *pagePHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, wire.Lent, error) {
 	p.calls.Add(1)
 	return wire.AppendHeader(wire.AppendInt(nil, 200), p.header), []byte(page), nil, nil
 }
@@ -32,7 +32,7 @@ func (p *pagePHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, fun
 func compressedServer(t *testing.T, dir string, php Dispatcher) http.Handler {
 	t.Helper()
 	decl := Declaration{
-		Routes:    []Route{{ID: 1, Method: "GET", Path: "/page"}, {ID: 2, Method: "GET", Path: "/kept", Cache: &RouteCache{TTL: 60}}},
+		Routes:    []Route{{ID: 1, Method: "GET", Path: "/page"}, {ID: 2, Method: "GET", Path: "/kept", Cache: &RouteCache{TTL: 60, Vary: []string{"Accept-Language"}}}},
 		Static:    []StaticPath{{Prefix: "assets", Dir: dir}},
 		Sendfile:  []SentDir{{Dir: dir}},
 		PublicDir: dir,

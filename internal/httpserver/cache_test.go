@@ -24,7 +24,7 @@ type fakePHP struct {
 	header http.Header
 }
 
-func (f *fakePHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (f *fakePHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	n := f.calls.Add(1)
 	if f.delay > 0 {
 		select {
@@ -103,6 +103,46 @@ func TestCacheNeverStoresSetCookie(t *testing.T) {
 		if n := php.calls.Load(); n != 10 {
 			t.Errorf("%v: PHP ran %d times for 10 requests, want 10 (nothing shared)", h, n)
 		}
+	}
+}
+
+// An answer whose Vary names a request header that the route's key leaves out
+// is one client's: kept, it would be every client's, whatever they send.
+func TestCacheKeepsNoAnswerThatVariesOnMore(t *testing.T) {
+	for _, c := range []struct {
+		vary   []string // of cache()
+		answer http.Header
+		kept   bool
+	}{
+		{nil, http.Header{"Vary": {"Accept-Language"}}, false},
+		{[]string{"accept-language"}, http.Header{"vary": {"Accept-Language"}}, true},
+		{[]string{"Accept-Language"}, http.Header{"Vary": {"accept-language, Origin"}}, false},
+		{[]string{"Accept-Language"}, http.Header{"Vary": {"Accept-Language", "Origin"}}, false},
+		{nil, http.Header{"Vary": {"Cookie, Authorization, Host"}}, true},
+		{nil, http.Header{"Vary": {"Accept-Encoding"}}, true},
+		{nil, http.Header{"Vary": {"Accept-Encoding"}, "Content-Encoding": {"gzip"}}, false},
+		{nil, http.Header{"Vary": {"Cookie, *"}}, false},
+	} {
+		php := &fakePHP{header: c.answer}
+		do := cachedRoute(t, php, RouteCache{TTL: 60, Vary: c.vary})
+		do(get("/"))
+		do(get("/"))
+		if kept := php.calls.Load() == 1; kept != c.kept {
+			t.Errorf("cache(vary: %v) and an answer with %v: kept is %v, want %v", c.vary, c.answer, kept, c.kept)
+		}
+	}
+}
+
+// The log says it once for a route, with the header to name.
+func TestCacheSaysWhyItKeepsNothing(t *testing.T) {
+	var logs strings.Builder
+	h := routeHandler(Route{ID: 1, Method: "GET", Path: "/news", Cache: &RouteCache{TTL: 60}},
+		&fakePHP{header: http.Header{"Vary": {"origin"}}}, newResponseCache(cacheMaxBytes), slog.New(slog.NewTextHandler(&logs, nil)), served{})
+	for range 3 {
+		h.ServeHTTP(httptest.NewRecorder(), get("/"))
+	}
+	if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, `route="GET /news" header=Origin`) {
+		t.Errorf("want one line that names the route and the header:\n%s", got)
 	}
 }
 

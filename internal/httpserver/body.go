@@ -41,7 +41,7 @@ var (
 
 // bodies is how many bytes of request bodies one server holds for PHP at
 // once, in memory and as uploaded files: each request takes what it reads
-// and gives it back when it is answered. A request that would pass max is
+// and gives it back once PHP is done with it. A request that would pass max is
 // refused (503), so what clients send in parallel cannot grow the process
 // or fill the disk without bound.
 type bodies struct {
@@ -59,6 +59,41 @@ func (b *bodies) take(n int64) bool {
 
 func (b *bodies) give(n int64) { b.held.Add(-n) }
 
+// release gives back what the request's body held: its bytes of the
+// server's budget, and the files of its form, which stand in for the body
+// they came in and count until they are removed. A body that PHP read in
+// pieces ends here: PHP has answered, and the handler in Go still runs.
+func (ev *event) release() {
+	if !ev.kept {
+		ev.giveBack()
+	}
+	if ev.upload != nil {
+		ev.upload.end()
+	}
+}
+
+func (ev *event) giveBack() {
+	if ev.held > 0 {
+		ev.holds.give(ev.held)
+		ev.held = 0
+	}
+	if ev.form != nil {
+		ev.form.cleanup()
+	}
+}
+
+// Keep has the files of the form stay for a request that PHP goes on with
+// after its client left or its deadline passed, as PHP-FPM's stay until the
+// script ends (wire.KeptEvent). The events of cached routes have none, and
+// can be another goroutine's here.
+func (ev *event) Keep() (done func()) {
+	if ev.held == 0 && ev.form == nil {
+		return func() {}
+	}
+	ev.kept = true
+	return ev.giveBack
+}
+
 // intake is how one server reads what a request brings for PHP: the body
 // and a form's fields and files, within PHP's own limits (Inputs).
 type intake struct {
@@ -66,6 +101,8 @@ type intake struct {
 	bodies  bodies
 	wait    time.Duration // for a body to arrive; 0: the server's read timeout bounds it
 	uploads uploadDir
+
+	stopping stopping // whether the server is
 }
 
 func newIntake(in Inputs, maxBodies int64, readTimeout float64) *intake {

@@ -1,6 +1,6 @@
 ---
 name: cairo
-description: Build, run and deploy PHP apps on Cairo, the PHP application server in one Go binary (cairophp/cairo). Use when code has a server.php returning a Cairo\App, uses Cairo\ classes, the cairo binary or its images, or is served by cairophp/laravel, cairophp/laravel-octane or cairophp/symfony-runtime.
+description: Build, run and deploy PHP apps on Cairo, the PHP application server in one Go binary (cairophp/cairo). Use when code has a server.php returning a Cairo\App or starting its own Cairo servers, uses Cairo\ classes, the cairo binary or its images, or is served by cairophp/laravel, cairophp/laravel-octane or cairophp/symfony-runtime.
 ---
 
 # Building apps on Cairo
@@ -56,6 +56,11 @@ minors. Check before you write.
   do I/O at the top level unless every thread should.
 - `server.php` returns the `Cairo\App`. `http()`, `get()`, `grpc()` describe
   servers; they serve nothing themselves.
+- **A program is the other way to write a server**, in runtimes after 0.20:
+  `cairo run file.php` runs the file once, as Go runs `main()`, with
+  `new Cairo\Http\Server(':8080')`, a `serve()` that waits, tasks beside the
+  servers, and copies of the handlers on the PHP threads. Its rules differ
+  from those above: [references/programs.md](references/programs.md).
 - A handler is `fn (Request $req, Context $ctx): Response`. A
   `[Controller::class, 'method']` handler's class is instantiated **once per
   thread** with no arguments, so it must hold no request state.
@@ -75,7 +80,8 @@ minors. Check before you write.
 | A set of scripts (WordPress, phpMyAdmin, legacy) | **classic** | `cairo serve public/` or `concurrency('classic')` + `$http->scripts($dir)` |
 | Laravel | runtime or Octane | `cairophp/laravel` (fibers, worlds) or `cairophp/laravel-octane`: the `cairo-laravel` skill |
 | Symfony | runtime | `cairophp/symfony-runtime`, `cairo serve public/index.php`: the `cairo-symfony` skill |
-| A command, worker, cron, migration | CLI | `cairo php script.php` |
+| Several servers and background tasks in one file, main code that runs once | program (fibers) | `cairo run server.php`: [references/programs.md](references/programs.md) |
+| A command, worker, cron, migration | CLI | `cairo php script.php`, or `cairo run script.php` |
 
 The mode is per app (per `server.php`), for all its servers. `go()`, `async()`,
 `await()`, `offload()`, channels and deadlines work in every mode. Details:
@@ -166,9 +172,9 @@ defaults alone. `cairo init` of the CLI writes one, with a production
    ([references/concurrency.md](references/concurrency.md)).
 5. **Give every server a deadline** (`Middleware::timeout()`); take streams,
    SSE and WebSockets out of it with `->noTimeout()` on the route.
-6. **Let `DeadlineExceeded`/`Canceled` propagate.** Catch them only to clean
-   up; do cleanup that must reach a server under
-   `$ctx->withoutCancel(2)->run(...)`.
+6. **Let `DeadlineExceeded`/`Canceled` propagate.** Clean up with
+   `Cairo\defer()`, which also runs where the deadline skips `finally`; do
+   cleanup that must reach a server under `$ctx->withoutCancel(2)->run(...)`.
 7. **Set thread-wide PHP state once, in `server.php`:** `ini_set()`,
    `date_default_timezone_set()`, `setlocale()`. In a request they change
    every request on the thread. `set_time_limit()` does nothing; use
@@ -184,9 +190,10 @@ Read the one that matches the task; each is self-contained.
 | File | Read it for |
 |---|---|
 | [references/modes.md](references/modes.md) | Fibers, isolated, classic, no declaration, `cairo php`: what each gives and costs, fiber safety |
+| [references/programs.md](references/programs.md) | `cairo run`: a file that runs once, servers with no `App`, what handlers share, scripts, how it ends |
 | [references/http.md](references/http.md) | Routes, `Request`/`Response`, middleware, limits, uploads, static files, sendfile, cache, compression, streams, SSE, WebSockets, topics, HTTPS |
 | [references/grpc.md](references/grpc.md) | `.proto`, `cairo gen`, services, streams, status codes, the gRPC client |
-| [references/concurrency.md](references/concurrency.md) | `go()`, `WaitGroup`, `Group`, what a failed task does, `async`/`await`/`all`, channels, `select`, `Context` and deadlines, `offload()`, `Pool`, request state, `RequestLocal`, worlds |
+| [references/concurrency.md](references/concurrency.md) | `go()`, `WaitGroup`, `Group`, what a failed task does, `async`/`await`/`all`, channels, `select`, locks (`Mutex`, `Semaphore`, `Once`, `Cond`), what every thread shares (`Atomic`, `Map`, `Channel::named()`, `Mutex::named()`, `Semaphore::named()`, `Once::named()`), `Context` and deadlines, `offload()`, `Pool`, request state, `RequestLocal`, finding races, worlds |
 | [references/nonblocking.md](references/nonblocking.md) | Which waits are hooked, C extensions and their levels, `nonBlocking()`/`blocking()`, transactions, persistent connections, finding blocking code |
 | [references/frameworks.md](references/frameworks.md) | Which package serves which framework, PSR-15 apps (Slim, Mezzio), WordPress and scripts. Laravel and Symfony in depth: the `cairo-laravel` and `cairo-symfony` skills |
 | [references/native.md](references/native.md) | Native functions in Go and Rust, `Native\` functions, Go and Rust routes (`GoRoute`, `RustRoute`), Go/Rust calling PHP handlers, the builder image |
@@ -208,7 +215,8 @@ Read the one that matches the task; each is self-contained.
 4. Prove concurrency where it matters: with `$app->threads(1)`, 50
    concurrent requests to a route that waits 1 s should finish in about 1 s
    (`time (seq 50 | xargs -P 50 -I{} curl -s -o /dev/null localhost:8080/slow)`).
-5. Test with `detectBlocking()` and `detectLeaks()` on; remove them for
-   production (they cost per request).
+5. Test with `detectBlocking()` and `detectLeaks()` on, and in fiber mode
+   with `cairo serve --race` under concurrent requests (exit status 66 is a
+   race); remove them for production (they cost per request).
 6. For production read [references/deploy.md](references/deploy.md) and
    go through its checklist.

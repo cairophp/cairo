@@ -13,7 +13,8 @@ change the PHP API; patch versions do not.
   `Cairo\go($fn, ...$args)` starts a task of the request and returns
   nothing. What the task found goes on a `Channel`, and code waits for
   tasks with a `Cairo\Sync\WaitGroup` (`go()`, `add()`, `done()`,
-  `wait()`) or a `Cairo\Sync\Group`, whose tasks succeed or fail together:
+  `wait()`; a count below zero is a failure of the task that counted) or a
+  `Cairo\Sync\Group`, whose tasks succeed or fail together:
   the first exception cancels the others and leaves `wait()`, and
   `limit($n)` bounds how many run at a time. An error that the code
   expects is caught in the task and sent on the channel. An exception that
@@ -27,6 +28,143 @@ change the PHP API; patch versions do not.
   fails runs to its end first. `async()`,
   `await()` and `all()` work as before. `examples/tasks` has each.
 
+- **A request whose tasks all wait for one another ends with an error that
+  says so.** Go ends a program with "all goroutines are asleep" when
+  nothing can go on; a request that did the same (a `WaitGroup` with one
+  `add()` too many, two locks taken in opposite orders, a `recv()` on a
+  channel that nobody sends on) slept until its deadline, or for ever with
+  none. Now every wait of it throws `Cairo\Context\Deadlock` after a second
+  or two, uncaught it is a 500, and the log has one line with each place
+  where a task waits. It is certain and no guess: it looks at who has the
+  channels, locks and tasks that the request waits for, and says nothing
+  where a static, another request or code of PHP's still has one, where a
+  wait has a timeout of its own, and for the channels and locks that the
+  threads share by a name. A request that only waits for a query or a
+  sleep is never looked at. It is always on: a wait costs what it did, and
+  the look at a stuck request of a Symfony app took under a millisecond.
+  `examples/tasks` has one (`/stuck`).
+
+- **`Cairo\Sync\Atomic` and `Cairo\Sync\Map`: values that every PHP
+  thread shares.** `Atomic::named('hits')` is an integer and
+  `Map::named('rates')` a map that are the same on every thread of the
+  server, as Go's `atomic.Int64` and `sync.Map`. An Atomic holds a float
+  or a bool when it is first asked for with one
+  (`Atomic::named('revenue', 0.0)`, `Atomic::named('open', true)`), and
+  takes and gives that type from then on. `load()`, `store()`,
+  `add()`, `swap()`, `compareAndSwap()`, and for a map also
+  `loadOrStore()`, `loadAndDelete()`, `delete()`, `compareAndDelete()`,
+  `range()`, `clear()` and `count()`. Each call is one step, and none
+  waits. A value is copied in and out (anything PHP can serialize), a key
+  is an int or a string, and what is shared lives for the process: a
+  reload of the code keeps it. It is memory outside PHP's `memory_limit`,
+  so it is bounded: 1,024 names of a kind, 1 MiB for a value with its key
+  and 64 MiB in all, each an exception (`\LengthException`,
+  `\OverflowException`). `$app->sharedLimits(names:, value:, memory:)`, or
+  `shared:` in cairo.yml, names other limits. An `add()` costs about
+  105 ns and a map's `load()` about 217. `examples/shared` has a counter,
+  a cache that one thread fills for all, and a value changed with
+  `compareAndSwap()`.
+
+- **`Channel::named()`: a channel that every PHP thread shares.**
+  `Channel::named('jobs', 64)` is the same channel on every thread of the
+  server: what a request on one thread sends, a fiber of any thread
+  receives, each value once, with `send()`, `recv()`, `trySend()`,
+  `tryRecv()`, `close()` and `foreach` as on any `Channel`. A wait is its
+  fiber's alone, ends with its context (a timeout takes no value), and
+  with no capacity a send waits for its receiver on whichever thread that
+  is. A value crosses as a copy, the first to ask for a name decides its
+  capacity (65,536 at most), what is buffered counts against the shared
+  limits, and `select()` takes no shared channel yet. A send or a receive
+  with room costs about 0.3 µs, where a thread's own channel costs 0.02;
+  one that waits costs what a call into Go costs. `examples/shared` has a
+  queue of jobs between threads.
+
+- **`Mutex::named()`, `Semaphore::named()` and `Once::named()`: locks
+  that every PHP thread shares.** `Mutex::named('rebuild')->with($fn)`
+  lets one task of the whole server in at a time, where `new Mutex()`
+  lets one in on each thread; `Semaphore::named('exports', 3)` has its
+  three permits once for all threads; and `Once::named('settings')` runs
+  its function once for the server, the tasks of every thread waiting for
+  it meanwhile. They have the methods of a thread's own. A wait is its
+  fiber's alone and ends with its context, the waits of one thread are
+  served in the order they came, a thread that waits is passed by others
+  for about a millisecond at most, and a lock is never left taken:
+  `with()` and the end of a task give it back as they do for a thread's
+  own, and a request that a fatal error ended has what it held released
+  for every thread. A named lock is released on the thread that took it.
+  A pair of lock and unlock costs about 0.3 µs, where a thread's own
+  costs 0.03, and threads that want one lock all the time pass it on
+  without waiting for each other to wake up. `examples/shared` has each.
+
+- **`Once::value()`: a value that is computed once.**
+  `$once->value(fn () => loadSettings())` calls the function the first
+  time and returns what it returned every time, to every task that asks;
+  those that come while it runs wait for it. A function that throws has
+  not run, and the next call tries again. With `Once::named()` the value
+  is the server's: one thread computes it and every thread has a copy.
+
+- **`defer()`: a call that runs when its function ends, as in Go.**
+  `Cairo\defer($fn, ...$args)` runs `$fn` when the function that it is
+  written in ends: after a return, after an exception, and also where the
+  request is stopped at its deadline, where PHP runs no `finally`.
+
+  ```php
+  $lock->lock();
+  defer($lock->unlock(...));
+  ```
+
+  The last deferred runs first, the arguments are taken at the `defer()`,
+  and every deferred call runs whatever became of the others. What the
+  function's parameters and variables hold is let go of after them. A
+  function, a method, a closure, an arrow function and a generator each
+  have their own. PHP's compiler gives the function a hidden variable for
+  its calls and a `finally` that runs them, so a function that defers
+  nothing pays nothing. In a script outside every function, and in a file
+  that is included, the call runs when the script or the request is over.
+  It works in every mode, in a folder's scripts and under `cairo php`.
+  `examples/defer` has a report that locks, writes and cleans up.
+
+- **`Cairo\Sync\Mutex`, `Semaphore`, `Once` and `Cond`: locks for the
+  tasks of a thread.** The tasks of a thread run one at a time and change
+  places at a wait, so a lock is for a step that waits in the middle: read
+  a value, wait for a query, write it back. `Mutex` (`lock()`,
+  `tryLock()`, `unlock()`, `with($fn)`) lets one task in at a time,
+  `Semaphore` (`acquire($n)`, `tryAcquire($n)`, `release($n)`,
+  `with($fn, $n)`, `available()`) as many as it has permits, in the order
+  they came, `Once::do($fn)` runs a function once for the thread, and
+  `Cond` (`wait()`, `signal()`, `broadcast()`) has tasks wait for
+  something that another task changes. A lock that is free costs about
+  30 ns. A wait for one ends with its context, so
+  `$ctx->withTimeout(0.2)->run(fn () => $lock->lock())` gives up after
+  0.2 s. A lock is never left taken by a task that is gone: `with()`
+  gives it back whatever became of the function, also for a request that
+  was stopped at its deadline, where no `finally` runs, and a task that
+  ends with a lock has it unlocked, with a line in the log. These locks
+  belong to one PHP thread: a request on another thread has its own.
+  `examples/sync` has each.
+
+- **A race detector: `cairo serve --race`.** In fiber mode the requests of a
+  thread share its statics and the services that are made once, and another
+  request runs whenever one waits. The detector watches every use of a
+  static property of the app's classes, and of the properties of each object
+  that more than one task uses, and logs two mistakes with the three lines
+  of code that make each: a stale write (a task read a property, another
+  task changed it, and the first one writes what it had made of the old
+  value), and another request's value (a request keeps something of its own
+  in a static or in `$this` of a shared service, and reads what another
+  request put there). Each property is
+  reported once, and a server that found one exits with status 66 when it
+  stops, so a test run against it fails. `CAIRO_RACE=on`,
+  `diagnostics.detect_races` in cairo.yml and `$app->detectRaces()` turn it
+  on too, and `detectRaces(ignore: ['App\Stock::$left'])` leaves a property
+  out. It is for development and tests: PHP's JIT is off with it, and a
+  page takes about twice the CPU. A server without it runs none of it. It
+  does not see two requests that write the same key of an array in a shared
+  property. A report names three uses that happened and is not a proof: a
+  request that reads a shared property, waits, and assigns a value that has
+  nothing to do with what it read is reported too. `examples/races` has
+  each mistake and the code that does not make it.
+
 - **A server names the functions of `disable_functions` that its own PHP
   code calls.** PHP takes a function that the setting names away before
   any PHP code runs, Cairo's own included, and its error comes only with
@@ -37,7 +175,83 @@ change the PHP API; patch versions do not.
   for a hardened php.ini give name one of them, `move_uploaded_file`, which
   `$file->moveTo()` calls. `cairo php` writes no such line.
 
+- **A gRPC service is registered by its class alone.**
+  `$grpc->service(Greeter::class)` is enough for a class that implements the
+  interface that `cairo gen` wrote: the generated code names the service and
+  has the compiled `.proto` file, as Go's has, so there is no `proto()` line,
+  no service name to mistype and no `.proto` file to ship. An object works
+  too (`->service(new Orders($pool))`), and one class may serve two services,
+  each registered by its interface
+  (`->service(OrdersInterface::class, Shop::class)`). What would fail every
+  call stops the server at its start and says what to write: a class that is
+  not there, one that implements no generated interface, one whose
+  constructor has arguments, a service that is registered twice. Run
+  `cairo gen` again to use it: each service gets one more class
+  (`GreeterProto`), and code that is generated anew needs the Cairo that
+  generated it, or a newer one. `->proto('orders.proto')->service('orders.Orders',
+  Orders::class)` works as before, also with the generated code you have.
+
+- **`cairo run`: a PHP file that runs once, as a program, and starts its
+  servers itself.** `cairo run file.php` runs a script as `php` does, and a
+  file that makes servers as Go runs `main()`: `new Cairo\Http\Server(':8080')`
+  and `new Cairo\Grpc\Server(':9000')` are servers of their own, as many as
+  the file wants, with no `Cairo\App` and nothing to return. `serve()` waits
+  until its server has stopped, so one server is served from the file and
+  the others from tasks (`go(fn () => $admin->serve())`), and a task beside
+  them is there once, however many PHP threads answer requests. PHP threads
+  share no memory: at the first `serve()` each gets a copy of the handlers
+  and of the variables they use, and what they are to share has a name
+  (`Atomic::named()`, `Map::named()`, `Channel::named()`). What cannot be
+  copied (an open database connection, a file, a variable by reference)
+  stops the program at `serve()`, with an error that names the handler, the
+  variable and what to use instead. With `--threads 1` nothing is copied and
+  everything is shared, on one CPU. On SIGTERM the servers answer what is in
+  flight, the code after `serve()` runs, and what those requests deferred
+  is finished before the process ends; an exception that nobody
+  catches, in the file or in a task of it, ends the program with status 255
+  once the requests in flight are answered. `--watch`, SIGUSR1 and `cairo
+  admin reload` start it anew in place. A folder is served as `cairo serve`
+  serves it, and so is a file that returns a `Cairo\App`; `cairo serve` and
+  `cairo php` work as before. `examples/run` has two HTTP servers, a gRPC
+  server, a background task and a script.
+
+- **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
+  itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,
+  Signal::INT)` has those signals sent on a channel, and Cairo then does
+  nothing of its own for them. `shutdown()` on an HTTP or gRPC server of
+  `cairo run` stops that server: it answers what is in flight (`--grace`),
+  its `serve()` returns, and `shutdown()` with it, while the other servers go
+  on. So a program can stop its servers in the order it wants, finish a job
+  between two of them, or stop because a request asked for it on a
+  `Channel::named()`. A signal that comes while the program computes waits in
+  the channel, nothing interrupts the code, and pcntl is not needed.
+
+- **`new Http\Server()` and `new Grpc\Server()` with no address** listen where
+  the first server of their kind in cairo.yml does, with its settings, as
+  `$app->http()` does for a declaration. The address is written once, and
+  `cairo run --listen` changes it.
+
 ### Changed
+
+- **Lists and structs that a Go function returns cost PHP less.** PHP made
+  the name of every field again for every row. Cairo now keeps the names of
+  each struct that a native function returns, and a row is a copy of them
+  with its values put in. A field of a Go struct is read and written at its
+  place in memory, without reflection, and a result of up to 16 KiB (was 4)
+  needs no memory of its own. A list of rows with four fields takes over a
+  third less time up to 45 rows (40 rows: 252 ns a row to 159) and less
+  than half from 50 rows on (100 rows: 371 to 140). A function that waits
+  and returns 50 rows went from 30 to 19 µs, and a call that passes a
+  struct is 5 to 12% faster. PHP gets the same arrays as before.
+
+- **`offload()` jobs that follow one another no longer pay two thread
+  wake-ups each.** A thread that sent a job, and an offload thread that sent
+  a result, looks for what comes back for a few microseconds before it
+  sleeps, as a thread already does for what it gave Go. Short jobs in a row
+  went from about 26 µs each to about 3, and a request that makes ten of
+  them is answered 1,920 to 3,110 times a second on one connection. A thread
+  whose jobs take longer than the look leaves most looks out, so jobs of
+  50 µs and more cost what they did.
 
 - **Cairo's own C code finds PHP's globals without a call.** PHP keeps its
   globals once for each thread, and every read of one in Cairo's C code
@@ -61,6 +275,29 @@ change the PHP API; patch versions do not.
   became ready, as before, and a fiber of the app's own (`new Fiber`) is
   switched to from the loop as before. A round trip between two fibers
   over a channel is another fifth faster (4,655 instructions to 3,642).
+
+- **A wait keeps less of its request in the thread's tables.** A thread
+  finds the waits of a request by a list that now stays for the request's
+  next wait, where each wait added a place to a table and deleted it, the
+  timer of a wait that ended early goes with it when it is the newest, and
+  a wait under a deadline asks whether the deadline is past of the time its
+  fiber got the thread, not of the clock. A round trip between two fibers
+  on a channel runs 3,285 instructions where it ran 3,590 (about 280 ns
+  for 300), and one in a request with a deadline 3,471 for 3,755 (about
+  290 ns for 360). A fiber that computed past its deadline and then waits
+  gets the deadline's exception from the thread's next turn, a moment
+  later than before.
+
+- **A request on a quiet server gets its answer without two thread
+  wake-ups.** A PHP thread queues its answer for one goroutine, which wakes
+  and hands it to the goroutine of the request, which wakes in turn. Where
+  a request is the only one in flight and the machine has two CPUs free,
+  its goroutine now takes what the threads queue itself for up to 50 µs
+  before it sleeps. On 4 CPUs a small page on one connection is answered
+  14,600 times a second where it was 10,000 (median 64 µs for 94, and
+  106 µs of CPU a request for 147), and 21,200 times for 18,700 on two
+  connections. From four connections on, on a page of 200 µs of PHP and on
+  a machine of one or two CPUs nothing looks and nothing changes.
 
 - **A sleep costs a third of what it did.** `Cairo\sleep()`, and PHP's own
   `sleep()` and `usleep()` in a fiber, asked the fiber's context in PHP
@@ -133,6 +370,30 @@ change the PHP API; patch versions do not.
   its handler returns as before, and anything that asks the context gets
   what it got. Measured in a server under load: 2.5 µs of a Symfony page's
   request before and 1.2 now.
+- **The servers of an app stop together.** On SIGTERM, and before a
+  restart, every server of a declaration stops taking connections at once,
+  and each has the whole `--grace` for the requests it has. They stopped
+  one after another: the second took new requests while the first waited
+  for its last one, and a request that took all of the grace time left the
+  requests of the next server none. A request in flight that calls another
+  server of the same app over the network is refused from then on.
+- **A cached answer keeps to its own `Vary`.** An answer of a route with
+  `cache()` whose `Vary` names a request header that the route's `vary:`
+  does not list is no longer kept, nor shared with the requests that waited
+  for it: the cache's key does not have that header, so the first client's
+  language went to everybody. The log says once for each route which header
+  to add to `cache(vary: [...])`. `Accept-Encoding` counts only where PHP
+  encoded the body itself.
+- **Large bodies are copied less.** From 16 KiB on, PHP reads a request's
+  body out of the memory the server read it into (one copy where there were
+  two), and an answer's body goes to the client straight out of PHP's own
+  string, where it was copied first. What a client does not take at once is
+  copied then, so a slow client never holds PHP's memory or its thread.
+  Against the same build without it, on 2 CPUs with 64 connections: answers
+  of 1 MiB 23% more requests a second and of 128 KiB 44%, a request body of
+  1 MiB 23%, 64 KiB 3 to 5% in both directions. Classic mode goes as
+  before, and so do answers over HTTPS or HTTP/2 and those under
+  `compress()`.
 
 - **A client that waits under overload gets its answer.** While the newest
   waiting request goes first (`newestFirstAfter()`, on by default), every
@@ -159,6 +420,95 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **One class can serve two gRPC services that both have streaming
+  methods.** The interface that `cairo gen` wrote for each had a constant
+  `STREAMING`, and PHP refuses a class that gets one constant from two
+  interfaces. The list is in the service's own class now
+  (`OrdersProto::STREAMING`). Run `cairo gen` again.
+
+- **A script that takes its signal handler off, or puts another in its
+  place, is no longer ended by that signal.** Cairo brings a signal to the
+  script's thread with a second one, which could come when the script had
+  handled the signal already and had given it back (`SIG_DFL`) or had
+  ended: the script then ended as if it had no handler, sometimes after it
+  had printed all of its output. A signal that arrived while
+  `pcntl_signal()` replaced a handler did the same. `cairo php` of 0.20.0
+  has this bug too.
+
+- **A server that starts anew because a PHP thread died does not wait for
+  that thread.** Where a request ended its thread and none could start in its
+  place (`server.php` declares something else by now, or opcache asked for a
+  restart), a request that was given to the dead thread meanwhile waited for
+  an answer that could not come, and the new start with it, for the whole of
+  `--grace` (30 s). Such a request is answered with an error at once.
+
+- **`nonBlocking()` with an extension that has an interface no longer
+  crashes the server.** With `json` or `session` on the list, for example,
+  the first class of the app that implemented `JsonSerializable` or
+  `SessionHandlerInterface` after the server had started ended the process
+  with a segmentation fault.
+
+- **A `streamBody()` route leaves its connection as it was.** A request of
+  such a route that had no body, and whose client took more than a second to
+  read the answer, left the connection with an ended context: its next
+  request was answered with an empty 200, because the server took it for one
+  whose client had left. No deadline is set any more for a body that has
+  ended, and a piece of a body that arrives in the moment its read is ended
+  is no longer dropped.
+- **A request with nobody to answer is not answered.** For a request whose
+  client left before PHP answered, Cairo wrote nothing, and Go's server then
+  sends an empty 200, which a client that had closed only its own side read.
+  The connection is closed instead, for a Rust route too.
+- **The access log, the metrics and the traces tell the status that a
+  request was answered with.** After `earlyHints()` the access log said
+  103, and an answer that broke off after its head (a stream whose handler
+  failed) was in neither the log nor the metrics, and its span had no
+  status. Such an answer counts with the status it began with, a request
+  that nobody answered with 499, and a WebSocket's handshake with 101 in
+  the metrics too, where it was 200. A file that is served under
+  `accessLog()` goes from the disk to the connection without a copy.
+- **A gRPC stream's `recv()` under a time limit loses no message.** A
+  message that arrived in the moment its `withTimeout()` passed was taken
+  off the stream and dropped, with no error: the next `recv()` had the
+  message after it. The same moment dropped a connection that
+  `Listener::accept()` or `Cairo\Net\dial()` had just made and a datagram of
+  `readFrom()`. Two tasks that receive from one stream no longer drop each
+  other's messages either.
+- **`Cairo\Net` reads no bytes at once.** `readExactly(0)` and `read(0)`
+  waited for the peer and then returned up to 64 KiB of what came next: a
+  protocol that sends a length and then so many bytes lost its place at the
+  first message with an empty body. Both return `''` now without touching
+  the connection.
+- **A `Cairo\Net` read whose time was up keeps what it had taken.** After a
+  `TimeoutException` the bytes that had arrived of the line or the message
+  were gone, and the next read began in the middle of it. They are the next
+  read's now.
+- **Tasks that wait on one `Cairo\Net` socket each have their own time
+  limit.** `Listener::accept()`, `readFrom()` and the reads of a connection
+  shared one deadline, the one that was set last: a task with no limit
+  could end with another's timeout, and one with a limit could wait for
+  ever.
+- **`PacketConn::writeTo()` reaches the path of a `unixgram` socket**,
+  where it answered `io` for every address, and its `$timeout` covers the
+  lookup of a name.
+- **What a PHP thread had open in `Cairo\Net` and `Grpc\Client` streams is
+  closed when a fatal error ends it.** PHP runs no destructors then, so a
+  connection, a listener or a stream that the thread's code held stayed
+  open for as long as the server ran.
+- **An output buffer that may not be removed no longer stops a PHP thread.**
+  In isolated and classic mode a request that left such a buffer open
+  (`ob_start(null, 0, 0)`) kept its thread busy for ever. And a request
+  whose output callback threw at its end left what it had printed on its
+  thread, where a later request could send it: every buffer now ends with
+  its request, as under PHP-FPM.
+- **A request that passes PHP's hard memory limit no longer blocks the
+  requests after it.** PHP 8.3.38, 8.4.29, 8.5.14 and 8.6.1 take a lock of
+  the whole process before they exit there and never release it. Under
+  Cairo the process goes on, so from then on every request that made a
+  temporary file, or passed the limit too, waited for ever with its PHP
+  thread, until no thread was left to answer. The temporary files of the
+  other requests in flight were removed as well. Both are left out now
+  where only the request ends. Cairo 0.19.0 and 0.20.0 have this bug.
 - **A system clock that is set no longer ends the requests in flight.**
   Go told a PHP thread a request's deadline as a time of day, and PHP read
   the clock again to count what was left. When the system's clock was set
@@ -242,6 +592,34 @@ change the PHP API; patch versions do not.
   request to `[2001:db8::1]:8080`, `$_SERVER['SERVER_NAME']` was cut at the
   address's first colon (`[2001`). It is the Host header without its port:
   `[2001:db8::1]`.
+- **gRPC messages that a legal proto and PHP disagree about.**
+  - A `double` or `float` that is `NAN` or `INF` crosses both ways. It was
+    refused on the way out ("NaN and Inf have no JSON form"), and on the way
+    in a generated class made it `0.0` without a word.
+  - PHP's `[]` is an empty message, map or `google.protobuf.Struct` wherever
+    the proto has one, at any depth; an empty Struct was refused.
+  - A method whose request or reply is a `google.protobuf` type can be
+    implemented and called: `cairo gen` writes `mixed` for the types whose
+    value is no array (`StringValue`, `Timestamp`, `Value`), and
+    `Cairo\Grpc\Client`, `ClientStream` and `ServerStream` take and return
+    such a value. Everything said `array` before, and each call failed.
+- **`.proto` files of one name.** A gRPC server or client given
+  `eu/shop.proto` and `us/shop.proto`, or two files that each import a
+  `types.proto` of their own, did not start ("already registered") or used
+  the first one's types for both. Each file is now read from its own
+  directory, and the same file reached in two ways is one. A type that two
+  files define in two ways is an error with the type's name.
+- **`cairo gen` writes classes that PHP can load, for more protos.**
+  - An enum with `allow_alias` reads every name of a number; the first of
+    two was "unknown", and a request with it ended with INTERNAL.
+  - A field named `this` is the property `$PBthis`; the class was a fatal
+    error.
+  - Two messages, or two methods of a service, that differ only in case are
+    refused with both names, where one was written over the other or the
+    second to load was a fatal error.
+  - A message with the name of a service's client or interface
+    (`OrderClient` beside the service `Order`) keeps it, and the service's
+    class is `PBOrderClient`; the client was missing without a word.
 - **`getNotify()` in two fibers at once leaves no mark behind.** While a
   fiber waits in `getNotify()` of pdo_pgsql, its wait is taken for libpq's
   and suspends the fiber. Two fibers of a thread that waited at the same
@@ -363,6 +741,14 @@ change the PHP API; patch versions do not.
   large as it says, so what still runs until the PHP request has ended (a
   shutdown function that loads a class, the end of the request's fibers)
   adds to it as before.
+- **A value from Go that does not fit in a PHP thread's memory leaves
+  nothing behind.** A long answer of a Go operation, and a message that a
+  WebSocket's client sent, are copied into C memory first, and PHP makes
+  its value from that copy. Where the value passed PHP's hard memory limit,
+  the fatal error that ends the thread skipped the copy's release, so the
+  process kept its size, outside every limit, each time. It is released
+  before the error goes on.
+
 - **A fatal error at a fiber switch is raised in the code that the switch
   goes to.** What a thread does as it switches between two fibers can fail
   where it takes memory at the hard memory limit: a world's values that
@@ -438,6 +824,62 @@ change the PHP API; patch versions do not.
   `$file->contents()` reads the upload with PHP's file functions, under
   the setting, as before: move the upload first, or keep the uploads in a
   folder that the setting lists.
+- **`cairo serve`, `cairo php` and `cairo.yml`.**
+  - A SIGTERM that comes while a server is starting anew (`--watch`) stops
+    it. The new process never heard of it and served on.
+  - `--watch` takes a file that changed and changed back within 100 ms for
+    one that did not change. The server crashed.
+  - `cairo php -l` of a file that is not there ends with status 1, as
+    PHP's command line does, and not 255.
+  - The admin API's socket is removed as the server stops taking its
+    clients and not once more when the last one has left, which could
+    remove the socket of the server that had taken its place.
+  - In `cairo.yml`, a default can hold a name of its own
+    (`${LISTEN:-${HOST:-0.0.0.0}:8000}`): the value kept a `}` too many. A
+    second document (after `---`) is an error with its line, where its
+    settings were passed over without a word, and so is a `sample` of
+    `.nan`.
+- **The last bytes of a `tls://` stream are sent before the process ends.**
+  A script of `cairo php`, or a server that stops, that wrote to a TLS
+  stream and closed it could end before Go had sent all of it: 2 MB to a
+  peer that reads slowly arrived cut off, with no error. The process now
+  waits for the streams that PHP closed, for 30 s at most.
+- **Work after an answer ends with its PHP thread.** What code waits for in
+  Go after the answer, or under `withoutCancel()` (a channel or a lock that
+  the threads share), had nothing that ended it when the thread died:
+  a `recv()` that nobody was left to hear took the channel's next message,
+  which was then lost.
+- **A pool's place goes to whoever waited the longest.** When a connection
+  of a `Cairo\Pool` was dropped, the longest waiting fiber was woken for its
+  place, and another that asked before it ran took it: the first waited
+  again, now behind all the others, up to its `acquireTimeout`.
+- **A PHP thread that runs out of memory as it makes the first object of a
+  listed extension's class keeps no lock.** Every other thread that made one
+  of that class waited for it for ever.
+- **`$app->detectLeaks()` on an app with a class that cannot be used.** A
+  static property whose value names a class or a constant that the app does
+  not have (of a package that is not installed) threw into the server after
+  the request, which ended the PHP thread. The detector leaves such a
+  property out.
+- **Smaller ones.**
+  - A server file whose path is not UTF-8 starts.
+  - The requests that wait for a PHP thread in isolated and classic mode
+    count in the metric `cairo_php_requests_in_flight` and in the admin
+    API's `in_flight`, as in fiber mode.
+  - A reload that meets an offload thread whose job ends it with a fatal
+    error logs one thread that stopped unexpectedly, and not a second one.
+  - The slow request log has the waits of `Cairo\Net` and of named channels
+    and locks under `connect`, `socket` and `wait`, which were `other`.
+  - A `Response` that a handler returns after it began to stream is not
+    sent, as before; the log now says so.
+  - A gRPC call whose PHP thread died ends with INTERNAL and "internal
+    error", and the log has the rest.
+  - `slowRequests()`, `heavyRoutes()`, `detectBlocking()` and `tracing()`
+    refuse a number that is none (`NAN`, `INF`), and `maxMemory()` a size of
+    more bytes than PHP can count, where they are called. The server failed
+    later, with an error that did not name the setting.
+  - On musl, `sendmsg()` and `recvmsg()` of an extension's library with
+    unset padding in its message's header work, as with libc's own.
 - **A folder's scripts have the time `php.ini` gives them under
   `open_basedir` too.** A folder or a file that is served with no
   declaration ends a script at php.ini's `max_execution_time`. The server
@@ -637,6 +1079,62 @@ change the PHP API; patch versions do not.
   a script that is served alone read that request as they read any other,
   and a script has the header as `$_SERVER['HTTP_7']` (`HTTP__1` for
   `-1`), as under PHP's own server.
+- **`isset($_SERVER['HTTPS'])` is false for a plain HTTP request** in
+  isolated mode and in the Symfony and PSR-7 adapters, as under PHP-FPM
+  behind nginx: the key was there with an empty value, so code that asks
+  with `isset()` made `https://` links. `PHP_AUTH_USER` and `PHP_AUTH_PW`
+  (or `PHP_AUTH_DIGEST`) are there for a request that has credentials, and
+  `SERVER_PORT` is the listener's: isolated mode had none of these.
+- **`$_FILES` has every upload of a form with more than 166 file fields.**
+  Cairo built the array through `parse_str()`, six values a file, and
+  `max_input_vars` (1000) cut it: a later file had some of its keys or was
+  missing.
+- **Uploads follow PHP's rules in three more places.** A form's
+  `MAX_FILE_SIZE` field limits the files after it (`UPLOAD_ERR_FORM_SIZE`),
+  a file field that was left empty does not count toward
+  `max_file_uploads`, so a file behind 20 such fields arrives, and the
+  `type` of a file is the client's without its parameters (`text/plain`
+  for `text/plain; charset=utf-8`) and empty for a file that was not kept.
+- **`publicDir()` serves an `index.html` at its own path.** `/docs/index.html`
+  was redirected to `/docs/`, which `publicDir()` leaves to the app, so the
+  file could not be reached.
+- **`PATH_INFO` keeps the slash at its end.** A script that was asked for as
+  `/index.php/a/b/` got `/a/b`, and as `/index.php/` none at all; PHP-FPM
+  behind nginx has `/a/b/` and `/`.
+- **A stream, a WebSocket or an answer of topics that begins while the
+  server stops no longer holds the stop.** Those there were as the stop
+  began were ended, and one that a request in flight opened a moment later
+  was not: the server waited its whole grace time for it. Such a stream has
+  5 seconds, so that a short answer is still sent whole, and the others end
+  at once.
+- **A streamed answer keeps a header that Cairo set before it.**
+  `X-Request-Id` of `Middleware::requestId()` was replaced by one that PHP
+  named, where an answer in one piece has both, and a hint that named it
+  (`earlyHints()`) took it away from the answer.
+- **An upload that follows a client who left is read.** A folder's scripts,
+  and a declared app whose every route is `scripts()`: when a client left
+  while its script ran, the next request on that PHP thread was not served
+  as the others are, and a form with files in it reached its script with
+  empty `$_POST` and `$_FILES`.
+- **An upload stays for code that runs on after its client left.** The files
+  of a form were removed as soon as the client left or the deadline passed,
+  also under code that went on: one that computes, or that runs under
+  `withoutCancel()`, as every request of the Laravel runtime does. An
+  `UploadedFile` then read as empty and could not be moved. They are removed
+  once PHP is done with the request, as under PHP-FPM, also on a server that
+  stops meanwhile.
+- **A reload leaves no PHP thread behind.** In the same two kinds of app, a
+  script that waited through Cairo (`Cairo\sleep()`, a task, a channel) while
+  the code was reloaded kept its replaced thread, with the app's memory, for
+  as long as the server ran.
+- **A signal that comes just before a script sleeps reaches its handler.** In
+  a script of `cairo php` under the scheduler, a signal that arrived in the
+  moment before a `sleep()` or another wait of the thread could stay
+  unhandled until that wait was over, a `sleep()` that a signal ended could
+  be followed by the script's next statements before the handler, and a
+  handler could run twice for one signal: together about 1 of 100 signals
+  sent at that moment. A worker's SIGTERM could so be seen a whole sleep
+  late.
 
 ## [0.20.0] - 2026-12-24
 

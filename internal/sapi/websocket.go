@@ -25,7 +25,7 @@ func init() {
 	registerPHP("websocket.php", `Cairo\Http\WebSocket`, `Cairo\Http\Message`, `Cairo\Http\Topic`)
 	registerC(&C.cairo_websocket)
 	// [id, subprotocol], or null when the handshake was refused.
-	core.RegisterOp("http.ws.open", func(ctx context.Context, payload []byte) (any, error) {
+	core.RegisterTakingOp("http.ws.open", func(ctx context.Context, payload []byte) (any, error) {
 		var opts httpserver.SocketOptions
 		if err := wire.Unmarshal(payload, &opts); err != nil {
 			return nil, fmt.Errorf("http.ws.open: %w", err)

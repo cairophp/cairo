@@ -58,8 +58,12 @@ func (u *uploadDir) get() (string, error) {
 	return u.path, u.err
 }
 
-// remove deletes the directory with what is left in it, once the server
-// has stopped.
+// RemoveUploads deletes the directory of the uploaded files. It is for when
+// the server has stopped and PHP has ended: the code of a request whose
+// client left can read its upload until then.
+func (s *Server) RemoveUploads() { s.intake.uploads.remove() }
+
+// remove deletes the directory with what is left in it.
 func (u *uploadDir) remove() {
 	u.once.Do(func() {}) // none is made from now on
 	if u.path != "" {

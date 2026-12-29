@@ -34,6 +34,11 @@ PHP_FUNCTION(cairo_local_end);
 // functions only (fibers.c), before the fiber runs for the request.
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request);
 
+// request is this thread's program (mainthread.c): its fibers have the
+// thread's own values, which the requests on the thread start from, and not
+// a copy of them.
+void cairo_local_program(zend_long request);
+
 // Whether slot, a static property, is registered.
 bool cairo_local_has(const zval *slot);
 
@@ -46,6 +51,13 @@ void cairo_leave_property(zval *value, const zend_property_info *info);
 // PHP destroys the fiber that d is of: its store (d->local, NULL: the boot
 // store) loses the fiber's reference.
 void cairo_local_fiber_destroyed(cairo_fiber_data *d);
+
+// The fibers that are bound to a request.
+typedef struct {
+	uint32_t bound;
+	bool over;  // the request has ended: these are tasks that outlived it
+} cairo_request_fibers;
+cairo_request_fibers cairo_local_fibers(zend_long request);
 
 // Registers the fiber switch observer, at module startup.
 void cairo_fiber_local_startup(void);

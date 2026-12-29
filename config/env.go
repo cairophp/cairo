@@ -10,10 +10,11 @@ import (
 
 // expand replaces ${NAME} and ${NAME:-default} in the values of the tree
 // (never in keys) with the environment's: a file says where a secret or an
-// address comes from, and the environment of each machine has it. $$ writes
-// a $. A name that is not set and has no default is an error: a server that
-// started with an empty password or address would fail later and further
-// from the cause. from gets the text in the file of each value it changed.
+// address comes from, and the environment of each machine has it. A default
+// is a value like any other, with names of its own in it. $$ writes a $. A
+// name that is not set and has no default is an error: a server that started
+// with an empty password or address would fail later and further from the
+// cause. from gets the text in the file of each value it changed.
 func expand(n *yaml.Node, lookup func(string) (string, bool), from map[*yaml.Node]string) error {
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
@@ -65,17 +66,38 @@ func expandString(s string, lookup func(string) (string, bool)) (string, error) 
 			s = s[i+1:]
 			continue
 		}
-		end := strings.IndexByte(s[i:], '}')
+		expr := s[i+2:]
+		end := closing(expr)
 		if end < 0 {
 			return "", errors.New("${ without its }")
 		}
-		v, err := variable(s[i+2:i+end], lookup)
+		v, err := variable(expr[:end], lookup)
 		if err != nil {
 			return "", err
 		}
 		b.WriteString(v)
-		s = s[i+end+1:]
+		s = expr[end+1:]
 	}
+}
+
+// closing is the place of the } that ends the expression which s begins
+// with, past those of the expressions in its default, or -1.
+func closing(s string) int {
+	open := 1
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '}':
+			if open--; open == 0 {
+				return i
+			}
+		case s[i] == '$' && i+1 < len(s) && (s[i+1] == '{' || s[i+1] == '$'):
+			if s[i+1] == '{' {
+				open++
+			}
+			i++
+		}
+	}
+	return -1
 }
 
 // variable is the value of NAME or NAME:-default. The default is taken when
@@ -89,7 +111,7 @@ func variable(expr string, lookup func(string) (string, bool)) (string, error) {
 		return v, nil
 	}
 	if hasDef {
-		return def, nil
+		return expandString(def, lookup)
 	}
 	if _, ok := lookup(name); ok {
 		return "", nil

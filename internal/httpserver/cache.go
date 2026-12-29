@@ -3,6 +3,7 @@ package httpserver
 import (
 	"container/list"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/textproto"
 	"slices"
@@ -36,6 +37,10 @@ type cachePolicy struct {
 	stale time.Duration
 	vary  []string // canonical names, sorted
 	tags  []*atomic.Uint64
+
+	name string       // "GET /users/{id}", for the log
+	log  *slog.Logger // nil: nothing is said
+	told atomic.Bool  // said once that the route's answers are not kept (shareable)
 }
 
 func newCachePolicy(route int, c RouteCache) *cachePolicy {
@@ -96,14 +101,56 @@ func appendField(b []byte, s string) []byte {
 	return append(append(b, ':'), s...)
 }
 
-// cacheable reports whether r may be served to other clients.
+// shareable reports whether r may be served to every client whose request
+// has the key of the one it answers.
+func (p *cachePolicy) shareable(r *response) bool {
+	if !cacheable(r) {
+		return false
+	}
+	h := p.unlisted(r.header)
+	if h == "" {
+		return true
+	}
+	if p.log != nil && !p.told.Swap(true) {
+		p.log.Warn("a cached route's answer is not kept: its Vary names a request header that cache() does not",
+			"route", p.name, "header", h, "add", "vary: ['"+h+"']")
+	}
+	return false
+}
+
+// unlisted is the first request header that an answer's Vary says it
+// depends on and the key leaves out, or "": kept, that answer would be
+// everybody's, whatever they send. Not one that no request of the cache's
+// differs in: Host is in every key, and a request with credentials has none
+// (key). Accept-Encoding counts only where PHP encoded the body itself.
+func (p *cachePolicy) unlisted(answer http.Header) string {
+	for _, line := range answer["Vary"] {
+		for name := range strings.SplitSeq(line, ",") {
+			h := textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(name))
+			switch h {
+			case "", "Host", "Authorization", "Cookie":
+				continue
+			case "Accept-Encoding":
+				if len(answer["Content-Encoding"]) == 0 {
+					continue
+				}
+			}
+			if !slices.Contains(p.vary, h) {
+				return h
+			}
+		}
+	}
+	return ""
+}
+
+// cacheable reports whether r says nothing against being kept.
 func cacheable(r *response) bool {
 	if r.status != http.StatusOK || len(r.body) > cacheMaxEntry {
 		return false
 	}
 	// decodeAnswer made the names canonical, however PHP spelled them: a
 	// missed Set-Cookie would leak one client's session.
-	if len(r.header["Set-Cookie"]) > 0 || slices.Contains(r.header["Vary"], "*") {
+	if len(r.header["Set-Cookie"]) > 0 || strings.Contains(strings.Join(r.header["Vary"], ","), "*") {
 		return false
 	}
 	cc := strings.ToLower(strings.Join(r.header["Cache-Control"], ","))
@@ -208,7 +255,7 @@ func (c *responseCache) fetch(ctx context.Context, key string, p *cachePolicy, c
 	resp, err := call(ctx)
 	c.mu.Lock()
 	delete(c.flights, fkey)
-	if err == nil && cacheable(resp) {
+	if err == nil && p.shareable(resp) {
 		f.resp = resp
 		if p.gen() == gen {
 			c.store(key, resp, p, gen)

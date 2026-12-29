@@ -16,11 +16,13 @@
 
 #include "cserve.h"
 #include "extension.h"
+#include "lend.h"
 #include "loop.h"
 #include "fibers.h"
 #include "isolated.h"
 #include "offload.h"
 #include "parked.h"
+#include "sync_semaphore.h"
 #include "sockets.h"
 #include "wire.h"
 #include "_cgo_export.h"
@@ -150,6 +152,32 @@ int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char
 	return queue_event(tid, CAIRO_EVENT_CALL, id, (piece){data, n}, (piece){tail, tn});
 }
 
+int cairo_inbox_lend(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn)
+{
+	OWN_LIBC_TAILED(cairo_msg, m);
+	if (n > INT32_MAX || tn > INT32_MAX || !libc_tailed_new(m, n + sizeof(tail))) {
+		return -1;
+	}
+	libc_tailed_set(m, id, id);
+	libc_tailed_set(m, kind, CAIRO_EVENT_CALL);
+	libc_tailed_set(m, len, (uint32_t)n);
+	libc_tailed_set(m, blen, (uint32_t)tn);
+	libc_tailed_write(m, data, 0, data, n);
+	libc_tailed_write(m, data, n, (const char *)&tail, sizeof(tail));
+	cairo_inbox_queue(tid, libc_tailed_give(m));
+	return 0;
+}
+
+// Decodes event m, whose body its sender may have kept (cairo_inbox_lend()).
+static int decode_event(const cairo_msg *m, zval *out)
+{
+	const char *tail = NULL;
+	if (m->blen > 0) {
+		memcpy(&tail, m->data + m->len, sizeof(tail));
+	}
+	return cairo_wire_decode_event(m->data, m->len, tail, m->blen, out);
+}
+
 void cairo_inbox_queue(int tid, cairo_msg *m)
 {
 	cairo_mailbox *box = &boxes[tid];
@@ -199,8 +227,9 @@ cairo_msg *cairo_inbox_drain(int tid)
 // after it are the next PHP request's (cairo_hold_calls()).
 static __thread bool holding;
 
-// The thread's next event that is not a call it holds, or NULL. The calls
-// it passes stay in next, in their order.
+// The thread's next event that is for the request it holds, or NULL. The
+// calls it passes stay in next, in their order, and so does the thread's end:
+// the PHP request that would learn of it here ends with its request.
 static cairo_msg *take_held(cairo_mailbox *box)
 {
 	cairo_msg **end = &box->next;
@@ -209,7 +238,7 @@ static cairo_msg *take_held(cairo_mailbox *box)
 	}
 	*end = cairo_queue_take(&box->inbox);
 	for (cairo_msg **at = &box->next; *at != NULL; at = &(*at)->next) {
-		if ((*at)->kind != CAIRO_EVENT_CALL) {
+		if ((*at)->kind != CAIRO_EVENT_CALL && (*at)->kind != CAIRO_EVENT_LEAVE) {
 			cairo_msg *m = *at;
 			*at = m->next;
 			__atomic_store_n(&box->took, box->took + 1, __ATOMIC_RELAXED);
@@ -260,11 +289,11 @@ static int64_t mono_ns(void)
 }
 
 // look is what a thread does before it sleeps, when it gave Go an operation
-// or an answer on its way here: it watches its inbox for look_ns, and not
-// past wait, and returns how long it did. Sleeping at once costs two
-// wake-ups of threads where this costs none: Go takes over what it was
-// given, and the answer of a short operation is there before the thread
-// would have slept.
+// or an answer on its way here, or another PHP thread a job or its result:
+// it watches its inbox for look_ns, and not past wait, and returns how long
+// it did. Sleeping at once costs two wake-ups of threads where this costs
+// none: Go takes over what it was given, and the answer of a short
+// operation is there before the thread would have slept.
 static int64_t look(cairo_mailbox *box, int64_t wait)
 {
 	int64_t limit = wait < 0 || wait > look_ns ? look_ns : wait;
@@ -342,7 +371,7 @@ static void stretch_ran(int tid, int64_t ran, int64_t now)
 }
 
 // The thread is back at its loop at now, from a stretch of PHP unless it
-// only just started. Returns whether it handed Go something on its way.
+// only just started. Returns what it handed over on its way (HANDED_*).
 static int came_back(cairo_mailbox *box, int tid, int64_t now)
 {
 	__atomic_store_n(&box->kept, 0, __ATOMIC_RELAXED);
@@ -383,6 +412,12 @@ void cairo_loop_resumes(void)
 		__atomic_store_n(&boxes[tid].kept, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&boxes[tid].fiber, now, __ATOMIC_RELAXED);
 	}
+}
+
+void cairo_loop_begins(void)
+{
+	fresh = true;
+	__atomic_store_n(&boxes[cairo_thread_id()].since, mono_ns(), __ATOMIC_RELAXED);
 }
 
 int64_t cairo_thread_runs_since(int tid)
@@ -432,10 +467,78 @@ void cairo_loop_went_on(int64_t request, cairo_stretch s)
 	}
 }
 
+// What the thread handed over since its last visit (handed in its mailbox).
+// Go writes 1 there itself (submit).
+#define HANDED_GO 1       // an operation or an answer for Go
+#define HANDED_THREAD 2   // a job, or a job's result, for another PHP thread
+
+// The looks for what another PHP thread sends back that caught nothing in a
+// row, and how many of the next ones the thread leaves out for it. Go takes
+// over what it is given within the look, whatever the operation; a job's
+// result comes when the job is done, and a thread whose jobs take longer
+// than the look would burn the look before every sleep (jobs of 50 µs: 5 to
+// 12% more CPU). So a look that caught nothing leaves the next one out,
+// then two, up to 16, and one that caught something looks again next time:
+// a thread of long jobs looks for one hand-over in 17.
+#define LOOKS_LEFT_OUT_AT_MOST 16
+static __thread uint8_t missed, left_out;
+
+// The tests' binary defines it (test/probe/look.go) to count, for the
+// calling thread, the looks that were left out (0), caught nothing (1) and
+// caught something (2); no other binary has it.
+extern void cairo_look_test_seen(int what) __attribute__((weak));
+
+static void seen(int what)
+{
+	if (UNEXPECTED(cairo_look_test_seen != NULL)) {
+		cairo_look_test_seen(what);
+	}
+}
+
+void cairo_loop_handed_thread(void)
+{
+	int tid = cairo_thread_id();
+	if (tid >= 0) {
+		boxes[tid].handed |= HANDED_THREAD;
+	}
+}
+
+// Whether the thread looks before it sleeps, for what it handed over.
+static bool looks(int handed)
+{
+	if (handed & HANDED_GO) {
+		return true;
+	}
+	if (left_out > 0) {
+		left_out--;
+		seen(0);
+		return false;
+	}
+	return true;
+}
+
+// The look that looks() allowed is over.
+static void looked(int handed, bool caught)
+{
+	if (handed & HANDED_GO) {
+		return;
+	}
+	seen(caught ? 2 : 1);
+	if (caught) {
+		missed = 0;
+		return;
+	}
+	missed = missed == 0 ? 1 : missed * 2;
+	if (missed > LOOKS_LEFT_OUT_AT_MOST) {
+		missed = LOOKS_LEFT_OUT_AT_MOST;
+	}
+	left_out = missed;
+}
+
 void cairo_loop_answered(int tid)
 {
 	cairo_mailbox *box = &boxes[tid];
-	box->handed = 1;
+	box->handed |= HANDED_GO;
 	if (box->since != 0 && __atomic_load_n(&probed, __ATOMIC_SEQ_CST)) {
 		int64_t now = mono_ns();
 		stretch_ran(tid, now - box->since, now);
@@ -458,13 +561,14 @@ static int sockets_ready(cairo_mailbox *box, int64_t wait)
 static cairo_msg *next_msg(cairo_mailbox *box, int64_t wait, int handed, int64_t *now)
 {
 	cairo_msg *m = take(box);
-	if (m == NULL && wait != 0 && handed) {
+	if (m == NULL && wait != 0 && handed && look_ns > 0 && looks(handed)) {
 		int64_t spent = look(box, wait);
 		*now += spent;
 		if (wait > 0) {
 			wait = wait > spent ? wait - spent : 0;
 		}
 		m = take(box);
+		looked(handed, m != NULL);
 	}
 	if (m == NULL && wait != 0) {
 		m = nap(box, wait);
@@ -505,7 +609,7 @@ static void took(cairo_mailbox *box, int tid, cairo_msg *m, int64_t now)
 	}
 }
 
-static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m);
+static bool seen_to(cairo_mailbox *box, int tid, const cairo_msg *m);
 
 cairo_msg *cairo_loop_take_call(int tid)
 {
@@ -519,14 +623,17 @@ cairo_msg *cairo_loop_take_call(int tid)
 			handed = 0;
 		}
 		// A call whose client left while it waited here is not served,
-		// as cairo_next_event() does not begin one.
-		if (!left_before(box, tid, m)) {
+		// as cairo_next_event() does not begin one. And what is neither a
+		// call nor the thread's end was for a request that is over (its
+		// client left, an operation it did not wait for has ended): the
+		// runtime would drop it, and then serve the next call itself.
+		if (!seen_to(box, tid, m) && (m->kind == CAIRO_EVENT_CALL || m->kind == CAIRO_EVENT_LEAVE)) {
 			break;
 		}
 		event_done(tid, m);
 		handed = 0;
 	}
-	if (m->kind != CAIRO_EVENT_CALL) {
+	if (m->kind == CAIRO_EVENT_LEAVE) {
 		// Back where take() finds it first, as if it had not been taken.
 		m->next = box->next;
 		box->next = m;
@@ -581,6 +688,17 @@ static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m)
 	return true;
 }
 
+// Whether m needs no PHP: a call that is gone, or Go's call for a shared
+// lock, after which the fibers that got their permits are ready.
+static bool seen_to(cairo_mailbox *box, int tid, const cairo_msg *m)
+{
+	if (m->kind == CAIRO_EVENT_LOCK) {
+		cairo_semaphore_called(m->id);
+		return true;
+	}
+	return left_before(box, tid, m);
+}
+
 // cairo_next_event(bool $idle, bool $turn = true): ?array
 // The thread comes back to its loop. Returns the next event Go has for the
 // thread (a request, a finished operation, shutdown), which Go encodes in
@@ -611,11 +729,16 @@ PHP_FUNCTION(cairo_next_event)
 	cairo_mailbox *box = &boxes[tid];
 	int64_t now = mono_ns();
 	int handed = came_back(box, tid, now);
-	int64_t wait = turn ? cairo_parked_tick() : 0;
+	cairo_lend_collect();
+	int64_t wait = turn ? cairo_parked_tick(now) : 0;
 	if (turn && EG(active_fiber) == NULL) {
 		int64_t trim = cairo_fibers_trim(now);
 		if (trim >= 0 && (wait < 0 || trim < wait)) {
 			wait = trim;
+		}
+		int64_t look = cairo_parked_look(now);
+		if (look >= 0 && (wait < 0 || look < wait)) {
+			wait = look;
 		}
 	}
 	if (!idle || cairo_fibers_queued() > 0 || cairo_parked_behind()) {
@@ -628,7 +751,7 @@ PHP_FUNCTION(cairo_next_event)
 	// what the blocking detector reads it as.
 	int woke = cairo_sockets_take(!idle) || (turn && sockets_ready(box, wait) && cairo_sockets_take(!idle));
 	cairo_msg *m = woke && idle ? NULL : next_msg(box, woke ? 0 : wait, handed, &now);
-	while (m != NULL && left_before(box, tid, m)) {
+	while (m != NULL && seen_to(box, tid, m)) {
 		event_done(tid, m);
 		m = next_msg(box, 0, 0, &now);
 	}
@@ -644,7 +767,7 @@ PHP_FUNCTION(cairo_next_event)
 	took(box, tid, m, now);
 	int ok = m->kind == CAIRO_EVENT_JOB || m->kind == CAIRO_EVENT_DONE
 		? cairo_offload_event(tid, m, return_value)
-		: cairo_wire_decode_event(m->data, m->len, return_value);
+		: decode_event(m, return_value);
 	if (ok != SUCCESS) {
 		ok = fail_alone(m, ok, return_value);
 	}
@@ -662,7 +785,7 @@ PHP_FUNCTION(cairo_next_event)
 PHP_FUNCTION(cairo_stuck)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	RETURN_BOOL(cairo_parked_tick() < 0 && cairo_fibers_queued() == 0 && cairo_sockets_armed() == 0);
+	RETURN_BOOL(cairo_parked_tick(mono_ns()) < 0 && cairo_fibers_queued() == 0 && cairo_sockets_armed() == 0);
 }
 
 int64_t cairo_wait_began(int64_t request)

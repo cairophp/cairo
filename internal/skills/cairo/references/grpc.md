@@ -13,14 +13,18 @@ cairo gen --out gen proto/inventory.proto        # -I DIR for imports; repeatabl
 Writes, under the proto package's namespace (or `option php_namespace`):
 a class per message (typed properties, named-argument constructor,
 `fromArray()`, `toArray()`), a class of constants per enum, and per
-service an `XxxInterface` and a typed `XxxClient`. `require
+service an `XxxInterface`, a typed `XxxClient` and an `XxxProto` (the
+compiled `.proto` file, which the other two use). `require
 'gen/autoload.php'`. Re-run after every `.proto` change.
 
 Mapping: properties use protojson lowerCamelCase (`price_cents` →
 `$priceCents`); int64 is PHP `int` (a string in JSON output); `bytes` are
 raw strings; enums are `int` constants; `optional`/`oneof` fields are
 nullable; nested types are `Outer_Inner`; well-known types stay in protojson
-form (`Timestamp` is a string).
+form (`Timestamp` is a string). A method whose request or reply is itself a
+`google.protobuf` type has that value: `array` for `Struct`, `ListValue`,
+`Any` and `Empty`, `mixed` for the others (a string for a `StringValue`).
+Two messages whose names differ only in case are refused.
 
 ## Implement and serve
 
@@ -59,8 +63,7 @@ require __DIR__ . '/src/InventoryService.php';
 
 $app = new App();
 $app->grpc(':9000')
-    ->proto(__DIR__ . '/proto/inventory.proto')
-    ->service('inventory.v1.Inventory', InventoryService::class)   // full proto service name
+    ->service(InventoryService::class)  // its interface names the service; no .proto file needed
     ->use(Middleware::requestId())
     ->use(Middleware::timeout(5))       // earlier of this and the client's deadline
     ->maxDuration(30);                  // cap for clients with no or a later deadline
@@ -72,8 +75,15 @@ return $app;
   `(ServerStream, Context): Reply`. Bidirectional:
   `(ServerStream, Context): void`. `recv()` returns `null` when the client is
   done; `foreach ($stream as $msg)` works.
-- Handlers may take and return protojson-shaped arrays instead of
-  generated objects.
+- `service()` takes a class (made once per PHP thread, with no constructor
+  arguments) or an object: `->service(new InventoryService($pool))`. A class
+  that implements two generated interfaces is registered once for each:
+  `->service(OrdersInterface::class, Shop::class)`. A mistake stops the
+  server at its start. "implements no interface that `cairo gen` wrote" for
+  code that an older Cairo generated: run `cairo gen` again.
+- Without generated classes name the file and the service:
+  `->proto('proto/inventory.proto')->service('inventory.v1.Inventory', Handler::class)`.
+  Its methods take and return protojson-shaped arrays.
 - Fail a call by throwing `Cairo\Grpc\Exception($code, $message)`: the
   client gets that code and text. **Any other exception becomes `INTERNAL`
   with the text `internal error`**, details in the log only.

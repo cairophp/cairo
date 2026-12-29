@@ -11,6 +11,11 @@
 //	TagList   uint32 count, values
 //	TagMap    uint32 count, (uint32 key length, key bytes, value) pairs
 //	TagJSON   uint32 length, JSON text (decoded by PHP's json extension)
+//	TagRecord uint16 number, values
+//
+// A record is a map whose keys the C decoder of the same binary has under
+// the number (record.go): only an Encoder writes one, for that decoder, and
+// it is no part of the format that Version counts.
 //
 // The C decoder checks every length against the buffer and limits nesting.
 //
@@ -46,6 +51,7 @@ const (
 	TagList   = 6
 	TagMap    = 7
 	TagJSON   = 8
+	TagRecord = 9
 )
 
 // MaxDepth is how deep lists and maps may nest in a value. The C decoder
@@ -69,12 +75,37 @@ type Event interface {
 }
 
 // TailEvent is an Event whose last entry is raw bytes that AppendWire leaves
-// out: it ends with AppendTail, and the engine copies Tail's bytes behind
-// what AppendWire appended, straight into the message for the thread. A
-// large body is then copied once, and not into the event's buffer first.
+// out: it ends with AppendTail, and the engine puts Tail's bytes behind what
+// AppendWire appended, straight in the message for the thread, or has the
+// thread read a large body where it is. Nobody writes to those bytes until
+// the request is over.
 type TailEvent interface {
 	Event
 	Tail() []byte
+}
+
+// KeptEvent is an Event with something that PHP reads while it has the
+// request (the files of a form), and that the caller of Dispatch takes away
+// once Dispatch has returned. Where that is before PHP is done, because the
+// caller's context ended, the engine calls Keep before it returns: what the
+// event holds then stays until the engine calls done.
+type KeptEvent interface {
+	Event
+	Keep() (done func())
+}
+
+// Lent is the body of an answer in memory that its reader has to give back,
+// for one goroutine at a time. It can be a string of PHP's, which counts
+// against the memory of a PHP thread, and whose thread waits for it before
+// it ends: nobody waits for a client while it is lent.
+type Lent interface {
+	// Keep returns the body from byte from on, in memory that may be held
+	// for as long as a client takes to read it: it is copied if need be.
+	// The body as it was is not read any more.
+	Keep(from int) []byte
+	// Release gives the body back, or what Keep returned. Calling it again
+	// does nothing.
+	Release()
 }
 
 // AppendTail appends the tag and length of n raw bytes that come behind b.

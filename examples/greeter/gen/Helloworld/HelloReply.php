@@ -31,7 +31,7 @@ final class HelloReply
             $m->message = (string) $data['message'];
         }
         if (array_key_exists('remaining', $data) && $data['remaining'] !== null) {
-            $m->remaining = (float) $data['remaining'];
+            $m->remaining = match ($data['remaining']) {'NaN' => NAN, 'Infinity' => INF, '-Infinity' => -INF, default => (float) $data['remaining']};
         }
         return $m;
     }

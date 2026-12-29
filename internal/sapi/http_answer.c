@@ -109,15 +109,14 @@ static PHP_FUNCTION(cairo_respond_http)
 {
 	zend_long id, status;
 	HashTable *headers;
-	char *body;
-	size_t blen;
+	zend_string *body;
 	ZEND_PARSE_PARAMETERS_START(4, 4)
 		Z_PARAM_LONG(id)
 		Z_PARAM_LONG(status)
 		Z_PARAM_ARRAY_HT(headers)
-		Z_PARAM_STRING(body, blen)
+		Z_PARAM_STR(body)
 	ZEND_PARSE_PARAMETERS_END();
-	if (blen > INT_MAX) {
+	if (ZSTR_LEN(body) > INT_MAX) {
 		zend_value_error("cairo_respond_http(): the body is larger than 2 GB");
 		RETURN_THROWS();
 	}
@@ -128,7 +127,7 @@ static PHP_FUNCTION(cairo_respond_http)
 		}
 		RETURN_THROWS();
 	}
-	int queued = cairo_answer(id, text_span(&meta), body, blen);
+	int queued = cairo_answer_str(id, text_span(&meta), body);
 	if (queued != 0) {
 		zend_throw_error(NULL, "cairo_respond_http(): no memory for the answer");
 		RETURN_THROWS();

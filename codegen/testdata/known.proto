@@ -1,0 +1,29 @@
+// The google.protobuf types, as fields and as a method's own messages.
+syntax = "proto3";
+package known.v1;
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+message Event {
+  google.protobuf.Struct extra = 1;
+  repeated google.protobuf.Struct rows = 2;
+  map<string, google.protobuf.Struct> named = 3;
+  google.protobuf.DoubleValue ratio = 4;
+  google.protobuf.ListValue list = 5;
+  google.protobuf.Value value = 6;
+  google.protobuf.Any detail = 7;
+  google.protobuf.Empty nothing = 8;
+  google.protobuf.Timestamp at = 9;
+  double score = 10;
+  float weight = 11;
+}
+service Known {
+  rpc Store (google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc Name (google.protobuf.StringValue) returns (google.protobuf.StringValue);
+  rpc Later (google.protobuf.Duration) returns (google.protobuf.Timestamp);
+  rpc Ping (google.protobuf.Empty) returns (google.protobuf.Empty);
+  rpc Names (stream google.protobuf.StringValue) returns (stream google.protobuf.StringValue);
+}

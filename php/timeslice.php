@@ -12,8 +12,14 @@ namespace Cairo\Internal {
     // that computes from one whose thread waits, where the requests of a
     // thread take turns: in fiber mode.
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        if (!$scheduler->app()->isolated() && PHP_SAPI !== 'cli') {
-            \cairo_timeslice_thread();
+        if ($scheduler->app()->isolated() || Runtime::$commandLine) {
+            return;
+        }
+        \cairo_timeslice_thread();
+        if (Main::$app !== null) {
+            // A program's tasks take turns from its start, whether it serves
+            // later or not, and in every mode of its requests.
+            Go::callNow('slices.program', ['seconds' => Main::$app->slice()]);
         }
     });
 

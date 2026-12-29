@@ -20,7 +20,7 @@ typedef struct {
 	cairo_msg *next;  // the events it took and has not read yet, oldest first
 	int64_t fiber;    // when it last went on from one fiber to the next without a visit
 	int64_t kept;     // since when the fiber that runs computes, while it is one that gave way and went on; else 0
-	int32_t handed;   // 1 when the thread gave Go an operation or an answer since its last visit
+	int32_t handed;   // what the thread handed over since its last visit: 1 for Go (an operation, an answer), 2 for another PHP thread (a job, its result)
 	// What the thread writes at every visit and what senders write share no
 	// cache line, with each other or with another thread's mailbox.
 	char pad[4];
@@ -76,6 +76,13 @@ void cairo_loop_went_on(int64_t request, cairo_stretch stretch);
 // before it learns of the answer.
 void cairo_loop_answered(int tid);
 
+// The calling PHP thread gave another PHP thread a job or a job's result
+// (offload.c): it looks before it sleeps for what comes back, the result or
+// the next job, unless such looks caught nothing lately. Two threads that
+// pass short jobs back and forth so stay awake for each other, where each
+// hand-over woke a thread that had just gone to sleep.
+void cairo_loop_handed_thread(void);
+
 // The calling PHP thread is about to resume a fiber that was ready
 // (cairo_run_ready()). When it has run another since it left its loop, it
 // notes the time in its mailbox: whoever asks how long the running code has
@@ -83,10 +90,18 @@ void cairo_loop_answered(int tid);
 // of all that ran since the last visit.
 void cairo_loop_resumes(void);
 
+// The calling thread runs PHP from now on without having come out of its
+// loop: a program's thread, whose first fiber no event starts.
+void cairo_loop_begins(void);
+
 // What a thread finds in its inbox: an event from Go, which begins a call (a
 // request) or does not, or what another PHP thread queued there, an offload
-// job or the result of one (offload.h).
-enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3 };
+// job or the result of one (offload.h). CAIRO_EVENT_LOCK is Go calling the
+// thread for a shared lock that tasks of it wait for (sync_semaphore.h),
+// which the loop sees to itself: PHP gets no event of it. CAIRO_EVENT_LEAVE
+// tells the thread to end once it holds nothing: the one event but a call
+// that is not for a request the thread has begun.
+enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3, CAIRO_EVENT_LOCK = 4, CAIRO_EVENT_LEAVE = 5 };
 
 // Queues an event (internal/wire's format, n bytes, copied) for thread tid
 // and wakes the thread when it sleeps. id is the call that the event begins,
@@ -98,6 +113,11 @@ int cairo_inbox_push(int tid, int kind, int64_t id, const char *data, size_t n);
 // which may be none).
 int cairo_inbox_call(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn);
 
+// The same with a body that is not copied: the thread reads it where it is
+// when it takes the event, so its memory stays as it is until the call is
+// answered, or the thread has ended and its inbox was drained.
+int cairo_inbox_lend(int tid, int64_t id, const char *data, size_t n, const char *tail, size_t tn);
+
 // The same for a message that its sender made and filled, and gives away
 // here (libc_tailed_give(); the thread frees it).
 void cairo_inbox_queue(int tid, cairo_msg *m);
@@ -107,10 +127,10 @@ void cairo_inbox_queue(int tid, cairo_msg *m);
 // (cairo_msg_free in outbox.h).
 cairo_msg *cairo_inbox_drain(int tid);
 
-// The calling thread's next event, waited for as long as it takes, when it
-// is a call: taken as cairo_next_event() takes one, for a request that an
-// extension serves in C (cserve.h). NULL when it is another event, which
-// stays first in the inbox for the runtime's loop to take.
+// The calling thread's next call, waited for as long as it takes and taken
+// as cairo_next_event() takes one, for a request that an extension serves in
+// C (cserve.h). NULL when the thread is to end first: that event stays first
+// in the inbox for the runtime's loop to take.
 cairo_msg *cairo_loop_take_call(int tid);
 
 // The thread tid has served the call that cairo_loop_take_call() returned:

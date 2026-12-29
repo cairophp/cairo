@@ -102,7 +102,11 @@ func (s *scripts) find(urlPath string) (sc *script, dir string) {
 		if strings.EqualFold(path.Ext(part), ".php") {
 			fi, err := s.root.Stat(name[:end])
 			if err == nil && fi.Mode().IsRegular() {
-				return s.at(name[:end], name[end:]), ""
+				pathInfo := name[end:]
+				if strings.HasSuffix(urlPath, "/") {
+					pathInfo += "/" // path.Clean took it, and it is the client's
+				}
+				return s.at(name[:end], pathInfo), ""
 			}
 			if err != nil || !fi.IsDir() {
 				break // nothing is below what is no directory
@@ -140,8 +144,5 @@ func (s *scripts) isFile(name string) bool {
 }
 
 func (s *scripts) at(name, pathInfo string) *script {
-	if pathInfo == "/" {
-		pathInfo = ""
-	}
 	return &script{file: filepath.Join(s.dir, filepath.FromSlash(name)), name: "/" + name, pathInfo: pathInfo, dir: s.dir}
 }

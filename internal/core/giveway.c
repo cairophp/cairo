@@ -22,6 +22,7 @@
 
 #include "extension.h"
 #include "giveway.h"
+#include "mainthread.h"
 #include "own.h"
 
 // The turn of the fiber that runs, a number, and the one that
@@ -81,6 +82,14 @@ static bool included_once(const zend_execute_data *ex)
 		return true;
 	}
 	return by->opline->extended_value == ZEND_INCLUDE_ONCE || by->opline->extended_value == ZEND_REQUIRE_ONCE;
+}
+
+// Whether ex runs a program's file (cairo_main_script()), which is the bottom
+// of its fiber's stack as a script's is: nothing called it, and all that is
+// below is Cairo's own.
+static bool is_program(const zend_execute_data *ex)
+{
+	return ex->prev_execute_data == NULL && cairo_main_runs();
 }
 
 // Whether the VM's stack ends with the frame of top, or of the call that top
@@ -153,8 +162,13 @@ static bool called_by_php(zend_execute_data *top, const zend_execute_data *botto
 			}
 			continue;
 		}
-		if (ex->func->op_array.function_name == NULL && included_once(ex)) {
-			return false;
+		if (ex->func->op_array.function_name == NULL) {
+			if (is_program(ex)) {
+				return true;
+			}
+			if (included_once(ex)) {
+				return false;
+			}
 		}
 		if ((ZEND_CALL_INFO(ex) & ZEND_CALL_TOP) && !(ZEND_CALL_INFO(ex) & ZEND_CALL_GENERATOR)) {
 			const zend_execute_data *by = ex->prev_execute_data;

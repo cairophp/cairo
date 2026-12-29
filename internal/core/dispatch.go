@@ -43,16 +43,19 @@ type call struct {
 	ref        int32
 	data, tail []byte
 	placed     atomic.Bool
+	pinned     bool // the body stays where it is, and the thread reads it there
 }
 
 // reply is PHP's answer to a call: its metadata (JSON) and, for an HTTP
 // response, the body as raw bytes. A body of lendMin bytes or more is not
-// copied for it: it is the memory of the message it came in (lent), which
-// whoever takes the reply frees.
+// copied for it: it is in mem, the message it came in, or in PHP's own
+// string (phps), which mem, the message, gives back. Whoever takes the reply
+// does so (free in lend.go).
 type reply struct {
 	meta []byte
 	body []byte
-	lent unsafe.Pointer
+	mem  unsafe.Pointer
+	phps bool
 }
 
 // lendMin is the size from which a body stays in C's memory. A copy is
@@ -63,21 +66,14 @@ type reply struct {
 // it (cairophp/benchmarks, IMPROVEMENTS.md, step 43).
 const lendMin = 2 << 10
 
-// free frees the body that the reply was lent, if any. Nothing may read the
-// body afterwards.
-func (a *reply) free() {
-	if a.lent != nil {
-		C.free(a.lent)
-		a.lent = nil
-	}
-}
-
 // request is what Dispatch needs for one request and keeps for the next:
-// the call with its channel, the event's buffer, and the timer that watches
-// a deadline nothing else does (watch).
+// the call with its channel, the event's buffer, what holds the request's
+// body in its place while the thread may read it there (lend.go), and the
+// timer that watches a deadline nothing else does (watch).
 type request struct {
 	call  call
 	buf   []byte
+	pin   runtime.Pinner
 	timer *time.Timer
 	timed bool // timer is set
 }
@@ -100,6 +96,7 @@ const (
 // call from the thread's table first.
 func (r *request) free() {
 	r.unwatch()
+	r.pin.Unpin()
 	r.call = call{resp: r.call.resp}
 	if cap(r.buf) > maxEventBuf {
 		r.buf = make([]byte, 0, eventBuf)
@@ -124,37 +121,12 @@ func (e *Engine) Dispatch(ctx context.Context, ev wire.Event) (meta, body []byte
 	if err != nil {
 		return nil, nil, err
 	}
-	if a.lent != nil {
-		a.body = bytes.Clone(a.body)
+	if a.mem != nil {
+		body := bytes.Clone(a.body)
 		a.free()
+		return a.meta, body, nil
 	}
 	return a.meta, a.body, nil
-}
-
-// DispatchLent is Dispatch for a caller that only passes the body on, as a
-// server does that writes it to its client. A large body is then lent and
-// not copied: when release is not nil, body is memory of C that release
-// frees. The caller calls release when it is done with body, and keeps no
-// part of body after that. Calling release again does nothing.
-func (e *Engine) DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, release func(), err error) {
-	a, err := e.dispatch(ctx, ev)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if a.lent == nil {
-		return a.meta, a.body, nil, nil
-	}
-	l := &lentBody{msg: a.lent}
-	return a.meta, a.body, l.release, nil
-}
-
-// lentBody is the message a lent body is in, until it is released.
-type lentBody struct{ msg unsafe.Pointer }
-
-func (l *lentBody) release() {
-	if p := atomic.SwapPointer(&l.msg, nil); p != nil {
-		C.free(p)
-	}
 }
 
 // dispatch is Dispatch with the answer as PHP's thread sent it: the caller
@@ -186,10 +158,14 @@ func (e *Engine) dispatch(ctx context.Context, ev wire.Event) (reply, error) {
 	}
 	r.buf = ev.AppendWire(r.buf[:0], id, deadline)
 	var tail []byte
+	c := &r.call
 	if te, ok := ev.(wire.TailEvent); ok {
 		tail = te.Tail()
+		if len(tail) >= pinMin && !e.spec.Classic {
+			r.pin.Pin(unsafe.SliceData(tail))
+			c.pinned = true
+		}
 	}
-	c := &r.call
 	c.id, c.ctx, c.probe, c.release = id, ctx, p, release
 	if err := e.place(ctx, c, r.buf, tail); err != nil {
 		release()
@@ -212,6 +188,7 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 		defer t.Stop()
 		limit = t.C
 	}
+	e.lookFor(c)
 	done, late := r.watch(ctx)
 	for {
 		select {
@@ -224,17 +201,7 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 			}
 			// A thread has it: its answer comes.
 		case answer := <-c.resp:
-			c.release()
-			if answer == nil {
-				r.free()
-				return reply{}, ErrThreadStopped
-			}
-			a, p := *answer, c.probe
-			r.free()
-			if p != nil {
-				p.Done(ev, "")
-			}
-			return a, nil
+			return answered(ctx, r, ev, answer)
 		case <-late:
 			// The deadline that nothing watched: ctx says so itself now.
 			late, done = nil, ctx.Done()
@@ -250,6 +217,10 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 				r.free()
 			} else {
 				c.thread.box.gone.Add(1)
+				if kept, ok := ev.(wire.KeptEvent); ok {
+					slot, done := release, kept.Keep()
+					release = func() { slot(); done() }
+				}
 				go e.abandon(ctx, r, release)
 			}
 			if p != nil {
@@ -258,6 +229,32 @@ func (e *Engine) await(ctx context.Context, r *request, ev wire.Event) (reply, e
 			return reply{}, ctx.Err()
 		}
 	}
+}
+
+// answered ends the call of r with its answer, which is nil when the thread
+// died. The loop of a thread answers a call with nothing when ctx had ended
+// before PHP began it (left_before() in loop.c), and that answer can be here
+// before await saw ctx end: it is ctx's error then, and no answer of PHP's.
+func answered(ctx context.Context, r *request, ev wire.Event, answer *reply) (reply, error) {
+	r.call.release()
+	if answer == nil {
+		r.free()
+		return reply{}, ErrThreadStopped
+	}
+	a, p := *answer, r.call.probe
+	r.free()
+	var err error
+	if len(a.meta) == 0 && len(a.body) == 0 {
+		err = ctx.Err()
+	}
+	if p != nil {
+		why := ""
+		if err != nil {
+			why = CtxError(ctx)
+		}
+		p.Done(ev, why)
+	}
+	return a, err
 }
 
 // place gives call c, whose event is data with tail behind it, to a request
@@ -301,13 +298,17 @@ const awakeLead = 32
 // leastBusy returns the thread with the fewest calls in flight, among those
 // not stuck in one fiber; when every thread is stuck, among all of them. A
 // thread that is running PHP and will be back within awakeWait goes first.
-// now is the tick of the threads' clock (tickOf).
+// now is the tick of the threads' clock (tickOf). Nil when no thread takes
+// calls any more (lose).
 func leastBusy(ts []atomic.Pointer[thread], now int64) *thread {
 	stuck := now - int64(stuckAfter)
 	var best, free, awake *thread
 	var min, freeMin, awakeMin int64
 	for i := range ts {
 		t := ts[i].Load()
+		if t.lost.Load() {
+			continue
+		}
 		n := t.inflight.Load()
 		since := t.box.since.Load()
 		// A fiber that gives way at the end of each time slice and
@@ -395,6 +396,9 @@ func acquire(ctx context.Context, ts []atomic.Pointer[thread]) (*thread, error) 
 	}()
 	for {
 		t := leastBusy(ts, tickOf(time.Now()))
+		if t == nil {
+			return nil, ErrThreadStopped
+		}
 		t.sendMu.RLock()
 		if !t.retired && t.queued() < inboxSize {
 			return t, nil
@@ -437,13 +441,16 @@ var inboxLine = make(chan struct{}, 1)
 // event is data with tail behind it (wire.TailEvent).
 func (t *thread) begin(c *call, data, tail []byte) error {
 	defer t.sendMu.RUnlock()
+	if t.lost.Load() {
+		return ErrThreadStopped
+	}
 	t.mu.Lock()
 	t.calls[c.id] = c
 	// With the call in the table, under the same lock: held() never sees
 	// the request it names without its call.
 	t.last.Store(c.id)
 	t.mu.Unlock()
-	err := t.pushCall(c.id, data, tail)
+	err := t.pushCall(c.id, data, tail, c.pinned)
 	if err != nil {
 		t.mu.Lock()
 		delete(t.calls, c.id)
@@ -452,9 +459,10 @@ func (t *thread) begin(c *call, data, tail []byte) error {
 	return err
 }
 
-// post queues an event that begins no call for thread t.
-func (e *Engine) post(t *thread, ev any) {
-	if err := t.send(eventOther, 0, wire.Encode(ev)); err != nil {
+// post queues an event that begins no call for thread t: eventOther, or
+// eventLeave.
+func (e *Engine) post(t *thread, kind int, ev any) {
+	if err := t.send(kind, 0, wire.Encode(ev)); err != nil {
 		e.log.Error("event not sent to its php thread", "thread", t.id, "err", err)
 	}
 }

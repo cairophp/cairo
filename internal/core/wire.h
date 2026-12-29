@@ -6,21 +6,31 @@
 
 // The tags of internal/wire's values. Keep in sync with internal/wire/wire.go.
 enum {
-	TAG_NULL = 0, TAG_FALSE, TAG_TRUE, TAG_INT, TAG_FLOAT, TAG_STRING, TAG_LIST, TAG_MAP, TAG_JSON
+	TAG_NULL = 0, TAG_FALSE, TAG_TRUE, TAG_INT, TAG_FLOAT, TAG_STRING, TAG_LIST, TAG_MAP, TAG_JSON,
+	TAG_RECORD
 };
 
 // Decodes one internal/wire value filling all of buf into out. Returns
 // SUCCESS, or FAILURE (out is then null) for a malformed buffer.
 int cairo_wire_decode(const char *buf, size_t len, zval *out);
 
+// The same for bytes in C memory of the caller's, which a fatal error on the
+// way (the value does not fit in the thread's memory) would leave behind:
+// CAIRO_WIRE_FATAL is returned for it, and the caller has the error go on
+// (zend_bailout()) once the bytes' owner has let go of them.
+#define CAIRO_WIRE_FATAL (-3)
+int cairo_wire_decode_held(const char *buf, size_t len, zval *out);
+
 // The same for an event, which is decoded where a fatal error ends more
 // than the event's own request: in the thread's loop, where it ends every
 // request the thread has, or between two PHP requests, where it ends the
 // process. So an event that takes the thread past its memory_limit is no
 // fatal error: the limit is off while it is decoded, and one that does not
-// fit is freed again, CAIRO_WIRE_NO_ROOM returned and out null.
+// fit is freed again, CAIRO_WIRE_NO_ROOM returned and out null. The bytes of
+// the string that the event ends in can be elsewhere: tn at tail, or none
+// (tail is NULL).
 #define CAIRO_WIRE_NO_ROOM (-2)
-int cairo_wire_decode_event(const char *buf, size_t len, zval *out);
+int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out);
 
 // Finds the integer under key in an encoded map without decoding it, among
 // the entries before the map's first list or map. FAILURE when it is not

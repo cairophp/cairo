@@ -4,16 +4,84 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cairophp/cairo/internal/wire"
 )
+
+// An operation that no request's end is the end of (after an answer, under
+// withoutCancel()) ends with its thread, and keeps what the request's
+// context carries.
+func TestADetachedOperationEndsWithItsThread(t *testing.T) {
+	type key struct{}
+	started, ended := make(chan context.Context), make(chan error)
+	RegisterOp("test.detached", func(ctx context.Context, _ []byte) (any, error) {
+		started <- ctx
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return nil, ctx.Err()
+	})
+	t.Cleanup(func() { delete(ops, "test.detached") })
+	e := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := e.newThread(0, poolWorker, 0)
+	t.Cleanup(func() { e.failCalls(a, true); a.endWorkers() })
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "of the request"))
+	a.calls[7] = &call{id: 7, thread: a, ctx: ctx, resp: make(chan *reply, 1)}
+	for _, tc := range []struct {
+		name    string
+		request int64
+		scope   float64
+		value   any
+	}{
+		{"after the answer", -8, 0, nil},
+		{"under withoutCancel()", -7, 0, "of the request"},
+		{"under withoutCancel(), with a scope", -7, math.Inf(1), "of the request"},
+	} {
+		if id := e.submit(0, tc.request, tc.scope, op{handler: ops["test.detached"]}); id <= 0 {
+			t.Fatalf("%s: the operation was refused", tc.name)
+		}
+		if got := (<-started).Value(key{}); got != tc.value {
+			t.Errorf("%s: it has the value %v of the request's context, want %v", tc.name, got, tc.value)
+		}
+	}
+	cancel() // the request's end is not theirs
+	select {
+	case <-ended:
+		t.Fatal("an operation ended with a request that it is to outlive")
+	case <-time.After(20 * time.Millisecond):
+	}
+	queued := a.queued()
+	a.endLife()
+	for range 3 {
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("an operation of a thread that ended got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("an operation went on after its thread had ended")
+		}
+	}
+	// The next test counts what is queued for the same thread id, so the
+	// three results are there before this one ends.
+	for end := time.Now().Add(5 * time.Second); a.queued() < queued+3; runtime.Gosched() {
+		if time.Now().After(end) {
+			t.Fatal("the results of the operations were not queued")
+		}
+	}
+	a.beginLife() // the thread starts anew under its id
+	if a.life.Err() != nil {
+		t.Error("the life of a thread that starts anew is over")
+	}
+}
 
 // An operation runs under the context of its request, which only the thread
 // that holds the request can name. A scope gives it a context of its own,
@@ -47,7 +115,7 @@ func TestSubmitUnderTheRequestAndItsScope(t *testing.T) {
 		t.Error("an operation was refused after its request's answer")
 	} else {
 		queued := a.queued()
-		if got := <-started; got != context.Background() {
+		if got := <-started; got != a.life {
 			t.Errorf("an operation after its request's answer runs under %v", got)
 		}
 		release <- struct{}{}
@@ -172,6 +240,33 @@ func TestAnOperationFailedPastItsDeadlineIsTheDeadlines(t *testing.T) {
 	defer cancel()
 	if _, failed := e.perform(operation{op: op{handler: ops["test.late"]}, ctx: inTime}); failed != "i/o timeout" {
 		t.Errorf("before its deadline the fiber is told %q", failed)
+	}
+}
+
+// An operation that takes something hands it to its fiber although its
+// context ended meanwhile: nobody else has it. One that took nothing, and
+// any other operation, is told as the end of the context.
+func TestWhatAnOperationTookReachesItsFiber(t *testing.T) {
+	took := func(context.Context, []byte) (any, error) { return "a message", nil }
+	RegisterOp("test.other", took)
+	RegisterTakingOp("test.takes", took)
+	RegisterTakingOp("test.takesnothing", func(ctx context.Context, _ []byte) (any, error) { return nil, ctx.Err() })
+	names := []string{"test.other", "test.takes", "test.takesnothing"}
+	t.Cleanup(func() {
+		for _, name := range names {
+			delete(ops, name)
+		}
+	})
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	e := &Engine{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var got []string
+	for _, name := range names {
+		res, failed := e.perform(operation{op: op{handler: ops[name]}, ctx: ended})
+		got = append(got, fmt.Sprint(res, failed))
+	}
+	if want := []string{"<nil>canceled", "a message", "<nil>canceled"}; !slices.Equal(got, want) {
+		t.Errorf("the fibers are told %q, want %q", got, want)
 	}
 }
 

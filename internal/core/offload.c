@@ -167,6 +167,7 @@ PHP_FUNCTION(cairo_offload_send)
 		zend_throw_error(NULL, "cairo_offload_send(): the job is larger than 2 GB, or there is no memory for it");
 		RETURN_THROWS();
 	}
+	cairo_loop_handed_thread();
 	RETURN_LONG((zend_long)head.job);
 }
 
@@ -191,4 +192,5 @@ PHP_FUNCTION(cairo_offload_done)
 		zend_throw_error(NULL, "cairo_offload_done(): the result is larger than 2 GB, or there is no memory for it");
 		RETURN_THROWS();
 	}
+	cairo_loop_handed_thread();
 }

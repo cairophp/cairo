@@ -66,8 +66,8 @@ namespace Cairo\Internal {
                 // The client went away; nobody reads this, and it is not an error.
                 $response = Http\Response::text("Client Closed Request\n", 499);
             } catch (\Throwable $e) {
-                if (!$e instanceof Context\TaskFailed) {
-                    \cairo_log('cairo: ' . $e);   // a task's failure was logged when it happened
+                if (!$e instanceof Context\ContextException) {
+                    \cairo_log('cairo: ' . $e);   // a failed task and a deadlock were logged when they happened
                 }
                 $response = Http\Response::text("Internal Server Error\n", 500);
             }
@@ -104,6 +104,10 @@ namespace Cairo\Internal {
             }
             if ($out->stream !== null) {
                 $out->stream->write($output);
+                // One without a body can stand for the stream (Adapter::fromSymfony()).
+                if ($response !== null && !($response instanceof Http\Response && $response->body === '')) {
+                    \cairo_log('cairo: the Response of a handler was not sent: its answer had begun with what it wrote before (flush(), or a large output)');
+                }
                 return new Http\Response();
             }
             if ($response !== null) {

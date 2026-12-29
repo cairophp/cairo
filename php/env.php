@@ -21,6 +21,12 @@ namespace Cairo\Internal {
         public static array $changes = [];
     }
 
+    // What a program (cairo run) set for itself is there for its handlers.
+    Main::also('env', static fn (): array => Env::$changes, static function (array $changes): void {
+        \cairo_env_local(Env::class, 'changes');
+        Env::$changes = $changes + Env::$changes;
+    });
+
     Scheduler::onStart(static function (Scheduler $scheduler): void {
         if ($scheduler->app()->classic()) {
             return;   // each request is a PHP request, whose own table ends with it

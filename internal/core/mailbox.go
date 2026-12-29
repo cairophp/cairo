@@ -43,10 +43,11 @@ type mailbox struct {
 	// slice): the thread has been to its loop meanwhile, and one request
 	// keeps it all the same (leastBusy). 0 for any other fiber.
 	kept atomic.Int64
-	// 1 when the thread gave Go an operation or an answer since it last
-	// came to its loop: a goroutine has to take that over, and the thread
-	// looks before it sleeps (look). Only the thread itself reads and
-	// writes it, in C and in its calls into Go.
+	// What the thread handed over since it last came to its loop: 1 when
+	// it gave Go an operation or an answer, which a goroutine has to take
+	// over, and C adds 2 for a job or its result for another PHP thread
+	// (loop.c). The thread then looks before it sleeps (look). Only the
+	// thread itself reads and writes it, in C and in its calls into Go.
 	handed int32
 	_      [4]byte // the thread's fields and the senders' share no cache line
 	// The events queued for the thread (queue.h), which C pushes for send.
@@ -88,10 +89,13 @@ func mailboxOf(tid int) *mailbox {
 	return (*mailbox)(unsafe.Pointer(C.cairo_mailbox_of(C.int(tid))))
 }
 
-// Whether an event begins a call, as loop.h has it.
+// Whether an event begins a call, calls the thread for a shared lock that
+// its tasks wait for (shared_lock.go) or tells it to end, as loop.h has it.
 const (
 	eventOther = int(C.CAIRO_EVENT)
 	eventCall  = int(C.CAIRO_EVENT_CALL)
+	eventLock  = int(C.CAIRO_EVENT_LOCK)
+	eventLeave = int(C.CAIRO_EVENT_LEAVE)
 )
 
 var errNoMemory = errors.New("cairo: no memory to queue an event for a PHP thread")
@@ -118,9 +122,17 @@ func (t *thread) push(kind int, id int64, data []byte) error {
 }
 
 // pushCall is push for the event that begins call id, which is data and then
-// tail: both are copied into the one message.
-func (t *thread) pushCall(id int64, data, tail []byte) error {
+// tail: both are copied into the one message, but for a tail that is pinned,
+// which the thread copies out of its place when it takes the event.
+func (t *thread) pushCall(id int64, data, tail []byte, pinned bool) error {
 	if t.gone {
+		return nil
+	}
+	if pinned {
+		if C.cairo_inbox_lend(C.int(t.id), C.int64_t(id), (*C.char)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)),
+			(*C.char)(unsafe.Pointer(unsafe.SliceData(tail))), C.size_t(len(tail))) != 0 {
+			return errNoMemory
+		}
 		return nil
 	}
 	if C.cairo_inbox_call(C.int(t.id), C.int64_t(id), (*C.char)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data)),

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Cairo {
 
+    #[\Cairo\Internal\Copied]
     final class App
     {
         use AppLimits;
@@ -15,7 +16,7 @@ namespace Cairo {
         use Configured;
 
         /** What cairo.yml may set of an App (config.File.Declaration in Go). */
-        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'tracing'];
+        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'sharedLimits', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'detectRaces', 'tracing'];
 
         private int $threads = 0;
         private int $offloadThreads = 0;
@@ -27,6 +28,8 @@ namespace Cairo {
         private bool $detectLeaks = false;
         /** @var list<string> "Class::$property" the leak detector skips */
         private array $leaksIgnored = [];
+        /** @var array{on: bool, ignore: list<string>} */
+        private array $detectRaces = ['on' => false, 'ignore' => []];
         private int $hooks = Hook::ALL;
         /** @var array<string, int> App::nonBlocking()'s entries => fibers of a thread inside at once (1: turns, 0: any number, -1: one on each connection) */
         private array $nonBlocking = [];
@@ -161,8 +164,8 @@ namespace Cairo {
         public function detectBlocking(float $seconds = 0.1): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('detectBlocking must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('detectBlocking must be a number of seconds, 0 or more');
             }
             $this->detectBlocking = $seconds;
             return $this;
@@ -196,6 +199,35 @@ namespace Cairo {
         }
 
         /**
+         * Development aid: watch the properties that the tasks of a thread
+         * share, static ones and those of an object that more than one task
+         * uses, and log the ones that they race for, with the three lines of
+         * code that make the race:
+         *
+         *     level=WARN msg="race (stale write)" property=App\Stock::$left read=/app/Cart.php:44 changed=/app/Cart.php:46 written=/app/Cart.php:46
+         *
+         * A stale write is a value made of one that another task changed
+         * meanwhile: the other change is lost. The other report is of a value
+         * that one request gave a property, another request changed, and the
+         * first one used. Each property is logged once, and a server that
+         * found one exits with status 66 when it stops, so a test run against
+         * it fails. The properties in $ignore ('App\Stock::$left') are left
+         * out.
+         *
+         * It is for development and tests: PHP's JIT is off with it. `cairo
+         * serve --race`, CAIRO_RACE=on and cairo.yml's diagnostics.detect_races
+         * turn it on without a line of code, and --race=false turns it off.
+         *
+         * @param list<string> $ignore "Class::$property"
+         */
+        public function detectRaces(bool $on = true, array $ignore = []): static
+        {
+            $this->own(__FUNCTION__);
+            $this->detectRaces = ['on' => $on, 'ignore' => $ignore];
+            return $this;
+        }
+
+        /**
          * @internal
          * @return ?list<string> the statics to skip, or null when the detector is off
          */
@@ -224,8 +256,8 @@ namespace Cairo {
         public function slowRequests(float $seconds = 1.0): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('slowRequests must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('slowRequests must be a number of seconds, 0 or more');
             }
             $this->slowRequests = $seconds;
             return $this;
@@ -247,8 +279,8 @@ namespace Cairo {
         public function heavyRoutes(float $seconds = 0.05): static
         {
             $this->own(__FUNCTION__);
-            if ($seconds < 0) {
-                throw new \InvalidArgumentException('heavyRoutes must be 0 or more');
+            if ($seconds < 0 || !\is_finite($seconds)) {
+                throw new \InvalidArgumentException('heavyRoutes must be a number of seconds, 0 or more');
             }
             $this->heavyRoutes = $seconds;
             return $this;
@@ -277,7 +309,7 @@ namespace Cairo {
         public function tracing(?string $service = null, ?string $endpoint = null, ?float $sample = null): static
         {
             $this->own(__FUNCTION__);
-            if ($sample !== null && ($sample < 0 || $sample > 1)) {
+            if ($sample !== null && ($sample < 0 || $sample > 1 || \is_nan($sample))) {
                 throw new \InvalidArgumentException('tracing: sample must be between 0 and 1');
             }
             $this->tracing = ['on' => true, 'service' => $service ?? '', 'endpoint' => $endpoint ?? '', 'sample' => $sample];
@@ -415,7 +447,7 @@ namespace Cairo {
         /** The name of an entry of nonBlocking() or blocking(), as the list has it. */
         private static function entry(string $method, mixed $name): string
         {
-            if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/', $name) !== 1) {
+            if (!\is_string($name) || \preg_match('/^[A-Za-z0-9_]{1,63}(:[A-Za-z0-9_\\\\]{1,60}(::[A-Za-z0-9_]{1,30})?)?$/D', $name) !== 1) {
                 throw new \InvalidArgumentException($method . '(): not an extension name: ' . \var_export($name, true));
             }
             return \strtolower($name);
@@ -482,6 +514,7 @@ namespace Cairo {
         /** @internal */
         public function register(mixed $handler, string $route = ''): int
         {
+            Internal\Main::open($this);
             $this->handlers[] = $handler;
             $this->routes[] = $route;
             return count($this->handlers) - 1;
@@ -503,7 +536,7 @@ namespace Cairo {
                     }
                 }
             }
-            return $this->servers !== [];
+            return array_filter($this->servers) !== [];
         }
 
         /** @internal the route of handler $id, as logs name it */
@@ -523,12 +556,13 @@ namespace Cairo {
         {
             // Go's core reads the settings; what an extension declared goes
             // under its name, for the extension's Go half to read.
-            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'max_running' => $this->isolated() && !$this->classic() ? $this->maxRunning : 0, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'extensions' => []];
+            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'max_running' => $this->isolated() && !$this->classic() ? $this->maxRunning : 0, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'shared' => $this->sharedLimits, 'extensions' => []];
             foreach ($this->servers as $extension => $servers) {
                 $spec['extensions'][$extension] = array_map(static fn (Http\Server|Grpc\Server $server): array => $server->spec(), $servers);
             }
             $spec['extensions']['timing'] = ['slow_requests' => $this->slowRequests, 'heavy_routes' => $this->isolated() ? 0.0 : $this->heavyRoutes];
             $spec['extensions']['blocking'] = ['after' => $this->detectBlocking];
+            $spec['extensions']['races'] = $this->detectRaces;
             $spec['extensions']['slices'] = ['seconds' => $this->timeSlice];
             $spec['extensions']['tracing'] = $this->tracing;
             if ($this->named !== []) {

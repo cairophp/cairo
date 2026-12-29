@@ -9,7 +9,8 @@ declare(strict_types=1);
 namespace Cairo {
 
     /**
-     * A channel between fibers of one PHP thread, as in Go: send() waits
+     * A channel between fibers, as in Go: of one PHP thread when it is made
+     * with new, of every thread when it is asked for by a name (named()). send() waits
      * until a receiver takes the value (or, with a capacity, until there is
      * room), recv() waits for a value. Waiting suspends only the fiber, and
      * also ends when the request's context ends (Context\DeadlineExceeded or
@@ -30,6 +31,30 @@ namespace Cairo {
         public function __construct(private readonly int $capacity = 0)
         {
             parent::__construct($capacity);
+        }
+
+        /**
+         * The channel that every PHP thread of the server shares under
+         * $name: what one thread sends, a fiber of any thread receives,
+         * each value once. The same name is the same channel wherever it
+         * is asked for, and the first to ask decides its capacity (another
+         * capacity for a name that is there is a \LogicException).
+         *
+         * It is a Channel like any other, but for three things. A value
+         * crosses as a copy: a scalar as it is, anything else through
+         * serialize(), so a closure or a resource cannot be sent. It lives
+         * as long as the server's process, with what is buffered in it,
+         * and counts against the limits of App::sharedLimits(). And
+         * select() takes none: receive from it in a task of its own.
+         *
+         * @param string $name 1 to 255 bytes
+         * @param int $capacity 0 to 65536
+         */
+        public static function named(string $name, int $capacity = 0): self
+        {
+            $ch = new self($capacity);
+            $ch->share(Internal\SharedChannel::named($name, $capacity));
+            return Internal\Main::named($ch, [self::class, 'named'], $name, $capacity);
         }
 
         /** @internal the channel behind Context::done() */

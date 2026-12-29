@@ -18,8 +18,8 @@ type packed struct {
 // keep prepares r, which outlives its request, for writeKept. Not an answer
 // that the cache will not keep: it is compressed for its one request, with
 // what an answer of one request is compressed with.
-func (c *compressor) keep(r *response) {
-	if c != nil && cacheable(r) {
+func (c *compressor) keep(r *response, p *cachePolicy) {
+	if c != nil && p.shareable(r) {
 		r.packed = new(packed)
 	}
 }
@@ -29,13 +29,13 @@ func (c *compressor) keep(r *response) {
 // says so (compressWriter.begin): that writer paces what it writes.
 func (c *compressor) write(w http.ResponseWriter, req *http.Request, r *response, pace time.Duration) {
 	if c == nil || !transformable(req) {
-		r.write(w, pace)
+		r.write(w, req, pace)
 		return
 	}
 	if len(r.body) > 0 && len(r.header["Content-Length"]) == 0 {
 		w.Header()["Content-Length"] = []string{strconv.Itoa(len(r.body))}
 	}
-	r.write(w, 0)
+	r.write(w, nil, 0)
 }
 
 // writeKept sends r, the cache's entry for key, in the smallest encoding

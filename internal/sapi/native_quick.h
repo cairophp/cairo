@@ -22,8 +22,11 @@ typedef struct cairo_native_call {
 } cairo_native_call;
 
 // Most results are a few bytes: one that fits in this much room on the
-// caller's stack costs no memory of its own.
-#define CAIRO_NATIVE_ROOM 4096
+// caller's stack costs no memory of its own. A longer one is written into
+// memory of Go's that grows as it is written and is then copied for C to
+// free: with room for 4 KiB, a list of 55 rows cost a third more a row than
+// one of 40.
+#define CAIRO_NATIVE_ROOM 16384
 
 // What the two ways into a native function share: Cairo\Native::call()
 // and the function's own PHP function (native_direct.c).

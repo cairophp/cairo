@@ -10,6 +10,7 @@
 #include <ext/json/php_json.h>
 #include <zend_smart_str.h>
 
+#include "record.h"
 #include "wire.h"
 #include "own.h"
 
@@ -35,6 +36,10 @@ typedef php_json_error_code json_error;
 typedef struct {
 	const unsigned char *p;
 	const unsigned char *end;
+	// The bytes of the string that ends the value, when they are not behind
+	// its length: only that string gets them, and once.
+	const char *tail;
+	size_t tn;
 } wire_reader;
 
 static int read_u32(wire_reader *r, uint32_t *out)
@@ -64,7 +69,15 @@ static int read_u64(wire_reader *r, uint64_t *out)
 // A length-prefixed run of bytes, checked to fit in the buffer.
 static int read_bytes(wire_reader *r, const char **s, uint32_t *len)
 {
-	if (read_u32(r, len) == FAILURE || (uint64_t)(r->end - r->p) < *len) {
+	if (read_u32(r, len) == FAILURE) {
+		return FAILURE;
+	}
+	if (r->tail != NULL && r->p == r->end && *len == r->tn) {
+		*s = r->tail;
+		r->tail = NULL;
+		return SUCCESS;
+	}
+	if ((uint64_t)(r->end - r->p) < *len) {
 		return FAILURE;
 	}
 	*s = (const char *)r->p;
@@ -80,6 +93,31 @@ static int drop(zval *out)
 	val_drop(out);
 	ZVAL_NULL(out);
 	return FAILURE;
+}
+
+static int decode_value(wire_reader *r, zval *out, int depth);
+
+// Decodes the struct of a Go function's result (record.h): the number of its
+// names and its values.
+static int decode_record(wire_reader *r, zval *out, int depth)
+{
+	if (depth >= WIRE_MAX_DEPTH + WIRE_WRAP_DEPTH || r->end - r->p < 2) {
+		return FAILURE;
+	}
+	uint32_t number = (uint32_t)r->p[0] | (uint32_t)r->p[1] << 8;
+	r->p += 2;
+	if (cairo_record_new(number, out) == FAILURE) {
+		return FAILURE;
+	}
+	// The array has every name already, so nothing moves its elements while
+	// their values are read, and one whose value fails is null.
+	uint32_t n = zend_hash_num_elements(Z_ARRVAL_P(out));
+	for (uint32_t i = 0; i < n; i++) {
+		if (decode_value(r, &Z_ARRVAL_P(out)->arData[i].val, depth + 1) == FAILURE) {
+			return drop(out);
+		}
+	}
+	return SUCCESS;
 }
 
 static int decode_value(wire_reader *r, zval *out, int depth)
@@ -164,18 +202,34 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 			zend_symtable_str_update(Z_ARRVAL_P(out), key, klen, &v);
 		}
 		return SUCCESS;
+	case TAG_RECORD:
+		return decode_record(r, out, depth);
 	}
 	return FAILURE;
 }
 
-int cairo_wire_decode(const char *buf, size_t len, zval *out)
+// Decodes the one value that fills r.
+static int decode_all(wire_reader r, zval *out)
 {
-	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
 	ZVAL_NULL(out);
 	if (decode_value(&r, out, 0) == FAILURE) {
 		return FAILURE;
 	}
-	return r.p == r.end ? SUCCESS : drop(out);
+	return r.p == r.end && r.tail == NULL ? SUCCESS : drop(out);
+}
+
+int cairo_wire_decode(const char *buf, size_t len, zval *out)
+{
+	return decode_all((wire_reader){(const unsigned char *)buf, (const unsigned char *)buf + len, NULL, 0}, out);
+}
+
+int cairo_wire_decode_held(const char *buf, size_t len, zval *out)
+{
+	int ok = CAIRO_WIRE_FATAL;
+	zend_try {
+		ok = cairo_wire_decode(buf, len, out);
+	} zend_end_try();
+	return ok;
 }
 
 // Puts the thread's memory_limit back in force. False when the thread has
@@ -189,10 +243,10 @@ static bool within_limit(void)
 	return zend_set_memory_limit((size_t)PG(memory_limit)) == SUCCESS;
 }
 
-int cairo_wire_decode_event(const char *buf, size_t len, zval *out)
+int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out)
 {
 	zend_set_memory_limit((size_t)-1);
-	int ok = cairo_wire_decode(buf, len, out);
+	int ok = decode_all((wire_reader){(const unsigned char *)buf, (const unsigned char *)buf + len, tail, tn}, out);
 	if (within_limit()) {
 		return ok;
 	}
@@ -203,7 +257,7 @@ int cairo_wire_decode_event(const char *buf, size_t len, zval *out)
 
 int cairo_wire_find_int(const char *buf, size_t len, const char *key, int64_t *out)
 {
-	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
+	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len, NULL, 0};
 	size_t want = strlen(key);
 	uint32_t n, klen, slen;
 	uint64_t u;

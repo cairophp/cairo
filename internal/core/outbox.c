@@ -23,13 +23,18 @@ int cairo_outbox_open(void)
 
 // A thread queues its message and then reads waited; Go writes waited and
 // then reads the queue: one of the two sees the other.
+static void wake(void)
+{
+	uint64_t one = 1;
+	while (write(fd, &one, sizeof(one)) < 0 && errno == EINTR) {
+	}
+}
+
 static void push(cairo_msg *m)
 {
 	cairo_queue_push(&outbox, m);
 	if (__atomic_load_n(&waited, __ATOMIC_SEQ_CST) != 0 && __atomic_exchange_n(&waited, 0, __ATOMIC_SEQ_CST) != 0) {
-		uint64_t one = 1;
-		while (write(fd, &one, sizeof(one)) < 0 && errno == EINTR) {
-		}
+		wake();
 	}
 }
 
@@ -46,6 +51,26 @@ int cairo_outbox_wait(void)
 	}
 	__atomic_store_n(&waited, 0, __ATOMIC_SEQ_CST);
 	return 0;
+}
+
+const void *cairo_outbox_queue(void)
+{
+	return &outbox;
+}
+
+// The place is waited itself: while it is 0, no thread writes the
+// descriptor, and whoever made it 0 takes what is queued.
+int cairo_outbox_look(void)
+{
+	int32_t asleep = 1;
+	return __atomic_compare_exchange_n(&waited, &asleep, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+void cairo_outbox_looked(void)
+{
+	if (!cairo_outbox_wait()) {
+		wake();
+	}
 }
 
 static cairo_msg *given(cairo_msg *m)
@@ -71,6 +96,12 @@ void cairo_msg_free(cairo_msg *list)
 	}
 }
 
+void cairo_outbox_answer(int tid, cairo_msg *m)
+{
+	cairo_loop_answered(tid);
+	push(m);
+}
+
 int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_t bn)
 {
 	int tid = cairo_thread_id();
@@ -88,8 +119,7 @@ int cairo_answer(int64_t id, const char *meta, size_t n, const char *body, size_
 	libc_tailed_set(m, blen, (uint32_t)bn);
 	libc_tailed_write(m, data, 0, meta, n);
 	libc_tailed_write(m, data, n, body, bn);
-	cairo_loop_answered(tid);
-	push(libc_tailed_give(m));
+	cairo_outbox_answer(tid, libc_tailed_give(m));
 	return 0;
 }
 

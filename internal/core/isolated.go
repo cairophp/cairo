@@ -70,6 +70,14 @@ func doneWaiting(ref int32) *call {
 	return c
 }
 
+// callsWaiting is how many calls wait in C's queue for a thread.
+func callsWaiting() int64 {
+	w := &waitingCalls
+	w.Lock()
+	defer w.Unlock()
+	return int64(len(w.calls) - len(w.free))
+}
+
 // startIsolated readies C's queue for n request threads, of which running
 // run a request at a time (0: all of them); 0 threads in fiber mode.
 func startIsolated(n, running int) error {

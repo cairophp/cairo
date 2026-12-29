@@ -16,15 +16,15 @@ import (
 	"github.com/cairophp/cairo/internal/core"
 )
 
-// Signals for the scripts of `cairo php`. PHP's pcntl says which signals a
-// script handles (signals.c tells Go around pcntl_signal()); os/signal
-// receives them, on whatever thread they land, and deliverSignals brings
-// each to the script's thread, where PHP runs the script's handler.
+// Signals for the scripts of `cairo php` and `cairo run`. PHP's pcntl says
+// which signals a script handles (signals.c tells Go around pcntl_signal());
+// os/signal receives them, on whatever thread they land, and deliverSignal
+// brings each to the script's thread, where PHP runs the script's handler.
 
 var (
-	signalsOnce sync.Once
-	signalsIn   chan os.Signal           // what os/signal has for the script
-	signalsWoke = make(chan struct{}, 1) // a signal waits for a fiber to raise it
+	signalsMu   sync.Mutex
+	signalsIn   = map[syscall.Signal]chan os.Signal{} // of each signal that the script handles
+	signalsWoke = make(chan struct{}, 1)              // a signal waits for a fiber to raise it
 )
 
 func init() {
@@ -38,47 +38,82 @@ func init() {
 //
 //export goSignalListen
 func goSignalListen(signo C.int) {
-	signalsOnce.Do(func() {
-		// Signals of one kind that nobody took yet count once, as they do for the system.
-		signalsIn = make(chan os.Signal, 64)
-		// A command is one process: this ends with it.
-		go deliverSignals()
-	})
-	signal.Notify(signalsIn, syscall.Signal(signo))
+	s := syscall.Signal(signo)
+	signalsMu.Lock()
+	defer signalsMu.Unlock()
+	if signalsIn[s] != nil {
+		return // one handler takes the place of another
+	}
+	// Signals that nobody took yet count once when the channel is full, as they do for the system.
+	in := make(chan os.Signal, 64)
+	signalsIn[s] = in
+	signal.Notify(in, s)
+	core.MainTakes(s, true)
+	go deliverSignal(s, in)
 }
 
-// goSignalStop is called once the script no longer handles signo: Go's own
-// way with the signal is back.
+// goSignalStop is called once the script no longer handles signo.
 //
 //export goSignalStop
 func goSignalStop(signo C.int) {
-	signal.Reset(syscall.Signal(signo))
+	s := syscall.Signal(signo)
+	signalsMu.Lock()
+	defer signalsMu.Unlock()
+	if in := signalsIn[s]; in != nil {
+		giveBack(s, in)
+	}
 }
 
-func deliverSignals() {
+// giveBack ends the listening for s on in: s is Cairo's again, which stops a
+// program's servers for SIGTERM, or else Go's. A channel for each signal,
+// because signal.Reset() would take s from whoever else listens too. Cairo is
+// told first, so that no signal falls between the two. Holds signalsMu.
+func giveBack(s syscall.Signal, in chan os.Signal) {
+	core.MainTakes(s, false)
+	delete(signalsIn, s)
+	signal.Stop(in)
+	close(in)
+}
+
+// deliverSignal brings each s that arrives to the script's thread, until in
+// is closed and nothing waits any more.
+func deliverSignal(s syscall.Signal, in chan os.Signal) {
 	// While a signal waits for a fiber, the thread is asked again: the
 	// interrupt may have found it inside Cairo's own code, where no handler
-	// runs, and asking again from there would spin.
+	// runs, and asking again from there would spin. The kick may have come
+	// just before that code began to wait, so some of the asks bring another:
+	// after 1 ms, 2, 4 and so on, because a call that is made again for each
+	// signal would never end with one every millisecond.
 	var again <-chan time.Time
-	for {
+	var asked uint
+	for in != nil || again != nil {
 		select {
-		case sig := <-signalsIn:
-			signo := sig.(syscall.Signal)
-			if C.cairo_signal_deliver(C.int(signo)) == 0 {
+		case _, open := <-in:
+			if !open {
+				in = nil
+				continue
+			}
+			if C.cairo_signal_deliver(C.int(s)) == 0 {
 				// PHP dropped the handler without a word, as it does when the
-				// script has ended: the signal does what it does without one.
-				signal.Reset(signo)
-				_ = syscall.Kill(syscall.Getpid(), signo)
+				// script has ended, or the script just did: the signal does
+				// what it does without one.
+				signalsMu.Lock()
+				if signalsIn[s] == in {
+					giveBack(s, in)
+				}
+				signalsMu.Unlock()
+				_ = syscall.Kill(syscall.Getpid(), s)
 				continue
 			}
 			select {
 			case signalsWoke <- struct{}{}:
 			default:
 			}
-			again = time.After(time.Millisecond)
+			again, asked = time.After(time.Millisecond), 0
 		case <-again:
 			again = nil
-			if C.cairo_signals_interrupt_again() != 0 {
+			asked++
+			if C.cairo_signals_ask_again(C.int(powerOfTwo(asked))) != 0 {
 				again = time.After(time.Millisecond)
 			}
 		}
@@ -94,4 +129,12 @@ func waitForSignal(ctx context.Context, _ []byte) (any, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// powerOfTwo is 1 for 1, 2, 4 and so on, and 0 for any other number.
+func powerOfTwo(n uint) int {
+	if n&(n-1) == 0 {
+		return 1
+	}
+	return 0
 }

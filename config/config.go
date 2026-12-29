@@ -11,6 +11,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +41,7 @@ type File struct {
 	Threads        *Count            `yaml:"threads"`
 	OffloadThreads *Count            `yaml:"offload_threads"`
 	Limits         Limits            `yaml:"limits"`
+	Shared         *Shared           `yaml:"shared"`
 	HTTP           []HTTP            `yaml:"http"`
 	GRPC           []GRPC            `yaml:"grpc"`
 	Diagnostics    Diagnostics       `yaml:"diagnostics"`
@@ -69,6 +71,15 @@ type Limits struct {
 	TimeSlice        *Duration `yaml:"time_slice"`
 	Grace            *Duration `yaml:"grace"` // for the requests in flight at a stop
 	Drain            *Duration `yaml:"drain"` // serving on after a stop signal, not ready
+}
+
+// Shared is App::sharedLimits(): the bounds of what the PHP threads share
+// by a name (Cairo\Sync\Atomic, Cairo\Sync\Map). A missing one is Cairo's
+// default.
+type Shared struct {
+	Names  *int  `yaml:"names"`  // names of one kind
+	Value  *Size `yaml:"value"`  // bytes of one value, with its key
+	Memory *Size `yaml:"memory"` // bytes of all values
 }
 
 // HTTP is an HTTP server. Its routes are server.php's.
@@ -135,6 +146,7 @@ type Diagnostics struct {
 	HeavyRoutes    *Duration `yaml:"heavy_routes"`
 	DetectBlocking *Duration `yaml:"detect_blocking"`
 	DetectLeaks    *bool     `yaml:"detect_leaks"`
+	DetectRaces    *bool     `yaml:"detect_races"`
 }
 
 // Tracing is OpenTelemetry's traces.
@@ -187,15 +199,12 @@ func Parse(path string, data []byte, lookup func(string) (string, bool)) (*File,
 }
 
 func (f *File) parse(data []byte, lookup func(string) (string, bool)) error {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf(" %w", err)
-	}
-	if len(doc.Content) == 0 {
-		return errors.New(" empty: write at least the line cairo: \"x.y\"")
+	doc, err := document(data)
+	if err != nil {
+		return err
 	}
 	from := map[*yaml.Node]string{}
-	if err := expand(&doc, lookup, from); err != nil {
+	if err := expand(doc, lookup, from); err != nil {
 		return err
 	}
 	d := decoder{lines: map[string]int{}, from: from, fromEnv: map[string]bool{}, budget: maxValues}
@@ -205,6 +214,30 @@ func (f *File) parse(data []byte, lookup func(string) (string, bool)) error {
 	f.lines, f.fromEnv = d.lines, d.fromEnv
 	f.resolve(filepath.Dir(f.Path))
 	return f.check()
+}
+
+// document is the one document of the file. What follows a second "---" would
+// be settings that nobody reads.
+func document(data []byte) (*yaml.Node, error) {
+	in := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := in.Decode(&doc); err != nil && err != io.EOF {
+		return nil, fmt.Errorf(" %w", err)
+	}
+	if len(doc.Content) == 0 {
+		return nil, errors.New(" empty: write at least the line cairo: \"x.y\"")
+	}
+	for {
+		var more yaml.Node
+		switch err := in.Decode(&more); {
+		case err == io.EOF:
+			return &doc, nil
+		case err != nil:
+			return nil, fmt.Errorf(" %w", err)
+		case len(more.Content) > 0 && !isNull(more.Content[0]):
+			return nil, fmt.Errorf("%d: a second document: write all settings in one, with no --- between them", more.Content[0].Line)
+		}
+	}
 }
 
 // Line is the line that sets key ("limits.max_requests", "http[0].listen"),

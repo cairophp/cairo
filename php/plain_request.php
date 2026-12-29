@@ -2,7 +2,7 @@
 /**
  * What a script served in C (internal/sapi/plain_request.c) has of Cairo
  * before it runs, loaded in each of its PHP requests: the functions of the
- * concurrency API (async(), await(), all(), sleep(), select(), offload()).
+ * concurrency API (go(), async(), await(), all(), sleep(), select(), offload()).
  * Their classes load on first use, and with them the whole runtime, with a
  * context for the request and a scheduler for what waits: the script uses
  * Cairo, and from then on runs as a classic request of the runtime does.
@@ -17,7 +17,9 @@ namespace Cairo\Internal {
 
     require_once __DIR__ . '/async.php';
     require_once __DIR__ . '/channel.php';
+    require_once __DIR__ . '/tasks.php';
     require_once __DIR__ . '/offload.php';
+    require_once __DIR__ . '/defer.php';
     // Under `cairo php` the whole runtime is loaded before this file, and its
     // files are gone from the disk once the script begins: a class that is
     // looked for and not there (a package's own, in the Cairo namespace)
@@ -39,7 +41,7 @@ namespace Cairo\Internal {
                 return;
             }
             self::$loaded = true;
-            $info = json_decode(\cairo_info(), true, 512, JSON_THROW_ON_ERROR);
+            $info = \cairo_info();
             require_once __DIR__ . '/loader.php';
             load($info);
             autoload($info);

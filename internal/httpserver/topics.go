@@ -342,6 +342,9 @@ func (t *topicsAnswer) finish(failed bool) {
 	if err := join(t, &t.subscription, names); err != nil {
 		panic(http.ErrAbortHandler) // ListenTopics checked them: not reached
 	}
+	if t.ev.stops.now() { // stopTopics may not have seen it
+		t.stop()
+	}
 	t.listen()
 	leave(t, &t.subscription, nil)
 	if t.slow {

@@ -1,6 +1,7 @@
 // Package grpcserver serves the gRPC servers declared in server.php.
 //
-// Go compiles the declared .proto files at startup, so neither protoc nor
+// Go compiles the declared .proto files at startup, or takes the compiled
+// ones that `cairo gen` wrote into the app's PHP, so neither protoc nor
 // generated Go code is needed. For each call, Go converts the request with
 // the method's descriptor into the array protojson has for it, hands PHP that
 // array, and converts PHP's reply the same way (message.go). Health checking
@@ -14,11 +15,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/bufbuild/protocompile"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -29,11 +27,9 @@ import (
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	reflectionv1alpha "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	"github.com/cairophp/cairo/codegen"
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
 	"github.com/cairophp/cairo/internal/telemetry"
@@ -76,7 +72,7 @@ const maxStreams = 250
 // New compiles the declared protos, registers the services and opens the listener.
 // With tel, the calls of its services are traced and measured, as declared.
 func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Telemetry) (*Server, error) {
-	files, err := compileProtos(decl.Protos)
+	files, err := CompileProtos(decl.Protos)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +86,11 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	}
 	hs := health.NewServer()
 	for _, sv := range decl.Services {
+		if sv.Descriptors != "" {
+			if err := addDescriptors(files, sv); err != nil {
+				return nil, fmt.Errorf("gRPC service %q: %w", sv.Name, err)
+			}
+		}
 		d, err := files.FindDescriptorByName(protoreflect.FullName(sv.Name))
 		if err != nil {
 			return nil, fmt.Errorf("gRPC service %q is not defined in the declared .proto files", sv.Name)
@@ -304,21 +305,12 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 	}
 	meta, body, err := s.php.Dispatch(ctx, ev)
 	if err != nil {
-		var o interface{ Overloaded() bool }
-		if errors.As(err, &o) && o.Overloaded() {
-			// It waited its longest for a PHP thread and was not run
-			// (core.ErrOverloaded).
-			return status.Error(codes.Unavailable, "the server is overloaded")
-		}
-		if ctx.Err() == nil {
-			// The PHP thread died with the call (a fatal error).
-			return status.Error(codes.Internal, err.Error())
-		}
-		return status.FromContextError(err).Err()
+		return unanswered(ctx, err, full, s.log)
 	}
 	ok, code, err := answer(meta)
 	if err != nil {
-		return status.Errorf(codes.Internal, "decode php response: %v", err)
+		s.log.Error("decode php response", "method", full, "err", err)
+		return errInternal
 	}
 	if !ok {
 		return status.Error(code, string(body))
@@ -332,57 +324,6 @@ func (s *Server) handle(_ any, stream grpc.ServerStream) (err error) {
 		return status.Errorf(codes.Internal, "handler returned an invalid %s", m.desc.Output().FullName())
 	}
 	return stream.SendMsg(&Frame{out})
-}
-
-// CompileProtos compiles .proto files (and their imports) into a registry.
-func CompileProtos(paths []string) (*protoregistry.Files, error) {
-	return compileProtos(paths)
-}
-
-func compileProtos(paths []string) (*protoregistry.Files, error) {
-	files := new(protoregistry.Files)
-	for _, p := range paths {
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return nil, err
-		}
-		c := protocompile.Compiler{
-			Resolver: protocompile.WithStandardImports(codegen.Imports([]string{filepath.Dir(abs)})),
-		}
-		compiled, err := c.Compile(context.Background(), filepath.Base(abs))
-		if err != nil {
-			return nil, fmt.Errorf("compile %s: %w", p, err)
-		}
-		for _, f := range compiled {
-			if err := registerWithDeps(files, f); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return files, nil
-}
-
-func registerWithDeps(files *protoregistry.Files, f protoreflect.FileDescriptor) error {
-	if _, err := files.FindFileByPath(f.Path()); err == nil {
-		return nil
-	}
-	imports := f.Imports()
-	for i := 0; i < imports.Len(); i++ {
-		if err := registerWithDeps(files, imports.Get(i).FileDescriptor); err != nil {
-			return err
-		}
-	}
-	// The compiler's descriptors answer each question (a field's kind, a
-	// file's syntax) through a wrapper, which dynamicpb and protojson ask
-	// for every field of every message; protobuf-go's own are built once.
-	native, err := protodesc.NewFile(protodesc.ToFileDescriptorProto(f), files)
-	if err != nil {
-		return fmt.Errorf("describe %s: %w", f.Path(), err)
-	}
-	if err := files.RegisterFile(native); err != nil && !strings.Contains(err.Error(), "already registered") {
-		return fmt.Errorf("register %s: %w", f.Path(), err)
-	}
-	return nil
 }
 
 // resolver looks in the declared protos first, then in the files linked into

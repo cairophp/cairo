@@ -1,6 +1,7 @@
 package grpcserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -72,6 +73,8 @@ func fitting(b, out []byte) ([]byte, error) {
 	return out, nil
 }
 
+var emptyList = wire.AppendList(nil, 0)
+
 // unmarshal is proto.Unmarshal for bytes from the network. protobuf-go
 // (1.36.12) panics on a map entry whose key comes again with another wire
 // type; that is a message to refuse like any other damaged one.
@@ -84,15 +87,20 @@ func unmarshal(data []byte, msg proto.Message) (err error) {
 	return proto.Unmarshal(data, msg)
 }
 
-// FromPHP returns the encoding of the message that PHP gave as value.
+// FromPHP returns the encoding of the message that PHP gave as value. No
+// value, null and an empty array are the message with nothing set, but for a
+// google.protobuf.Value, which has a null and an empty list of its own.
 func (m Message) FromPHP(value wire.Raw) ([]byte, error) {
+	if len(value) == 0 || m.desc.FullName() != "google.protobuf.Value" && (value[0] == wire.TagNull || bytes.Equal(value, emptyList)) {
+		return nil, nil
+	}
 	if m.plan != nil {
 		if out, ok := m.plan.AppendProto(make([]byte, 0, len(value)), value); ok {
 			return out, nil
 		}
 	}
 	var text json.RawMessage
-	if err := wire.Unmarshal(value, &text); err != nil {
+	if err := wire.Unmarshal(pbwire.Normal(m.desc, value), &text); err != nil {
 		return nil, err
 	}
 	msg := dynamicpb.NewMessage(m.desc)

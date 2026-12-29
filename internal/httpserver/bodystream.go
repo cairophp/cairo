@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -25,12 +24,17 @@ type bodyStream struct {
 	rc   *http.ResponseController
 	err  error // why the body can no longer be read; io.EOF at its end
 
-	// The handler in Go may return while PHP still has the request (its
-	// client reset the stream, or a task of the handler reads on), and the
-	// connection is no longer this request's then: nothing touches rc.
-	rcMu sync.Mutex
-	gone bool        // the handler is returning
-	eof  atomic.Bool // the body was read to its end: no read is waiting
+	// A deadline may be set for a read of the body alone. The handler in Go
+	// may return while PHP still has the request (its client reset the
+	// stream, or a task of the handler reads on), and the connection is no
+	// longer this request's then. And once the body has ended, net/http
+	// reads on by itself to learn that the client left: a deadline that
+	// passes there ends the connection's context, for this request and for
+	// every later one on the connection.
+	rcMu    sync.Mutex
+	gone    bool // the handler is returning
+	reading bool // a read of the body is under way
+	cut     bool // its deadline was set, to end it
 }
 
 // drainTime is how long the server may read what PHP left of a body, to
@@ -46,7 +50,11 @@ func openBody(w http.ResponseWriter, req *http.Request) *bodyStream {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{}) // a connection without deadlines has none
 	_ = rc.EnableFullDuplex()           // HTTP/2 is full duplex as it is
-	return &bodyStream{body: req.Body, rc: rc}
+	b := &bodyStream{body: req.Body, rc: rc}
+	if req.ContentLength == 0 {
+		b.err = io.EOF
+	}
+	return b
 }
 
 // ReadBody returns the next piece, of at most size bytes, of the body of the
@@ -69,28 +77,52 @@ func (b *bodyStream) read(ctx context.Context, max int) ([]byte, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
+	if !b.begin() {
+		return nil, errBodyEnded
+	}
 	// A read cannot be told to stop: a deadline that has passed ends it.
 	stop := context.AfterFunc(ctx, func() { b.interrupt(false) })
-	defer stop()
 	buf := make([]byte, max)
 	n, err := b.body.Read(buf)
 	for n == 0 && err == nil {
 		n, err = b.body.Read(buf)
 	}
+	b.finish(err)
+	stop()
 	b.err = err
-	b.eof.Store(err == io.EOF)
 	if n > 0 {
 		return buf[:n], nil
 	}
 	return nil, err
 }
 
-// interrupt ends the read that a fiber is in, while the connection is the
-// request's. leaving says that the handler returns after this.
+// begin is false when the handler is returning: the connection is not the
+// request's to read any more.
+func (b *bodyStream) begin() bool {
+	b.rcMu.Lock()
+	defer b.rcMu.Unlock()
+	b.reading = !b.gone
+	return b.reading
+}
+
+// finish is the end of a read. One that got its bytes in the moment it was
+// interrupted leaves the body as it is, to be read on.
+func (b *bodyStream) finish(err error) {
+	b.rcMu.Lock()
+	defer b.rcMu.Unlock()
+	if b.cut && err == nil {
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
+	b.reading, b.cut = false, false
+}
+
+// interrupt ends the read that a fiber is in. leaving says that the handler
+// returns after this.
 func (b *bodyStream) interrupt(leaving bool) {
 	b.rcMu.Lock()
 	defer b.rcMu.Unlock()
-	if !b.gone && !b.eof.Load() {
+	if b.reading {
+		b.cut = true
 		_ = b.rc.SetReadDeadline(time.Now())
 	}
 	b.gone = b.gone || leaving
@@ -100,13 +132,16 @@ func (b *bodyStream) interrupt(leaving bool) {
 // is in ends first, and none begins after. What PHP did not read of the
 // body, net/http reads to keep the connection (256 KiB at most): the
 // server's read timeout no longer bounds that, so it gets a moment and the
-// connection is closed when the client takes longer.
+// connection is closed when the client takes longer. The last call, once
+// the answer was written, is the one that counts.
 func (b *bodyStream) end() {
 	b.interrupt(true)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.err == nil {
 		b.err = errBodyEnded
+	}
+	if b.err == errBodyEnded {
 		_ = b.rc.SetReadDeadline(time.Now().Add(drainTime))
 	}
 }

@@ -29,6 +29,7 @@ type handler struct {
 	name  string
 	plain GoOp
 	fiber FiberOp
+	keeps bool // plain's result is its fiber's although its context has ended (RegisterTakingOp)
 }
 
 // ops has every operation under its name, of both kinds: a call from a
@@ -39,6 +40,17 @@ var ops = map[string]*handler{}
 // RegisterOp adds an operation; call it from init().
 func RegisterOp(name string, fn GoOp) {
 	ops[name] = &handler{name: name, plain: fn}
+}
+
+// RegisterTakingOp adds an operation that takes something which nobody can
+// put back (a message off a stream, a value off a channel) or makes
+// something that somebody has to close (a connection). Its context can end
+// in the moment that it succeeds: what another operation returned then is
+// dropped, and the fiber is told of the end of its context alone, while the
+// result of this one still reaches the fiber, whose next wait learns of the
+// end. One that took nothing by then returns an error, as any other.
+func RegisterTakingOp(name string, fn GoOp) {
+	ops[name] = &handler{name: name, plain: fn, keeps: true}
 }
 
 // FiberOp is an operation that only a fiber can ask for: what PHP's hooked

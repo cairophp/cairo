@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -50,6 +51,37 @@ func TestHandlersWrittenByACreateThatMakesAnother(t *testing.T) {
 		t.Fatalf("the server did not answer: %v", err)
 	}
 	rewrittenCounts(t, get, 2*pairs+50)
+}
+
+// The first object of a class is made under a lock of the process's. A fatal
+// error in the middle of it ends that request alone: the lock is free for
+// the next one, on any thread.
+func TestHandlersOfAClassWhoseFirstObjectFails(t *testing.T) {
+	get := rewrittenServer(t)
+	if body, err := get("/failing"); err != nil || strings.Contains(body, "made") {
+		t.Fatalf("the first object was no fatal error: %q, %v", body, err)
+	}
+	answers := make(chan string, 4)
+	for i := 0; i < cap(answers); i++ {
+		go func() {
+			body, err := get("/failing")
+			if err != nil {
+				body = err.Error()
+			}
+			answers <- body
+		}()
+	}
+	timeout := time.After(10 * time.Second)
+	for i := 0; i < cap(answers); i++ {
+		select {
+		case body := <-answers:
+			if body != "made" {
+				t.Errorf("an object after the one that failed: %q", body)
+			}
+		case <-timeout:
+			t.Fatal("a request that makes an object of the class never ended")
+		}
+	}
 }
 
 // A server of the extension beside the test's server file, and how to ask it.

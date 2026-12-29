@@ -65,7 +65,7 @@ func (f *File) at(key, format string, args ...any) error {
 }
 
 func (f *File) check() error {
-	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkServers, f.checkTracing, f.checkBuild} {
+	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkShared, f.checkServers, f.checkTracing, f.checkBuild} {
 		if err := step(); err != nil {
 			return err
 		}
@@ -133,6 +133,22 @@ func (f *File) checkLimits() error {
 	return nil
 }
 
+// checkShared holds the limits to what the engine takes (setSharedLimits in
+// internal/core/shared.go).
+func (f *File) checkShared() error {
+	s := f.Shared
+	switch {
+	case s == nil:
+	case s.Names != nil && (*s.Names < 1 || *s.Names > 1<<16):
+		return f.at("shared.names", "want 1 to 65536")
+	case s.Value != nil && (*s.Value < 1<<10 || *s.Value > 1<<30):
+		return f.at("shared.value", "want 1K to 1G")
+	case s.Memory != nil && *s.Memory < 1<<20:
+		return f.at("shared.memory", "want 1M or more")
+	}
+	return nil
+}
+
 func (f *File) checkServers() error {
 	for i, h := range f.HTTP {
 		at := "http[" + strconv.Itoa(i) + "]"
@@ -179,7 +195,7 @@ func (f *File) checkTLS(at string, t *TLS) error {
 }
 
 func (f *File) checkTracing() error {
-	if t := f.Tracing; t != nil && t.Sample != nil && (*t.Sample < 0 || *t.Sample > 1) {
+	if t := f.Tracing; t != nil && t.Sample != nil && !(*t.Sample >= 0 && *t.Sample <= 1) { // also what is no number
 		return f.at("tracing.sample", "want a share between 0 and 1")
 	}
 	return nil

@@ -322,7 +322,7 @@ static const zend_function_entry functions[] = {
 // line (cairo php), whose SAPI shares the module and has neither, as PHP's.
 void cairo_plain_answer_startup(void)
 {
-	if (strcmp(sapi_module.name, "cli") != 0) {
+	if (!cairo_terminal()) {
 		zend_register_functions(NULL, functions, NULL, MODULE_PERSISTENT);
 	}
 }

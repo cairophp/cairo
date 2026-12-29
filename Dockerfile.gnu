@@ -17,7 +17,7 @@ FROM golang:1.27-trixie AS go
 # libzstd-dev is for Debian 13's OpenSSL, whose static libraries need zstd
 # (certificate compression): without it no link test of PHP's configure
 # passes after OpenSSL's.
-FROM debian:trixie AS source
+FROM debian:trixie AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf bison flex re2c pkg-config cmake curl ca-certificates xz-utils perl patch file \
       libssl-dev libzstd-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev libsqlite3-dev libicu-dev \
@@ -28,6 +28,8 @@ ENV PATH=/usr/local/go/bin:$PATH
 # The user that an app's build runs as in the builder image (below).
 RUN useradd --create-home --uid 10001 builder
 WORKDIR /src
+
+FROM tools AS source
 # The libraries and PHP, cached apart from Cairo's code as in Dockerfile.static.
 ARG PHP_VERSION=8.6.1
 ENV WORK=/work
@@ -90,14 +92,31 @@ USER root
 LABEL io.cairophp.cairo-build="2"
 ENTRYPOINT ["/src/scripts/cairo-build"]
 
+# Rust's own release for this machine, and cargo-audit. They take nothing of
+# Cairo's, so no change of its code builds them again. cargo-audit is a few
+# hundred crates to compile and a stage with the one program in it, so CI
+# keeps it from run to run for a few megabytes.
+FROM tools AS rust
+COPY scripts/install-rust.sh scripts/
+RUN scripts/install-rust.sh /opt/rust
+ENV PATH=/opt/rust/bin:$PATH
+
+FROM rust AS cargo-audit-build
+COPY scripts/install-cargo-audit.sh scripts/
+RUN scripts/install-cargo-audit.sh /opt/cargo-audit
+
+FROM scratch AS cargo-audit
+COPY --from=cargo-audit-build /opt/cargo-audit/bin/cargo-audit /bin/
+
 # The builder with Rust, ghcr.io/cairophp/cairo-builder:0.19-php8.6-gnu-rust: the
-# builder and Rust's own release for this machine (scripts/install-rust.sh),
-# for an app's library in Rust (cairo-build --with-rust). The build of the
-# example's library shows that one links here, and leaves the crates that
-# an app's library shares with it in cargo's cache:
+# builder, Rust and cargo-audit, for an app's library in Rust (cairo-build
+# --with-rust). The build of the example's library shows that one links here,
+# and leaves the crates that an app's library shares with it in cargo's cache:
 #   docker build -f Dockerfile.gnu --target builder-rust -t cairo-builder-rust .
 FROM builder AS builder-rust
-RUN scripts/install-rust.sh && mkdir /var/cache/cargo && chown builder /var/cache/cargo
+COPY --from=rust /opt/rust/ /usr/local/
+COPY --from=cargo-audit /bin/ /usr/local/bin/
+RUN mkdir /var/cache/cargo && chown builder /var/cache/cargo
 ENV CARGO_HOME=/var/cache/cargo
 USER builder
 RUN scripts/cairo-build --with-rust /src/examples/native-rust -o /tmp/cairo \

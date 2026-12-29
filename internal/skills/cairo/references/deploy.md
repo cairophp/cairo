@@ -259,7 +259,7 @@ were not run (they see one PHP request per thread outside classic mode).
 ## Commands and workers
 
 ```sh
-cairo php artisan migrate --force
+cairo php artisan migrate --force                  # `cairo run` takes the same scripts after 0.20
 cairo php bin/console messenger:consume async
 cairo php artisan queue:work            # SIGTERM finishes the current job
 cairo php composer.phar install --no-dev
@@ -278,7 +278,7 @@ overlaps waits (each task its own connection).
 - [ ] `metrics()`/`health()` on a private address; gRPC `reflection()` off on public ports.
 - [ ] Threads sized for the mode; `memory_limit` × threads fits the machine.
 - [ ] `maxRequests()`/`maxMemory()` if anything leaks.
-- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production.
+- [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production; `cairo serve --race` in CI only.
 - [ ] Secrets from the environment; `display_errors` off.
 - [ ] A supervisor restarts the process (one process, many threads; a C crash takes all).
 - [ ] Stop timeout ≥ drain + grace; `--drain` behind a load balancer.

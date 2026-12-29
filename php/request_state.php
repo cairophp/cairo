@@ -13,9 +13,19 @@ declare(strict_types=1);
 
 namespace Cairo\Internal {
 
+    use Cairo\App;
+
+    // A program sets the save handler of the sessions for its handlers, where
+    // they can have one.
+    Main::also("the session's save handler", static function (App $app): ?array {
+        return $app->isolated() || $app->classic() ? \cairo_session_handler() : null;
+    }, static function (array $handler): void {
+        session_set_save_handler(...$handler);
+    });
+
     Scheduler::onStart(static function (Scheduler $scheduler): void {
         $app = $scheduler->app();
-        if ($app->classic() || PHP_SAPI === 'cli') {
+        if ($app->classic() || Runtime::$commandLine) {
             return;   // the PHP request is the request's own, or the script's
         }
         if (!$app->isolated()) {

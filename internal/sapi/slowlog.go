@@ -38,7 +38,7 @@ func opKind(op string) waitKind {
 		return waitHTTP
 	case "wait":
 		return waitSocket
-	case "dial", "lookup", "starttls", "stoptls":
+	case "dial", "lookup", "starttls", "stoptls", "net.dial", "net.lookup":
 		return waitConnect
 	case "sleep":
 		return waitSleep
@@ -47,8 +47,13 @@ func opKind(op string) waitKind {
 	case "offload":
 		return waitOffload
 	}
-	if strings.HasPrefix(op, "grpc.") {
+	switch {
+	case strings.HasPrefix(op, "grpc."):
 		return waitGRPC
+	case strings.HasPrefix(op, "net."): // Cairo\Net
+		return waitSocket
+	case strings.HasPrefix(op, "sync."): // a channel or a lock that the threads share by a name
+		return waitChannel
 	}
 	return waitOther
 }

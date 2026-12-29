@@ -52,6 +52,7 @@ grpc:
 diagnostics:
   slow_requests: 1s
   detect_leaks: true
+  detect_races: true
 tracing:
   service: shop
   sample: 0.1
@@ -123,6 +124,7 @@ func TestDeclaration(t *testing.T) {
 		`["maxMemory",[134217728],`,
 		`["timeSlice",[0],`,
 		`["detectLeaks",[true],`,
+		`["detectRaces",[true],`,
 		`["tracing",["shop",null,0.1],`,
 		`"listen":":8080"`,
 		`["static",["/assets","/app/public/build"],"/app/cairo.yml:23 (http[0].static./assets)"]`,
@@ -136,6 +138,19 @@ func TestDeclaration(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("declaration lacks %s\n%s", want, data)
 		}
+	}
+}
+
+// shared: is one call of App::sharedLimits(), with null for what the file
+// leaves to Cairo.
+func TestDeclarationOfSharedLimits(t *testing.T) {
+	f, err := Parse("/app/cairo.yml", []byte("shared:\n  names: 4096\n  memory: 256M\n"), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(f.Declaration())
+	if want := `["sharedLimits",[4096,null,268435456],"/app/cairo.yml:1 (shared)"]`; !strings.Contains(string(data), want) {
+		t.Errorf("the declaration lacks %s:\n%s", want, data)
 	}
 }
 
@@ -160,6 +175,10 @@ func TestMistakes(t *testing.T) {
 		{"running", "limits:\n  max_running: -1\n", ":2: limits.max_running: want 0 (none) or more"},
 		{"duration", "limits:\n  grace: 30\n", ":2: limits.grace: want a time with its unit"},
 		{"size", "limits:\n  max_memory: 12X\n", ":2: limits.max_memory: want a size such as 8M"},
+		{"shared names", "shared:\n  names: 0\n", ":2: shared.names: want 1 to 65536"},
+		{"shared value", "shared:\n  value: 2G\n", ":2: shared.value: want 1K to 1G"},
+		{"shared memory", "shared:\n  memory: 4K\n", ":2: shared.memory: want 1M or more"},
+		{"shared key", "shared:\n  maps: 4\n", ":2: shared.maps: no such setting"},
 		{"mode", "app:\n  mode: threads\n", ":2: app.mode: want fibers, isolated or classic"},
 		{"listen", "http:\n  - public_dir: public\n", ":2: http[0]: name the address to listen on"},
 		{"section", "http:\n  - listen: \":80\"\n    compress: yes\n", ":3: http[0].compress: want true, false or the section's settings"},
@@ -180,6 +199,11 @@ func TestMistakes(t *testing.T) {
 		{"go", "build:\n  go: [\"a;b\"]\n", ":2: build.go[0]: want module@version or a directory"},
 		{"too many", "build:\n  extensions: [" + strings.Repeat("a, ", 64) + "a]\n", ":1: build: 65 extensions: a build takes 64 at most"},
 		{"both tls", "http:\n  - listen: \":443\"\n    tls: {cert: a, key: b}\n    auto_tls: {domains: [x.test], cache: c}\n", ":4: http[0].auto_tls: a server has tls or auto_tls, not both"},
+		{"sample", "tracing:\n  sample: 1.5\n", ":2: tracing.sample: want a share between 0 and 1"},
+		{"sample no number", "tracing:\n  sample: nan\n", ":2: tracing.sample: want a share between 0 and 1"},
+		{"second document", "threads: 2\n---\nmax_threads: 3\n", ":3: a second document"},
+		{"third document", "threads: 2\n---\n---\nthreads: 3\n", ":4: a second document"},
+		{"broken second document", "threads: 2\n---\na: [\n", "yaml:"},
 		{"empty", "", "empty"},
 		{"yaml", "a: [", "yaml:"},
 	}
@@ -196,6 +220,15 @@ func TestMistakes(t *testing.T) {
 	}
 }
 
+// The markers of the one document are no second one.
+func TestDocumentMarkers(t *testing.T) {
+	for _, yml := range []string{"---\nthreads: 2\n", "threads: 2\n...\n", "threads: 2\n---\n", "---\nthreads: 2\n---\n# nothing\n"} {
+		if f, err := Parse("/app/cairo.yml", []byte(yml), env(nil)); err != nil || f.Threads == nil || *f.Threads != 2 {
+			t.Errorf("%q: %v", yml, err)
+		}
+	}
+}
+
 func TestExpand(t *testing.T) {
 	vars := env(map[string]string{"A": "a", "EMPTY": ""})
 	cases := []struct{ in, want string }{
@@ -203,6 +236,12 @@ func TestExpand(t *testing.T) {
 		{"x${A}y${A}", "xaya"},
 		{"${B:-b}", "b"},
 		{"${EMPTY:-d}", "d"},
+		{"${B:-${A}}/x", "a/x"},
+		{"${B:-${C:-${A}:80}}", "a:80"},
+		{"${A:-${NOPE}}", "a"},
+		{"${B:-$$5}", "$5"},
+		{"${B:-$${A}}", "${A}"},
+		{"${B:-{}}", "{}"},
 		{"${EMPTY}", ""},
 		{"$$A", "$A"},
 		{"cost $5", "cost $5"},
@@ -214,7 +253,7 @@ func TestExpand(t *testing.T) {
 			t.Errorf("%q: got %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"${A", "${1A}", "${}", "${B}"} {
+	for _, bad := range []string{"${A", "${1A}", "${}", "${B}", "${B:-${A}", "${B:-${C}}"} {
 		if _, err := expandString(bad, vars); err == nil {
 			t.Errorf("%q: no error", bad)
 		}

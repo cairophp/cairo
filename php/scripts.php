@@ -39,17 +39,12 @@ namespace Cairo\Internal {
             $_SERVER['SERVER_PORT'] = $script['port'];
             $_SERVER['SERVER_SOFTWARE'] = 'Cairo';
             $_SERVER['GATEWAY_INTERFACE'] = 'CGI/1.1';
-            $_SERVER['REQUEST_SCHEME'] = ($_SERVER['HTTPS'] ?? '') === 'on' ? 'https' : 'http';
-            // nginx sends no HTTPS for a plain request, and PHP-FPM has none.
-            if (($_SERVER['HTTPS'] ?? '') === '') {
-                unset($_SERVER['HTTPS']);
-            }
+            $_SERVER['REQUEST_SCHEME'] = isset($_SERVER['HTTPS']) ? 'https' : 'http';
             if ($script['path_info'] !== '') {
                 $_SERVER['PATH_INFO'] = $script['path_info'];
             } else {
                 unset($_SERVER['PATH_INFO']);
             }
-            self::authorization($_SERVER['HTTP_AUTHORIZATION'] ?? '');
             \cairo_http_input($body);
             // getenv() and $_ENV have these as under PHP-FPM, whatever the
             // script then does to $_SERVER.
@@ -62,24 +57,6 @@ namespace Cairo\Internal {
             // which of the two the client got depended on which came first.
             if (Context::current()->err() instanceof DeadlineExceeded) {
                 throw new DeadlineExceeded();
-            }
-        }
-
-        /**
-         * The credentials of an Authorization header, as PHP's own SAPIs
-         * give them (php_handle_auth_data()).
-         */
-        private static function authorization(string $header): void
-        {
-            if (strncasecmp($header, 'Basic ', 6) === 0) {
-                $pair = explode(':', (string) base64_decode(substr($header, 6)), 2);
-                if (count($pair) === 2) {
-                    [$_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']] = $pair;
-                    return;
-                }
-            }
-            if (strncasecmp($header, 'Digest ', 7) === 0) {
-                $_SERVER['PHP_AUTH_DIGEST'] = substr($header, 7);
             }
         }
     }

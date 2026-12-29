@@ -25,9 +25,20 @@ func (s nonblockingServer) answer(t *testing.T, path string) (int, string) {
 	return status, strings.TrimSpace(string(raw))
 }
 
-// failures is how often the log tells of a task that failed.
-func (s nonblockingServer) failures() int {
-	return strings.Count(s.logs.String(), "a task of go() failed")
+// failures is how often the log tells of a task that failed, once it tells
+// of want.
+func (s nonblockingServer) failures(want int) int {
+	return s.lines("a task of go() failed", want)
+}
+
+// lines is how often the log has line. The log comes through a pipe, which
+// the answer of the request that wrote a line can overtake: it waits for want
+// of them, and more than that are counted as they are.
+func (s nonblockingServer) lines(line string, want int) int {
+	for end := time.Now().Add(5 * time.Second); strings.Count(s.logs.String(), line) < want && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return strings.Count(s.logs.String(), line)
 }
 
 // go() starts a task and returns nothing: what the tasks found comes on a
@@ -55,7 +66,7 @@ func TestTasksSendWhatTheyFoundOnAChannel(t *testing.T) {
 			if status, got := s.answer(t, "/go?s=0.01"); status != 200 || got != "slept" {
 				t.Errorf("/go: %d %s", status, got)
 			}
-			if n := s.failures(); n != 0 {
+			if n := s.failures(0); n != 0 {
 				t.Errorf("the log tells of %d failed tasks, and none failed\n%s", n, s.logs.String())
 			}
 		})
@@ -93,7 +104,7 @@ func TestAGroupFailsTogether(t *testing.T) {
 			if status, got := s.answer(t, "/group/limit?n=6&limit=2"); status != 200 || got != `{"most":2}` {
 				t.Errorf("a group with a limit: %d %s", status, got)
 			}
-			if n := s.failures(); n != 0 {
+			if n := s.failures(0); n != 0 {
 				t.Errorf("the log tells of %d failed tasks, and the group took the one\n%s", n, s.logs.String())
 			}
 		})
@@ -115,17 +126,23 @@ func TestAnExceptionThatLeavesATaskEndsItsRequest(t *testing.T) {
 					t.Errorf("a request beside the one whose task failed: %v", err)
 				}
 			}()
-			for i, path := range []string{"/fail", "/fail/at-wait"} {
+			for i, path := range []string{"/fail/twice", "/fail", "/fail/at-wait", "/fail/last", "/fail/beside", "/fail/internal"} {
 				if status, got := s.answer(t, path); status != 500 || got != "Internal Server Error" {
 					t.Errorf("%s: %d %s", path, status, got)
 				}
-				if n := s.failures(); n != i+1 {
+				if n := s.failures(i + 1); n != i+1 {
 					t.Errorf("after %s the log tells of %d failed tasks, want %d\n%s", path, n, i+1, s.logs.String())
 				}
 			}
 			beside.Wait()
-			if log := s.logs.String(); !strings.Contains(log, "DomainException: the stock service is gone") || strings.Contains(log, "TaskFailed") {
-				t.Errorf("the log has the task's own exception, once, and not the request's:\n%s", log)
+			log := s.logs.String()
+			if strings.Contains(log, "TaskFailed") {
+				t.Errorf("the log has the request's exception beside the task's own:\n%s", log)
+			}
+			for _, want := range []string{"DomainException: the stock service is gone", "LogicException: negative WaitGroup counter", "a task of go() failed (strrev): ArgumentCountError"} {
+				if !strings.Contains(log, want) {
+					t.Errorf("the log has no %q:\n%s", want, log)
+				}
 			}
 			if _, err := s.fetch("/wait?s=0.01"); err != nil {
 				t.Errorf("the request after: %v", err)
@@ -165,7 +182,7 @@ func TestATaskThatEndsNoRequest(t *testing.T) {
 			if status, got := s.answer(t, "/canceled"); status != 200 || got != "the request goes on" {
 				t.Errorf("/canceled: %d %s", status, got)
 			}
-			if n := s.failures(); n != 0 {
+			if n := s.failures(0); n != 0 {
 				t.Errorf("a task that was canceled is in the log as failed\n%s", s.logs.String())
 			}
 			if status, got := s.answer(t, "/fail/detached"); status != 200 || got != "under withoutCancel(): told, and the request goes on" {

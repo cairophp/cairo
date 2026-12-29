@@ -74,9 +74,12 @@ namespace Cairo\Sync {
         {
             if ($this->count !== 0) {
                 ($this->zero ??= new Channel())->recv();
-            } elseif ($this->failed) {
-                Context::current()->throwIfDone();
+            } elseif (!$this->failed) {
+                return;
             }
+            // The end of a context wakes its tasks as well, and the last of
+            // them to go reports the count as reached: it was not.
+            Context::current()->throwIfDone();
         }
 
         /** @internal A task of go() let an exception out: it is its request's. */
@@ -163,12 +166,16 @@ namespace Cairo\Sync {
          */
         public function wait(): void
         {
-            if ($this->running !== 0) {
+            $waited = $this->running !== 0;
+            if ($waited) {
                 ($this->zero ??= new Channel())->recv();
             }
             $this->context->cancel();
             if ($this->error !== null) {
                 throw $this->error;
+            }
+            if ($waited) {
+                Context::current()->throwIfDone();  // as in WaitGroup::wait()
             }
         }
 

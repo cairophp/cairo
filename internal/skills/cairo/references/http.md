@@ -1,8 +1,9 @@
 # HTTP servers
 
 Everything here is declared in `server.php` on an `Http\Server` from
-`$app->http(':8080')`. Several servers (ports) per app are fine. Listen on
-`:8080` (all interfaces) in containers, not `127.0.0.1`.
+`$app->http(':8080')`, or on the `new Http\Server(':8080')` of a program
+([programs.md](programs.md)). Several servers (ports) per app are fine.
+Listen on `:8080` (all interfaces) in containers, not `127.0.0.1`.
 
 ## Routes
 
@@ -114,7 +115,8 @@ $http->maxBodies(512 << 20);                                  // bytes of bodies
 - Body and form limits are `php.ini`'s, read once at start:
   `post_max_size` (8M), `upload_max_filesize` (2M), `max_file_uploads`,
   `max_input_vars`, `max_multipart_body_parts`, `upload_tmp_dir`. Raise them
-  in a `php.ini` given with `--php-ini`.
+  in a `php.ini` given with `--php-ini`. A form's `MAX_FILE_SIZE` field
+  counts too (`UPLOAD_ERR_FORM_SIZE`), as under PHP-FPM.
 
 ## Files Go serves (no PHP)
 
@@ -146,7 +148,9 @@ Cairo\Cache::purge('products');          // after writes, from any handler
 before. Only GET 200s without `Set-Cookie`/`private`/`no-store`/`no-cache`
 are stored; requests with `Authorization` or `Cookie` bypass unless `vary`
 names that header; 64 MiB per server, 1 MiB per response; identical
-concurrent misses make one PHP call. A cached route cannot stream.
+concurrent misses make one PHP call. A cached route cannot stream. A response
+whose own `Vary` names a header that `vary:` does not list is never stored
+(the log names it once): list it.
 
 ## Compression
 

@@ -29,6 +29,7 @@ typedef struct cairo_channel {
 	zend_long cap;
 	bool closed;
 	zend_object *context;  // of a context's done() channel: that Cairo\Context, a reference
+	zend_long shared;      // of a channel that the threads share by a name: its number in Go and one more
 	waiters receivers, senders;
 	zend_object std;
 } channel;
@@ -256,6 +257,11 @@ cairo_channel *cairo_channel_of(zval *value)
 	return Z_TYPE_P(value) == IS_OBJECT && Z_OBJ_P(value)->handlers == &handlers ? channel_of(Z_OBJ_P(value)) : NULL;
 }
 
+bool cairo_channel_shared(const channel *c)
+{
+	return c->shared != 0;
+}
+
 void cairo_channel_list(channel *c, node *n, bool sends)
 {
 	enqueue(sends ? &c->senders : &c->receivers, n);
@@ -354,6 +360,30 @@ static bool select_one(zval *this, zval *value, zval *result)
 	return true;
 }
 
+// What a channel that the threads share by a name is asked. Keep in sync
+// with Cairo\Internal\SharedChannel (shared.php).
+enum { SHARED_RECV, SHARED_SEND, SHARED_POLL_RECV, SHARED_POLL_SEND, SHARED_SHUT, SHARED_IS_SHUT, SHARED_BUFFERED };
+
+// A step on a channel that every PHP thread shares by a name. Its values
+// and whoever waits for them are Go's (shared_channel.go), and the way
+// there is PHP's, where a wait is a Go operation's: what the step answers
+// is the method's own answer. With an exception thrown, nothing.
+static void shared_step(const channel *c, zend_long what, zval *value, zval *return_value)
+{
+	OWN_ARGS(args, 3);
+	OWN_VAL(answer);
+	ZVAL_LONG(arg(args, 0), what);
+	ZVAL_LONG(arg(args, 1), c->shared - 1);
+	if (value != NULL) {
+		val_share(arg(args, 2), value);
+	} else {
+		ZVAL_NULL(arg(args, 2));
+	}
+	if (own_call("Cairo\\Internal\\sharedChannel", args, &answer)) {
+		val_move(return_value, &answer);
+	}
+}
+
 // recv() when it must wait. A fiber of a request parks on the channel,
 // under its context: no select(), no waiter object, and the only deadline
 // is its context's.
@@ -379,7 +409,8 @@ static void recv_waits(channel *c, zval *this, zval *return_value)
 		return;
 	}
 	node *n = waiting(&c->receivers);
-	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED);
+	const cairo_waited on = {cairo_deadlock_on_object, &c->std};
+	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED, &on);
 	if (n->state == WAITING) {
 		dequeue(&c->receivers, n);
 	}
@@ -412,7 +443,8 @@ static void send_waits(channel *c, zval *this, zval *value)
 	}
 	node *n = waiting(&c->senders);
 	val_share(&n->value, value);
-	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED);
+	const cairo_waited on = {cairo_deadlock_on_object, &c->std};
+	cairo_park_fiber(n->id, u.context, u.request, u.until, PARKED, &on);
 	if (n->state == WAITING) {
 		dequeue(&c->senders, n);
 	}
@@ -453,6 +485,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, send)
 	ZEND_PARSE_PARAMETERS_END();
 	ZVAL_DEREF(value);
 	channel *c = THIS_CHANNEL;
+	if (UNEXPECTED(c->shared != 0)) {
+		shared_step(c, SHARED_SEND, value, return_value);
+		return;
+	}
 	if (cairo_channel_give(c, value) == WAIT) {
 		send_waits(c, ZEND_THIS, value);
 	}
@@ -463,6 +499,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, recv)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	channel *c = THIS_CHANNEL;
+	if (UNEXPECTED(c->shared != 0)) {
+		shared_step(c, SHARED_RECV, NULL, return_value);
+		return;
+	}
 	switch (cairo_channel_take(c, return_value)) {
 	case SHUT:
 		cairo_channel_throw_closed();
@@ -479,6 +519,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, recv)
 static ZEND_METHOD(Cairo_Internal_ChannelCore, pollRecv)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
+	if (THIS_CHANNEL->shared != 0) {
+		shared_step(THIS_CHANNEL, SHARED_POLL_RECV, NULL, return_value);
+		return;
+	}
 	OWN_VAL(value);
 	ZVAL_NULL(val_of(&value));
 	int took = cairo_channel_take(THIS_CHANNEL, val_of(&value));
@@ -502,6 +546,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, pollSend)
 		Z_PARAM_ZVAL(value)
 	ZEND_PARSE_PARAMETERS_END();
 	ZVAL_DEREF(value);
+	if (THIS_CHANNEL->shared != 0) {
+		shared_step(THIS_CHANNEL, SHARED_POLL_SEND, value, return_value);
+		return;
+	}
 	int gave = cairo_channel_give(THIS_CHANNEL, value);
 	if (gave != THREW) {
 		RETURN_BOOL(gave == GONE);
@@ -514,6 +562,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, shut)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	channel *c = THIS_CHANNEL;
+	if (c->shared != 0) {
+		shared_step(c, SHARED_SHUT, NULL, return_value);
+		return;
+	}
 	if (c->context != NULL) {
 		zend_throw_exception(spl_ce_LogicException, "a context's done() channel closes when the context ends", 0);
 		return;
@@ -529,6 +581,10 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, shut)
 static ZEND_METHOD(Cairo_Internal_ChannelCore, isShut)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
+	if (THIS_CHANNEL->shared != 0) {
+		shared_step(THIS_CHANNEL, SHARED_IS_SHUT, NULL, return_value);
+		return;
+	}
 	RETURN_BOOL(is_closed(THIS_CHANNEL));
 }
 
@@ -536,7 +592,29 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, isShut)
 static ZEND_METHOD(Cairo_Internal_ChannelCore, buffered)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
+	if (THIS_CHANNEL->shared != 0) {
+		shared_step(THIS_CHANNEL, SHARED_BUFFERED, NULL, return_value);
+		return;
+	}
 	RETURN_LONG((zend_long)THIS_CHANNEL->len);
+}
+
+// share(int $id): void
+// Makes it the channel that the threads share under the number $id in Go
+// (Channel::named()): a channel that nothing was done with yet.
+static ZEND_METHOD(Cairo_Internal_ChannelCore, share)
+{
+	zend_long id;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(id)
+	ZEND_PARSE_PARAMETERS_END();
+	channel *c = THIS_CHANNEL;
+	if (id < 0 || id == ZEND_LONG_MAX || c->shared != 0 || c->context != NULL || c->closed || c->len > 0
+		|| c->receivers.first != NULL || c->senders.first != NULL) {
+		zend_throw_exception(spl_ce_LogicException, "only a new channel is made a shared one", 0);
+		return;
+	}
+	c->shared = id + 1;
 }
 
 // ofContext(object $context): void
@@ -548,7 +626,7 @@ static ZEND_METHOD(Cairo_Internal_ChannelCore, ofContext)
 		Z_PARAM_OBJ(context)
 	ZEND_PARSE_PARAMETERS_END();
 	channel *c = THIS_CHANNEL;
-	if (c->context != NULL || !zend_string_equals_literal(context->ce->name, "Cairo\\Context")) {
+	if (c->context != NULL || c->shared != 0 || !zend_string_equals_literal(context->ce->name, "Cairo\\Context")) {
 		zend_argument_type_error(1, "must be the one Cairo\\Context of this channel");
 		return;
 	}
@@ -659,6 +737,10 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_int, 0, 0, IS_LONG, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_share, 0, 1, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, id, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_of_context, 0, 1, IS_VOID, 0)
 	ZEND_ARG_TYPE_INFO(0, context, IS_OBJECT, 0)
 ZEND_END_ARG_INFO()
@@ -677,6 +759,7 @@ static const zend_function_entry methods[] = {
 	CHANNEL_ME(shut, arginfo_void)
 	CHANNEL_ME(isShut, arginfo_bool)
 	CHANNEL_ME(buffered, arginfo_int)
+	CHANNEL_ME(share, arginfo_share)
 	CHANNEL_ME(ofContext, arginfo_of_context)
 	CHANNEL_ME(context, arginfo_context)
 	CHANNEL_ME(contextEnded, arginfo_void)

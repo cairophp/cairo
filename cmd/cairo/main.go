@@ -46,8 +46,10 @@ func main() {
 		exit(php(args, typedCairoPHP(os.Args)))
 	}
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "cairo:", err)
-		exit(1)
+		if ended := (*core.MainStatus)(nil); !errors.As(err, &ended) { // a program says itself why it ended
+			fmt.Fprintln(os.Stderr, "cairo:", err)
+		}
+		exit(statusOf(err))
 	}
 	exit(0)
 }
@@ -64,8 +66,13 @@ func exit(code int) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
+  cairo run [options] <file.php | dir> [args...]
+                           runs any PHP file once, from top to bottom: a script, or a server that
+                           it starts itself. The options of cairo serve and PHP's -d, -r, -l, -i,
+                           -m, -v stand before the file, what follows it is the file's own ($argv).
+                           "-" reads the script from standard input; a folder is served as a site
   cairo serve [server.php] [--config cairo.yml] [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s]
-                           [--php-ini FILE] [--time-slice 5ms] [--watch] [--watch-path PATH]...
+                           [--php-ini FILE] [--time-slice 5ms] [--race] [--watch] [--watch-path PATH]...
                            with no file, the app.entry of cairo.yml in the current directory,
                            whose settings and servers the App starts from
   cairo serve <dir | script.php> [--listen :8080] [--timeout 30s] [--compress] [...]
@@ -91,7 +98,8 @@ var commands = map[string]func([]string) error{
 	"-h":      help,
 	"--help":  help,
 	"version": func([]string) error { printVersion(); return nil },
-	"serve":   serve,
+	"serve":   func(args []string) error { return serve(args, false) },
+	"run":     runCommand,
 	"gen":     gen,
 	"funcs":   listFuncs,
 	"skills":  publishSkills,
@@ -195,7 +203,9 @@ func (d *declarations) metrics() bool {
 	return false
 }
 
-func serve(args []string) error {
+// serve runs an app's servers. With program, FILE is a program (`cairo run`):
+// a script, or one that makes its servers and serves them itself.
+func serve(args []string, program bool) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	threads := fs.Int("threads", 0, "PHP request threads (overrides server.php; default: one per CPU core)")
 	offloadThreads := fs.Int("offload-threads", 0, "PHP threads for Cairo\\offload() jobs, which then load the app at the start (overrides server.php; default: one per CPU core, each loading the app at its first job)")
@@ -209,11 +219,14 @@ func serve(args []string) error {
 	hugePages := fs.Bool("huge-pages", !config.Off(os.Getenv("CAIRO_HUGE_PAGES")), "run Cairo's code and opcache's memory on 2 MiB pages (also CAIRO_HUGE_PAGES=off, no, false or 0, any case)")
 	schedBatch := fs.Bool("sched-batch", !config.Off(os.Getenv("CAIRO_SCHED_BATCH")), "run the server's threads under Linux's batch policy, so that a thread that wakes waits for a free CPU instead of interrupting PHP (also CAIRO_SCHED_BATCH=off, no, false or 0, any case)")
 	timeSlice := fs.String("time-slice", os.Getenv("CAIRO_TIME_SLICE"), "for how long a request computes before the thread's other requests get their turn, such as 10ms; 0 for until it waits (overrides server.php; also CAIRO_TIME_SLICE)")
+	race := fs.Bool("race", raceFromEnv(), "report the static properties, and the properties of shared objects, that requests race for, and exit with status 66 when one was found; for development and tests, PHP's JIT is off with it (overrides server.php; also CAIRO_RACE=on, or off, no, false or 0)")
 	configFile := fs.String("config", "", "the cairo.yml to go by (default: cairo.yml in the current directory; also CAIRO_CONFIG)")
 	adminFlag := fs.String("admin-socket", "", "where the admin API listens: auto, a path, or off, no, false or 0 (any case) for none (default: cairo.yml's admin.socket, auto; off without a cairo.yml)")
 	var watched multiFlag
 	fs.Var(&watched, "watch-path", "a directory or file for --watch to look at instead of the server file's directory (repeatable; implies --watch)")
-	file, err := oneArgument(fs, args)
+	var defines defineFlag
+	fs.Var(&defines, "d", "a php.ini setting, name=value (repeatable)")
+	file, script, err := fileAndArguments(fs, args, program)
 	if err != nil {
 		return err
 	}
@@ -222,6 +235,9 @@ func serve(args []string) error {
 		return err
 	}
 	file = cmp.Or(file, proj.entry(), "server.php")
+	if program, err = isProgram(program, file); err != nil {
+		return err
+	}
 	*grace = proj.duration(fs, "grace", *grace, limit(proj, func(l config.Limits) *config.Duration { return l.Grace }))
 	*drain = proj.duration(fs, "drain", *drain, limit(proj, func(l config.Limits) *config.Duration { return l.Drain }))
 
@@ -247,12 +263,16 @@ func serve(args []string) error {
 			"code", moved, "opcache", *hugePages)
 	}
 	listenInFile := proj.listen(*listen)
+	races := newRaceDetector(fs, *race, proj)
 	var decls declarations
 	validate := func(s *spec.Spec) error {
 		if ((*listen != "" && !listenInFile) || *timeout != 0 || *compress) && !s.Entry {
 			return fmt.Errorf("--listen, --timeout and --compress are for a folder or a plain script, or --listen for the first server of cairo.yml: %s declares its own", file)
 		}
-		return decls.read(s)
+		if err := decls.read(s); err != nil {
+			return err
+		}
+		return races.check(s)
 	}
 	// --watch looks at the files before PHP reads them: a change made while
 	// the threads boot is one it sees.
@@ -280,13 +300,22 @@ func serve(args []string) error {
 	if listenInFile {
 		entryListen = "" // the file's server has it
 	}
+	served := newServed(&decls, *grace, log)
+	entry := plainEntry
+	if program {
+		entry = ""
+	}
 	engine, err := core.Start(core.Options{
 		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
-		PHPIni: iniPath, NoINI: noINI, INI: iniLines, Config: proj.declaration(),
-		Entry: plainEntry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
+		PHPIni: iniPath, NoINI: noINI, INI: iniLines + string(defines) + races.start(), Config: proj.declaration(),
+		Entry: entry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
+		Program: program, Args: append([]string{file}, script...), Alone: proj.alone(*threads),
 	})
+	if races.declared {
+		return races.restart()
+	}
 	if err != nil {
-		return err
+		return ended(err)
 	}
 	// Whatever fails from here on, PHP is shut down: a server that could
 	// not listen leaves no thread and no file of the runtime behind. After
@@ -308,22 +337,11 @@ func serve(args []string) error {
 		return err
 	}
 
-	var servers []server
-	for _, decl := range decls.http {
-		s, err := httpserver.New(decl, engine, log, tel)
-		if err != nil {
-			return fmt.Errorf("http %s: %w", decl.Listen, err)
+	served.start(engine, tel)
+	if !engine.HasMain() { // a program serves its own
+		if err := served.all(); err != nil {
+			return err
 		}
-		servers = append(servers, s)
-		log.Info("http server listening", "addr", s.Addr(), "routes", len(decl.Routes), "tls", decl.TLS != nil)
-	}
-	for _, decl := range decls.grpc {
-		s, err := grpcserver.New(decl, engine, log, tel)
-		if err != nil {
-			return fmt.Errorf("grpc %s: %w", decl.Listen, err)
-		}
-		servers = append(servers, s)
-		log.Info("grpc server listening", "addr", s.Addr(), "services", len(decl.Services), "tls", decl.TLS != nil)
 	}
 
 	// The signals are ours before a server answers: a client that sees the
@@ -331,29 +349,37 @@ func serve(args []string) error {
 	// without the drain.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	restart := make(chan struct{}, 1)
 	closeAdmin := startAdmin(proj.adminSocket(*adminFlag, file), &running{
-		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), stop: sig, log: log,
+		proj: proj, entry: path, engine: engine, tel: tel, decls: &decls, started: time.Now(), restart: restart, log: log,
 		config: configOf(proj, iniPath, noINI, flagsGiven(fs)),
 	}, logs)
 	defer closeAdmin()
-	reloadOnSignal(engine, log)
-	errs := make(chan error, len(servers))
-	for _, s := range servers {
-		go func(s server) { errs <- s.Serve() }(s)
+	reloadOnSignal(engine, log, restart)
+	var errs <-chan error // of a program's servers, its serve() tells
+	if !engine.HasMain() {
+		errs = served.begin()
 	}
-
-	var restart <-chan struct{}
 	if watchRoots != nil {
 		watchCtx, stopWatching := context.WithCancel(context.Background())
 		defer stopWatching()
-		restart = watch(watchCtx, engine, log, watchRoots, seen, proj.settings())
+		watch(watchCtx, engine, log, watchRoots, seen, proj.settings(), restart)
 		log.Info("watching for changes", "paths", strings.Join(watchRoots, ", "))
 	}
 
 	var runErr error
 	restarting := false
+wait:
 	select {
+	case <-engine.MainDone():
+		log.Info("the program has ended")
+		runErr = engine.MainError()
+	case <-served.ended: // StopMain waits for its status
+		log.Info("the program has ended")
 	case got := <-sig:
+		if engine.MainHandles(got) {
+			goto wait // and it ends by itself
+		}
 		log.Info("shutting down", "signal", got.String())
 		tel.Drain()
 		keepServing(*drain, sig)
@@ -363,7 +389,7 @@ func serve(args []string) error {
 	case runErr = <-engine.Errors():
 		// A thread that starts finds the code on disk changed, or opcache
 		// has to restart its cache: a new process serves either.
-		if errors.Is(runErr, core.ErrRestartNeeded) || errors.Is(runErr, core.ErrDeclarationChanged) {
+		if errors.Is(runErr, core.ErrRestartNeeded) || errors.Is(runErr, core.ErrDeclarationChanged) || errors.Is(runErr, core.ErrProgramChanged) {
 			log.Warn("restarting in place", "because", runErr)
 			restarting, runErr = true, nil
 		}
@@ -371,12 +397,16 @@ func serve(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), *grace)
 	defer cancel()
-	for _, s := range servers {
-		_ = s.Shutdown(ctx)
+	stopServers(ctx, served.close())
+	close(served.down)
+	if engine.HasMain() {
+		engine.StopMain(ctx)
+		runErr = cmp.Or(runErr, engine.MainError())
 	}
 	if err := engine.Shutdown(ctx); err != nil {
 		log.Warn("php shutdown", "err", err)
 	}
+	served.removeUploads()
 	// The last spans get a few seconds: a collector that is down must not
 	// hold the process for the rest of the grace time.
 	flush, cancelFlush := context.WithTimeout(ctx, 5*time.Second)
@@ -384,21 +414,9 @@ func serve(args []string) error {
 	if err := tel.Shutdown(flush); err != nil {
 		log.Warn("telemetry shutdown", "err", err)
 	}
-	if restarting {
-		return restartProcess()
+	finishTLS(ctx)
+	if restarting && !stopAsked(sig) {
+		return races.restart()
 	}
-	return runErr
-}
-
-// keepServing keeps the servers up for d after a stop signal, so that whatever
-// sends them requests sees the readiness endpoint say no and stops first.
-// A second signal ends the wait.
-func keepServing(d time.Duration, sig <-chan os.Signal) {
-	if d <= 0 {
-		return
-	}
-	select {
-	case <-time.After(d):
-	case <-sig:
-	}
+	return cmp.Or(ended(runErr), races.end())
 }

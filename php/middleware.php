@@ -19,6 +19,7 @@ namespace Cairo {
      *
      * gRPC servers take requestId(), accessLog() and timeout().
      */
+    #[\Cairo\Internal\Copied]
     final class Middleware
     {
         private function __construct(public readonly string $name, public readonly array $options = [])

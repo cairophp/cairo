@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package numbers;
+
+service Numbers {
+  // Counts the numbers with a short time limit for each recv(), and how
+  // often it gave up.
+  rpc Impatient (stream Number) returns (Report);
+  // Counts the numbers with two tasks that receive from the one stream.
+  rpc Shared (stream Number) returns (Report);
+}
+
+message Number { int32 n = 1; }
+
+message Report {
+  int32 received = 1;
+  int32 timeouts = 2;
+}

@@ -36,12 +36,15 @@
 #include "channel.h"
 #include "classic.h"
 #include "cserve.h"
+#include "defer.h"
 #include "module.h"
 #include "extension.h"
 #include "extra_modules.h"
 #include "fixedmap.h"
 #include "forced_ini.h"
 #include "select.h"
+#include "shared_call.h"
+#include "sync_semaphore.h"
 #include "wire.h"
 #include "sockets.h"
 #include "offload.h"
@@ -53,8 +56,12 @@
 #include "fibers.h"
 #include "giveway.h"
 #include "hardlimit.h"
+#include "lend.h"
+#include "maincode.h"
+#include "mainthread.h"
 #include "interrupt_throw.h"
 #include "parked.h"
+#include "record.h"
 #include "opcache_times.h"
 #include "runtime_files.h"
 #include "runtime_log.h"
@@ -66,8 +73,8 @@
 #include "_cgo_export.h"
 #include "own.h"
 
-// unsafe: each returns C memory for its caller to free: goCairoInfo a
-// C.CString(), goCairoSpec one or NULL for a declaration that was taken
+// unsafe: each returns C memory for its caller to free: goCairoInfo its
+// bytes, goCairoSpec a C.CString() or NULL for a declaration that was taken
 // (engine.go), goCall an answer that did not fit the caller's room, or NULL
 // (goops.go).
 MAKES_LIBC(goCairoInfo);
@@ -107,13 +114,25 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_respond, 0, 0, 2)
 	ZEND_ARG_INFO(0, body)
 ZEND_END_ARG_INFO()
 
-// cairo_info(): string (JSON: mode, server file, thread id)
+// cairo_info(): array (mode, server file, thread id). In internal/wire's
+// form, as everything that Go tells a thread: a path is bytes, which JSON
+// has no way to carry where they are not UTF-8.
 PHP_FUNCTION(cairo_info)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	OWN_LIBC(char, s);
-	libc_new(s, goCairoInfo, cairo_tid);
-	RETVAL_STRING(libc_of(s));
+	int n = 0, ok;
+	{
+		OWN_LIBC(char, s);
+		libc_new(s, goCairoInfo, cairo_tid, &n);
+		ok = cairo_wire_decode_held(libc_of(s), (size_t)n, return_value);
+	}
+	if (ok == CAIRO_WIRE_FATAL) {
+		zend_bailout();
+	}
+	if (ok == FAILURE) {
+		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
+		RETURN_THROWS();
+	}
 }
 
 // cairo_spec(string $json): void. Declare phase: records the spec.
@@ -203,12 +222,19 @@ PHP_FUNCTION(cairo_go_call)
 	// An answer that fits is written here, and a longer one comes in
 	// memory of its own (goCall in goops.go).
 	char small[256];
-	int n = 0;
-	OWN_LIBC(char, res);
-	libc_new(res, goCall, for_go(ZSTR_VAL(name)), (int)ZSTR_LEN(name), text_span_int(&encoded),
-		small, (int)sizeof(small), &n);
-	text_drop(&encoded);
-	int ok = cairo_wire_decode(libc_of(res) != NULL ? libc_of(res) : small, n < 0 ? 0 : (size_t)n, return_value);
+	int n = 0, ok;
+	{
+		OWN_LIBC(char, res);
+		libc_new(res, goCall, for_go(ZSTR_VAL(name)), (int)ZSTR_LEN(name), text_span_int(&encoded),
+			small, (int)sizeof(small), &n);
+		text_drop(&encoded);
+		size_t len = n < 0 ? 0 : (size_t)n;
+		ok = libc_of(res) == NULL ? cairo_wire_decode(small, len, return_value)
+			: cairo_wire_decode_held(libc_of(res), len, return_value);
+	}
+	if (ok == CAIRO_WIRE_FATAL) {
+		zend_bailout();
+	}
 	if (ok == FAILURE) {
 		zend_throw_exception(NULL, "cairo: malformed answer from Go", 0);
 		RETURN_THROWS();
@@ -268,6 +294,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_hold_calls, arginfo_cairo_none)
 	PHP_FE(cairo_run_script, arginfo_cairo_run_script)
 	PHP_FE(cairo_log, arginfo_cairo_log)
+	PHP_FE(cairo_run_deferred, arginfo_cairo_run_deferred)
 	PHP_FE(cairo_see_new_code, arginfo_cairo_none)
 	PHP_FE(cairo_respond, arginfo_cairo_respond)
 	PHP_FE(cairo_retire, arginfo_cairo_retire)
@@ -288,20 +315,25 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_bind, arginfo_cairo_fiber_bind)
 	PHP_FE(cairo_fiber_reuse, arginfo_cairo_fiber_reuse)
 	PHP_FE(cairo_fiber_idle, arginfo_cairo_fiber_idle)
-	PHP_FE(cairo_suspend, arginfo_cairo_fiber_idle)
+	PHP_FE(cairo_suspend, arginfo_cairo_suspend)
 	PHP_FE(cairo_fiber_alone, arginfo_cairo_none)
 	PHP_FE(cairo_fiber_buffers, arginfo_cairo_none)
 	PHP_FE(cairo_output_drop, arginfo_cairo_output_drop)
+	PHP_FE(cairo_output_end, arginfo_cairo_output_drop)
 	PHP_FE(cairo_ready, arginfo_cairo_ready)
 	PHP_FE(cairo_run_ready, arginfo_cairo_run_ready)
 	PHP_FE(cairo_park, arginfo_cairo_park)
 	PHP_FE(cairo_sleep, arginfo_cairo_sleep)
 	PHP_FE(cairo_select, arginfo_cairo_select)
+	PHP_FE(cairo_atomic, arginfo_cairo_atomic)
+	PHP_FE(cairo_locks_job_ended, arginfo_cairo_none)
+	PHP_FE(cairo_shared, arginfo_cairo_shared)
 	PHP_FE(cairo_give_way, arginfo_cairo_give_way)
 	PHP_FE(cairo_keep_turn, arginfo_cairo_keep_turn)
 	PHP_FE(cairo_wake, arginfo_cairo_wake)
 	PHP_FE(cairo_parked, arginfo_cairo_parked)
 	PHP_FE(cairo_parked_under, arginfo_cairo_parked_under)
+	PHP_FE(cairo_parked_by, arginfo_cairo_parked_by)
 	PHP_FE(cairo_local_end, arginfo_cairo_local_end)
 	PHP_FE(cairo_world_new, arginfo_cairo_world_new)
 	PHP_FE(cairo_world_keep, arginfo_cairo_world_keep)
@@ -559,6 +591,16 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 	}
 }
 
+bool cairo_unwinding(void)
+{
+	cairo_fiber_state *st = cairo_owner_state();
+	if (st == NULL || !st->unwound) {
+		return false;
+	}
+	st->stopped = cairo_monotonic();
+	return true;
+}
+
 static void cairo_on_interrupt(zend_execute_data *execute_data)
 {
 	cairo_switch_fatal();
@@ -646,7 +688,7 @@ static PHP_MINIT_FUNCTION(cairo)
 		zend_error(E_CORE_WARNING, "cairo: the %d reserved pointers of PHP are all taken by extensions that started before", ZEND_MAX_RESERVED_RESOURCES);
 		return FAILURE;
 	}
-	if (cairo_extensions_startup() == FAILURE) {
+	if (cairo_extensions_startup() == FAILURE || cairo_main_startup() == FAILURE) {
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
@@ -654,6 +696,9 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
 	cairo_channel_startup();
+	cairo_semaphore_startup();
+	cairo_defer_startup();
+	cairo_records_startup();
 	cairo_runtime_files_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
@@ -676,6 +721,7 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	// memory is freed, not left for PHP to find when it frees the rest.
 	cairo_local_shutdown();
 	cairo_worlds_shutdown();
+	cairo_code_shutdown();
 	cairo_parked_shutdown();   // the tables of a wait since then: a destructor can wait
 	cairo_channel_shutdown();
 	cairo_sockets_shutdown();
@@ -729,11 +775,11 @@ void cairo_shared_ini_defaults(HashTable *configuration_hash)
 static void cairo_ini_defaults(HashTable *configuration_hash)
 {
 	cairo_shared_ini_defaults(configuration_hash);
-	static const char *defaults[][2] = {
+	const char *defaults[][2] = {
 		{"html_errors", "0"},
 		{"implicit_flush", "0"},   // a flush is a call into an extension, when one streams an answer
 		{"output_buffering", "0"},
-		{"register_argc_argv", "0"},   // PHP 8.5 deprecates argv from the query string
+		{"register_argc_argv", cairo_program(NULL) > 0 ? "1" : "0"},   // PHP 8.5 deprecates argv from the query string
 		{"display_errors", "0"},   // errors go to the log (below), once
 		{"log_errors", "1"},
 		{"max_execution_time", ""},   // for ${max_execution_time} of forced_ini.c to find where php.ini has none
@@ -804,7 +850,15 @@ static int cairo_deactivate(void)
 	if (cs != NULL) {
 		cs->closed();
 	}
+	// After the PHP request's last code, before its memory goes (lend.h).
+	cairo_lend_end();
 	return SUCCESS;
+}
+
+// A program's header() is accepted and does nothing, as a script's.
+static int cairo_header_handler(sapi_header_struct *header, sapi_header_op_enum op, sapi_headers_struct *headers)
+{
+	return cairo_main_runs() ? 0 : SAPI_HEADER_ADD;
 }
 
 static int cairo_send_headers(sapi_headers_struct *headers)
@@ -929,6 +983,7 @@ static int cairo_sapi_startup(sapi_module_struct *sapi)
 	cairo_fixedmap_guard(0);
 	cairo_opcache_restore();
 	cairo_startgate_init();
+	cairo_hardlimit_init();
 	return rc;
 }
 
@@ -949,7 +1004,7 @@ static sapi_module_struct cairo_sapi_module = {
 
 	php_error,                    /* error handler */
 
-	NULL,                         /* header handler */
+	cairo_header_handler,         /* header handler */
 	cairo_send_headers,           /* send headers handler */
 	cairo_send_header,            /* send header handler */
 
@@ -979,6 +1034,10 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	cairo_tsrm_cache_set();
 #endif
 	zend_signal_startup();
+	int argc = cairo_program(NULL);
+	if (argc > 0) {
+		cairo_sapi_module.name = "cli";   // what PHP code asks to know that it is a program
+	}
 	sapi_startup(&cairo_sapi_module);   // clears ini_entries; set them after
 
 	cairo_sapi_module.ini_defaults = cairo_ini_defaults;
@@ -996,7 +1055,7 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 			cairo_sapi_module.php_ini_path_override = libc_mem_give(path);   // for the life of the process
 		}
 	}
-	cairo_sapi_module.executable_location = argv[0];
+	cairo_sapi_module.executable_location = argc > 0 ? cairo_program_binary() : argv[0];
 
 	if (cairo_sapi_module.startup(&cairo_sapi_module) == FAILURE) {
 		return -1;
@@ -1004,14 +1063,22 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	cairo_opcache_thread();   // the declare phase compiles the app's files first
 	SG(request_info).argc = 1;
 	SG(request_info).argv = argv;
-	cairo_signals_leave();
+	if (argc > 0) {
+		SG(request_info).argc = cairo_program(&SG(request_info).argv);
+	} else {
+		cairo_signals_leave();
+	}
 	if (php_request_startup() == FAILURE) {
 		php_module_shutdown();
 		return -1;
 	}
 	cairo_signals_onstack();
-	SG(headers_sent) = 1;
-	SG(request_info).no_headers = 1;
+	if (argc == 0) {
+		SG(headers_sent) = 1;
+		SG(request_info).no_headers = 1;
+	} else {
+		sapi_header_op(SAPI_HEADER_DELETE_ALL, NULL);   // X-Powered-By: a program has none, as a script
+	}
 	php_register_variable("PHP_SELF", "-", NULL);
 
 	cairo_tid = -1;
@@ -1021,6 +1088,10 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 void cairo_shutdown(void)
 {
 	php_request_shutdown(NULL);
+	// A program's thread has a slot as a request thread has: whoever
+	// interrupts it must find nothing once its globals are freed below.
+	cairo_request_ended();
+	cairo_interrupt_unregister();
 	php_module_shutdown();
 	sapi_shutdown();
 #ifdef ZTS
@@ -1063,6 +1134,9 @@ int cairo_thread_run(int tid, const char *runtime_file)
 	cairo_cserve_forget();
 	int status;
 	for (;;) {
+		if (cairo_program(NULL) > 0) {
+			SG(request_info).argc = cairo_program(&SG(request_info).argv);
+		}
 		cairo_hardlimit_request(true);
 		bool in_c = cairo_cserve_take(tid);
 		status = cairo_startgate_startup();

@@ -2,6 +2,7 @@ package pbwire
 
 import (
 	"encoding/binary"
+	"strconv"
 	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -14,9 +15,9 @@ import (
 // the array in value. ok is false, and b is returned as it came, for an
 // array that protojson would refuse (an unknown field, a value of the wrong
 // type) and for one in a form this package leaves to protojson (a number as
-// text where a number is expected, an object that PHP encoded itself, a
-// float with no JSON form), so the caller's protojson path is what decides
-// and reports both.
+// text where a number is expected, an object that PHP encoded itself), so the
+// caller's protojson path is what decides and reports both. That path reads
+// the JSON text of Normal(value), and the array in value means the same here.
 func (p *Plan) AppendProto(b, value []byte) (out []byte, ok bool) {
 	e := encoders.Get().(*encoder)
 	e.in, e.i = value, 0
@@ -90,12 +91,24 @@ func (e *encoder) count(tag byte, depth int) (int, bool) {
 	return n, n <= len(e.in)-e.i
 }
 
+// entries reads how many entries a PHP array has where a message or a map is
+// expected, and whether it crossed as a list: PHP has one empty array for
+// both, and an array with the keys 0, 1, 2, ... is a list to it.
+func (e *encoder) entries(depth int) (n int, isList, ok bool) {
+	if e.i < len(e.in) && e.in[e.i] == wire.TagList {
+		n, ok = e.count(wire.TagList, depth)
+		return n, true, ok
+	}
+	n, ok = e.count(wire.TagMap, depth)
+	return n, false, ok
+}
+
 // message writes the fields of one message, in the order PHP's array has
 // them. protojson's rules: a field goes by its JSON name or its proto name
 // and is given once, null leaves it unset, and a oneof has one member.
 func (e *encoder) message(b []byte, p *Plan, depth int) ([]byte, bool) {
-	n, ok := e.count(wire.TagMap, depth)
-	if !ok {
+	n, isList, ok := e.entries(depth)
+	if !ok || isList && n > 0 {
 		return b, false
 	}
 	base := len(e.seen)
@@ -205,7 +218,7 @@ func (e *encoder) list(b []byte, f *field, depth int) ([]byte, bool) {
 
 // mapping writes each entry of a map as a message of its key and its value.
 func (e *encoder) mapping(b []byte, f *field, depth int) ([]byte, bool) {
-	n, ok := e.count(wire.TagMap, depth)
+	n, isList, ok := e.entries(depth)
 	if !ok {
 		return b, false
 	}
@@ -216,8 +229,14 @@ func (e *encoder) mapping(b []byte, f *field, depth int) ([]byte, bool) {
 		large = map[string]struct{}{}
 	}
 	base := len(e.keys)
-	for ; n > 0; n-- {
-		key, ok := e.bytes()
+	for i := range n {
+		var key []byte
+		ok := isList
+		if isList {
+			key = strconv.AppendInt(nil, int64(i), 10)
+		} else {
+			key, ok = e.bytes()
+		}
 		if _, twice := large[string(key)]; !ok || twice || large == nil && e.has(base, key) {
 			return b, false
 		}

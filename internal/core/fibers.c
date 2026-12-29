@@ -14,6 +14,8 @@
 #include "fibers.h"
 #include "giveway.h"
 #include "loop.h"
+#include "parked.h"
+#include "sync_semaphore.h"
 #include "worlds.h"
 #include "own.h"
 
@@ -286,6 +288,7 @@ static void release_orphans(void)
 	while (orphans != NULL) {
 		cairo_fiber_data *d = orphans;
 		orphans = d->orphan;
+		cairo_semaphore_task_ended(d->context);
 		OWN_OBJ(context);  // let go of at the end of the turn: that can run PHP code, which finds the list in order
 		obj_move(&context, &d->context);
 		cairo_fiber_data_free(d);
@@ -309,11 +312,28 @@ static void set_context(zend_fiber_context *ctx, zend_object *context)
 	if (d == NULL) {
 		return;  // nothing to take off, or no memory: the fiber stays bound to none
 	}
+	if (d->context != NULL && d->context != context) {
+		cairo_semaphore_task_ended(d->context);  // before the fiber lets go of it
+	}
 	if (context != NULL) {
+		static __thread uint64_t tasks;  // never counted back: a number names one task for the thread's life
+		d->task = ++tasks;
 		obj_share(&d->context, context);
 	} else {
 		obj_drop(&d->context);
 	}
+}
+
+uint64_t cairo_running_task(int64_t *request)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	const cairo_fiber_data *d = owner != NULL ? cairo_fiber_data_of(owner) : NULL;
+	if (d == NULL || d->context == NULL) {
+		*request = 0;
+		return 0;
+	}
+	*request = d->request;
+	return d->task;
 }
 
 bool cairo_fiber_bound(const zend_fiber_context *ctx)
@@ -332,6 +352,12 @@ zend_fiber_context *cairo_fiber_owner_of(zend_fiber_context *ctx)
 zend_fiber_context *cairo_fiber_owner(void)
 {
 	return cairo_fiber_owner_of(EG(current_fiber_context));
+}
+
+zend_object *cairo_fiber_own(void)
+{
+	zend_fiber_context *owner = cairo_fiber_owner();
+	return owner != NULL ? bound_to(owner) : NULL;
 }
 
 bool cairo_fiber_parks(void)
@@ -589,17 +615,25 @@ PHP_FUNCTION(cairo_fiber_idle)
 	}
 }
 
-// cairo_suspend(): mixed
+// cairo_suspend(?object $task = null): mixed
 // Fiber::suspend() for Cairo's own PHP: the running fiber waits until
 // something resumes it (cairo_ready(), Fiber::resume() with a value,
 // Fiber::throw()) and returns what it is resumed with. Unlike PHP's, it can
 // hand the thread straight to the next ready fiber, as a wait that begins
-// in C does.
+// in C does. $task: the one whose end alone wakes the fiber (await()), for
+// the look for deadlocks (deadlock.c).
 PHP_FUNCTION(cairo_suspend)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	if (cairo_fiber_suspend(return_value) == FAILURE) {
-		RETURN_THROWS();
+	zend_object *task = NULL;
+	ZEND_PARSE_PARAMETERS_START(0, 1)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_OBJ(task)
+	ZEND_PARSE_PARAMETERS_END();
+	const cairo_fiber_data *d = task != NULL && EG(active_fiber) != NULL ? cairo_fiber_data_of(EG(current_fiber_context)) : NULL;
+	if (d != NULL && d->request != 0 && d->context != NULL) {
+		cairo_park_joined(task, d->context, d->request, return_value);
+	} else {
+		cairo_fiber_suspend(return_value);
 	}
 }
 

@@ -28,13 +28,13 @@ package core
 #cgo LDFLAGS: -lphp
 #include <stdlib.h>
 #include "cairo.h"
+#include "mainthread.h"
 */
 import "C"
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -113,6 +113,16 @@ type Engine struct {
 	counts counters     // what Stats reports of the threads' lives
 
 	outbox *os.File // what collect waits on; closed once the PHP threads have ended
+	// One goroutine at a time hands on what the threads queued: the
+	// collecting one, or a call's that looks for its own answer (look.go).
+	delivering sync.Mutex
+	looks      looks
+	queue      *uintptr // where the outbox's queue begins, in C's memory
+
+	main    *mainRun // the server file runs as a program (mainthread.go)
+	program bool     // Options.Program
+	args    []string // Options.Args
+	alone   bool     // the program's thread is the request thread
 
 	bootDone   chan error
 	lifeMu     sync.Mutex // orders thread starts against Shutdown
@@ -163,11 +173,16 @@ type thread struct {
 	ended  bool       // the thread ended: a goroutine that finishes an operation does not wait
 	flying int        // operations of the thread that goroutines are running
 	watch  watch      // the goroutine that looks out for the next one (opwatch.go)
+	// Until the thread ends: what an operation runs under that does not end
+	// with a request (life.go).
+	life    context.Context
+	endLife context.CancelFunc
 
 	// Supervision (see supervise.go).
 	sendMu   sync.RWMutex  // held for reading while an event is queued; taken to set retired and gone
 	retired  bool          // no new requests may be queued here
 	gone     bool          // the thread has ended and none takes its place: nothing may be queued here
+	lost     atomic.Bool   // the same for a request thread that still has its pool slot: no call goes to it, and the process ends (lose)
 	refused  atomic.Bool   // PHP did not let it start: opcache has a restart to do (startgate.h)
 	retiring atomic.Bool   // a replacement was asked for; the thread exits once idle
 	crashes  int           // crashes in a row without taking work in between
@@ -190,7 +205,7 @@ type thread struct {
 
 	// What cairo_info() answered the thread, kept for its next PHP request
 	// (a classic thread asks at each one); only the thread's own calls use it.
-	info string
+	info []byte
 }
 
 var (
@@ -225,6 +240,16 @@ type Options struct {
 	// call it too, and it serves their requests. Empty runs ServerFile.
 	Entry     string
 	EntryArgs map[string]any
+	// Program runs ServerFile as a program (`cairo run`), which need not
+	// serve anything.
+	Program bool
+	// Alone has the program's own thread answer its requests, as the one
+	// request thread: they share its variables. Only in fiber mode, where
+	// they run beside it.
+	Alone bool
+	// Args is the program's $argv: its file as it was named, then its
+	// arguments.
+	Args []string
 }
 
 // Start boots PHP, runs server.php once to collect its declaration (the
@@ -268,6 +293,9 @@ func Start(opts Options) (_ *Engine, failed error) {
 		validate:    opts.Validate,
 		entry:       opts.Entry,
 		entryArgs:   opts.EntryArgs,
+		program:     opts.Program,
+		args:        opts.Args,
+		alone:       opts.Program && opts.Alone,
 		bootDone:    make(chan error, 1),
 		shutdownCh:  make(chan struct{}),
 		stopped:     make(chan struct{}),
@@ -279,6 +307,10 @@ func Start(opts Options) (_ *Engine, failed error) {
 	// shuts PHP down. PHP requires both on the same OS thread.
 	go e.bootThread()
 	if err := <-e.bootDone; err != nil {
+		if ended := (*MainStatus)(nil); errors.As(err, &ended) {
+			close(e.shutdownCh)
+			<-e.stopped // its shutdown functions and destructors run
+		}
 		return nil, err
 	}
 
@@ -320,6 +352,10 @@ func Start(opts Options) (_ *Engine, failed error) {
 	e.offload = make([]atomic.Pointer[thread], no)
 	var all []*thread
 	for i := 0; i < nw+no; i++ {
+		if e.alone && i == 0 {
+			e.workers[0].Store(e.main.thread)
+			continue
+		}
 		tid, _ := e.allocTid()
 		t := e.newThread(tid, poolWorker, i)
 		if i >= nw {
@@ -337,6 +373,7 @@ func Start(opts Options) (_ *Engine, failed error) {
 	if e.outbox, err = openOutbox(); err != nil {
 		return nil, err
 	}
+	e.queue = outboxQueue()
 	go e.collect(e.outbox)
 	for _, t := range all {
 		e.threadsWG.Add(1)
@@ -372,6 +409,7 @@ func (e *Engine) newThread(tid int, p pool, slot int) *thread {
 	// The mailbox is the thread id's: a thread that had the id before left
 	// its count.
 	t.bootMark = t.box.served.Load()
+	t.beginLife()
 	e.table[tid].Store(t)
 	return t
 }
@@ -435,17 +473,12 @@ func (e *Engine) bootThread() {
 	}
 	cextra := C.CString(e.ini)
 	defer C.free(unsafe.Pointer(cextra))
+	if e.program {
+		e.setProgram()
+	}
 	// On a thread made in C, as the request threads are: Go takes the calls
 	// that a fiber of server.php makes from its own stack only there.
-	status := C.cairo_boot_start(cfile, cini, C.bool(e.noINI), cextra)
-	switch {
-	case status != 0:
-		e.bootDone <- fmt.Errorf("server.php failed during the declare phase (exit status %d)", int(status))
-	case e.spec == nil:
-		e.bootDone <- errors.New("server.php did not return a Cairo\\App")
-	default:
-		e.bootDone <- nil
-	}
+	e.booted(int(C.cairo_boot_start(cfile, cini, C.bool(e.noINI), cextra)))
 
 	<-e.shutdownCh
 	e.threadsWG.Wait()
@@ -487,7 +520,7 @@ func (e *Engine) Shutdown(ctx context.Context) error {
 	e.lifeMu.Unlock()
 	for i := range e.table {
 		if t := e.table[i].Load(); t != nil {
-			e.post(t, map[string]string{"type": "shutdown"})
+			e.post(t, eventLeave, map[string]string{"type": "shutdown"})
 		}
 	}
 	select {
@@ -507,6 +540,11 @@ func goPHPLog(tid C.int, msg *C.char, syslogType C.int) {
 	if e == nil {
 		return
 	}
+	if e.program && e.spec == nil {
+		// The program serves nothing yet: it is a script at a terminal.
+		fmt.Fprintln(os.Stderr, C.GoString(msg))
+		return
+	}
 	level := slog.LevelInfo
 	switch {
 	case syslogType <= 3: // LOG_ERR and above
@@ -519,46 +557,11 @@ func goPHPLog(tid C.int, msg *C.char, syslogType C.int) {
 	e.log.Log(context.Background(), level, C.GoString(msg), "source", "php", "thread", int(tid))
 }
 
-//export goCairoInfo
-func goCairoInfo(tid C.int) *C.char {
-	e := engine
-	mode := "declare"
-	t := e.own(tid)
-	if e.cli {
-		mode = "cli"
-		t = nil
-	} else if t != nil {
-		if t.info != "" {
-			return C.CString(t.info)
-		}
-		mode = "serve"
-		if t.pool == poolOffload {
-			mode = "offload"
-		}
-	}
-	info := map[string]any{
-		"mode": mode, "server": e.serverFile, "thread": int(tid), "script": e.script, "php": phpAtStart, "classes": phpOnUse,
-		"reloaded": e.reloads.Load() > 0,
-		"late":     mode == "offload" && e.lateOffload,
-	}
-	if e.config != nil && mode != "cli" {
-		info["config"] = e.config
-	}
-	if e.entry != "" && (mode == "declare" || e.spec.Entry) {
-		info["entry"], info["args"] = e.entry, e.entryArgs
-	}
-	b, _ := json.Marshal(info)
-	if t != nil {
-		t.info = string(b)
-	}
-	return C.CString(string(b))
-}
-
 //export goCairoSpec
 func goCairoSpec(tid C.int, data *C.char, n C.int) *C.char {
 	e := engine
 	raw := C.GoBytes(unsafe.Pointer(data), n)
-	if tid < 0 {
+	if tid < 0 || (e.program && int(tid) == e.main.thread.id) {
 		s, err := spec.Parse(raw)
 		if err == nil && e.validate != nil {
 			err = e.validate(s)
@@ -567,9 +570,15 @@ func goCairoSpec(tid C.int, data *C.char, n C.int) *C.char {
 			return C.CString(err.Error())
 		}
 		e.spec, e.rawSpec = s, raw
+		if e.program {
+			e.bootDone <- nil // the threads start while the program goes on
+		}
 		return nil
 	}
-	if !bytes.Equal(raw, e.rawSpec) {
+	// A program's thread says nothing when it found other files than the
+	// program began with. Alone, an offload thread has the files and no server.
+	changed := e.program && len(raw) == 0
+	if changed || (!e.alone && !bytes.Equal(raw, e.rawSpec)) {
 		t := e.table[int(tid)].Load()
 		t.differs.Store(true)
 		if t.place.Load() == placeSpare {
@@ -578,6 +587,9 @@ func goCairoSpec(tid C.int, data *C.char, n C.int) *C.char {
 		if e.started.Load() {
 			t.outdated.Store(true)
 			return C.CString("") // threadExited reports it
+		}
+		if changed {
+			return C.CString("the program's files changed while it started")
 		}
 		return C.CString(fmt.Sprintf("php thread %d built a different server declaration than the boot thread; server.php must declare the same servers and routes every time it runs", int(tid)))
 	}

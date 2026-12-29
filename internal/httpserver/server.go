@@ -24,10 +24,9 @@ import (
 
 // Dispatcher sends a call to PHP and returns PHP's answer: its status and
 // headers (decodeAnswer) and the response body. A large body is lent, not
-// copied: release is then not nil, and frees it. Nothing of the body may be
-// read after that (response.free, response.own).
+// copied: lent is then not nil (response.keep, response.free, response.own).
 type Dispatcher interface {
-	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, release func(), err error)
+	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, lent wire.Lent, err error)
 }
 
 var paramRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}`)
@@ -60,9 +59,7 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 		IdleTimeout:       wire.Seconds(decl.IdleTimeout),
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	srv.RegisterOnShutdown(stopStreams)
-	srv.RegisterOnShutdown(stopSockets)
-	srv.RegisterOnShutdown(stopTopics)
+	srv.RegisterOnShutdown(in.stopping.begin)
 	var secure *servertls.TLS
 	if decl.TLS != nil {
 		if secure, err = servertls.New(*decl.TLS, log); err != nil {
@@ -78,6 +75,9 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	s := &Server{srv: srv, log: log, intake: in}
 	if s.ln, err = net.Listen("tcp", decl.Listen); err != nil {
 		return nil, err
+	}
+	if decl.TLS == nil {
+		s.ln, srv.ConnContext = lentListener{s.ln}, withLentConn
 	}
 	if decl.RedirectHTTP != "" {
 		if s.redirect, err = newRedirect(decl.RedirectHTTP, s.ln.Addr(), secure, srv.ErrorLog); err != nil {
@@ -197,7 +197,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.redirect != nil {
 		_ = s.redirect.srv.Shutdown(ctx) // its requests are answered at once
 	}
-	defer s.intake.uploads.remove()
 	return s.srv.Shutdown(ctx)
 }
 
@@ -213,6 +212,7 @@ type event struct {
 	req    *http.Request // what a WebSocket's handshake reads (websocket.go)
 	stall  time.Duration // how long one write may take: the server's write timeout, or defaultStall
 	upload *bodyStream   // the request's body, when PHP reads it in pieces (bodystream.go)
+	stops  *stopping     // whether the server is stopping (stopping.go)
 
 	route   int
 	name    string // "GET /users/{id}", for logs
@@ -233,29 +233,13 @@ type event struct {
 	script  *script // the script of a request to $http->scripts() (scripts.go)
 	holds   *bodies // what the body's bytes are counted in, held of them
 	held    int64
+	kept    bool // PHP reads on after the handler has returned (Keep)
 }
 
-// release gives back what the request's body held: its bytes of the
-// server's budget, and the files of its form, which stand in for the body
-// they came in and count until they are removed. A body that PHP read in
-// pieces ends here: PHP has answered, and the handler in Go still runs.
-func (ev *event) release() {
-	if ev.held > 0 {
-		ev.holds.give(ev.held)
-		ev.held = 0
-	}
-	if ev.form != nil {
-		ev.form.cleanup()
-	}
-	if ev.upload != nil {
-		ev.upload.end()
-	}
-}
-
-// AppendWire encodes the request for PHP; the body goes as raw bytes.
 // RouteName is the route's method and pattern, for the slow request log.
 func (ev *event) RouteName() string { return ev.name }
 
+// AppendWire encodes the request for PHP; the body goes as raw bytes.
 func (ev *event) AppendWire(b []byte, id int64, deadline int64) []byte {
 	n := 13
 	if deadline > 0 {
@@ -373,6 +357,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 	var policy *cachePolicy
 	if r.Cache != nil {
 		policy = newCachePolicy(r.ID, *r.Cache)
+		policy.name, policy.log = name, log
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if leavesItsPlace(req, names, single) {
@@ -401,14 +386,14 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		if ev == nil {
 			return // not a request of the cache's: those have no body to refuse
 		}
-		ev.name, ev.stall = name, srv.stall
+		ev.name, ev.stall, ev.stops = name, srv.stall, &srv.intake.stopping
 		defer ev.release()
 		if !cached {
 			resp, err := callPHP(ev, php, ev)
 			// PHP has answered: what the request held is free for the next
 			// one, however long this client takes to read its answer.
 			ev.release()
-			if st := ev.end(); st != nil {
+			if st := ev.end(&resp); st != nil {
 				resp.free()
 				st.finish(err != nil || resp.status >= http.StatusInternalServerError)
 				return
@@ -424,7 +409,7 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		call := func(ctx context.Context) (*response, error) {
 			r, err := callPHP(ctx, php, ev)
 			r.own() // the cache and the requests that share the answer keep it
-			srv.comp.keep(&r)
+			srv.comp.keep(&r, policy)
 			return &r, err
 		}
 		if stale != nil {
@@ -504,28 +489,36 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 	ev.script, _ = req.Context().Value(scriptKey{}).(*script)
 }
 
-// response is PHP's answer to one request. With release, its body is lent
-// (Dispatcher): the request frees it when it has written it, and what
-// outlives the request takes a copy first.
+// response is PHP's answer to one request. With lent, its body is not its
+// own (Dispatcher): the request gives it back when it has written it, what
+// may wait for the client keeps it first, and what outlives the request
+// takes a copy.
 type response struct {
-	status  int
-	header  http.Header
-	body    []byte
-	release func()
-	packed  *packed // the body compressed, for a response that is kept (compress_cache.go)
+	status int
+	header http.Header
+	body   []byte
+	lent   wire.Lent
+	packed *packed // the body compressed, for a response that is kept (compress_cache.go)
 }
 
 // free ends the use of a lent body.
 func (r *response) free() {
-	if r.release != nil {
-		r.release()
-		r.body, r.release = nil, nil
+	if r.lent != nil {
+		r.lent.Release()
+		r.body, r.lent = nil, nil
+	}
+}
+
+// keep has the body in memory that can be held while a client is waited for.
+func (r *response) keep() {
+	if r.lent != nil {
+		r.body = r.lent.Keep(0)
 	}
 }
 
 // own makes the body the response's own, so that it can be kept.
 func (r *response) own() {
-	if r.release != nil {
+	if r.lent != nil {
 		body := bytes.Clone(r.body)
 		r.free()
 		r.body = body
@@ -537,28 +530,40 @@ var errBadResponse = errors.New("bad php response")
 // callPHP returns a value, not a pointer: uncached routes then allocate
 // nothing for it.
 func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
-	raw, body, release, err := php.DispatchLent(ctx, ev)
+	raw, body, lent, err := php.DispatchLent(ctx, ev)
 	if err != nil {
 		return response{}, err
 	}
 	status, header, err := decodeAnswer(raw)
 	if err != nil {
-		if release != nil {
-			release()
+		if lent != nil {
+			lent.Release()
 		}
 		return response{}, fmt.Errorf("%w: %w", errBadResponse, err)
 	}
 	if status == 0 {
 		status = http.StatusOK
 	}
-	return response{status: status, header: header, body: body, release: release}, nil
+	return response{status: status, header: header, body: body, lent: lent}, nil
 }
 
 // write sends the response. Its header may be the cache's, so the map is
 // never handed over; a value slice is, because decodeAnswer left it no room
-// to be appended to in place.
-func (r *response) write(w http.ResponseWriter, pace time.Duration) {
+// to be appended to in place. req is nil where w does not write the body to
+// the request's connection as it is.
+func (r *response) write(w http.ResponseWriter, req *http.Request, pace time.Duration) {
 	r.head(w.Header())
+	var conn *lentConn
+	if req != nil && r.lent != nil && len(r.body) >= lentMin {
+		conn = lentConnOf(req)
+	}
+	if conn != nil {
+		conn.lend(r, pace)
+		defer conn.settle()
+		pace = 0 // conn's
+	} else {
+		r.keep()
+	}
 	w.WriteHeader(r.status)
 	_, _ = writePaced(w, w, r.body, pace)
 }

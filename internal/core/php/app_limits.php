@@ -20,6 +20,8 @@ namespace Cairo {
         private float $newestFirstAfter = 0.1;
         private float $maxQueueWait = 0.0;
         private float $timeSlice = 0.005;
+        /** @var array{names: int, value: int, memory: int} sharedLimits(); 0 is Cairo's own */
+        private array $sharedLimits = ['names' => 0, 'value' => 0, 'memory' => 0];
 
         /**
          * Backpressure: at most $requests requests in flight per request
@@ -141,12 +143,16 @@ namespace Cairo {
             if (!preg_match('/^\s*(\d+)\s*([KMG]?)B?\s*$/i', $size, $m)) {
                 throw new \InvalidArgumentException("invalid memory size '$size'; use bytes or a number with K, M or G");
             }
-            return (int) $m[1] * match (strtoupper($m[2])) {
+            $bytes = (int) $m[1] * match (strtoupper($m[2])) {
                 'K' => 1024,
                 'M' => 1024 ** 2,
                 'G' => 1024 ** 3,
                 default => 1,
             };
+            if (!is_int($bytes)) {
+                throw new \InvalidArgumentException("the memory size '$size' is more than a number of bytes can be");
+            }
+            return $bytes;
         }
 
         /**
@@ -180,6 +186,50 @@ namespace Cairo {
             }
             $this->timeSlice = $seconds;
             return $this;
+        }
+
+        /** @internal What timeSlice() set, in seconds. */
+        public function slice(): float
+        {
+            return $this->timeSlice;
+        }
+
+        /**
+         * The limits of what the PHP threads share by a name
+         * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's
+         * memory_limit, so it is bounded, and a call that would pass a
+         * limit throws: $names of each kind (1,024 unless set, 65,536 at
+         * most; \OverflowException), $value bytes for one value with its
+         * key (1 MiB unless set, 1 KiB to 1 GiB; \LengthException) and
+         * $memory bytes for all values together (64 MiB unless set, 1 MiB
+         * at least; \OverflowException). A size is bytes, or a string
+         * such as '256M'. Call it before the first value is shared: the
+         * limits are the process's, set once, and a reload that names
+         * others is another declaration.
+         *
+         *     $app->sharedLimits(memory: '256M');
+         */
+        public function sharedLimits(?int $names = null, int|string|null $value = null, int|string|null $memory = null): static
+        {
+            $this->own(__FUNCTION__);
+            $limits = ['names' => $names ?? 0, 'value' => self::size($value), 'memory' => self::size($memory)];
+            if ($names !== null && ($names < 1 || $names > 65536)) {
+                throw new \InvalidArgumentException('sharedLimits: names must be between 1 and 65536');
+            }
+            if ($value !== null && ($limits['value'] < 1024 || $limits['value'] > 1024 ** 3)) {
+                throw new \InvalidArgumentException('sharedLimits: value must be between 1K and 1G');
+            }
+            if ($memory !== null && $limits['memory'] < 1024 ** 2) {
+                throw new \InvalidArgumentException('sharedLimits: memory must be 1M or more');
+            }
+            $this->sharedLimits = $limits;
+            Internal\Go::callNow('sync.limits', $limits);
+            return $this;
+        }
+
+        private static function size(int|string|null $size): int
+        {
+            return \is_string($size) ? self::bytes($size) : $size ?? 0;
         }
 
         /** @return array{int, int} maxRequests and maxMemory in bytes; 0 means no limit */

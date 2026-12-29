@@ -99,6 +99,8 @@ func (e *Engine) perform(o operation) (res any, failed string) {
 	}
 	res, err := o.plain(o.ctx, o.Payload)
 	switch {
+	case err == nil && o.keeps:
+		return res, ""
 	case o.ctx.Err() != nil:
 		return nil, CtxError(o.ctx)
 	case err != nil && pastDeadline(o.ctx):
@@ -152,18 +154,20 @@ func CtxError(ctx context.Context) string {
 // Returns -1 for a request that this thread does not hold: the caller is in
 // none. A request that PHP has answered comes with its sign turned
 // (-request): its fiber runs on (Context::defer(), work after
-// fastcgi_finish_request()), and its operations have no context of Go's
-// left, which ended with the answer, only the scope PHP gave them. Code
-// under withoutCancel() comes so too while its request runs: its
-// operations have the values of the request's context, and not its end.
+// fastcgi_finish_request()), and its operations have no context of a
+// request left, which ended with the answer: they run until the thread
+// ends (life.go) or the scope PHP gave them does. Code under
+// withoutCancel() comes so too while its request runs: its operations have
+// the values of the request's context, and not its end.
 func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlong {
 	t := e.own(tid)
 	if t == nil {
 		return -1
 	}
-	run := operation{op: o, ctx: context.Background(), thread: t, request: -request}
+	run := operation{op: o, thread: t, request: -request}
 	run.ID = e.nextID.Add(1)
 	t.mu.Lock()
+	run.ctx = t.life
 	if request >= 0 {
 		c := t.calls[request]
 		if c == nil {
@@ -172,11 +176,7 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 		}
 		run.ctx, run.request, run.probe = c.ctx, request, c.probe
 	} else if c := t.calls[-request]; c != nil {
-		// Under withoutCancel() while its request runs: not ended with the
-		// request, but with what the request's context carries (Go's
-		// middleware's values, and what a caller in Go said of itself,
-		// which rustWait reads).
-		run.ctx = context.WithoutCancel(c.ctx)
+		run.ctx = outliving{t.life, c.ctx} // under withoutCancel() while its request runs
 	}
 	if scope != 0 {
 		var cancel context.CancelFunc

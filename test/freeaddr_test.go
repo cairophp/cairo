@@ -18,11 +18,19 @@ import (
 // from that range, freed for cairo to take, can be given meanwhile to an
 // outgoing connection of any test (a client, a database), and cairo then
 // fails to listen on it.
-const lowestPort = 10000
+//
+// Test binaries that run at once (parts_test.go) each hand out the ports of a
+// block of their own, whose first port they listen on for as long as they run:
+// that is how the next one sees that the block is taken.
+const (
+	lowestPort = 10000
+	portBlock  = 1000 // twenty blocks and more, where a run has six at most
+)
 
 var ports struct {
 	sync.Mutex
-	next, end int
+	block             net.Listener
+	first, next, last int
 }
 
 // freeAddr is a local address that nothing listens on, and that no other
@@ -30,22 +38,33 @@ var ports struct {
 func freeAddr() string {
 	ports.Lock()
 	defer ports.Unlock()
-	if ports.end == 0 {
-		ports.end = ephemeralStart()
-		// Test binaries that run at once start apart.
-		ports.next = lowestPort + os.Getpid()%(ports.end-lowestPort)
+	if ports.block == nil {
+		takeBlock()
 	}
-	for range ports.end - lowestPort {
+	for range portBlock {
 		port := ports.next
-		if ports.next++; ports.next >= ports.end {
-			ports.next = lowestPort
+		if ports.next++; ports.next > ports.last {
+			ports.next = ports.first
 		}
 		addr := "127.0.0.1:" + strconv.Itoa(port)
 		if isFree(addr) {
 			return addr
 		}
 	}
-	panic(fmt.Sprintf("no free port between %d and %d", lowestPort, ports.end))
+	panic(fmt.Sprintf("no free port between %d and %d", ports.first, ports.last))
+}
+
+// takeBlock finds a block of ports that no other test binary has.
+func takeBlock() {
+	end := ephemeralStart()
+	for first := lowestPort; first+portBlock <= end; first += portBlock {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(first))
+		if err == nil {
+			ports.block, ports.first, ports.next, ports.last = ln, first+1, first+1, first+portBlock-1
+			return
+		}
+	}
+	panic(fmt.Sprintf("every block of ports between %d and %d is taken", lowestPort, end))
 }
 
 // isFree tells whether addr can be listened on, and leaves nothing listening
@@ -68,7 +87,7 @@ func isFree(addr string) bool {
 func ephemeralStart() int {
 	if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range"); err == nil {
 		if f := strings.Fields(string(b)); len(f) == 2 {
-			if n, err := strconv.Atoi(f[0]); err == nil && n > lowestPort+1000 {
+			if n, err := strconv.Atoi(f[0]); err == nil && n >= lowestPort+portBlock {
 				return n
 			}
 		}

@@ -36,6 +36,10 @@ func writeError(w http.ResponseWriter, req *http.Request, err error, log *slog.L
 	case req.Context().Err() == nil:
 		// The PHP thread died with the request (a fatal error).
 		http.Error(w, "internal server error", http.StatusInternalServerError)
+	default:
+		// The client went away. A handler that returns without a word has
+		// net/http answer 200 with nothing in it, which somebody reads when
+		// the connection is not at its end after all.
+		panic(http.ErrAbortHandler)
 	}
-	// Otherwise the client went away; there is nobody to answer.
 }

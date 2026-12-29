@@ -10,9 +10,37 @@ namespace Cairo\Http {
 
     use Cairo\App;
 
+    #[\Cairo\Internal\Copied]
     final class Server
     {
         use \Cairo\Configured;
+
+        private readonly App $app;
+        private readonly string $listen;
+
+        /**
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
+         */
+        public function serve(): void
+        {
+            \Cairo\Internal\Main::serve('http', $this);
+        }
+
+        /**
+         * Stops the server: it takes no more connections, answers the
+         * requests that it has, for as long as `--grace` allows, and then
+         * its serve() returns. Returns at that moment too, or sooner under
+         * `$ctx->withTimeout()`, which ends the wait and not the stop. For
+         * the program and its tasks, as serve() is.
+         */
+        public function shutdown(): void
+        {
+            \Cairo\Internal\Main::shutdown('http', $this);
+        }
 
         /** What cairo.yml may set of an HTTP server (config.File.Declaration in Go). */
         private const CONFIGURABLE = ['publicDir', 'static', 'compress', 'maxBodies', 'timeouts', 'metrics', 'health', 'tls', 'autoTls', 'redirectHttp'];
@@ -44,11 +72,20 @@ namespace Cairo\Http {
         private ?array $compress = null;
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':8080', or with no $listen on the address of cairo.yml's first
+         * HTTP server. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
+            if ($app === null) {
+                [$app, $listen, $calls] = \Cairo\Internal\Main::server('http', $this, $listen);
+            }
+            $this->app = $app;
+            $this->listen = $listen;
             $this->configure($calls);
         }
 

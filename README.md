@@ -90,8 +90,8 @@ $http->get('/slow', function (): Response {
 });
 $http->get('/report', fn () => Response::json(offload('buildReport', 2026)));  // CPU work, other threads
 
-$grpc = $app->grpc(':9000')->proto(__DIR__ . '/proto/helloworld.proto');
-$grpc->service('helloworld.Greeter', Greeter::class);
+$grpc = $app->grpc(':9000');
+$grpc->service(Greeter::class);  // it implements the interface that `cairo gen` wrote
 
 return $app;
 ```

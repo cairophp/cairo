@@ -25,6 +25,7 @@ namespace Cairo\Grpc {
      * (sent with every call), timeout (seconds, default 30). A relative path
      * is one from the directory that the code is in when it makes the client.
      */
+    #[\Cairo\Internal\Copied]
     final class Client
     {
         /** @var array{protos: list<string>, cafile: string, cert: string, key: string} as Go reads them */
@@ -62,11 +63,12 @@ namespace Cairo\Grpc {
          * Calls a unary method and returns the reply as a protojson array.
          * A status other than OK throws Cairo\Grpc\ClientException with its code.
          *
-         * @param array<string, mixed>|object $request an array, or a message with toArray()
+         * @param mixed $request an array, or a message with toArray(); for a method whose message is a
+         *        google.protobuf type, what protojson has for that type (a string for a StringValue)
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
-         * @return array<string, mixed>
+         * @return array<string, mixed> the same: only such a method's reply can be something else
          */
-        public function call(string $method, array|object $request, array $options = []): array
+        public function call(string $method, mixed $request, array $options = []): mixed
         {
             return $this->invoke($method, $request, $options)->message;
         }
@@ -74,10 +76,9 @@ namespace Cairo\Grpc {
         /**
          * Like call(), with the reply's headers and trailers.
          *
-         * @param array<string, mixed>|object $request
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
          */
-        public function invoke(string $method, array|object $request, array $options = []): Reply
+        public function invoke(string $method, mixed $request, array $options = []): Reply
         {
             $result = \Cairo\Internal\Go::call('grpc.call', $this->payload($method, $request, $options, 30));
             if (!($result['ok'] ?? false)) {
@@ -87,11 +88,10 @@ namespace Cairo\Grpc {
         }
 
         /**
-         * @param array<string, mixed>|object|null $request
          * @param array<string, mixed> $options
          * @return array<string, mixed>
          */
-        private function payload(string $method, array|object|null $request, array $options, float $timeout): array
+        private function payload(string $method, mixed $request, array $options, float $timeout): array
         {
             if ($this->refused !== null) {
                 throw new ClientException(...$this->refused);
@@ -109,7 +109,7 @@ namespace Cairo\Grpc {
                 'method' => $method,
                 'protos' => $this->files['protos'],
                 'descriptors' => (string) ($this->options['descriptors'] ?? ''),
-                'message' => $request === null ? null : Stream::encode($request),
+                'message' => Stream::encode($request),
                 'metadata' => (object) $metadata,
                 'timeout' => (float) ($options['timeout'] ?? $this->options['timeout'] ?? $timeout),
                 'tls' => [
@@ -131,7 +131,7 @@ namespace Cairo\Grpc {
          */
         public function stream(string $method, array $options = [], ?string $class = null): ClientStream
         {
-            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0), true);
+            $r = Stream::call('grpc.stream.open', $this->payload($method, null, $options, 0) + ['owner' => \cairo_owner()], true);
             return new ClientStream((int) $r['id'], $class);
         }
 
@@ -139,10 +139,9 @@ namespace Cairo\Grpc {
          * Starts a server-streaming call with its one request; read the
          * replies with recv() or foreach.
          *
-         * @param array<string, mixed>|object $request
          * @param array{metadata?: array<string, string|list<string>>, timeout?: float} $options
          */
-        public function serverStream(string $method, array|object $request, array $options = [], ?string $class = null): ClientStream
+        public function serverStream(string $method, mixed $request, array $options = [], ?string $class = null): ClientStream
         {
             $stream = $this->stream($method, $options, $class);
             $stream->send($request);
@@ -158,8 +157,8 @@ namespace Cairo\Grpc {
      * throws Cairo\Grpc\ClientException). Iterating reads the replies. Generated
      * clients type it as ClientStream<Request, Reply>.
      *
-     * @template TRequest of array<string, mixed>|object
-     * @template TReply of array<string, mixed>|object
+     * @template TRequest
+     * @template TReply
      * @implements \IteratorAggregate<int, TReply>
      */
     final class ClientStream implements \IteratorAggregate
@@ -183,7 +182,7 @@ namespace Cairo\Grpc {
         }
 
         /** @param TRequest $message */
-        public function send(array|object $message): void
+        public function send(mixed $message): void
         {
             // Queued by one call into Go, without a fiber switch, while the
             // queue has room; a full queue waits in a Go operation.
@@ -207,7 +206,7 @@ namespace Cairo\Grpc {
         }
 
         /** @return TReply|null */
-        public function recv(): array|object|null
+        public function recv(): mixed
         {
             if ($this->ahead === []) {
                 // One operation brings all that has arrived.
@@ -215,9 +214,12 @@ namespace Cairo\Grpc {
                 if (!empty($r['eof'])) {
                     $this->headers = $r['headers'] ?: [];
                     $this->trailers = $r['trailers'] ?: [];
+                }
+                // Another task may have brought some while this one waited.
+                array_push($this->ahead, ...$r['messages'] ?? []);
+                if ($this->ahead === []) {
                     return null;
                 }
-                $this->ahead = $r['messages'];
             }
             return Stream::decode(array_shift($this->ahead), $this->class);
         }
@@ -227,7 +229,7 @@ namespace Cairo\Grpc {
          *
          * @return TReply
          */
-        public function closeAndRecv(): array|object
+        public function closeAndRecv(): mixed
         {
             $this->closeSend();
             $reply = $this->recv() ?? throw new ClientException(Code::INTERNAL, 'the server sent no reply');
@@ -285,18 +287,17 @@ namespace Cairo\Grpc {
             return $r;
         }
 
-        public static function encode(array|object $message): mixed
+        public static function encode(mixed $message): mixed
         {
             if (is_object($message)) {
-                $message = method_exists($message, 'toArray') ? $message->toArray() : get_object_vars($message);
+                return method_exists($message, 'toArray') ? $message->toArray() : get_object_vars($message);
             }
-            return $message === [] ? new \stdClass() : $message;
+            return $message;
         }
 
-        public static function decode(mixed $message, ?string $class): array|object
+        public static function decode(mixed $message, ?string $class): mixed
         {
-            $message = is_array($message) ? $message : [];
-            return $class !== null ? $class::fromArray($message) : $message;
+            return $class !== null ? $class::fromArray((array) $message) : $message;
         }
     }
 
@@ -308,7 +309,7 @@ namespace Cairo\Grpc {
          * @param array<string, list<string>> $trailers
          */
         public function __construct(
-            public readonly array $message,
+            public readonly mixed $message,
             public readonly array $headers,
             public readonly array $trailers,
         ) {

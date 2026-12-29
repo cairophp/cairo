@@ -16,6 +16,8 @@ namespace Cairo\Internal {
         public static array $files = [];
         /** declare, serve or offload until serve() has run; '' after */
         public static string $mode = '';
+        /** `cairo php`: one script on one thread, and no server. */
+        public static bool $commandLine = false;
         /** @var ?array<string, mixed> an event that was taken before the loop that runs it: the entry's, or the job an offload thread waited for */
         public static ?array $first = null;
         /** @var ?array<string, mixed> what cairo.yml declares (config.File.Declaration in Go), for each App to start from; null: no file */
@@ -72,9 +74,10 @@ namespace Cairo\Internal {
      */
     function load(array $info): void
     {
-        foreach (['configured', 'app_limits', 'app_servers', 'app', 'context_errors', 'context', 'channel', 'async', 'tasks', 'offload', 'waits', 'scheduler', 'go'] as $file) {
+        foreach (['configured', 'app_limits', 'app_servers', 'app', 'context_errors', 'context_end', 'context', 'channel', 'async', 'tasks', 'offload', 'waits', 'scheduler', 'go', 'main'] as $file) {
             require_once __DIR__ . '/' . $file . '.php';
         }
+        require_once __DIR__ . '/defer.php';
         foreach ($info['php'] as $file) {
             require_once __DIR__ . '/' . $file;
         }
@@ -90,7 +93,8 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php'];
+        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php',
+            'Cairo\\Internal\\MainCode' => 'main_code.php', 'Cairo\\Internal\\ProgramChanged' => 'main_code.php', 'Cairo\\Internal\\MainState' => 'main_state.php', 'Cairo\\Internal\\MainValues' => 'main_values.php', 'Cairo\\Internal\\MainObjects' => 'main_values.php', 'Cairo\\Internal\\Copied' => 'main_values.php', 'Cairo\\Internal\\NotCopied' => 'main_values.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {
                 Runtime::loadOnUse($onUse[$class]);

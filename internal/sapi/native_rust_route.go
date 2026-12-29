@@ -196,6 +196,7 @@ func rustRouteFailed(w http.ResponseWriter, r *http.Request, name string, failed
 	case errors.Is(err, context.DeadlineExceeded):
 		http.Error(w, http.StatusText(http.StatusGatewayTimeout), http.StatusGatewayTimeout)
 	case err != nil:
+		panic(http.ErrAbortHandler) // the client left: nothing is sent, where a return would be a 200
 	default:
 		core.Logger().Error("a Rust route failed", "route", "rust route "+name, "kind", failed.Kind, "err", failed.Message)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)

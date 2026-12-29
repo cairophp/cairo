@@ -1,11 +1,8 @@
 package sapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -13,11 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/grpcserver"
@@ -91,37 +85,13 @@ func grpcRegistry(protos []string, descriptors string) (*protoregistry.Files, er
 	}
 	files := new(protoregistry.Files)
 	if descriptors != "" {
-		raw, err := base64.StdEncoding.DecodeString(descriptors)
-		if err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
-		}
-		var set descriptorpb.FileDescriptorSet
-		if err := proto.Unmarshal(raw, &set); err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
-		}
-		if files, err = protodesc.NewFiles(&set); err != nil {
-			return nil, fmt.Errorf("descriptors: %w", err)
-		}
-	}
-	if len(protos) > 0 {
-		compiled, err := grpcserver.CompileProtos(protos)
-		if err != nil {
+		var err error
+		if files, err = grpcserver.Descriptors(descriptors); err != nil {
 			return nil, err
 		}
-		var rerr error
-		compiled.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
-			if _, err := files.FindFileByPath(fd.Path()); err == nil {
-				return true
-			}
-			if err := files.RegisterFile(fd); err != nil {
-				rerr = err
-				return false
-			}
-			return true
-		})
-		if rerr != nil {
-			return nil, rerr
-		}
+	}
+	if err := grpcserver.AddProtos(files, protos); err != nil {
+		return nil, err
 	}
 	grpcFiles[key] = files
 	return files, nil
@@ -162,20 +132,14 @@ func grpcMethodOf(req *grpcCallRequest) (*grpcMethod, map[string]any) {
 	return m, nil
 }
 
-// request returns the encoded request for the array PHP gave. No array, or
-// an empty one, is the message with nothing set.
+// request returns the encoded request for what PHP gave.
 func (m *grpcMethod) request(value wire.Raw) ([]byte, error) {
-	if len(value) == 0 || value[0] == wire.TagNull || bytes.Equal(value, emptyList) {
-		return nil, nil
-	}
 	in, err := m.in.FromPHP(value)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "request does not match %s: %v", m.desc.Input().FullName(), err)
 	}
 	return in, nil
 }
-
-var emptyList = wire.AppendList(nil, 0)
 
 // reply returns PHP's array for an encoded reply.
 func (m *grpcMethod) reply(data []byte) (wire.Raw, error) {

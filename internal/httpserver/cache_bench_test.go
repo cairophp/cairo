@@ -12,7 +12,7 @@ import (
 
 type constPHP struct{}
 
-func (constPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(), error) {
+func (constPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, wire.Lent, error) {
 	return wire.AppendHeader(wire.AppendInt(nil, 200), http.Header(nil)), []byte("1"), nil, nil
 }
 

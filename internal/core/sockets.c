@@ -287,7 +287,7 @@ static bool park_listed(waiting *me, zend_object *context, zend_long request, in
 	bool whole = true;
 	wait_begins(me);
 	zend_try {
-		cairo_park_fiber(me->id, context, request, at, kind);
+		cairo_park_fiber(me->id, context, request, at, kind, NULL);
 	} zend_catch {
 		whole = false;
 	} zend_end_try();
@@ -315,7 +315,7 @@ static bool arm_and_park(waiting *me, zend_object *context, zend_long request, i
 			}
 		}
 		if (*error == NULL) {
-			cairo_park_fiber(me->id, context, request, at, CAIRO_WAIT_SOCKETS);
+			cairo_park_fiber(me->id, context, request, at, CAIRO_WAIT_SOCKETS, NULL);
 		}
 	} zend_catch {
 		whole = false;

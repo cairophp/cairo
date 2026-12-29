@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,26 +106,19 @@ func TestLogsFollow(t *testing.T) {
 func ioPipe() (*syncBuffer, *syncBuffer) { b := &syncBuffer{}; return b, b }
 
 type syncBuffer struct {
-	mu  chan struct{}
+	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *syncBuffer) lock() {
-	if b.mu == nil {
-		b.mu = make(chan struct{}, 1)
-	}
-	b.mu <- struct{}{}
-}
-
 func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.lock()
-	defer func() { <-b.mu }()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
 func (b *syncBuffer) String() string {
-	b.lock()
-	defer func() { <-b.mu }()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return b.buf.String()
 }
 
@@ -240,5 +234,49 @@ func TestLogsFollowerThatStopsReadingIsLetGo(t *testing.T) {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.Copy(io.Discard, conn); err != nil {
 		t.Errorf("the connection of a client that stopped reading is still open: %v", err)
+	}
+}
+
+// A server that starts at the path while the one before it still has a client
+// to wait for keeps its socket.
+func TestCloseLeavesTheNextServersSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "a.sock")
+	logs := NewLogs()
+	old, err := Listen(path, &fake{}, logs, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r, w := ioPipe()
+	go func() { _ = admin.Dial(path).Logs(ctx, true, w) }()
+	fmt.Fprint(logs, "one\n")
+	eventually(t, "the logs are followed", func() bool { return strings.Contains(r.String(), "one") })
+
+	closed := make(chan struct{})
+	go func() { old.Close(); close(closed) }()
+	eventually(t, "the first server's socket is gone", func() bool { _, err := os.Lstat(path); return err != nil })
+	next, err := Listen(path, &fake{}, NewLogs(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	select {
+	case <-closed:
+		t.Fatal("the first server had closed by then, so this shows nothing")
+	default:
+	}
+	<-closed
+	if info, err := admin.Dial(path).Info(context.Background()); err != nil || info.PID != 7 {
+		t.Errorf("the second server at its socket: %+v, %v", info, err)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not after 5 s: %s", what)
+		}
 	}
 }

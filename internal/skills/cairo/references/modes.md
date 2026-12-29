@@ -61,6 +61,10 @@ Tools for code you cannot change:
   static. See [concurrency.md](concurrency.md#request-state).
 - `$app->detectLeaks()` logs statics that a request changed (development
   only, it reads every static after each request).
+- `cairo serve --race` logs statics, and properties of shared services, that
+  two tasks race for, with the lines that read, changed and wrote each
+  (development and CI; the server exits with status 66 when it found one).
+  See [concurrency.md](concurrency.md#finding-races).
 - `Cairo\World` gives each booted app its own statics (framework runtimes).
 - Or run the app in isolated mode.
 
@@ -152,6 +156,14 @@ Classic mode with no `server.php`: Cairo reads the file with the tokenizer
 (never runs it) to see whether it declares a `Cairo\App`. Settings come from
 flags: `--listen` (`:8080`), `--threads` (size like `pm.max_children`),
 `--timeout`, `--compress`, `--php-ini`, `--watch`. No other Go middleware.
+
+## `cairo run`
+
+A file that runs once as a program, in fiber mode: a script, or servers it
+starts itself ([programs.md](programs.md)). `PHP_SAPI` is `cli` in the
+program and in its handlers, there is one fiber for the file and one for
+each request, and handlers on several threads work on copies of the
+program's variables. `cairo.yml`'s `app.mode` is for the requests.
 
 ## `cairo php`
 

@@ -35,6 +35,6 @@ func (e *Engine) jobLost(t *thread) {
 		return
 	}
 	if w := e.own(from); w != nil {
-		e.post(w, map[string]any{"type": "offloaded", "id": id, "error": "the offload thread stopped before the job was done"})
+		e.post(w, eventOther, map[string]any{"type": "offloaded", "id": id, "error": "the offload thread stopped before the job was done"})
 	}
 }

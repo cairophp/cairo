@@ -62,6 +62,11 @@ limits:
   grace: 30s                   # for the requests in flight at a stop
   drain: 5s                    # /readyz answers 503 for this long before
 
+shared:                        # what the threads share by a name (Sync\Atomic, Sync\Map)
+  names: 1024                  # of one kind
+  value: 1M                    # one value with its key
+  memory: 64M                  # all values; memory outside memory_limit
+
 http:
   - listen: ${PORT:-:8080}
     public_dir: public
@@ -85,6 +90,7 @@ diagnostics:
   heavy_routes: 50ms
   detect_blocking: 100ms
   detect_leaks: false
+  detect_races: false          # true: the race detector, for development and CI
 
 tracing:
   service: shop
@@ -113,11 +119,20 @@ build:                         # read by the CLI to build the app's runtime
 - Times need their unit (`5s`, `100ms`, `1m30s`; a bare `0` is fine).
   Sizes are bytes or `K`, `M`, `G` (1024s), as php.ini writes them.
 - `${NAME}` and `${NAME:-default}` take values from the environment; a
-  name that is not set and has no default is an error. `$$` writes `$`.
+  name that is not set and has no default is an error. A default can hold
+  names: `${LISTEN:-${HOST:-127.0.0.1}:8000}`. `$$` writes `$`. One document
+  a file: no second `---`.
   Use it for addresses and secrets, never write a secret in the file.
 - Relative paths are relative to the file's directory.
 - `ini:` may not set `max_execution_time` or `max_input_time`: Cairo's
   deadline is `Middleware::timeout()`.
+
+## A program with a cairo.yml
+
+`cairo run` ([programs.md](programs.md)) reads the same file. `new
+Http\Server(':8080')` has the settings of the file's server on `:8080`; a
+server of the file that the program never makes is not served, and the log
+says so.
 
 ## server.php with a cairo.yml
 

@@ -31,7 +31,7 @@ final class SlowHelloRequest
             $m->name = (string) $data['name'];
         }
         if (array_key_exists('seconds', $data) && $data['seconds'] !== null) {
-            $m->seconds = (float) $data['seconds'];
+            $m->seconds = match ($data['seconds']) {'NaN' => NAN, 'Infinity' => INF, '-Infinity' => -INF, default => (float) $data['seconds']};
         }
         return $m;
     }

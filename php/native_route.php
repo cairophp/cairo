@@ -21,6 +21,7 @@ namespace Cairo\Http {
      * no Go route under stops the server before it listens; `cairo funcs`
      * lists the routes. cache() and streamBody() do not apply.
      */
+    #[\Cairo\Internal\Copied]
     final class GoRoute
     {
         public function __construct(public readonly string $name)
@@ -35,6 +36,7 @@ namespace Cairo\Http {
      *
      *     $http->get('/api/v1/chirps/{chirp}', new RustRoute('chirps.show'));
      */
+    #[\Cairo\Internal\Copied]
     final class RustRoute
     {
         public function __construct(public readonly string $name)

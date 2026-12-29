@@ -8,7 +8,7 @@ must wait throws `LogicException`.
 
 ```php
 use Cairo\{Channel, Context};
-use Cairo\Sync\{WaitGroup, Group};
+use Cairo\Sync\{WaitGroup, Group, Mutex, Semaphore, Once, Cond};
 use function Cairo\{go, async, await, all, select, sleep, offload};
 ```
 
@@ -39,7 +39,9 @@ foreach ($found as [$id, $price]) { /* ... */ }
   The task runs under a child of the current context (deadline, values)
   and is canceled when its request ends.
 - `WaitGroup`: `go($fn, ...$args)` starts a counted task, `wait()` returns
-  when all have ended. `add($n)` and `done()` count by hand, as in Go.
+  when all have ended. `add($n)` and `done()` count by hand, as in Go:
+  not in a task of `go()`, whose end is counted already (a count below
+  zero fails the task, and with it the request).
 - `Group` (Go's errgroup): the first exception that leaves one of its
   tasks cancels the others (they run under `$group->context()`) and
   `wait()` throws it. `(new Group())->limit(8)` runs at most 8 at a time.
@@ -57,6 +59,14 @@ foreach ($found as [$id, $price]) { /* ... */ }
   functions are not told.
 - Size the channel for every result, or receive while the tasks run:
   a task that sends on a full channel waits for a receiver.
+- **A request whose tasks all wait for one another is ended**: every wait
+  throws `Context\Deadlock` after a second or two (a 500 when uncaught),
+  and the log says `deadlock: all tasks of GET /x are asleep` with each
+  place they wait at. The usual causes: `add()` with no `done()`, a full
+  channel that nobody receives from, a channel that is never closed under
+  a `foreach`, two locks taken in opposite orders. Fix the code; do not
+  catch it. Not seen: `Cond`, channels and locks by a name, and anything a
+  static still leads to, so waits on those need a timeout.
 - Each task that does I/O needs its **own connection** (a `Pool::get()`
   inside the task gives it one).
 - `Cairo\sleep($s)` suspends the fiber and throws when the context ends.
@@ -95,8 +105,192 @@ foreach ($jobs as $id) { /* until closed and drained */ }
 ```
 
 `tryRecv(&$v)`, `trySend($v)` never wait; `recv()` after close and drain
-throws `Channel\Closed`. Channels live on one thread: values are not copied
-and cannot cross threads (use `offload()` for that).
+throws `Channel\Closed`. `new Channel()` lives on one thread: values are not
+copied and do not cross threads. `Channel::named()` is the one every thread
+shares (below).
+
+## Locks: Mutex, Semaphore, Once, Cond
+
+```php
+use Cairo\Sync\{Mutex, Semaphore, Once, Cond};
+
+$lock = new Mutex();               // in server.php: one for each PHP thread
+$limit = new Semaphore(8);
+
+$http->post('/token', function (Request $req, Context $ctx) use ($lock, $tokens): Response {
+    // read, wait, write: without the lock, every request that finds the
+    // token expired asks for a new one
+    $token = $lock->with(function () use ($tokens): string {
+        if ($tokens->expired()) {
+            $tokens->refresh();          // an HTTP call: the task waits here
+        }
+        return $tokens->current();
+    });
+    return Response::json(['token' => $token]);
+});
+
+$wg->go(fn () => $limit->with(fn () => fetch($url)));   // 8 fetches at a time
+```
+
+- The tasks of a thread run one at a time and change places only at a
+  wait. Code with no wait in it needs no lock. A lock is for a step that
+  waits in the middle.
+- `Mutex`: `lock()`, `tryLock()`, `unlock()`, `with($fn)`. `Semaphore($n)`:
+  `acquire($k = 1)`, `tryAcquire($k)`, `release($k)`, `with($fn, $k)`,
+  `available()`. Waits are served in the order they came.
+- **Prefer `with()`, or `defer($lock->unlock(...))` right after `lock()`.**
+  A request stopped at its deadline runs no `finally`, and both still give
+  the lock back. A task that ends with a lock has it unlocked for it, with
+  a line in the log: treat that line as a bug.
+- A wait for a lock ends with its context (the request's deadline, a
+  failed task). For a shorter limit:
+  `$ctx->withTimeout(0.2)->run(fn () => $lock->lock())` throws
+  `Context\DeadlineExceeded` after 0.2 s.
+- `unlock()` of a mutex that is not locked, and `release()` of more than
+  is held, throw `LogicException`. One task may unlock what another locked.
+- `Once`: `$once->do($fn)` runs `$fn` once for the thread; callers that
+  come meanwhile wait for it. A function that threw has run.
+  `$once->value($fn)` is that for a result: the first call computes it and
+  every call returns it. There a function that threw has NOT run, and the
+  next call tries again.
+- `Cond`: `$cond = new Cond(new Mutex())`; with `$cond->mutex` locked,
+  `while (!ready()) { $cond->wait(); }`; another task changes the state
+  and calls `signal()` or `broadcast()`. When the context ends, `wait()`
+  throws and the mutex is NOT held.
+- **`new` is one thread only.** Each PHP thread has its own object: a lock
+  made with `new` in server.php does not hold back a request on another
+  thread. For the whole server, ask for it by a name (next), and for
+  several servers use the database (a row lock, a unique key).
+
+### For the whole server: named locks
+
+```php
+// one task of ALL threads rebuilds at a time
+Mutex::named('rebuild')->with(fn () => rebuildIndex());
+
+// 3 exports at a time on the whole server
+Semaphore::named('exports', 3)->with(fn () => export($id));
+
+// loaded once for the server; every thread gets a copy
+$settings = Once::named('settings')->value(fn () => loadSettings());
+```
+
+- `Mutex::named($name)`, `Semaphore::named($name, $permits)` and
+  `Once::named($name)` are one for every PHP thread, with the methods
+  above. The first to ask for a semaphore's name decides its permits;
+  another number throws `LogicException`.
+- A wait suspends only its fiber and ends with its context (the request's
+  deadline, a failed task). For a shorter limit:
+  `$ctx->withTimeout(2)->run(fn () => $lock->lock())`.
+- Order: strict among the waits of one thread. Between threads a free lock
+  goes to whoever comes first, until a thread has waited about 1 ms, which
+  is then next. Do not build on a server-wide order.
+- Never left taken: `with()` and a task's end give it back, and a request
+  that a fatal error ended has its locks released for every thread.
+- **Release on the thread that took it.** `unlock()` and `release()` from
+  another thread throw `LogicException`; any task of the same thread may.
+- What a named `Once::value()` returns is copied to the other threads: it
+  must be a value PHP can serialize, and it counts against the shared
+  limits (below). No `Cond` on a named mutex.
+- About 0.3 µs for lock and unlock (a thread's own: 0.03). Use a named
+  lock where the rule is the server's, and `new` where it is one thread's.
+- One server only: for a rule across several servers, lock in the
+  database or Redis.
+- Not a lock around a connection: use `Pool` for that.
+
+## Shared by every thread: Atomic, Map, a named Channel
+
+```php
+use Cairo\Sync\{Atomic, Map};
+
+$hits = Atomic::named('hits');                 // the same integer on every PHP thread
+$open = Atomic::named('open', true);           // a bool; Atomic::named('total', 0.0) is a float
+$rates = Map::named('rates');                  // the same map on every PHP thread
+
+$http->get('/rate/{of}', function (Request $req) use ($hits, $rates): Response {
+    $hits->add(1);
+    $of = $req->param('of');
+    // one thread fetches, every thread reads it from then on
+    $rate = $rates->load($of) ?? $rates->loadOrStore($of, fetchRate($of));
+    return Response::json(['rate' => $rate, 'hits' => $hits->load()]);
+});
+```
+
+- A name makes it shared: `Atomic::named($name, $initial)` and
+  `Map::named($name)` are one for the whole server. There is no `new`.
+- `Atomic`: `load()`, `store($v)`, `add($delta)` (the new value),
+  `swap($v)` (the one before), `compareAndSwap($old, $new)`. It holds an
+  int, a float or a bool: the type of the value it is FIRST asked for with
+  (an int with none). After that it takes only that type (`TypeError`; a
+  float also takes an int), and `named()` with a value of another type
+  throws `LogicException`. No `add()` on a bool.
+- `Map`: `load($key, $default = null)`, `store($key, $value)`,
+  `loadOrStore($key, $value, &$loaded)`, `loadAndDelete($key)`,
+  `delete($key)`, `swap($key, $value)`, `compareAndSwap($key, $old, $new)`,
+  `compareAndDelete($key, $old)`, `range(fn ($key, $value) => ...)`
+  (return `false` to stop; it walks a copy), `clear()`, `count()`.
+- Each call is one step, and none waits. Two calls are two steps: to change
+  a value by what it is now, loop on `compareAndSwap()`, or use an
+  `Atomic` for a number.
+- **A value is a copy.** What `load()` returns is yours; changing it
+  changes nothing in the map until you `store()` it. Values are anything
+  PHP can serialize (no closure, no resource); an object's class must be
+  loadable on every thread. Keys are ints and strings, as in a PHP array.
+- **It lives for the process**, not for a request: a reload keeps it, a
+  restart empties it, and another server of a cluster has its own. Nothing
+  leaves a map by itself: `delete()` what is no longer needed. For data
+  that must outlive the process or be shared by several servers, use the
+  database or Redis.
+- **It is bounded**, because it is memory outside `memory_limit`: 1,024
+  names of a kind (`\OverflowException`), 1 MiB for a value with its key
+  (`\LengthException`), 64 MiB in all (`\OverflowException`). Other limits:
+  `$app->sharedLimits(names: 4096, value: '4M', memory: '256M')` before the
+  first value is shared, or `shared:` in cairo.yml. Never make a name from
+  request data (`Atomic::named("user:$id")`): use one `Map` with the id as
+  the key.
+- A call costs about 0.1 µs for an `Atomic` and 0.2 to 0.7 µs for a `Map`:
+  cheap next to a query, but a plain PHP array is 50 times cheaper for what
+  one request needs alone.
+
+```php
+// A queue between threads: any request sends, a fiber of any thread receives.
+$http->post('/orders', function (Request $req): Response {
+    Channel::named('audit', 1024)->send(['order' => $req->json()['id'], 'at' => time()]);
+    return Response::json(['ok' => true], 202);
+});
+
+$http->get('/audit/next', function (Request $req, Context $ctx): Response {
+    try {
+        $entry = $ctx->withTimeout(5.0)->run(fn () => Channel::named('audit', 1024)->recv());
+    } catch (Context\DeadlineExceeded) {
+        return Response::text('', 204);
+    }
+    return Response::json($entry);
+});
+```
+
+- `Channel::named($name, $capacity = 0)` is one channel for the whole
+  server, with every method of a `Channel`. `new Channel()` stays one
+  thread's, and is 15 times cheaper: use it between the tasks of a request.
+- Each value is received once, by one fiber of one thread. A wait suspends
+  only its fiber and ends with its context: a timeout takes no value.
+- With capacity 0 a `send()` returns once a receiver took the value. With
+  room it returns at once, and a full channel holds its sender back.
+- The first to ask for a name decides the capacity: asking again with
+  another is a `\LogicException`. Ask with the same number everywhere (a
+  constant).
+- A value is a copy, as in a `Map`, and what is buffered counts against the
+  shared limits (`\OverflowException` when they are full: a receiver that
+  never comes fills the server's memory otherwise).
+- `select()` takes no named channel (`\LogicException`): receive from it in
+  a task of its own and pass the value on over a `new Channel()`.
+- It lives for the process: a reload keeps what is buffered, a restart
+  loses it, a value taken by a request that then crashes is gone. For jobs
+  that must not be lost, use a real queue.
+- A failed task (`TaskFailed`) reaches a fiber that waits on a named
+  channel only when its wait ends: give such a wait a timeout.
+- Nothing receives by itself: a value is taken only when some request or
+  task calls `recv()`.
 
 ## Context and deadlines
 
@@ -148,6 +342,47 @@ that connection** (the late answer would corrupt the next reader): open a
 new one. `PDO::rollBack()` needs no `withoutCancel()`: Cairo gives it 5 s
 itself.
 
+## defer(): cleanup next to what needs it
+
+As in Go: `$fn` runs when the function that the call is **written in** ends,
+by a return, by an exception, and also when the request is stopped at its
+deadline, where PHP runs no `finally`.
+
+```php
+use function Cairo\defer;
+
+function export(string $path): int
+{
+    $lock->lock();
+    defer($lock->unlock(...));
+
+    $file = fopen($path, 'w');
+    defer(fclose(...), $file);              // arguments are taken now
+    // ...
+    return $rows;                           // fclose() runs, then unlock()
+}
+```
+
+- The last deferred runs first, and all of them run even when one throws.
+  What one throws leaves the function. None can change the return value.
+  The function's parameters and variables are let go of after them. At the
+  deadline, and in an arrow function, they can go before: name in `$fn` what
+  it needs.
+- A closure has its own: a `defer()` inside `$lock->with(fn () => ...)` or a
+  task runs when that closure ends, not the function around it. In a loop,
+  all of them run when the function ends, not the turn: put the body in a
+  function to clean up at each turn.
+- Pass a method as a closure, `$this->close(...)`: `[$this, 'close']` is
+  refused for a private one.
+- After the deadline a cleanup that waits (a remote lock, a rollback of your
+  own) needs `defer(fn () => $ctx->withoutCancel(2)->run(...))`, and each
+  function has about 50 ms for work that does not wait.
+- Call it by its name. `$f = 'Cairo\defer'; $f(...)` and `defer(...)` as a
+  closure throw a `LogicException`, as does `defer()` in `server.php` outside
+  every function. In a file that is included (a view), a `defer()` outside
+  its functions runs at the end of the request, not of the include. Work
+  after the response is `Context::defer()`.
+
 ## Request state
 
 ```php
@@ -173,6 +408,33 @@ its own (and its tasks') and is dropped at its end. Any visibility works.
 Costs ~15 ns per switch between requests. Unregistered statics stay
 shared: find them with `$app->detectLeaks(ignore: ['Vendor\Thing::$cache'])`
 (development only; ~3 ms per request on a Laravel app).
+
+### Finding races
+
+```sh
+cairo serve --race server.php     # or CAIRO_RACE=on, diagnostics.detect_races, $app->detectRaces()
+```
+
+Run the app's tests or a load test with requests at the same time against
+it, then stop it: it exits with status 66 when it found a race, and the log
+has a line for each property:
+
+- `race (stale write)`: a task read a property, another task changed it, the
+  first wrote what it made of the old value. Change it in one step (`++`,
+  `.=`, `[$key] =`), or hold a `Cairo\Sync\Mutex` from the read to the write;
+  a value made once is `Cairo\Sync\Once`.
+- `race (another request's value)`: request state in a static, or in `$this`
+  of a service that requests share. Use locals, `Context` values,
+  `RequestLocal::register()` (a static), or pass it as an argument.
+
+`$app->detectRaces(ignore: ['App\Stock::$left'])` leaves one out. It sees
+static properties and the declared properties of objects that more than one
+task uses, not globals, function statics or dynamic properties, not two
+requests that write one key of an array in a shared property, and only races
+that happened while it ran. It cannot see what a value was made of: a read, a
+wait and an assignment of an unrelated value is reported as a stale write, so
+read the three lines before you change code. PHP's JIT is off with it and a
+page takes about twice the CPU: never in production.
 
 ### Worlds (framework runtimes)
 
@@ -207,7 +469,8 @@ $rows = offload([Report::class, 'build'], $id);          // a static method
   or function must be loaded by `server.php`.
 - Pass small inputs (a path, an id), not megabytes.
 - An exception comes back as `Cairo\OffloadException` naming the original.
-- ~35 µs round trip: offload work of milliseconds. Do not offload waits
+- ~35 µs round trip for a lone job (a few µs each for short jobs that
+  follow one another): offload work of milliseconds. Do not offload waits
   (queries, HTTP): they already free the thread.
 - `offloadThreads()` defaults to one per core; more does not help. By
   default each runs `server.php` at its first job, which then waits for

@@ -367,10 +367,14 @@ func TestTopicsAsServerSentEvents(t *testing.T) {
 		n, _ := strconv.Atoi(fetchBody(t, "http://"+addr+"/memory"))
 		return n
 	}
-	memory() // the first request of the thread
+	// Everything runs once before the first look: PHP's compiler gives a function its cache at the
+	// first call, from blocks of 64 KiB, and a new block between the two looks is no listener's.
+	listen(t, addr, "user=crowd")
+	listeners(t, addr, "news")
+	memory()
 	before := memory()
 	mona, hany := listen(t, addr, "user=mona"), listen(t, addr, "user=hany")
-	for i := 0; i < 98; i++ {
+	for i := 0; i < 97; i++ {
 		listen(t, addr, "user=crowd")
 	}
 	waitUntil(t, "all listen to news", func() bool { return listeners(t, addr, "news") == 100 })
@@ -378,7 +382,7 @@ func TestTopicsAsServerSentEvents(t *testing.T) {
 		t.Errorf("listening to a topic that nobody named = %d", n)
 	}
 	if grew := memory() - before; grew > 64<<10 {
-		t.Errorf("100 listeners hold %d bytes of PHP memory, want none of it", grew)
+		t.Errorf("99 more listeners hold %d bytes of PHP memory, want none of it", grew)
 	}
 
 	if n := publish(t, addr, "news", "event=headline&id=7", "two\nlines"); n != 100 {

@@ -177,7 +177,7 @@ scheduler:
 - A deadlock (every fiber waiting on something nothing can wake) ends the
   command with status 255 and a message, instead of hanging.
 - Programs with their own fiber event loop (amphp v3/Revolt) must run with
-  `CAIRO_SCHEDULER=off cairo php worker.php` (not `cairo run`).
+  `CAIRO_SCHEDULER=off cairo run worker.php` (a script, not a server).
 - `pcntl` signals work (`pcntl_signal`, `pcntl_async_signals`,
   `pcntl_alarm`), not `pcntl_fork()`. A handler that waits needs the script
   to wait with its thread (one fiber).

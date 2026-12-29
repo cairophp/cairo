@@ -104,5 +104,5 @@ func goNonblockBlocked(ext, fn, call *C.char, ms C.long) {
 	}
 	core.Logger().Warn("a blocking call held the PHP thread",
 		"function", function, "extension", C.GoString(ext), "call", C.GoString(call), "ms", int64(ms),
-		"hint", "list the extension with $app->nonBlocking() to have its waits suspend only the fiber")
+		"hint", "list the extension with Config::nonBlocking() to have its waits suspend only the fiber")
 }

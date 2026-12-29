@@ -456,6 +456,19 @@ change the PHP API; patch versions do not.
   `Context::background()` belongs to no request and is not waited for.
   In classic mode the thread takes its next request once the task is over.
 
+- **A script past its deadline can no longer end the server with its
+  shutdown function.** Where a script of a folder or of `scripts()` had
+  registered a function of PHP's own for its shutdown
+  (`register_shutdown_function('some_function')`) and that function was
+  still running past the request's deadline, the server crashed as it
+  returned. 0.20.0 has this bug too.
+
+- **A wait of such a script ends with `Cairo\Context\DeadlineExceeded`.**
+  Where the script had used no class of Cairo before, about every second
+  wait that the deadline ended threw a plain `Exception` with the same
+  message, so a `catch (DeadlineExceeded)` did not take it. 0.20.0 has this
+  bug too.
+
 - **One class can serve two gRPC services that both have streaming
   methods.** The interface that `cairo gen` wrote for each had a constant
   `STREAMING`, and PHP refuses a class that gets one constant from two

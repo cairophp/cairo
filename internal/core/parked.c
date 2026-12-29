@@ -588,6 +588,34 @@ PHP_FUNCTION(cairo_parked)
 	RETURN_LONG(tables ? zend_hash_num_elements(&waits) : 0);
 }
 
+// cairo_parked_beside(int $request): bool
+// Whether a fiber of a request other than $request is parked and will run
+// again by itself. Under request 0 is what belongs to none and may wait for
+// ever (Context::background()), and a fiber in await() is its task's to
+// wake: neither is asked for.
+PHP_FUNCTION(cairo_parked_beside)
+{
+	zend_long request;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(request)
+	ZEND_PARSE_PARAMETERS_END();
+	if (!tables || zend_hash_num_elements(&waits) == 0) {
+		RETURN_FALSE;
+	}
+	group *g;
+	EACH_PTR(&requests, g) {
+		if (g->request == 0 || g->request == request) {
+			continue;
+		}
+		for (const parked *p = g->first; p != NULL; p = p->next) {
+			if (p->task == NULL) {
+				RETURN_TRUE;
+			}
+		}
+	}
+	RETURN_FALSE;
+}
+
 // cairo_parked_under(int $request): array
 // The waits of request $request that go on and that the end of a context
 // ends: wait id => the context it is under.

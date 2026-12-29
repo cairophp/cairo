@@ -15,8 +15,9 @@ void cairo_plain_flush(void);
 int cairo_plain_send_headers(void *headers);
 
 // Answers the call with what the script made of it, unless it was
-// answered already: a 504 past the deadline.
-void cairo_plain_answer(void);
+// answered already: a 504 past the deadline. With ended, the script has
+// run to its end, and the session that it left open is written first.
+void cairo_plain_answer(bool ended);
 
 // Answers with status and a short text of Cairo's own, whatever the script
 // wrote.

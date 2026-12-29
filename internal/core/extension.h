@@ -259,6 +259,13 @@ bool cairo_worlds_on(void);
 // does.
 void cairo_throw_deadline(void);
 
+// Whether the calling code is what is left of a request that was stopped at
+// its deadline: its stack is being unwound, as exit() does it. Such code
+// gets the time again that the request had to end by itself (cairo.c), so
+// what the functions on that stack deferred can run, one function after the
+// other (defer.c).
+bool cairo_unwinding(void);
+
 // Whether a fiber of the calling thread is in a wait on sockets
 // (sockets.c). What closes a descriptor then asks Waits::closing() in PHP,
 // which ends the wait on it and lets that fiber leave its call first.

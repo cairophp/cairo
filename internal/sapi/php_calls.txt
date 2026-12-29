@@ -1,6 +1,6 @@
 array_change_key_case	Cairo\Internal\HttpOutput
 array_column	Cairo\Internal\MainCode
-array_diff	Cairo\Internal\MainCode, php/net.php
+array_diff	php/net.php
 array_diff_key	Cairo\Internal\MainState, Cairo\Internal\NonBlocking
 array_fill_keys	Cairo\Internal\Runtime, Cairo\Internal\Waits
 array_filter	Cairo\App, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\MainState, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
@@ -30,6 +30,7 @@ cairo_cli_script	internal/core/php/runtime.php
 cairo_cli_script_stack	Cairo\Internal\Scheduler
 cairo_code_closure	Cairo\Internal\MainObjects
 cairo_code_get	internal/core/php/runtime.php
+cairo_code_keep	Cairo\Internal\MainCode
 cairo_code_load	Cairo\Internal\MainCode
 cairo_code_of	Cairo\Internal\MainValues
 cairo_code_put	Cairo\Internal\Main
@@ -51,7 +52,7 @@ cairo_go_call	Cairo\Grpc\ClientStream, Cairo\Internal\Go, Cairo\Net\Net
 cairo_go_file	Cairo\Grpc\Client, php/net.php
 cairo_grpc_client_send	Cairo\Grpc\ClientStream
 cairo_grpc_send	Cairo\Grpc\ServerStream
-cairo_guard	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Spawned, Cairo\Task
+cairo_guard	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Session, Cairo\Internal\Spawned, Cairo\Task
 cairo_hold_calls	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_http_capture	Cairo\Internal\HttpOutput
 cairo_http_captured	Cairo\Internal\HttpOutput
@@ -66,7 +67,7 @@ cairo_local_ini	php/request_state.php
 cairo_local_register	Cairo\RequestLocal, php/env.php
 cairo_locale_reset	php/request_state.php
 cairo_locks_job_ended	Cairo\Internal\OffloadWorker
-cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\Deadlock, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\Scheduler, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, internal/core/php/runtime.php, php/blocking.php, php/request_state.php
+cairo_log	Cairo\App, Cairo\Context, Cairo\Internal\Deadlock, Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\Scheduler, Cairo\Internal\Session, Cairo\Internal\Spawned, Cairo\Internal\Transactions, Cairo\Pool, internal/core/php/runtime.php, php/blocking.php, php/request_state.php
 cairo_main_begin	Cairo\Internal\Main
 cairo_main_beside	Cairo\Internal\Scheduler
 cairo_main_cancel	Cairo\Internal\Main, Cairo\Internal\Spawned
@@ -81,6 +82,7 @@ cairo_output_end	Cairo\Http\Adapter, Cairo\Internal\HttpOutput
 cairo_owner	Cairo\Grpc\Client, Cairo\Net\Listener, php/net.php
 cairo_park	Cairo\Internal\Waits
 cairo_parked	Cairo\Context, Cairo\Internal\Scheduler
+cairo_parked_beside	Cairo\Internal\Scheduler
 cairo_parked_by	Cairo\Internal\Scheduler
 cairo_parked_under	Cairo\Internal\Waits
 cairo_plain_call	Cairo\Internal\PlainRequest
@@ -100,7 +102,9 @@ cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_session_begin	Cairo\Internal\HttpOutput
 cairo_session_handler	php/request_state.php
+cairo_session_open	Cairo\Internal\Session, php/request_state.php
 cairo_session_refuse	php/request_state.php
+cairo_session_save	Cairo\Internal\Session
 cairo_shared	Cairo\Sync\Map, Cairo\Sync\Once, internal/core/php/shared.php
 cairo_signals_raise	Cairo\Internal\Signals
 cairo_signals_watch	Cairo\Internal\Signals
@@ -188,7 +192,7 @@ is_string	Cairo\App, Cairo\AppLimits, Cairo\Http\Request, Cairo\Internal\Declare
 json_decode	Cairo\Http\Request, Cairo\Internal\Declares
 json_encode	Cairo\Http\Response, Cairo\Internal\Main, internal/core/php/runtime.php
 ltrim	Cairo\Internal\Declares, Cairo\Internal\HttpOutput, Cairo\Internal\Leaks
-max	Cairo\Context, Cairo\Http\Events, Cairo\Internal\MainState, Cairo\Pool
+max	Cairo\Context, Cairo\Http\Events, Cairo\Internal\MainState, Cairo\Internal\Session, Cairo\Pool
 memory_get_usage	Cairo\Internal\Scheduler
 method_exists	Cairo\App, Cairo\Grpc\Stream, Cairo\Http\Adapter, Cairo\Internal\GrpcAnswer, Cairo\Internal\MainObjects, Cairo\Internal\MainValues
 microtime	Cairo\Context, Cairo\Internal\Superglobals, Cairo\Pool

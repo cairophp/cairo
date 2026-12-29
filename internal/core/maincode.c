@@ -21,6 +21,9 @@
 // program's thread before the request threads start, and only read after.
 static LIBC_MEM(char) kept;
 
+static zend_op_array *(*compile_plain)(zend_file_handle *handle, int type);   // PHP's, or opcache's
+static zend_op_array *compile_and_keep(zend_file_handle *handle, int type);
+
 static void put_text(zval *array, const char *key, size_t len, zend_string *text)
 {
 	OWN_VAL(v);
@@ -80,7 +83,11 @@ PHP_FUNCTION(cairo_code_put)
 	}
 	if (!libc_mem_copy(kept, ZSTR_VAL(text_of(&bytes)->s), text_len(&bytes))) {
 		zend_throw_error(NULL, "cairo: no memory for the program's code");
+		return;
 	}
+	// No other PHP thread runs yet, and this one compiles nothing just now.
+	compile_plain = zend_compile_file;
+	zend_compile_file = compile_and_keep;
 }
 
 // cairo_code_get(): string
@@ -137,8 +144,61 @@ static zend_ulong mark(const zend_op_array *op)
 	return h;
 }
 
-// cairo_code_of(Closure $closure): array{int, list<string>}
-// Its mark, and the names of the variables that it has by reference.
+// Whether the closure whose code is `code` is written in op, or in a function
+// or closure inside it.
+static bool holds(const zend_op_array *op, const zend_op *code)
+{
+	for (uint32_t i = 0; i < op->num_dynamic_func_defs; i++) {
+		if (op->dynamic_func_defs[i]->opcodes == code || holds(op->dynamic_func_defs[i], code)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The name of the function of this table that `closure` is written in, NULL
+// when it is in none.
+static zend_string *function_with(HashTable *functions, const zend_op_array *closure)
+{
+	zend_string *name, *found = NULL;
+	const zend_function *f;
+	EACH_STR_KEY_PTR(functions, name, f) {
+		if (found == NULL && f->type == ZEND_USER_FUNCTION && zend_string_equals(f->op_array.filename, closure->filename)
+			&& holds(&f->op_array, closure->opcodes)) {
+			found = name;
+		}
+	}
+	return found;
+}
+
+// Where `closure` is written, for a thread to look for it there and nowhere
+// else: another closure of its line can look the same. In a function, in a
+// method (the class has a name too then), or in none: at the top of its file.
+static void put_place(zval *array, const zend_op_array *closure)
+{
+	OWN_VAL(function);
+	OWN_VAL(class);
+	ZVAL_NULL(val_of(&function));
+	ZVAL_NULL(val_of(&class));
+	zend_string *name = NULL;
+	zend_class_entry *ce;
+	EACH_PTR(EG(class_table), ce) {
+		if (ce->type == ZEND_USER_CLASS && zend_string_equals(ce->info.user.filename, closure->filename)
+			&& (name = function_with(&ce->function_table, closure)) != NULL) {
+			val_set_str_shared(&class, ce->name);
+			break;
+		}
+	}
+	if (name != NULL || (name = function_with(EG(function_table), closure)) != NULL) {
+		val_set_str_shared(&function, name);
+	}
+	arr_push(array, &function);
+	arr_push(array, &class);
+}
+
+// cairo_code_of(Closure $closure): array{int, list<string>, ?string, ?string}
+// Its mark, the names of the variables that it has by reference, and the
+// function or the class that it is written in.
 PHP_FUNCTION(cairo_code_of)
 {
 	zval *closure;
@@ -155,7 +215,7 @@ PHP_FUNCTION(cairo_code_of)
 	array_init(return_value);
 	OWN_VAL(references);
 	array_init(val_of(&references));
-	if (f->type != ZEND_USER_FUNCTION) {
+	if (f->type != ZEND_USER_FUNCTION) {   // which no closure's text is
 		add_next_index_long(return_value, 0);
 		arr_push(return_value, &references);
 		return;
@@ -174,11 +234,15 @@ PHP_FUNCTION(cairo_code_of)
 		}
 	}
 	arr_push(return_value, &references);
+	put_place(return_value, &f->op_array);
 }
 
 // The files that this thread loaded, each with its code, which the closures
 // that are made of it are looked for in.
 REQUEST_PTR(HashTable *, files);
+// Whether the files that the thread runs now are among them (Composer's run on
+// every thread): PHP ends a file's code once it has run.
+REQUEST_FLAG(keeps);
 
 void cairo_code_end(zend_op_array *op)
 {
@@ -203,6 +267,41 @@ void cairo_code_shutdown(void)
 	} else {
 		table_drop(&files);
 	}
+}
+
+static void keep(zend_string *file, zend_op_array *op)
+{
+	if (files == NULL) {
+		table_new(&files, 8, code_gone);
+	}
+	zend_hash_update_ptr(files, file, op);
+}
+
+// Every file that a program's process compiles, or has of opcache, comes by
+// here once cairo_code_put() has run.
+static zend_op_array *compile_and_keep(zend_file_handle *handle, int type)
+{
+	zend_op_array *op = compile_plain(handle, type);
+	if (keeps && op != NULL && op->filename != NULL) {
+		OWN_MEM(zend_op_array, code);
+		mem_new(code, 1);
+		mem_at(code, 0) = *op;   // the file's own code, counted once more
+		function_add_ref((zend_function *)&mem_at(code, 0));
+		keep(op->filename, mem_give(code));
+	}
+	return op;
+}
+
+// cairo_code_keep(bool $keep): void
+// Whether the closures of the files that this thread runs from now on are
+// found by cairo_code_closure().
+PHP_FUNCTION(cairo_code_keep)
+{
+	bool keep;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_BOOL(keep)
+	ZEND_PARSE_PARAMETERS_END();
+	keeps = keep;
 }
 
 // The line that the program had $name of this file at, 0 when it had none.
@@ -250,35 +349,35 @@ PHP_FUNCTION(cairo_code_load)
 		Z_PARAM_ARRAY_HT(classes)
 		Z_PARAM_ARRAY_HT(functions)
 	ZEND_PARSE_PARAMETERS_END();
-	if (files == NULL) {
-		table_new(&files, 8, code_gone);
-	}
-	if (zend_hash_exists(files, file)) {
+	if (files != NULL && zend_hash_exists(files, file)) {
 		RETURN_TRUE;
 	}
 	zend_file_handle handle;
 	zend_stream_init_filename_ex(&handle, file);
-	bool skips = CG(skip_shebang);
+	bool skips = CG(skip_shebang), kept_runs = keeps;
 	CG(skip_shebang) = 1;
+	keeps = false;   // it is kept here
 	OWN_MEM(zend_op_array, op);
 	mem_made(op, zend_compile_file, &handle, ZEND_REQUIRE);
+	keeps = kept_runs;
 	CG(skip_shebang) = skips;
 	zend_destroy_file_handle(&handle);
 	if (mem_count(op) == 0) {
 		RETURN_FALSE;
 	}
-	zend_op_array *code = zend_hash_add_new_ptr(files, file, mem_give(op));
+	zend_op_array *code = mem_give(op);
+	keep(file, code);
 	zend_hash_add_empty_element(&EG(included_files), file);
 	declare_late(code, classes, functions);
 	RETURN_BOOL(EG(exception) == NULL);
 }
 
-// Finds the closure with this mark in code, and in the closures inside it.
+// Finds the closure with this mark in op, and in what is inside it.
 static void look(const zend_op_array *op, zend_ulong want, zend_function **found)
 {
 	for (uint32_t i = 0; i < op->num_dynamic_func_defs; i++) {
 		zend_op_array *def = op->dynamic_func_defs[i];
-		if (mark(def) == want) {
+		if ((def->fn_flags & ZEND_ACC_CLOSURE) != 0 && mark(def) == want) {
 			if (*found != NULL && *found != (zend_function *)def) {
 				zend_throw_error(NULL, "%s:%u has two closures that look the same: put each on a line of its own", ZSTR_VAL(def->filename), def->line_start);
 				return;
@@ -289,43 +388,32 @@ static void look(const zend_op_array *op, zend_ulong want, zend_function **found
 	}
 }
 
-// The same in a table of functions: of a class, or the thread's, where only
-// those of `file` are looked at (NULL: all).
-static void look_in(HashTable *functions, const zend_string *file, zend_ulong want, zend_function **found)
-{
-	zend_function *f;
-	EACH_PTR(functions, f) {
-		if (*found == NULL && f->type == ZEND_USER_FUNCTION && (file == NULL || zend_string_equals(f->op_array.filename, file))) {
-			look(&f->op_array, want, found);
-		}
-	}
-}
-
-// cairo_code_closure(string $file, int $mark, ?string $scope, ?object $self): ?Closure
-// The closure of a loaded $file that has this mark, with none of the
-// variables it uses. Null when the file has none.
+// cairo_code_closure(string $file, int $mark, ?string $function, ?string $class, ?string $scope, ?object $self): ?Closure
+// The closure of $file that has this mark, with none of the variables it
+// uses: the one that is written in $function, which is a method where there
+// is a $class, or with neither at the top of the file. Null when there is none.
 PHP_FUNCTION(cairo_code_closure)
 {
-	zend_string *file;
+	zend_string *file, *function = NULL;
 	zend_long want;
-	zend_class_entry *scope = NULL;
+	zend_class_entry *class = NULL, *scope = NULL;
 	zval *self = NULL;
-	ZEND_PARSE_PARAMETERS_START(4, 4)
+	ZEND_PARSE_PARAMETERS_START(6, 6)
 		Z_PARAM_STR(file)
 		Z_PARAM_LONG(want)
+		Z_PARAM_STR_OR_NULL(function)
+		Z_PARAM_CLASS_OR_NULL(class)
 		Z_PARAM_CLASS_OR_NULL(scope)
 		Z_PARAM_OBJECT_OR_NULL(self)
 	ZEND_PARSE_PARAMETERS_END();
 	zend_function *found = NULL;
-	const zend_op_array *code = files == NULL ? NULL : zend_hash_find_ptr(files, file);
+	const HashTable *functions = class != NULL ? &class->function_table : EG(function_table);
+	const zend_function *f = function == NULL ? NULL : zend_hash_find_ptr(functions, function);
+	// A function that a closure of the file declared is not there: its code is, in the file's.
+	const zend_op_array *code = f != NULL && f->type == ZEND_USER_FUNCTION ? &f->op_array
+		: files != NULL ? zend_hash_find_ptr(files, file) : NULL;
 	if (code != NULL) {
 		look(code, (zend_ulong)want, &found);
-	}
-	if (found == NULL && scope != NULL && scope->type == ZEND_USER_CLASS) {
-		look_in(&scope->function_table, NULL, (zend_ulong)want, &found);
-	}
-	if (found == NULL) {
-		look_in(EG(function_table), file, (zend_ulong)want, &found);
 	}
 	if (found != NULL && EG(exception) == NULL) {
 		zend_class_entry *called = self != NULL ? Z_OBJCE_P(self) : scope;

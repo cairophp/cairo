@@ -23,7 +23,7 @@ type served struct {
 	log    *slog.Logger
 	engine *core.Engine
 	tel    *telemetry.Telemetry
-	ready  chan struct{} // closed once the PHP threads run, which answer
+	ready  chan struct{} // closed once the process takes its signals: the servers may answer
 	ended  chan struct{} // closed when the program has ended and its thread has requests to answer
 	down   chan struct{} // closed when every server has stopped
 
@@ -68,7 +68,6 @@ func newServed(decls *declarations, grace time.Duration, log *slog.Logger) *serv
 
 func (s *served) start(e *core.Engine, tel *telemetry.Telemetry) {
 	s.engine, s.tel = e, tel
-	close(s.ready)
 }
 
 // all has every declared server listen.
@@ -86,9 +85,14 @@ func (s *served) all() error {
 	return nil
 }
 
-// begin has the servers that listen answer. Their errors come on the channel
-// it returns.
+// begin has the servers that listen answer, and their errors come on the
+// channel it returns. A program serves its own, from now on, and its serve()
+// tells of them.
 func (s *served) begin() <-chan error {
+	close(s.ready)
+	if s.engine.HasMain() {
+		return nil
+	}
 	errs := make(chan error, len(s.servers))
 	for _, l := range s.servers {
 		go func() { errs <- l.Serve() }()

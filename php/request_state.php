@@ -14,6 +14,44 @@ declare(strict_types=1);
 namespace Cairo\Internal {
 
     use Cairo\App;
+    use Cairo\Context;
+
+    /** PHP's session on a thread that runs one request at a time. */
+    final class Session
+    {
+        /** The least time that saving a session gets, whatever became of its request (CAIRO_SESSION_SAVE_NS in request_state.h). */
+        private const SAVE_SECONDS = 5.0;
+
+        /**
+         * Writes and closes the session that the running request has open:
+         * HttpAnswer calls it before the answer goes, because the visitor's
+         * next request can come as soon as they have it.
+         */
+        public static function save(): void
+        {
+            if (\cairo_session_open()) {
+                self::under(static fn () => \cairo_session_save());
+            }
+        }
+
+        /**
+         * Runs $end under a context that the end of the request does not
+         * end: a save handler that waits (for Redis, a database) stores the
+         * session of a request whose client left or whose time is up too, as
+         * under PHP-FPM. The page is not the worse for one that fails.
+         */
+        public static function under(\Closure $end): void
+        {
+            $request = Context::current();
+            $left = $request->remaining();
+            $save = $request->withoutCancel($left < PHP_INT_MAX ? max(self::SAVE_SECONDS, $left) : PHP_INT_MAX);
+            try {
+                \cairo_guard(static fn () => $save->run($end));
+            } catch (\Throwable $e) {
+                \cairo_log('cairo: closing the session failed: ' . $e);
+            }
+        }
+    }
 
     // A program sets the save handler of the sessions for its handlers, where
     // they can have one.
@@ -36,14 +74,20 @@ namespace Cairo\Internal {
             \cairo_local_ini('intl.default_locale');
             return;
         }
+        // The answer closed the session (HttpAnswer): one that is open here
+        // was opened by what ran after it, or by a call that is no page.
         $end = static function (): void {
+            if (\cairo_session_open()) {
+                Session::under(static fn () => \cairo_request_state_end());
+                return;
+            }
             try {
-                \cairo_request_state_end();
+                \cairo_request_state_end();   // lets go of a save handler, whose destructor can throw
             } catch (\Throwable $e) {
                 \cairo_log('cairo: closing the session failed: ' . $e);
             }
         };
-        $end();   // a session that session.auto_start began with the thread is no visitor's
+        $end();   // a session that server.php opened is no visitor's
         $scheduler->afterRequest($end);
     });
 

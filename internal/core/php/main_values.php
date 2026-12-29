@@ -198,7 +198,8 @@ namespace Cairo\Internal {
         private function closure(\Closure $closure, string $at): array
         {
             $f = new \ReflectionFunction($closure);
-            $scope = $f->getClosureScopeClass()?->getName();
+            $class = $f->getClosureScopeClass();
+            $scope = $class?->getName();
             $self = $f->getClosureThis();
             if (!str_contains($f->getName(), '{closure')) {
                 return ['callable', $this->put($self, $at), $scope, $f->getName()];
@@ -210,9 +211,12 @@ namespace Cairo\Internal {
                 if (!MainCode::ofProgram($file)) {
                     throw new NotCopied("$at: a closure of eval()'d code cannot be made on another thread. Write it in a file");
                 }
+                if ($class?->isAnonymous()) {
+                    throw new NotCopied("$at: a closure of a class with no name cannot be made on another thread. Give the class a name");
+                }
                 $this->files[$file] = true;
             }
-            [$mark, $references] = \cairo_code_of($closure);
+            [$mark, $references, $function, $class] = \cairo_code_of($closure);
             $variables = $f->getClosureUsedVariables();
             foreach ($references as $name) {
                 if ($variables[$name] !== $closure) {   // one that calls itself has only itself there
@@ -223,7 +227,7 @@ namespace Cairo\Internal {
             foreach ($variables as $name => $value) {
                 $packed[$name] = $this->put($value, $own ? $at : "$at: \$$name");
             }
-            return ['closure', $file, $mark, $scope, $this->put($self, $own ? $at : "$at: \$this"), $packed];
+            return ['closure', $file, $mark, $function, $class, $scope, $this->put($self, $own ? $at : "$at: \$this"), $packed];
         }
     }
 
@@ -277,8 +281,8 @@ namespace Cairo\Internal {
                 case 'callable':
                     return self::callable($this->value($packed[1]), $packed[2], $packed[3]);
                 case 'closure':
-                    [, $file, $mark, $scope, $self, $variables] = $packed;
-                    $closure = \cairo_code_closure($file, $mark, $scope, $this->value($self))
+                    [, $file, $mark, $function, $class, $scope, $self, $variables] = $packed;
+                    $closure = \cairo_code_closure($file, $mark, $function, $class, $scope, $this->value($self))
                         ?? throw new ProgramChanged("$file has not the handlers any more that the program made");
                     $this->empty[] = fn () => \cairo_code_variables($closure, array_map($this->value(...), $variables));
                     return $closure;

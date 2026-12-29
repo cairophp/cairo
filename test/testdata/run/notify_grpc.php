@@ -26,6 +26,7 @@ final class SlowStock implements StockInterface
 {
     public function Get(StockRequest $request, Context $ctx): StockReply
     {
+        error_log('the call is here');
         sleep(1);
         return new StockReply(id: $request->id, left: 5);
     }

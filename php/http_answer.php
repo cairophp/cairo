@@ -71,6 +71,9 @@ namespace Cairo\Internal {
                 }
                 $response = Http\Response::text("Internal Server Error\n", 500);
             }
+            if ($isolated) {
+                Session::save();   // before the answer: the visitor's next request can follow it at once
+            }
             if (isset($event['files'])) {
                 Form::untrack($event['files']);   // Go removes what is left once we respond
             }

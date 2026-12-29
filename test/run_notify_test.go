@@ -113,7 +113,9 @@ func TestRunShutdownInEachMode(t *testing.T) {
 						absolute(t, "../examples/run/gen/autoload.php"), grpc)
 					called <- out + errOut
 				}()
-				time.Sleep(500 * time.Millisecond) // the call is under way
+				waitUntil(t, "the call is under way", func() bool {
+					return strings.Contains(p.logs.String(), "the call is here")
+				})
 				p.ended(p.stop(), 0, "gRPC took 1 s\nFast is the same\nhandled 1\n")
 				if got := <-called; got != "5" {
 					t.Errorf("the call in flight got %q", got)

@@ -205,7 +205,8 @@ change the PHP API; patch versions do not.
   copied (an open database connection, a file, a variable by reference)
   stops the program at `serve()`, with an error that names the handler, the
   variable and what to use instead. With `--threads 1` nothing is copied and
-  everything is shared, on one CPU. On SIGTERM the servers answer what is in
+  everything is shared, on one CPU. `offload()` runs its job in place in a
+  script, and in a program until its servers have started. On SIGTERM the servers answer what is in
   flight, the code after `serve()` runs, and what those requests deferred
   is finished before the process ends; an exception that nobody
   catches, in the file or in a task of it, ends the program with status 255
@@ -419,6 +420,42 @@ change the PHP API; patch versions do not.
   its own.
 
 ### Fixed
+
+- **A session is saved before its answer goes.** Isolated and classic mode
+  sent the answer of a request first and wrote its session
+  (`session_start()`) after it, so a visitor's next request could be served
+  by another PHP thread that still read the old session, and what the first
+  one stored was lost. PHP's own files hide this, because they lock the
+  session; a save handler with no lock (Redis by default, most of an app's
+  own) did not. In isolated mode a save handler that waits, for a server on
+  the network, could store nothing at all: its wait was refused, because the
+  request had ended. The session is written and closed first now, as under
+  PHP-FPM, also for a request that is past its deadline or whose client
+  left, which has 5 seconds for it. A save handler that fails is told in the
+  log, and the page goes out. What a request changes in `$_SESSION` after
+  its answer (`Context::defer()`) needs a `session_start()` of its own.
+
+- **`session.auto_start` works in classic mode and for a folder.** With
+  it on, the answer of a script and of a classic handler had no session
+  cookie, so each request began a new session and a visitor lost the one
+  before; the session's `Cache-Control` was missing too. The cookie and the
+  headers go out now, and a classic handler has the session of the visitor
+  who asks (and the save handler that `server.php` set), as in isolated
+  mode. Cairo's own PHP threads no longer begin a session as they start,
+  which left one that nobody uses in the store for each of them. A program
+  of `cairo run` begins none by itself.
+
+- **A task that goes on after its request is no longer cut while it
+  sleeps.** A task under `withoutCancel()` may run on once its request was
+  answered. When its PHP thread ended meanwhile, Cairo waited for such a
+  task only where it waited for Go: one that slept, or read a pipe or a
+  socket with PHP's own functions, ended in the middle of its work with
+  nothing in the log. That is at every stop, where a thread is replaced
+  (`maxRequests()`, `maxMemory()`, a reload), and in classic mode at the end
+  of every request. The thread now ends after the task, which has the
+  seconds it asked for, and at a stop no more than `--grace`. A task of
+  `Context::background()` belongs to no request and is not waited for.
+  In classic mode the thread takes its next request once the task is over.
 
 - **A script past its deadline can no longer end the server with its
   shutdown function.** Where a script of a folder or of `scripts()` had

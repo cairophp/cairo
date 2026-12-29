@@ -22,9 +22,10 @@ func TestRunRefusesWhatCannotBeCopied(t *testing.T) {
 		{"file", "errors.php:27", "$f: an open file or socket belongs to the program's thread"},
 		{"same line", "errors.php:30", "two closures that look the same: put each on a line of its own"},
 		{"no name", "errors.php:36", "$o: an object of a class with no name"},
-		{"late server", "errors.php(41)", "the program's servers have started"},
-		{"late route", "errors.php(46)", "the program's servers have started"},
-		{"twice", "errors.php(52)", "this server is served already"},
+		{"closure of no name", "errors.php:40", "a closure of a class with no name cannot be made on another thread. Give the class a name"},
+		{"late server", "errors.php(47)", "the program's servers have started"},
+		{"late route", "errors.php(52)", "the program's servers have started"},
+		{"twice", "errors.php(58)", "this server is served already"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -241,6 +242,7 @@ func TestRunFinishesWhatRequestsLeft(t *testing.T) {
 		{"/left", "1", "10s", true},
 		{"/deferred", "1", "10s", true},
 		{"/task", "1", "10s", true},
+		{"/sleeps", "1", "10s", true},
 		{"/deferred", "30", "1s", false},
 	}
 	for _, c := range cases {

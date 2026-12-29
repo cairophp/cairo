@@ -10,6 +10,7 @@
 #include <ext/json/php_json.h>
 #include <zend_smart_str.h>
 
+#include "record.h"
 #include "wire.h"
 #include "own.h"
 
@@ -94,6 +95,31 @@ static int drop(zval *out)
 	return FAILURE;
 }
 
+static int decode_value(wire_reader *r, zval *out, int depth);
+
+// Decodes the struct of a Go function's result (record.h): the number of its
+// names and its values.
+static int decode_record(wire_reader *r, zval *out, int depth)
+{
+	if (depth >= WIRE_MAX_DEPTH + WIRE_WRAP_DEPTH || r->end - r->p < 2) {
+		return FAILURE;
+	}
+	uint32_t number = (uint32_t)r->p[0] | (uint32_t)r->p[1] << 8;
+	r->p += 2;
+	if (cairo_record_new(number, out) == FAILURE) {
+		return FAILURE;
+	}
+	// The array has every name already, so nothing moves its elements while
+	// their values are read, and one whose value fails is null.
+	uint32_t n = zend_hash_num_elements(Z_ARRVAL_P(out));
+	for (uint32_t i = 0; i < n; i++) {
+		if (decode_value(r, &Z_ARRVAL_P(out)->arData[i].val, depth + 1) == FAILURE) {
+			return drop(out);
+		}
+	}
+	return SUCCESS;
+}
+
 static int decode_value(wire_reader *r, zval *out, int depth)
 {
 	if (r->p >= r->end) {
@@ -176,6 +202,8 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 			zend_symtable_str_update(Z_ARRVAL_P(out), key, klen, &v);
 		}
 		return SUCCESS;
+	case TAG_RECORD:
+		return decode_record(r, out, depth);
 	}
 	return FAILURE;
 }

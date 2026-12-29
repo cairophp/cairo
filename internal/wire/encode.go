@@ -74,13 +74,17 @@ var (
 
 var errDeep = errors.New("wire: nested too deep")
 
+// writesItself is whether a type has a method that says how it is written.
+func writesItself(t reflect.Type) bool {
+	return t.Implements(jsonMarshaler) || t.Implements(textMarshaler)
+}
+
 func newEncoder(t reflect.Type) encoder {
-	writes := func(t reflect.Type) bool { return t.Implements(jsonMarshaler) || t.Implements(textMarshaler) }
-	if t.Kind() != reflect.Interface && writes(t) {
+	if t.Kind() != reflect.Interface && writesItself(t) {
 		return byMethod
 	}
 	plain := plainEncoder(t)
-	if t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer && writes(reflect.PointerTo(t)) {
+	if t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer && writesItself(reflect.PointerTo(t)) {
 		// A method on the pointer counts where the value has an address, as
 		// it does for encoding/json.
 		return func(b []byte, v reflect.Value, depth int) ([]byte, error) {

@@ -4,242 +4,272 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"math/bits"
 	"reflect"
 	"strings"
 	"sync"
+	"unsafe"
 )
 
-// decoder reads one value into v, which is of the type the decoder was
-// made for, and says where the value ended. What a type needs is found
-// once, as for the encoder: four floats into a struct measured 140 ns with
-// a look at each value's type and each key in the type's table, and 80 ns
-// with a decoder for the type.
-//
-// A decoder has a short way for the value its type most often gets (a
-// float for a float64, a map with the keys in the struct's order for a
-// struct) and hands everything else to the reader's own value(), which
-// knows every case: so the two never differ, which FuzzDecoders holds
-// them to.
-//
-// The reader comes by value and its place goes back: a pointer that is
-// passed to a function found in a table is allocated, and this way the
-// reader of a call stays on its stack.
-type decoder func(r reader, v reflect.Value, depth int) (int, error)
+// shape is how a value of a type is in memory, for the types that are read
+// and written there directly. Everything else is reflect's.
+type shape uint8
 
-// walk is the decoder that every type has: the reader's value().
-func walk(r reader, v reflect.Value, depth int) (int, error) {
-	err := r.value(v, depth)
-	return r.i, err
-}
+const (
+	shapeOther shape = iota
+	shapeBool
+	shapeInt // 64 bits, which every integer of PHP's fits
+	shapeFloat
+	shapeFloat32
+	shapeString
+	shapePointer
+	shapeList // a slice, but not of bytes
+	shapeMap  // keyed by a string
+	shapeStruct
+)
 
-var decoders sync.Map // reflect.Type -> decoder
-
-func decoderOf(t reflect.Type) decoder {
-	if d, ok := decoders.Load(t); ok {
-		return d.(decoder)
-	}
-	// A type that contains itself finds this stand-in while its decoder is
-	// being made, and so does another goroutine, which waits for it.
-	var made sync.WaitGroup
-	var d decoder
-	made.Add(1)
-	if other, loaded := decoders.LoadOrStore(t, decoder(func(r reader, v reflect.Value, depth int) (int, error) {
-		made.Wait()
-		return d(r, v, depth)
-	})); loaded {
-		return other.(decoder)
-	}
-	d = newDecoder(t)
-	made.Done()
-	decoders.Store(t, d)
-	return d
-}
-
-func newDecoder(t reflect.Type) decoder {
-	if t == rawValue || t == rawMessage {
-		return walk
-	}
+func shapeOf(t reflect.Type) shape {
 	switch t.Kind() {
 	case reflect.Bool:
-		return decodeBool
-	case reflect.Int64:
-		return decodeInt
-	case reflect.Int:
-		if bits.UintSize == 64 {
-			return decodeInt
+		return shapeBool
+	case reflect.Int, reflect.Int64:
+		if t.Size() == 8 {
+			return shapeInt
 		}
-	case reflect.Float32, reflect.Float64:
-		return decodeFloat
+	case reflect.Float64:
+		return shapeFloat
+	case reflect.Float32:
+		return shapeFloat32
 	case reflect.String:
-		return decodeString
+		return shapeString
 	case reflect.Pointer:
-		return pointerDecoder(t)
+		return shapePointer
 	case reflect.Slice:
 		if t.Elem().Kind() != reflect.Uint8 {
-			return sliceDecoder(t)
+			return shapeList
 		}
 	case reflect.Map:
 		if t.Key().Kind() == reflect.String {
-			return mapDecoder(t)
+			return shapeMap
 		}
 	case reflect.Struct:
-		return structDecoder(t)
+		return shapeStruct
 	}
-	return walk
+	return shapeOther
 }
 
-func decodeBool(r reader, v reflect.Value, depth int) (int, error) {
-	if r.i < len(r.b) && (r.b[r.i] == TagTrue || r.b[r.i] == TagFalse) {
-		v.SetBool(r.b[r.i] == TagTrue)
-		return r.i + 1, nil
-	}
-	return walk(r, v, depth)
-}
-
-// decodeInt is for an integer of 64 bits, which every integer of PHP's fits.
-func decodeInt(r reader, v reflect.Value, depth int) (int, error) {
-	if len(r.b)-r.i >= 9 && r.b[r.i] == TagInt {
-		v.SetInt(int64(binary.LittleEndian.Uint64(r.b[r.i+1:])))
-		return r.i + 9, nil
-	}
-	return walk(r, v, depth)
-}
-
-func decodeFloat(r reader, v reflect.Value, depth int) (int, error) {
-	if len(r.b)-r.i >= 9 && r.b[r.i] == TagFloat {
-		v.SetFloat(math.Float64frombits(binary.LittleEndian.Uint64(r.b[r.i+1:])))
-		return r.i + 9, nil
-	}
-	return walk(r, v, depth)
-}
-
-func decodeString(r reader, v reflect.Value, depth int) (int, error) {
-	if r.i < len(r.b) && r.b[r.i] == TagString {
-		r.i++
-		s, err := r.bytes()
-		if err != nil {
-			return r.i, err
-		}
-		v.SetString(string(s))
-		return r.i, nil
-	}
-	return walk(r, v, depth)
-}
-
-func pointerDecoder(t reflect.Type) decoder {
-	elem := decoderOf(t.Elem())
-	return func(r reader, v reflect.Value, depth int) (int, error) {
-		if r.i < len(r.b) && r.b[r.i] == TagNull {
-			v.SetZero()
-			return r.i + 1, nil
-		}
-		if v.IsNil() {
-			v.Set(reflect.New(t.Elem()))
-		}
-		return elem(r, v.Elem(), depth)
-	}
-}
-
-func sliceDecoder(t reflect.Type) decoder {
-	elem := decoderOf(t.Elem())
-	return func(r reader, v reflect.Value, depth int) (int, error) {
-		if r.i >= len(r.b) || r.b[r.i] != TagList {
-			return walk(r, v, depth)
-		}
-		r.i++
-		n, err := r.count(depth)
-		if err != nil {
-			return r.i, err
-		}
-		v.Set(reflect.MakeSlice(t, n, n))
-		for i := 0; i < n; i++ {
-			if r.i, err = elem(r, v.Index(i), depth+1); err != nil {
-				return r.i, err
-			}
-		}
-		return r.i, nil
-	}
-}
-
-func mapDecoder(t reflect.Type) decoder {
-	elem := decoderOf(t.Elem())
-	return func(r reader, v reflect.Value, depth int) (int, error) {
-		if r.i >= len(r.b) || r.b[r.i] != TagMap {
-			return walk(r, v, depth)
-		}
-		r.i++
-		n, err := r.count(depth)
-		if err != nil {
-			return r.i, err
-		}
-		v.Set(reflect.MakeMapWithSize(t, n))
-		value := reflect.New(t.Elem()).Elem()
-		for i := 0; i < n; i++ {
-			key, err := r.bytes()
-			if err != nil {
-				return r.i, err
-			}
-			value.SetZero()
-			if r.i, err = elem(r, value, depth+1); err != nil {
-				return r.i, err
-			}
-			v.SetMapIndex(reflect.ValueOf(string(key)).Convert(t.Key()), value)
-		}
-		return r.i, nil
-	}
-}
-
-// structPlan is how the keys of a map fill a struct type: its fields in
-// the struct's order, those of an embedded struct included, each with the
-// key of its `json` name and the decoder of its type.
-type structPlan struct {
+// plan is how a value of one type is read: found once for the type, with
+// where each field of a struct is in its memory. A field that is written at
+// its offset costs a third less than one that is found and set through a
+// reflect.Value (a call with an order of nine lines 3.4 to 2.8 µs).
+//
+// This is unsafe code, and what makes it right is all here: a plan is only
+// given a pointer to a value of its own type (Unmarshal's argument, an
+// element of a slice that reflect made, a field at the offset that reflect
+// names), and each case of read() writes the type that its shape stands for.
+//
+// A plan has a short way for the value its type most often gets (a float
+// for a float64, a map with the keys in the struct's order for a struct)
+// and hands everything else to the reader's own value(), which knows every
+// case: so the two never differ, which FuzzDecoders holds them to.
+type plan struct {
+	shape  shape
+	typ    reflect.Type
+	elem   *plan // of a pointer, a list or a map
+	size   uintptr
 	fields []planField
-	at     map[string]int // a key to its field
+	at     map[string]int // a struct's key to its field
 }
 
+// planField is one key of a struct: those of an embedded struct are its
+// own, in the struct's order.
 type planField struct {
-	key   string
-	index []int
-	dec   decoder
+	key    string
+	plan   *plan
+	offset uintptr
+	behind []int // the path to a field behind an embedded pointer, which has no offset
 }
 
-var structPlans sync.Map // reflect.Type -> *structPlan
+var (
+	plans    sync.Map // reflect.Type -> *plan, complete: nobody writes to one that is here
+	planning sync.Mutex
+)
 
-func planOf(t reflect.Type) *structPlan {
-	if p, ok := structPlans.Load(t); ok {
-		return p.(*structPlan)
+func planOf(t reflect.Type) *plan {
+	if p, ok := plans.Load(t); ok {
+		return p.(*plan)
 	}
-	p := &structPlan{at: map[string]int{}}
-	for _, f := range Fields(t) {
-		p.at[f.Key] = len(p.fields)
-		p.fields = append(p.fields, planField{key: f.Key, index: f.Index, dec: decoderOf(f.Type)})
+	planning.Lock()
+	defer planning.Unlock()
+	// Kept apart until all of them are complete: a type that contains
+	// itself finds its own here.
+	made := map[reflect.Type]*plan{}
+	p := newPlan(t, made)
+	for t, p := range made {
+		plans.Store(t, p)
 	}
-	structPlans.Store(t, p)
 	return p
 }
 
-func structDecoder(t reflect.Type) decoder {
-	plan := planOf(t)
-	return func(r reader, v reflect.Value, depth int) (int, error) {
-		if r.i >= len(r.b) || r.b[r.i] != TagMap {
-			return walk(r, v, depth)
-		}
-		r.i++
-		n, err := r.count(depth)
-		if err == nil {
-			err = plan.fill(&r, v, n, depth)
-		}
-		return r.i, err
+func newPlan(t reflect.Type, made map[reflect.Type]*plan) *plan {
+	if p, ok := plans.Load(t); ok {
+		return p.(*plan)
 	}
+	if p, ok := made[t]; ok {
+		return p
+	}
+	p := &plan{shape: shapeOf(t), typ: t, size: t.Size()}
+	made[t] = p
+	switch p.shape {
+	case shapePointer, shapeList, shapeMap:
+		p.elem = newPlan(t.Elem(), made)
+	case shapeStruct:
+		p.at = map[string]int{}
+		for _, f := range Fields(t) {
+			field := planField{key: f.Key, plan: newPlan(f.Type, made)}
+			var ok bool
+			if field.offset, ok = offsetOf(t, f.Index); !ok {
+				field.behind = f.Index
+			}
+			p.at[f.Key] = len(p.fields)
+			p.fields = append(p.fields, field)
+		}
+	}
+	return p
 }
 
-// fill reads the n entries of a map into the struct v. A caller most often
-// writes the keys in the struct's order, so the field after the last one
-// is asked first, and a key is looked up only when it is another's.
-func (p *structPlan) fill(r *reader, v reflect.Value, n, depth int) error {
+// offsetOf is where the field at index is in the memory of struct type t,
+// or false for one that is behind an embedded pointer.
+func offsetOf(t reflect.Type, index []int) (uintptr, bool) {
+	var offset uintptr
+	for _, x := range index {
+		if t.Kind() != reflect.Struct {
+			return 0, false
+		}
+		f := t.Field(x)
+		offset += f.Offset
+		t = f.Type
+	}
+	return offset, true
+}
+
+// read reads one value into v, which points to a value of the plan's type.
+func (p *plan) read(r *reader, v unsafe.Pointer, depth int) error {
+	if r.i >= len(r.b) {
+		return errCut
+	}
+	tag, rest := r.b[r.i], r.b[r.i+1:]
+	switch p.shape {
+	case shapeBool:
+		if tag == TagTrue || tag == TagFalse {
+			*(*bool)(v) = tag == TagTrue
+			r.i++
+			return nil
+		}
+	case shapeInt:
+		if tag == TagInt && len(rest) >= 8 {
+			*(*int64)(v) = int64(binary.LittleEndian.Uint64(rest))
+			r.i += 9
+			return nil
+		}
+	case shapeFloat:
+		if tag == TagFloat && len(rest) >= 8 {
+			*(*float64)(v) = math.Float64frombits(binary.LittleEndian.Uint64(rest))
+			r.i += 9
+			return nil
+		}
+	case shapeFloat32:
+		if tag == TagFloat && len(rest) >= 8 {
+			*(*float32)(v) = float32(math.Float64frombits(binary.LittleEndian.Uint64(rest)))
+			r.i += 9
+			return nil
+		}
+	case shapeString:
+		if tag == TagString {
+			r.i++
+			s, err := r.bytes()
+			if err != nil {
+				return err
+			}
+			*(*string)(v) = string(s)
+			return nil
+		}
+	case shapePointer:
+		if tag != TagNull {
+			to := (*unsafe.Pointer)(v)
+			if *to == nil {
+				*to = reflect.New(p.typ.Elem()).UnsafePointer()
+			}
+			return p.elem.read(r, *to, depth)
+		}
+	case shapeList:
+		if tag == TagList {
+			r.i++
+			return p.readList(r, v, depth)
+		}
+	case shapeMap:
+		if tag == TagMap {
+			r.i++
+			return p.readMap(r, v, depth)
+		}
+	case shapeStruct:
+		if tag == TagMap {
+			r.i++
+			n, err := r.count(depth)
+			if err != nil {
+				return err
+			}
+			return p.fill(r, v, n, depth)
+		}
+	}
+	return r.value(reflect.NewAt(p.typ, v).Elem(), depth)
+}
+
+func (p *plan) readList(r *reader, v unsafe.Pointer, depth int) error {
+	n, err := r.count(depth)
+	if err != nil {
+		return err
+	}
+	list := reflect.MakeSlice(p.typ, n, n)
+	reflect.NewAt(p.typ, v).Elem().Set(list)
+	first := list.UnsafePointer()
+	for i := range n {
+		if err := p.elem.read(r, unsafe.Add(first, uintptr(i)*p.elem.size), depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *plan) size1() uintptr { return p.elem.size }
+
+func (p *plan) readMap(r *reader, v unsafe.Pointer, depth int) error {
+	n, err := r.count(depth)
+	if err != nil {
+		return err
+	}
+	m := reflect.MakeMapWithSize(p.typ, n)
+	reflect.NewAt(p.typ, v).Elem().Set(m)
+	value := reflect.New(p.typ.Elem())
+	for range n {
+		key, err := r.bytes()
+		if err != nil {
+			return err
+		}
+		value.Elem().SetZero()
+		if err := p.elem.read(r, value.UnsafePointer(), depth+1); err != nil {
+			return err
+		}
+		m.SetMapIndex(reflect.ValueOf(string(key)).Convert(p.typ.Key()), value.Elem())
+	}
+	return nil
+}
+
+// fill reads the n entries of a map into the struct v points to. A caller
+// most often writes the keys in the struct's order, so the field after the
+// last one is asked first, and a key is looked up only when it is another's.
+func (p *plan) fill(r *reader, v unsafe.Pointer, n, depth int) error {
 	next := 0
-	for i := 0; i < n; i++ {
+	for range n {
 		key, err := r.bytes()
 		if err != nil {
 			return err
@@ -255,13 +285,15 @@ func (p *structPlan) fill(r *reader, v reflect.Value, n, depth int) error {
 		}
 		f := &p.fields[here]
 		next = here + 1
-		field := v
-		if len(f.index) == 1 {
-			field = v.Field(f.index[0])
-		} else if field, err = fieldAt(v, f.index); err != nil {
-			return err
+		at := unsafe.Add(v, f.offset)
+		if f.behind != nil {
+			field, err := fieldAt(reflect.NewAt(p.typ, v).Elem(), f.behind)
+			if err != nil {
+				return err
+			}
+			at = field.Addr().UnsafePointer()
 		}
-		if r.i, err = f.dec(*r, field, depth+1); err != nil {
+		if err := f.plan.read(r, at, depth+1); err != nil {
 			return err
 		}
 	}
@@ -270,7 +302,7 @@ func (p *structPlan) fill(r *reader, v reflect.Value, n, depth int) error {
 
 // find is where the field with key is: as it is and then, as encoding/json
 // does, without regard to case. -1 when no field has it.
-func (p *structPlan) find(key []byte) int {
+func (p *plan) find(key []byte) int {
 	if i, ok := p.at[string(key)]; ok {
 		return i
 	}

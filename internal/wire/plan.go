@@ -240,8 +240,6 @@ func (p *plan) readList(r *reader, v unsafe.Pointer, depth int) error {
 	return nil
 }
 
-func (p *plan) size1() uintptr { return p.elem.size }
-
 func (p *plan) readMap(r *reader, v unsafe.Pointer, depth int) error {
 	n, err := r.count(depth)
 	if err != nil {

@@ -21,6 +21,7 @@
 #include "isolated.h"
 #include "offload.h"
 #include "parked.h"
+#include "sync_semaphore.h"
 #include "sockets.h"
 #include "wire.h"
 #include "_cgo_export.h"
@@ -574,7 +575,7 @@ static void took(cairo_mailbox *box, int tid, cairo_msg *m, int64_t now)
 	}
 }
 
-static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m);
+static bool seen_to(cairo_mailbox *box, int tid, const cairo_msg *m);
 
 cairo_msg *cairo_loop_take_call(int tid)
 {
@@ -589,7 +590,7 @@ cairo_msg *cairo_loop_take_call(int tid)
 		}
 		// A call whose client left while it waited here is not served,
 		// as cairo_next_event() does not begin one.
-		if (!left_before(box, tid, m)) {
+		if (!seen_to(box, tid, m)) {
 			break;
 		}
 		event_done(tid, m);
@@ -650,6 +651,17 @@ static bool left_before(cairo_mailbox *box, int tid, const cairo_msg *m)
 	return true;
 }
 
+// Whether m needs no PHP: a call that is gone, or Go's call for a shared
+// lock, after which the fibers that got their permits are ready.
+static bool seen_to(cairo_mailbox *box, int tid, const cairo_msg *m)
+{
+	if (m->kind == CAIRO_EVENT_LOCK) {
+		cairo_semaphore_called(m->id);
+		return true;
+	}
+	return left_before(box, tid, m);
+}
+
 // cairo_next_event(bool $idle, bool $turn = true): ?array
 // The thread comes back to its loop. Returns the next event Go has for the
 // thread (a request, a finished operation, shutdown), which Go encodes in
@@ -701,7 +713,7 @@ PHP_FUNCTION(cairo_next_event)
 	// what the blocking detector reads it as.
 	int woke = cairo_sockets_take(!idle) || (turn && sockets_ready(box, wait) && cairo_sockets_take(!idle));
 	cairo_msg *m = woke && idle ? NULL : next_msg(box, woke ? 0 : wait, handed, &now);
-	while (m != NULL && left_before(box, tid, m)) {
+	while (m != NULL && seen_to(box, tid, m)) {
 		event_done(tid, m);
 		m = next_msg(box, 0, 0, &now);
 	}

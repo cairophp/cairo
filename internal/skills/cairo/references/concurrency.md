@@ -179,10 +179,12 @@ $settings = Once::named('settings')->value(fn () => loadSettings());
   `Once::named($name)` are one for every PHP thread, with the methods
   above. The first to ask for a semaphore's name decides its permits;
   another number throws `LogicException`.
-- A wait suspends only its fiber, is served in the order it came (across
-  threads) and ends with its context: give it a timeout
-  (`$ctx->withTimeout(2)->run(fn () => $lock->lock())`), because a failed
-  task does not end this wait.
+- A wait suspends only its fiber and ends with its context (the request's
+  deadline, a failed task). For a shorter limit:
+  `$ctx->withTimeout(2)->run(fn () => $lock->lock())`.
+- Order: strict among the waits of one thread. Between threads a free lock
+  goes to whoever comes first, until a thread has waited about 1 ms, which
+  is then next. Do not build on a server-wide order.
 - Never left taken: `with()` and a task's end give it back, and a request
   that a fatal error ended has its locks released for every thread.
 - **Release on the thread that took it.** `unlock()` and `release()` from

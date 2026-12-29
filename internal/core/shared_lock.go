@@ -11,14 +11,27 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cairophp/cairo/internal/wire"
 )
 
 // What the PHP threads lock by a name: Cairo\Sync\Mutex::named(),
 // Semaphore::named() and the lock of a Once::named(). The permits and the
-// order of those that wait are here; which task of a thread holds how many
-// is the thread's own, in C (sync_semaphore.c).
+// line of the threads that wait are here; which task of a thread holds how
+// many, and which of its tasks wait, is the thread's own, in C
+// (sync_semaphore.c).
+//
+// A thread stands in the line once, for the task of its that waited longest,
+// and permits that are free are nobody's: a thread that waits is called when
+// there are enough, and takes them when it comes, unless another was
+// faster. Handed to it while it slept, a lock was held by nobody who ran for
+// as long as the thread took to wake up, and every task that asked meanwhile
+// joined the line, which so never ended: a lock that two threads wanted was
+// passed on 28,000 times a second where one thread alone takes it 2.7
+// million times. So that nobody is passed over for ever, a thread that came
+// and found nothing after passFor has what is free kept for it, as Go's own
+// Mutex does for a goroutine.
 //
 // A permit is released on the thread that took it, so Go knows whose every
 // permit is: a PHP request that ends, by a fatal error too, has what it
@@ -39,6 +52,8 @@ var locks [lockKinds]sharedTable[sharedLock]
 // What goLock is asked to do. Keep in sync with sync_semaphore.c.
 const (
 	lockTry = iota
+	lockWant
+	lockLeave
 	lockRelease
 	lockReleaseUpTo
 	lockAvailable
@@ -53,12 +68,18 @@ const (
 	lockGone  // the PHP request that asked is over
 )
 
+// passFor is how long others may take permits past a thread that waits for
+// some. Longer, and the threads take turns less often, each of which costs a
+// wake-up; shorter, and none waits for long behind another thread's tasks.
+const passFor = time.Millisecond
+
 // lockHolder is a PHP request that takes shared permits: a thread's one
 // request in fiber and isolated mode, each request in classic mode.
 type lockHolder struct {
-	mu   sync.Mutex
-	over bool
-	of   map[*sharedLock]struct{} // the locks it holds permits of
+	thread *thread // nil in Go's own tests
+	mu     sync.Mutex
+	over   bool
+	of     map[*sharedLock]struct{} // the locks it took permits of or waited for, of which it may still
 }
 
 // The holders by their ids, which a thread asks with every step on a lock:
@@ -68,9 +89,9 @@ var lockHolders struct {
 	all  sync.Map // uint64 => *lockHolder
 }
 
-func newLockHolder() uint64 {
+func newLockHolder(t *thread) uint64 {
 	id := lockHolders.last.Add(1)
-	lockHolders.all.Store(id, &lockHolder{of: map[*sharedLock]struct{}{}})
+	lockHolders.all.Store(id, &lockHolder{thread: t, of: map[*sharedLock]struct{}{}})
 	return id
 }
 
@@ -80,9 +101,9 @@ func lockHolderOf(id uint64) *lockHolder {
 	return found
 }
 
-// lockHolderEnd releases what holder id still holds: its PHP request is
-// over. From then on nothing is taken for it: an acquire that was on its
-// way finds no holder.
+// lockHolderEnd releases what holder id still holds and takes its waits out
+// of the lines: its PHP request is over. From then on nothing is taken for
+// it: an acquire that was on its way finds no holder.
 func lockHolderEnd(id uint64) {
 	found, _ := lockHolders.all.LoadAndDelete(id)
 	h, _ := found.(*lockHolder)
@@ -91,34 +112,62 @@ func lockHolderEnd(id uint64) {
 	}
 	h.mu.Lock()
 	h.over = true
-	held := h.of
+	of := h.of
 	h.of = nil
 	h.mu.Unlock()
-	for l := range held {
+	for l := range of {
 		l.mu.Lock()
-		if n := l.held[id]; n > 0 {
-			delete(l.held, id)
-			l.free += n
-			l.grant()
+		l.free += l.held[id]
+		delete(l.held, id)
+		for e := l.line.Front(); e != nil; {
+			at := e
+			e = e.Next()
+			if w := at.Value.(*lockWait); w.id == id {
+				l.remove(at)
+				if w.ready != nil {
+					w.wake() // the goroutine learns that it waits for nothing
+				}
+			}
 		}
-		l.mu.Unlock()
+		l.unlockAndCall()
 	}
 }
 
-// lockWait is an acquire that waits, in its lock's line.
+// lockWait is a place in a lock's line: a PHP thread's, for the task of its
+// that waited longest, or a goroutine's in acquire.
 type lockWait struct {
-	n       int64
-	id      uint64
-	holder  *lockHolder
-	ready   chan struct{} // closed once it is out of the line
-	granted bool
+	n      int64
+	id     uint64
+	holder *lockHolder
+	ref    int64         // the lock's number for the thread (lockRef)
+	ready  chan struct{} // the goroutine's, with room for one call; nil for a thread's
+	since  time.Time
+	called bool // told that there are permits, and not back yet
+	kept   bool // came back to none after passFor: nobody passes it any more
+}
+
+// lockRef is a lock in the event that calls a thread for it.
+func lockRef(kind, id int) int64 { return int64(kind)<<32 | int64(id) }
+
+// wake calls the wait: there may be permits for it.
+func (w *lockWait) wake() {
+	if w.ready != nil {
+		select {
+		case w.ready <- struct{}{}:
+		default:
+		}
+	} else if t := w.holder.thread; t != nil {
+		_ = t.send(eventLock, w.ref, nil)
+	}
 }
 
 type sharedLock struct {
 	mu            sync.Mutex
 	permits, free int64
-	held          map[uint64]int64 // by holder
-	line          list.List        // of *lockWait, the longest first
+	held          map[uint64]int64         // by holder
+	line          list.List                // of *lockWait, the longest first
+	threads       map[uint64]*list.Element // the threads' places in it, by holder
+	kept          int                      // how many places have what is free kept for them
 
 	// A Once's: whether its function has run, and what it returned, as
 	// internal/wire's bytes.
@@ -127,114 +176,187 @@ type sharedLock struct {
 }
 
 func newSharedLock(permits int64) *sharedLock {
-	return &sharedLock{permits: permits, free: permits, held: map[uint64]int64{}}
+	return &sharedLock{permits: permits, free: permits, held: map[uint64]int64{}, threads: map[uint64]*list.Element{}}
 }
 
-// take gives n free permits to a holder, unless its request is over. With
+// note has the holder's end find l: false when its request is over. With
 // l.mu held.
-func (l *sharedLock) take(n int64, id uint64, h *lockHolder) bool {
+func (l *sharedLock) note(h *lockHolder) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.over {
 		return false
 	}
 	h.of[l] = struct{}{}
+	return true
+}
+
+// room is how many permits the place at may take, or somebody who is not in
+// the line (nil): what is free but for what is kept for the places before
+// it. With l.mu held.
+func (l *sharedLock) room(at *list.Element) int64 {
+	room := l.free
+	if l.kept == 0 {
+		return room
+	}
+	for e := l.line.Front(); e != nil && e != at; e = e.Next() {
+		if w := e.Value.(*lockWait); w.kept {
+			room -= w.n
+		}
+	}
+	return room
+}
+
+// take gives n permits to a holder, if there is room for them at its place
+// (nil: it has none) and its request is not over. With l.mu held.
+func (l *sharedLock) take(n int64, id uint64, h *lockHolder, at *list.Element) bool {
+	if l.room(at) < n || !l.note(h) {
+		return false
+	}
 	l.held[id] += n
 	l.free -= n
 	return true
 }
 
-// grant gives the waits at the front their permits while these are free,
-// in the order they came: one that asks for more than is free holds back
-// those behind it, so that it is not passed over for ever. With l.mu held.
-func (l *sharedLock) grant() {
-	for e := l.line.Front(); e != nil; e = l.line.Front() {
-		w := e.Value.(*lockWait)
-		if w.n > l.free {
-			if !w.holder.isOver() {
-				return
-			}
-		} else if l.take(w.n, w.id, w.holder) {
-			w.granted = true
-		}
-		// It has its permits, or its request is over and it waits for nothing.
-		l.line.Remove(e)
-		close(w.ready)
+// missed is a wait that came and found too few permits. With l.mu held.
+func (l *sharedLock) missed(w *lockWait) {
+	w.called = false
+	l.keep(w)
+}
+
+// keep has what is free kept for w from now on, if others passed it for
+// passFor. With l.mu held.
+func (l *sharedLock) keep(w *lockWait) {
+	if !w.kept && time.Since(w.since) >= passFor {
+		w.kept = true
+		l.kept++
 	}
 }
 
-func (h *lockHolder) isOver() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.over
+// remove takes a place out of the line, if it is there still: the end of the
+// holder's request may have taken it out. With l.mu held.
+func (l *sharedLock) remove(e *list.Element) {
+	w := e.Value.(*lockWait)
+	l.line.Remove(e)
+	if w.kept {
+		w.kept = false
+		l.kept--
+	}
+	if l.threads[w.id] == e {
+		delete(l.threads, w.id)
+	}
 }
 
-// try takes n permits if they are free and nobody waits for any.
+// unlockAndCall unlocks l.mu, and calls the waits at the front of the line
+// that what is free is enough for, each once until it comes. One that asks
+// for more than is free holds back those behind it, so that it is not passed
+// over for ever. The calls are made with l.mu unlocked: one can wake a
+// thread, which is a system call.
+func (l *sharedLock) unlockAndCall() {
+	if l.free == 0 || l.line.Len() == 0 {
+		l.mu.Unlock()
+		return
+	}
+	var room [4]*lockWait
+	call := room[:0]
+	for e, left := l.line.Front(), l.free; e != nil && left > 0; e = e.Next() {
+		w := e.Value.(*lockWait)
+		if w.n > left {
+			l.keep(w) // it is not called before there is enough, which others may take for ever
+			break
+		}
+		left -= w.n
+		if !w.called {
+			w.called = true
+			call = append(call, w)
+		}
+	}
+	l.mu.Unlock()
+	for _, w := range call {
+		w.wake()
+	}
+}
+
+// try takes n permits for somebody who has not waited, if they are free and
+// not kept for a wait.
 func (l *sharedLock) try(n int64, id uint64, h *lockHolder) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.free >= n && l.line.Len() == 0 && l.take(n, id, h)
+	return l.take(n, id, h, nil)
 }
 
-// acquire takes n permits, and waits in line for them until ctx ends.
-func (l *sharedLock) acquire(ctx context.Context, n int64, id uint64, h *lockHolder) int {
+// want takes n permits for the task of a thread that waited longest, or
+// gives the thread a place in the line: it is called when there are some
+// (eventLock), and asks again.
+func (l *sharedLock) want(n, ref int64, id uint64, h *lockHolder) bool {
 	l.mu.Lock()
-	if l.free >= n && l.line.Len() == 0 {
-		took := l.take(n, id, h)
-		l.mu.Unlock()
-		if !took {
-			return lockGone
+	e := l.threads[id]
+	if l.take(n, id, h, e) {
+		if e != nil {
+			l.remove(e)
 		}
-		return lockTaken
+		l.unlockAndCall() // what is left may be enough for the next
+		return true
 	}
-	w := &lockWait{n: n, id: id, holder: h, ready: make(chan struct{})}
-	e := l.line.PushBack(w)
+	if e != nil {
+		w := e.Value.(*lockWait)
+		w.n = n
+		l.missed(w)
+	} else if l.note(h) {
+		l.threads[id] = l.line.PushBack(&lockWait{n: n, id: id, holder: h, ref: ref, since: time.Now()})
+	}
 	l.mu.Unlock()
-	select {
-	case <-w.ready:
-	case <-ctx.Done():
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	select {
-	case <-w.ready:
-	default:
-		l.line.Remove(e)
-		l.grant() // those behind a wait that is over may fit now
-		return lockEnded
-	}
-	switch {
-	case !w.granted:
-		return lockGone
-	case ctx.Err() != nil:
-		// Granted as its context ended: its fiber is told of the end, so
-		// nobody would release them. Unless its request ended meanwhile,
-		// which released them.
-		if n = min(n, l.held[id]); n > 0 {
-			l.giveBack(n, id, h)
-		}
-		return lockEnded
-	}
-	return lockTaken
+	return false
 }
 
-// giveBack frees n of the permits that the holder has. With l.mu held.
-func (l *sharedLock) giveBack(n int64, id uint64, h *lockHolder) {
-	if l.held[id] -= n; l.held[id] <= 0 {
-		delete(l.held, id)
-		h.mu.Lock()
-		delete(h.of, l)
-		h.mu.Unlock()
+// leave gives up the thread's place: none of its tasks waits any more.
+func (l *sharedLock) leave(id uint64) {
+	l.mu.Lock()
+	if e := l.threads[id]; e != nil {
+		l.remove(e)
 	}
-	l.free += n
-	l.grant()
+	l.unlockAndCall() // those behind it may fit now
+}
+
+// acquire takes n permits for a thread that waits for Go, and waits in line
+// for them until ctx ends.
+func (l *sharedLock) acquire(ctx context.Context, n int64, id uint64, h *lockHolder) int {
+	w := &lockWait{n: n, id: id, holder: h, ready: make(chan struct{}, 1)}
+	var e *list.Element
+	for {
+		l.mu.Lock()
+		how := lockTaken
+		if ctx.Err() != nil {
+			how = lockEnded
+		} else if !l.note(h) {
+			how = lockGone
+		} else if !l.take(n, id, h, e) {
+			if e == nil {
+				w.since = time.Now()
+				e = l.line.PushBack(w)
+			} else {
+				l.missed(w)
+			}
+			l.mu.Unlock()
+			select {
+			case <-w.ready:
+			case <-ctx.Done():
+			}
+			continue
+		}
+		if e != nil {
+			l.remove(e)
+		}
+		l.unlockAndCall()
+		return how
+	}
 }
 
 // release frees up to n of the holder's permits: how many. With exact, all
 // n or none.
-func (l *sharedLock) release(n int64, id uint64, h *lockHolder, exact bool) int64 {
+func (l *sharedLock) release(n int64, id uint64, exact bool) int64 {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.unlockAndCall()
 	has := l.held[id]
 	if has < n {
 		if exact {
@@ -242,18 +364,19 @@ func (l *sharedLock) release(n int64, id uint64, h *lockHolder, exact bool) int6
 		}
 		n = has
 	}
-	if n > 0 {
-		l.giveBack(n, id, h)
+	if l.held[id] -= n; l.held[id] <= 0 {
+		delete(l.held, id)
 	}
+	l.free += n
 	return n
 }
 
 // lockStep is one step on a lock for the PHP thread that calls it: what
 // it answers, and false for a lock, a holder or a step that is not there.
-func lockStep(what, kind, id int, n int64, holder uint64) (int64, bool) {
+func lockStep(tid, what, kind, id int, n int64, holder uint64) (int64, bool) {
 	switch what {
 	case lockNewHolder:
-		return int64(newLockHolder()), true
+		return int64(newLockHolder(engine.own(C.int(tid)))), true
 	case lockEndHolder:
 		lockHolderEnd(holder)
 		return 0, true
@@ -270,20 +393,29 @@ func lockStep(what, kind, id int, n int64, holder uint64) (int64, bool) {
 		defer l.mu.Unlock()
 		return l.free, true
 	}
+	if what == lockLeave {
+		l.leave(holder)
+		return 0, true
+	}
 	h := lockHolderOf(holder)
 	if h == nil || n < 1 || n > l.permits {
 		return 0, false
 	}
 	switch what {
+	case lockWant:
+		if l.want(n, lockRef(kind, id), holder, h) {
+			return 1, true
+		}
+		return 0, true
 	case lockTry:
 		if l.try(n, holder, h) {
 			return 1, true
 		}
 		return 0, true
 	case lockRelease:
-		return l.release(n, holder, h, true), true
+		return l.release(n, holder, true), true
 	case lockReleaseUpTo:
-		return l.release(n, holder, h, false), true
+		return l.release(n, holder, false), true
 	}
 	return 0, false
 }
@@ -292,8 +424,8 @@ func lockStep(what, kind, id int, n int64, holder uint64) (int64, bool) {
 // way: a lock that is free costs the call into Go and little else.
 //
 //export goLock
-func goLock(what, kind, id C.int, n C.int64_t, holder C.uint64_t, out *C.int64_t) C.int {
-	answer, ok := lockStep(int(what), int(kind), int(id), int64(n), uint64(holder))
+func goLock(tid, what, kind, id C.int, n C.int64_t, holder C.uint64_t, out *C.int64_t) C.int {
+	answer, ok := lockStep(int(tid), int(what), int(kind), int(id), int64(n), uint64(holder))
 	if !ok {
 		return 0
 	}

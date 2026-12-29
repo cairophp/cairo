@@ -92,8 +92,10 @@ void cairo_loop_resumes(void);
 
 // What a thread finds in its inbox: an event from Go, which begins a call (a
 // request) or does not, or what another PHP thread queued there, an offload
-// job or the result of one (offload.h).
-enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3 };
+// job or the result of one (offload.h). CAIRO_EVENT_LOCK is Go calling the
+// thread for a shared lock that tasks of it wait for (sync_semaphore.h),
+// which the loop sees to itself: PHP gets no event of it.
+enum { CAIRO_EVENT = 0, CAIRO_EVENT_CALL = 1, CAIRO_EVENT_JOB = 2, CAIRO_EVENT_DONE = 3, CAIRO_EVENT_LOCK = 4 };
 
 // Queues an event (internal/wire's format, n bytes, copied) for thread tid
 // and wakes the thread when it sleeps. id is the call that the event begins,

@@ -86,14 +86,15 @@ change the PHP API; patch versions do not.
   three permits once for all threads; and `Once::named('settings')` runs
   its function once for the server, the tasks of every thread waiting for
   it meanwhile. They have the methods of a thread's own. A wait is its
-  fiber's alone and ends with its context, those that wait are served in
-  the order they came, across threads, and a lock is never left taken:
+  fiber's alone and ends with its context, the waits of one thread are
+  served in the order they came, a thread that waits is passed by others
+  for about a millisecond at most, and a lock is never left taken:
   `with()` and the end of a task give it back as they do for a thread's
   own, and a request that a fatal error ended has what it held released
   for every thread. A named lock is released on the thread that took it.
   A pair of lock and unlock costs about 0.3 µs, where a thread's own
-  costs 0.03, and a lock that another task holds costs what a call into
-  Go costs. `examples/shared` has each.
+  costs 0.03, and threads that want one lock all the time pass it on
+  without waiting for each other to wake up. `examples/shared` has each.
 
 - **`Once::value()`: a value that is computed once.**
   `$once->value(fn () => loadSettings())` calls the function the first

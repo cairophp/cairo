@@ -1357,8 +1357,10 @@ namespace Cairo\Sync {
          * unlocks it: any task of that thread may, and an unlock on
          * another thread throws \LogicException. What a request still
          * holds when it is over, by a fatal error too, is unlocked for
-         * it. And a wait for it is not ended by the failure of a task of
-         * its request (Context\TaskFailed): give such a wait a timeout.
+         * it. And the order is strict among the waits of one thread only:
+         * a lock that is unlocked is free for whoever comes first, until
+         * a thread has waited for about a millisecond, which is then the
+         * next to have it.
          *
          * A server has at most 1,024 named mutexes unless
          * App::sharedLimits() names another number (\OverflowException),

@@ -17,7 +17,7 @@ func testLock(t *testing.T, permits int64) *sharedLock {
 
 func holder(t *testing.T) (uint64, *lockHolder) {
 	t.Helper()
-	id := newLockHolder()
+	id := newLockHolder(nil)
 	t.Cleanup(func() { lockHolderEnd(id) })
 	return id, lockHolderOf(id)
 }
@@ -49,7 +49,7 @@ func TestSharedLockNeverGivesMoreThanItHas(t *testing.T) {
 						most.Store(now)
 					}
 					out.Add(-n)
-					if got := l.release(n, id, h, true); got != n {
+					if got := l.release(n, id, true); got != n {
 						t.Errorf("release(%d) freed %d", n, got)
 					}
 				}
@@ -65,8 +65,8 @@ func TestSharedLockNeverGivesMoreThanItHas(t *testing.T) {
 	}
 }
 
-// The waits are served in the order they came, and a wait for many holds
-// back those behind it.
+// The waits in line are called in the order they came, and a wait for many
+// holds back those behind it.
 func TestSharedLockServesInOrder(t *testing.T) {
 	l := testLock(t, 2)
 	first, h := holder(t)
@@ -79,7 +79,7 @@ func TestSharedLockServesInOrder(t *testing.T) {
 		go func() {
 			if l.acquire(context.Background(), n, id, wh) == lockTaken {
 				served <- i
-				l.release(n, id, wh, true)
+				l.release(n, id, true)
 			}
 		}()
 		waitForLine(t, l, i+1)
@@ -87,13 +87,13 @@ func TestSharedLockServesInOrder(t *testing.T) {
 	if l.try(1, first, h) {
 		t.Error("try took a permit past those that wait")
 	}
-	l.release(1, first, h, true) // one free: the wait for two is first and holds the others back
+	l.release(1, first, true) // one free: the wait for two is first and holds the others back
 	select {
 	case i := <-served:
 		t.Fatalf("wait %d was served with one permit free and a wait for two before it", i)
 	case <-time.After(20 * time.Millisecond):
 	}
-	l.release(1, first, h, true)
+	l.release(1, first, true)
 	if got := <-served; got != 0 {
 		t.Errorf("wait %d was served first, want 0", got)
 	}
@@ -118,15 +118,15 @@ func waitForLine(t *testing.T, l *sharedLock, want int) {
 func TestSharedLockIsReleasedByItsHolder(t *testing.T) {
 	l := testLock(t, 2)
 	a, ha := holder(t)
-	b, hb := holder(t)
+	b, _ := holder(t)
 	l.try(1, a, ha)
-	if got := l.release(1, b, hb, true); got != 0 {
+	if got := l.release(1, b, true); got != 0 {
 		t.Errorf("another holder released %d permits", got)
 	}
-	if got := l.release(2, a, ha, true); got != 0 {
+	if got := l.release(2, a, true); got != 0 {
 		t.Errorf("a holder of one released %d for two", got)
 	}
-	if got := l.release(2, a, ha, false); got != 1 {
+	if got := l.release(2, a, false); got != 1 {
 		t.Errorf("release of up to two freed %d, want 1", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestSharedLockIsReleasedByItsHolder(t *testing.T) {
 func TestSharedLockOfARequestThatEnded(t *testing.T) {
 	l := testLock(t, 1)
 	other := testLock(t, 1)
-	gone := newLockHolder()
+	gone := newLockHolder(nil)
 	hg := lockHolderOf(gone)
 	next, hn := holder(t)
 	l.try(1, gone, hg)
@@ -148,7 +148,7 @@ func TestSharedLockOfARequestThatEnded(t *testing.T) {
 	if !l.try(1, next, hn) {
 		t.Error("the permit of a request that ended was not released")
 	}
-	other.release(1, next, hn, true)
+	other.release(1, next, true)
 	if got := <-waited; got != lockGone {
 		t.Errorf("the wait of a request that ended ended as %d, want gone", got)
 	}
@@ -158,7 +158,7 @@ func TestSharedLockOfARequestThatEnded(t *testing.T) {
 	if l.try(1, gone, hg) || other.acquire(context.Background(), 1, gone, hg) != lockGone {
 		t.Error("a request that ended took a permit")
 	}
-	if _, ok := lockStep(lockTry, lockMutex, 0, 1, gone); ok {
+	if _, ok := lockStep(0, lockTry, lockMutex, 0, 1, gone); ok {
 		t.Error("a step was made for a holder that is gone")
 	}
 }
@@ -174,6 +174,14 @@ func TestSharedLockWaitEndsWithItsContext(t *testing.T) {
 	ended := make(chan int, 1)
 	go func() { ended <- l.acquire(ctx, 2, b, hb) }()
 	waitForLine(t, l, 1)
+	time.Sleep(2 * passFor)
+	if !l.try(1, c, hc) {
+		t.Fatal("a free permit was kept for a wait that nobody passed yet")
+	}
+	l.release(1, c, true) // the wait was passed for long enough
+	if l.try(1, c, hc) {
+		t.Error("a wait for two was passed again after passFor")
+	}
 	behind := make(chan int, 1)
 	go func() { behind <- l.acquire(context.Background(), 1, c, hc) }()
 	waitForLine(t, l, 2)
@@ -183,6 +191,113 @@ func TestSharedLockWaitEndsWithItsContext(t *testing.T) {
 	}
 	if got := <-behind; got != lockTaken {
 		t.Errorf("the wait behind it ended as %d, want taken", got)
+	}
+}
+
+// A thread has one place in the line however often it asks, and gives it up
+// when it leaves or gets its permits.
+func TestSharedLockHasOnePlaceForAThread(t *testing.T) {
+	l := testLock(t, 1)
+	a, ha := holder(t)
+	b, hb := holder(t)
+	l.try(1, a, ha)
+	for range 3 {
+		if l.want(1, 0, b, hb) {
+			t.Fatal("a lock that is taken was given")
+		}
+	}
+	waitForLine(t, l, 1)
+	l.leave(b)
+	waitForLine(t, l, 0)
+	l.want(1, 0, b, hb)
+	l.release(1, a, true)
+	if !l.want(1, 0, b, hb) || l.line.Len() != 0 || len(l.threads) != 0 {
+		t.Errorf("a thread that came for a free lock has it: %v, %d in line", l.held[b] == 1, l.line.Len())
+	}
+}
+
+// A release leaves the lock to whoever comes first, for passFor: from then
+// on it is kept for the thread that came and found it taken.
+func TestSharedLockIsPassedForABoundedTime(t *testing.T) {
+	l := testLock(t, 1)
+	a, ha := holder(t)
+	b, hb := holder(t)
+	l.try(1, a, ha)
+	l.want(1, 0, b, hb)
+	l.release(1, a, true)
+	if !l.try(1, a, ha) {
+		t.Fatal("a free lock waited for a thread that is still on its way")
+	}
+	time.Sleep(2 * passFor)
+	if l.want(1, 0, b, hb) {
+		t.Fatal("a lock that is taken was given")
+	}
+	l.release(1, a, true)
+	if l.try(1, a, ha) || l.want(1, 0, a, ha) {
+		t.Error("a thread was passed after passFor")
+	}
+	if !l.want(1, 0, b, hb) {
+		t.Error("the lock was not kept for the thread that waited")
+	}
+	l.release(1, b, true)
+	if !l.want(1, 0, a, ha) || l.kept != 0 || l.line.Len() != 0 {
+		t.Errorf("after both had it %d places are kept and %d wait", l.kept, l.line.Len())
+	}
+}
+
+// A wait that is kept its permits and whose request ends leaves the line
+// once: the next one that is passed is kept them as well.
+func TestSharedLockForgetsAPlaceOnce(t *testing.T) {
+	for range 50 {
+		l := testLock(t, 1)
+		a, ha := holder(t)
+		gone := newLockHolder(nil)
+		hg := lockHolderOf(gone)
+		l.try(1, a, ha)
+		ctx, cancel := context.WithCancel(context.Background())
+		ended := make(chan int, 1)
+		go func() { ended <- l.acquire(ctx, 1, gone, hg) }()
+		waitForLine(t, l, 1)
+		l.mu.Lock()
+		w := l.line.Front().Value.(*lockWait)
+		w.since = w.since.Add(-2 * passFor)
+		l.keep(w)
+		l.mu.Unlock()
+		cancel()
+		lockHolderEnd(gone)
+		if got := <-ended; got == lockTaken {
+			t.Fatal("a wait that is over took the lock")
+		}
+		if l.kept != 0 || l.line.Len() != 0 {
+			t.Fatalf("%d places are kept and %d wait after the only one left", l.kept, l.line.Len())
+		}
+	}
+}
+
+// A holder that gives its permits back while it still waits for more has its
+// place taken out of the line when its request ends.
+func TestSharedLockWaitOfAHolderThatGaveBack(t *testing.T) {
+	l := testLock(t, 2)
+	a, ha := holder(t)
+	gone := newLockHolder(nil)
+	hg := lockHolderOf(gone)
+	l.try(1, a, ha)
+	l.try(1, gone, hg)
+	ended := make(chan int, 1)
+	go func() { ended <- l.acquire(context.Background(), 2, gone, hg) }()
+	waitForLine(t, l, 1)
+	l.release(1, gone, true)
+	lockHolderEnd(gone)
+	select {
+	case got := <-ended:
+		if got != lockGone {
+			t.Errorf("the wait ended as %d, want gone", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait of a request that is over goes on")
+	}
+	if l.line.Len() != 0 {
+		t.Errorf("%d wait after the only one left", l.line.Len())
 	}
 }
 

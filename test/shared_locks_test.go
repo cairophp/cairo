@@ -167,6 +167,48 @@ func TestAWaitForASharedLockSuspendsItsFiber(t *testing.T) {
 	left.allFree(t, "50 waits that gave up")
 }
 
+// 60 requests on two threads that take the lock 100 times each lose nothing
+// of what they add under it: whoever has the lock has it alone, whether it
+// waited for it or was faster than those that did.
+func TestASharedLockThatTwoThreadsWantAllTheTime(t *testing.T) {
+	for _, mode := range sharedModes {
+		t.Run(mode, func(t *testing.T) {
+			s := leftServer(t, mode)
+			threads := map[string]bool{}
+			for _, body := range s.each(t, numbered("/add?i=", 60)) {
+				threads[body] = true
+			}
+			if body := mustFetch(t, s, "/sum"); body != "6000" {
+				t.Errorf("60 requests that add 100 made %s", body)
+			}
+			if len(threads) < 2 {
+				t.Fatalf("%d thread served the requests: the test showed nothing of two threads", len(threads))
+			}
+			s.allFree(t, "60 requests")
+		})
+	}
+}
+
+// A task that fails ends its request's wait for a named lock, as it ends one
+// for a lock of the thread's own.
+func TestAFailedTaskEndsTheWaitForASharedLock(t *testing.T) {
+	s := leftServer(t, "fibers")
+	held := make(chan string, 1)
+	go func() {
+		body, _ := s.fetch("/hold?s=1")
+		held <- body
+	}()
+	time.Sleep(200 * time.Millisecond)
+	start := time.Now()
+	if body := mustFetch(t, s, "/failed"); body != "a task that failed" || time.Since(start) > 500*time.Millisecond {
+		t.Errorf("the request whose task failed answered %q after %v", body, time.Since(start))
+	}
+	if body := <-held; body != "held" {
+		t.Errorf("the request that held the lock: %q", body)
+	}
+	s.allFree(t, "a failed task")
+}
+
 // A named lock that is left taken is released for every thread: by a task
 // that ends, by a request that ends, by a fatal error, which ends the PHP
 // request with no code of the app run, and by a job of an offload thread.

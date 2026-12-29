@@ -167,11 +167,11 @@ func TestConfigRefuses(t *testing.T) {
 // its tasks have it.
 func TestConfigOfTheProgramsOwnThread(t *testing.T) {
 	// ticks is how often a task that sleeps 1 ms at a time gets the thread
-	// while another computes for 60 ms.
+	// while another computes for 100 ms, in code that can give way anywhere.
 	const ticks = `
 		$n = 0; $done = false;
 		go(function () use (&$n, &$done) { while (!$done) { sleep(0.001); $n++; } });
-		go(function () use (&$done) { for ($end = hrtime(true) + 60e6; hrtime(true) < $end;) { md5('a'); } $done = true; });
+		go(function () use (&$done) { for ($end = hrtime(true) + 100e6; hrtime(true) < $end;) { for ($i = 0; $i < 1000; $i++) { } } $done = true; });
 		sleep(0.001);
 		while (!$done) { sleep(0.005); }
 		echo $n > 3 ? 'gives way' : "keeps the thread";`

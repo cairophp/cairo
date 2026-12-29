@@ -853,6 +853,12 @@ static int cairo_deactivate(void)
 	return SUCCESS;
 }
 
+// A program's header() is accepted and does nothing, as a script's.
+static int cairo_header_handler(sapi_header_struct *header, sapi_header_op_enum op, sapi_headers_struct *headers)
+{
+	return cairo_main_runs() ? 0 : SAPI_HEADER_ADD;
+}
+
 static int cairo_send_headers(sapi_headers_struct *headers)
 {
 	const cairo_cserver *cs = cairo_cserving();
@@ -996,7 +1002,7 @@ static sapi_module_struct cairo_sapi_module = {
 
 	php_error,                    /* error handler */
 
-	NULL,                         /* header handler */
+	cairo_header_handler,         /* header handler */
 	cairo_send_headers,           /* send headers handler */
 	cairo_send_header,            /* send header handler */
 
@@ -1065,8 +1071,12 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 		return -1;
 	}
 	cairo_signals_onstack();
-	SG(headers_sent) = 1;
-	SG(request_info).no_headers = 1;
+	if (argc == 0) {
+		SG(headers_sent) = 1;
+		SG(request_info).no_headers = 1;
+	} else {
+		sapi_header_op(SAPI_HEADER_DELETE_ALL, NULL);   // X-Powered-By: a program has none, as a script
+	}
 	php_register_variable("PHP_SELF", "-", NULL);
 
 	cairo_tid = -1;

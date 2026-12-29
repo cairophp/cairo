@@ -127,6 +127,11 @@ namespace Cairo {
         {
         }
 
+        /** @internal What timeSlice() set, in seconds. */
+        public function slice(): float
+        {
+        }
+
         /**
          * The limits of what the PHP threads share by a name
          * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's

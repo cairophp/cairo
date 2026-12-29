@@ -22,6 +22,10 @@ bool cairo_command_line(void);
 // This thread is the program's.
 bool cairo_main_runs(void);
 
+// The program's file begins in the fiber that runs, or it has ended, however
+// it did.
+void cairo_main_file(bool begins);
+
 // The runtime file has ended on this thread. Where the program's thread also
 // answers the requests, those in flight are answered now.
 void cairo_main_ended(void);

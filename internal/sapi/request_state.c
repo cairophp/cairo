@@ -52,7 +52,7 @@ static void forget_handler(void)
 static ZEND_NAMED_FUNCTION(set_save_handler)
 {
 	set_handler_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-	if (applying || shared || EG(exception) != NULL || Z_TYPE_P(return_value) != IS_TRUE) {
+	if (applying || (shared && !cairo_program_runs()) || EG(exception) != NULL || Z_TYPE_P(return_value) != IS_TRUE) {
 		return;
 	}
 	forget_handler();
@@ -61,14 +61,33 @@ static ZEND_NAMED_FUNCTION(set_save_handler)
 	}
 }
 
-// session_start(). PHP has one session for a thread, with one $_SESSION.
+// session_start(). PHP has one session for a thread, with one $_SESSION. On
+// a program's thread that is the program's, as a script has one.
 static ZEND_NAMED_FUNCTION(session_start_alone)
 {
-	if (shared) {
+	if (shared && !cairo_program_runs()) {
 		zend_throw_error(NULL, "session_start(): PHP has one session for a thread, which the requests that a thread runs side by side would share. Serve the app with concurrency('isolated') to use PHP's sessions");
 		RETURN_THROWS();
 	}
 	session_start_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+// cairo_session_handler(): ?array
+// What session_set_save_handler() was given last, for a program's request
+// threads; null when it was not called.
+static PHP_FUNCTION(cairo_session_handler)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	uint32_t argc = handler_argc();
+	if (argc == 0) {
+		return;
+	}
+	array_init(return_value);
+	for (uint32_t i = 0; i < argc; i++) {
+		OWN_VAL(arg);
+		val_share(&arg, &handler[i]);
+		arr_push(return_value, &arg);
+	}
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_state_none, 0, 0, 0)
@@ -187,6 +206,7 @@ static const zend_function_entry state_functions[] = {
 	PHP_FE(cairo_session_refuse, arginfo_cairo_state_none)
 	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_handler, arginfo_cairo_state_none)
 	PHP_FE(cairo_random_forget, arginfo_cairo_state_none)
 	PHP_FE(cairo_locale_reset, arginfo_cairo_locale_reset)
 	PHP_FE_END
@@ -195,10 +215,11 @@ static const zend_function_entry state_functions[] = {
 // max_execution_time, which set_time_limit() sets too. PHP's timer ends the
 // PHP request with a fatal error. Where that request is the thread's, the
 // timer would go off in whatever request the thread serves by then, and end
-// the thread with all it holds. No limit (0) is what the thread has.
+// the thread with all it holds. No limit (0) is what the thread has. A
+// program's limit is the program's, as a script's is.
 static ZEND_INI_MH(time_limit)
 {
-	if (stage == ZEND_INI_STAGE_RUNTIME && cairo_thread_id() >= 0 && !cairo_request_is_php()
+	if (stage == ZEND_INI_STAGE_RUNTIME && cairo_thread_id() >= 0 && !cairo_request_is_php() && !cairo_program_runs()
 		&& ZEND_STRTOL(ZSTR_VAL(new_value), NULL, 10) != 0) {
 		return FAILURE;
 	}

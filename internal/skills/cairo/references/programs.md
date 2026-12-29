@@ -58,8 +58,13 @@ echo "stopped\n";                               // runs once, on the way out
 
 `cairo run job.php --its --options`: `$argv`, `STDIN` and the exit status are
 as under `php`, `PHP_SAPI` is `cli`, and `go()`, `WaitGroup`, channels and
-`offload()` work. Options of `cairo run` (`-d`, `--threads`) stand **before**
-the file.
+`offload()` work. A task that computes gives way to the others every 5 ms.
+Options of `cairo run` (`-d`, `--threads`) stand **before** the file. Errors
+are written to standard error.
+
+`session_start()` and `set_time_limit()` work in the program's own code. In
+a request's handler they need `app: mode: isolated` (sessions) or `classic`
+(both) in `cairo.yml`, as with `Cairo\App`.
 
 ## How it ends
 

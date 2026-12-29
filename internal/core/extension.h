@@ -234,6 +234,9 @@ int cairo_reserved_pointer(void);
 bool cairo_request_is_php(void);
 // This is PHP's command line (`cairo php`), and not a server or a program.
 bool cairo_command_line(void);
+// The code that runs is a program's (`cairo run`): its file, a task of it or
+// what runs as it ends, and no request that its thread answers beside it.
+bool cairo_program_runs(void);
 // Either of a script or a program (`cairo run`), whose PHP goes by "cli".
 bool cairo_terminal(void);
 

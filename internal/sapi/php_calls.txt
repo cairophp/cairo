@@ -3,7 +3,7 @@ array_column	Cairo\Internal\MainCode
 array_diff	Cairo\Internal\MainCode, php/net.php
 array_diff_key	Cairo\Internal\MainState, Cairo\Internal\NonBlocking
 array_fill_keys	Cairo\Internal\Runtime, Cairo\Internal\Waits
-array_filter	Cairo\App, Cairo\Internal\MainCode, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
+array_filter	Cairo\App, Cairo\Internal\Main, Cairo\Internal\MainCode, Cairo\Internal\MainState, Cairo\Internal\Runtime, Cairo\Internal\Superglobals
 array_intersect_key	Cairo\Internal\MainState
 array_is_list	Cairo\Internal\Leaks
 array_key_exists	Cairo\Context, Cairo\Internal\GrpcAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\MainState, Cairo\Internal\Scheduler
@@ -20,7 +20,7 @@ array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks, Cairo\Internal\MainCode
 array_unique	internal/core/php/runtime.php
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
-array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\MainCode
+array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\Main, Cairo\Internal\MainCode
 array_walk_recursive	Cairo\Internal\Form
 base64_decode	Cairo\Internal\Superglobals
 basename	Cairo\Http\Server, Cairo\Internal\MainCode, Cairo\Internal\Plain
@@ -98,6 +98,7 @@ cairo_run_script	Cairo\Internal\Scripts
 cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_session_begin	Cairo\Internal\HttpOutput
+cairo_session_handler	php/request_state.php
 cairo_session_refuse	php/request_state.php
 cairo_shared	Cairo\Sync\Map, Cairo\Sync\Once, internal/core/php/shared.php
 cairo_signals_raise	Cairo\Internal\Signals
@@ -201,6 +202,7 @@ preg_match	Cairo\App, Cairo\AppLimits, Cairo\Native
 reset	Cairo\Internal\GrpcServices
 restore_error_handler	Cairo\Internal\MainCode
 serialize	Cairo\Internal\MainCode, Cairo\Internal\MainValues, Cairo\Internal\OffloadWorker, Cairo\Internal\Shared, Cairo\Sync\Map, internal/core/php/offload.php
+session_set_save_handler	php/request_state.php
 set_error_handler	Cairo\Internal\MainCode, Cairo\Internal\MainState
 spl_autoload_functions	Cairo\Internal\MainState
 spl_autoload_register	Cairo\Internal\MainCode, Cairo\Internal\MainState, internal/core/php/loader.php, php/plain_request.php

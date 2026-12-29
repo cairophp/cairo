@@ -288,11 +288,13 @@ PHP_FUNCTION(cairo_main_script)
 	zend_execute_data *caller = EG(current_execute_data);
 	EG(current_execute_data) = NULL;
 	bool fatal = false;
+	cairo_main_file(true);
 	zend_try {
 		zend_execute(&mem_at(op, 0), return_value);
 	} zend_catch {
 		fatal = true;
 	} zend_end_try();
+	cairo_main_file(false);
 	EG(current_execute_data) = caller;
 	if (fatal) {
 		cli_globals_home();

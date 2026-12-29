@@ -28,7 +28,7 @@ namespace Cairo\Internal {
         public static string $version = '';
         /** @var ?\WeakMap<object, array{array{class-string, string}, list<mixed>}> a thing that all threads share by its name => what returns it on another thread */
         public static ?\WeakMap $named = null;
-        /** @var array<string, array{\Closure(): mixed, \Closure(mixed): void}> what an extension keeps for a whole thread: what reads it here, and what sets it on another thread */
+        /** @var array<string, array{\Closure(App): mixed, \Closure(mixed): void}> what an extension keeps for a whole thread: what reads it here, and what sets it on another thread */
         public static array $also = [];
         /** The program's file runs in it. */
         private static ?\Fiber $file = null;
@@ -63,14 +63,19 @@ namespace Cairo\Internal {
                 }
             }
             self::$app = new App();
-            // The program's own thread runs its tasks side by side, whatever
-            // mode the requests have on theirs.
+            // The program's own thread has what cairo.yml sets too, and runs
+            // the tasks side by side whatever mode the requests have.
+            if (Runtime::$config !== null) {
+                Runtime::$config['app'] = array_values(array_filter(Runtime::$config['app'], static fn (array $call): bool => $call[0] !== 'concurrency'));
+            }
+            $app = $info['alone'] ? self::$app : new App();
             Runtime::$config = null;
-            $scheduler = new Scheduler($info['alone'] ? self::$app : new App());
+            self::$id = \cairo_main_begin();
+            $scheduler = new Scheduler($app);
             self::$began = new Channel();
             self::$version = MainCode::version($info['server']);
             $_SERVER['PHP_SELF'] = $_SERVER['SCRIPT_NAME'] = $_SERVER['SCRIPT_FILENAME'] = $_SERVER['PATH_TRANSLATED'] = $_SERVER['argv'][0];
-            $scheduler->main(self::$id = \cairo_main_begin(), static function () use ($info): void {
+            $scheduler->main(self::$id, static function () use ($info): void {
                 self::$file = \Fiber::getCurrent();
                 try {
                     program($info['server']);
@@ -225,10 +230,10 @@ namespace Cairo\Internal {
 
         /**
          * What an extension keeps for a whole thread and a program sets for
-         * its handlers too: $give reads it on the program's thread, as data,
-         * and $take sets it on another.
+         * its handlers too: $give reads it on the program's thread, for the
+         * servers of an App, and $take sets it on another.
          *
-         * @param \Closure(): mixed $give
+         * @param \Closure(App): mixed $give
          * @param \Closure(mixed): void $take
          */
         public static function also(string $name, \Closure $give, \Closure $take): void

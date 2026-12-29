@@ -43,7 +43,7 @@ namespace Cairo\Internal {
                 'env' => $s->put($_ENV, '$_ENV'),
                 'loaders' => $s->loaders(),
                 'errors' => $s->put(\cairo_error_handler(), 'the error handler'),
-                'more' => array_map(static fn (array $extension): mixed => $extension[0](), Main::$also),
+                'more' => $s->more(),
                 'time_zone' => date_default_timezone_get(),
                 'left' => $s->left,
             ];
@@ -86,7 +86,7 @@ namespace Cairo\Internal {
                 $GLOBALS[$name] = $objects->get($value);
             }
             foreach ($state['more'] as $name => $value) {
-                Main::$also[$name][1]($value);
+                Main::$also[$name][1]($objects->get($value));
             }
             if ($state['errors'] !== null) {
                 set_error_handler(...$objects->get($state['errors']));
@@ -100,6 +100,16 @@ namespace Cairo\Internal {
                 $this->left[] = $at . (\is_object($value) ? ' (' . $value::class . ')' : '');
             }
             return $packed;
+        }
+
+        /** @return array<string, mixed> what the extensions keep for a thread */
+        private function more(): array
+        {
+            $more = [];
+            foreach (Main::$also as $name => [$give]) {
+                $more[$name] = $this->put($give(Main::$app), $name);
+            }
+            return array_filter($more, static fn (mixed $packed): bool => $packed !== null);
         }
 
         /** @return array<string, mixed> */

@@ -28,7 +28,9 @@ static void put_text(zval *array, const char *key, size_t len, zend_string *text
 	arr_put_key(array, key, len, &v);
 }
 
-// The settings that the thread's code changed (ini_set()), by name.
+// The settings that the thread's code changed (ini_set()), by name. Not
+// session.save_handler where it is "user": that stands for a handler which
+// session_set_save_handler() was given, and PHP takes it from nobody else.
 static void changed_settings(zval *settings)
 {
 	array_init(settings);
@@ -37,7 +39,9 @@ static void changed_settings(zval *settings)
 	}
 	zend_ini_entry *ini;
 	EACH_PTR(EG(modified_ini_directives), ini) {
-		if ((ini->modifiable & ZEND_INI_USER) != 0 && ini->value != NULL) {
+		bool handler = zend_string_equals_literal(ini->name, "session.save_handler") && ini->value != NULL
+			&& zend_string_equals_literal_ci(ini->value, "user");
+		if ((ini->modifiable & ZEND_INI_USER) != 0 && ini->value != NULL && !handler) {
 			put_text(settings, ZSTR_VAL(ini->name), ZSTR_LEN(ini->name), ini->value);
 		}
 	}

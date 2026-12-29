@@ -7,7 +7,10 @@
 #include <SAPI.h>
 
 #include "cairo.h"
+#include "extension.h"
 #include "fiber_local.h"
+#include "fiber_output.h"
+#include "loop.h"
 #include "maincode.h"
 #include "mainthread.h"
 #include "module.h"
@@ -49,10 +52,26 @@ bool cairo_command_line(void)
 }
 
 static __thread bool runs;
+static __thread int64_t program;                  // the request that the program is
+REQUEST_PTR(const zend_fiber_context *, file);    // the fiber of its file, until that has ended
 
 bool cairo_main_runs(void)
 {
 	return runs;
+}
+
+bool cairo_program_runs(void)
+{
+	int64_t request;
+	return runs && (cairo_running_task(&request) == 0 || request == program);
+}
+
+void cairo_main_file(bool begins)
+{
+	file = begins ? EG(current_fiber_context) : NULL;
+	if (!begins) {
+		cairo_fiber_output_to_thread();
+	}
 }
 
 // cairo_main_begin(): int
@@ -63,7 +82,9 @@ PHP_FUNCTION(cairo_main_begin)
 	long long id = 0;
 	int tid = goMainBegin(&id);
 	cairo_thread_adopt(tid);
+	cairo_loop_begins();
 	runs = true;
+	program = id;
 	cairo_local_program((zend_long)id);
 	RETURN_LONG((zend_long)id);
 }
@@ -93,6 +114,9 @@ void cairo_main_ended(void)
 		OWN_VAL(ret);
 		zend_call_known_function(finish, NULL, NULL, val_of(&ret), 0, NULL, NULL);
 	} zend_end_try();
+	if (file != NULL) {
+		cairo_fiber_output_from(file);   // Main::$file has the fiber until PHP's request ends
+	}
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_none, 0, 0, 0)

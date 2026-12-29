@@ -87,7 +87,7 @@ namespace Cairo\Internal {
                 \cairo_log('cairo: closing the session failed: ' . $e);
             }
         };
-        $end();   // a session that session.auto_start began with the thread is no visitor's
+        $end();   // a session that server.php opened is no visitor's
         $scheduler->afterRequest($end);
     });
 

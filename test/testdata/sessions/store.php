@@ -72,7 +72,9 @@ final class WaitingStore implements SessionHandlerInterface, SessionIdInterface,
 /** Counts the visits of a visitor, and works for ?work= milliseconds. The session is left open. */
 function visits(): void
 {
-    session_start();
+    if (!isset($_SESSION)) {   // session.auto_start began it
+        session_start();
+    }
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
     usleep(1000 * min(5000, (int) ($_GET['work'] ?? 0)));
     echo 'visit ', $_SESSION['visits'];

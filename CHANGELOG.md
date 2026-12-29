@@ -434,6 +434,16 @@ change the PHP API; patch versions do not.
   log, and the page goes out. What a request changes in `$_SESSION` after
   its answer (`Context::defer()`) needs a `session_start()` of its own.
 
+- **`session.auto_start` works in classic mode and for a folder.** With
+  it on, the answer of a script and of a classic handler had no session
+  cookie, so each request began a new session and a visitor lost the one
+  before; the session's `Cache-Control` was missing too. The cookie and the
+  headers go out now, and a classic handler has the session of the visitor
+  who asks (and the save handler that `server.php` set), as in isolated
+  mode. Cairo's own PHP threads no longer begin a session as they start,
+  which left one that nobody uses in the store for each of them. A program
+  of `cairo run` begins none by itself.
+
 - **One class can serve two gRPC services that both have streaming
   methods.** The interface that `cairo gen` wrote for each had a constant
   `STREAMING`, and PHP refuses a class that gets one constant from two

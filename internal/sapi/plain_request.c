@@ -89,6 +89,11 @@ static void deadline(void)
 	}
 }
 
+bool cairo_plain_serving(void)
+{
+	return serving;
+}
+
 static void begin(int64_t id, const char *event, size_t len)
 {
 	serving = true;
@@ -322,10 +327,12 @@ static void serve(void)
 	}
 	size_t n;
 	const char *file = str(script, "file", &n);
-	// As Cairo's classic answer has it: no header that PHP added at start
-	// (X-Powered-By), and the script's output in a buffer, so that header()
-	// works after echo.
-	sapi_header_op(SAPI_HEADER_DELETE_ALL, NULL);
+	// As Cairo's classic answer has it: not the header that PHP adds at
+	// start, and the script's output in a buffer, so that header() works
+	// after echo. The cookie of a session that session.auto_start began is
+	// among the headers too, and stays.
+	sapi_header_line powered = {.line = "X-Powered-By", .line_len = strlen("X-Powered-By")};
+	sapi_header_op(SAPI_HEADER_DELETE, &powered);
 	php_output_start_default();
 	char dir[MAXPATHLEN];
 	if (n < sizeof(dir)) {

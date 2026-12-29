@@ -305,7 +305,10 @@ func Start(opts Options) (_ *Engine, failed error) {
 	if err := <-e.bootDone; err != nil {
 		if ended := (*MainStatus)(nil); errors.As(err, &ended) {
 			close(e.shutdownCh)
-			<-e.stopped // its shutdown functions and destructors run
+			<-e.stopped // its shutdown functions and destructors run, which can end it with another status
+			if e.main != nil {
+				ended.Status = int(e.main.status.Load())
+			}
 		}
 		return nil, err
 	}
@@ -478,8 +481,11 @@ func (e *Engine) bootThread() {
 
 	<-e.shutdownCh
 	e.threadsWG.Wait()
-	e.outbox.Close()    // ends collect: no thread is left to send
-	C.cairo_boot_stop() // cairo_shutdown() on the boot thread, which then ends
+	e.outbox.Close()              // ends collect: no thread is left to send
+	status := C.cairo_boot_stop() // cairo_shutdown() on the boot thread, which then ends
+	if e.main != nil {
+		e.main.status.Store(int32(status))
+	}
 	os.RemoveAll(filepath.Dir(e.runtimeFile))
 	close(e.stopped)
 }

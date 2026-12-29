@@ -34,6 +34,8 @@ namespace Cairo\Internal {
         public static bool $program = false;
         /** A thread that answers a program's requests runs Composer's files: what they set, the program has set. */
         public static bool $copies = false;
+        /** The mode of the program's servers, on a thread that copies them. */
+        public static string $copiedMode = 'fibers';
         /** @var array<string, list<\Closure(App): void>> what onSetting() was given, by the setting */
         private static array $settles = [];
         /** @var list<\Closure(Scheduler): void> what onAlone() was given */
@@ -174,6 +176,17 @@ namespace Cairo\Internal {
         {
             $app = self::settings('Cairo\Config::configured()');
             return $app === null || isset(self::$first[$setting]) || $app->configured($setting);
+        }
+
+        public static function mode(): string
+        {
+            $app = self::settings('Cairo\Config::mode()');
+            return $app === null ? self::$copiedMode : self::modeOf($app);
+        }
+
+        public static function modeOf(App $app): string
+        {
+            return $app->classic() ? 'classic' : ($app->isolated() ? 'isolated' : 'fibers');
         }
 
         /** The program has set $setting: its own thread takes it, whether a server follows or not. */

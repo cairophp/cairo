@@ -240,7 +240,13 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 	o.get(t, o.ops, "/healthz", nil)
 
+	// An answer leaves before its thread is back asleep: the numbers of an
+	// idle server are read once it is one.
 	code, metrics := o.get(t, o.ops, "/metrics", nil)
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(metrics, "cairo_php_threads_busy 0") && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		code, metrics = o.get(t, o.ops, "/metrics", nil)
+	}
 	if code != 200 {
 		t.Fatalf("GET /metrics: %d", code)
 	}

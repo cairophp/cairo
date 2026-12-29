@@ -42,6 +42,33 @@ func TestRunFlushesOpenBuffers(t *testing.T) {
 	}
 }
 
+// A shutdown function that calls exit() decides the status, as under PHP: the
+// error handlers of the frameworks end a script that failed so.
+func TestRunStatusOfAShutdownFunction(t *testing.T) {
+	serves := `$s = new Cairo\Http\Server('127.0.0.1:0');
+		Cairo\go(function () use ($s) { Cairo\sleep(0.05); $s->shutdown(); });
+		$s->serve();`
+	for _, c := range []struct {
+		name, script string
+		status       int
+	}{
+		{"exit", `register_shutdown_function(fn () => exit(7));`, 7},
+		{"another than the script's", `register_shutdown_function(fn () => exit(7)); exit(3);`, 7},
+		{"none", `register_shutdown_function(fn () => exit(0)); exit(3);`, 0},
+		{"a function in a function", `set_exception_handler(function () {
+			register_shutdown_function(fn () => register_shutdown_function(fn () => exit(255)));
+		}); throw new Exception('x');`, 255},
+		{"after a server", `register_shutdown_function(fn () => exit(7));` + serves, 7},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if out, logs, status := runScript(t, c.script); out != "" || status != c.status {
+				t.Fatalf("exit status %d and %q, want %d\n%s", status, out, c.status, logs)
+			}
+		})
+	}
+}
+
 // What PHP's command line lets a script do, a program does too.
 func TestRunIsPHPsCommandLine(t *testing.T) {
 	for _, c := range []struct{ name, script, want string }{

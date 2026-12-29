@@ -245,7 +245,9 @@ change the PHP API; patch versions do not.
   (`--threads`, `--time-slice`, `--race`) wins over either. A call after the
   servers have started, or in a request, is an error.
   `Config::configured('threads')` says whether a setting has a value already,
-  for a package that sets what the app left open. A script that found a
+  for a package that sets what the app left open, and `Config::mode()` which
+  mode the handlers run in (`'fibers'`, `'isolated'` or `'classic'`),
+  whichever place set it. A script that found a
   race with the detector on exits with status 66. `Cairo\handle()` declares
   a handler that Go and Rust code calls, as `$app->handle()` does.
 
@@ -451,6 +453,21 @@ change the PHP API; patch versions do not.
   its own.
 
 ### Fixed
+
+- **PHP code can open a server on a Unix socket.**
+  `stream_socket_server('unix:///run/app.sock')` failed with "Failed to
+  parse address", in a server and in a script, and so did a connect to a
+  Unix socket that PHP makes itself (`STREAM_CLIENT_ASYNC_CONNECT`, or any
+  with `CAIRO_SCHEDULER=off`). PHP tells a Unix socket from a TCP one by an
+  internal table of the stream, which Cairo replaces to have the stream's
+  waits suspend only their fiber. Both work now, and accepting a client and
+  reading from it suspend the fiber as they do for TCP.
+
+- **A program ends with the exit status that a shutdown function sets.**
+  `cairo run` ended with status 0 where a function of
+  `register_shutdown_function()` called `exit(3)`, as Symfony's error
+  handler does to report a failure. It ends with 3 now, as PHP and
+  `cairo php` do, also after a server has stopped.
 
 - **A session is saved before its answer goes.** Isolated and classic mode
   sent the answer of a request first and wrote its session

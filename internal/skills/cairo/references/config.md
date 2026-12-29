@@ -26,7 +26,8 @@ CLI.
   both places named: set each thing in one place. A framework's runner
   asks `Config::configured('threads')` before the servers start, or in an
   `App` file `$app->configured('threads')` (a server's: `$http->configured('publicDir')`)
-  before it sets something itself, and `$app->configured('http')` says the
+  before it sets something itself; `Config::mode()` is the mode the handlers
+  run in, whichever place set it; and `$app->configured('http')` says the
   file declares an HTTP server, which `$app->http()` returns.
 - Laravel (cairophp/laravel 0.5, Octane) and Symfony (cairophp/symfony-runtime)
   do that: the app is served on the file's HTTP server, and what the file

@@ -126,7 +126,7 @@ static void *cairo_boot_main(void *p)
 		pthread_cond_wait(&cairo_booting.cv, &cairo_booting.mu);
 	}
 	pthread_mutex_unlock(&cairo_booting.mu);
-	cairo_shutdown();
+	cairo_booting.status = cairo_shutdown();
 	return NULL;
 }
 
@@ -151,12 +151,14 @@ int cairo_boot_start(const char *runtime_file, const char *php_ini, bool no_ini,
 	return status;
 }
 
-// Has the boot thread shut PHP down, and waits until it has.
-void cairo_boot_stop(void)
+// Has the boot thread shut PHP down, waits until it has, and returns PHP's
+// exit status, which the script's shutdown functions have set by then.
+int cairo_boot_stop(void)
 {
 	pthread_mutex_lock(&cairo_booting.mu);
 	cairo_booting.stop = true;
 	pthread_cond_broadcast(&cairo_booting.cv);
 	pthread_mutex_unlock(&cairo_booting.mu);
 	pthread_join(cairo_booting.th, NULL);
+	return cairo_booting.status;
 }

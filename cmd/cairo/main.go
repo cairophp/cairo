@@ -404,10 +404,12 @@ wait:
 	close(served.down)
 	if engine.HasMain() {
 		engine.StopMain(ctx)
-		runErr = cmp.Or(runErr, engine.MainError())
 	}
 	if err := engine.Shutdown(ctx); err != nil {
 		log.Warn("php shutdown", "err", err)
+	}
+	if status := (*core.MainStatus)(nil); engine.HasMain() && (runErr == nil || errors.As(runErr, &status)) {
+		runErr = engine.MainError() // now that its shutdown functions have run
 	}
 	served.removeUploads()
 	// The last spans get a few seconds: a collector that is down must not

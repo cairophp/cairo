@@ -56,6 +56,16 @@ static _Atomic uint64_t pending;   // signals Go received, for the script's thre
 static atomic_bool scheduled;      // the script's fibers handle its signals
 static char kick_mark;             // a kick has its address in its siginfo
 static zif_handler pcntl_signal_original;
+static zend_result (*pcntl_request_end)(SHUTDOWN_FUNC_ARGS);   // pcntl's own
+
+// A kick must find cairo_signal_handler() in its place: the signal's default,
+// which PHP puts there when the script gives a signal back and when it ends,
+// ends the process, and the script can have handled the signal before the
+// kick for it is sent. So none is sent while kicks_held is not 0. And while
+// PHP changes a handler, one that is not there does not mean that the script
+// has none: a signal that Go brings then waits for the change.
+static pthread_mutex_t kicks = PTHREAD_MUTEX_INITIALIZER;
+static int kicks_held;   // under kicks
 
 // PHP's handler notes signo for pcntl, with what a signal has that a thread
 // sent to itself.
@@ -112,9 +122,12 @@ static handler cairo_signal_installed(int signo)
 
 // Ends the system call that the script's thread may be in. The kick is the
 // signal itself, so a call ends or goes on as the script's handler has it
-// (pcntl_signal()'s $restart_syscalls).
+// (pcntl_signal()'s $restart_syscalls). Under kicks.
 static void kick(int signo)
 {
+	if (kicks_held != 0 || cairo_signal_installed(signo) != cairo_signal_handler) {
+		return;
+	}
 	siginfo_t info;
 	memset(&info, 0, sizeof(info));
 	info.si_signo = signo;
@@ -125,15 +138,31 @@ static void kick(int signo)
 	syscall(SYS_rt_tgsigqueueinfo, info.si_pid, atomic_load(&script_thread), signo, &info);
 }
 
+// Called on the script's thread before PHP may take a handler away: a kick
+// that was sent has arrived when this returns, and no other comes.
+static void hold_kicks(void)
+{
+	pthread_mutex_lock(&kicks);
+	kicks_held++;
+	pthread_mutex_unlock(&kicks);
+	syscall(SYS_gettid);   // a signal for this thread is handled at the latest as a system call returns
+}
+
 int cairo_signal_deliver(int signo)
 {
-	if (signo < 1 || signo > SIGNALS || cairo_signal_installed(signo) != cairo_signal_handler) {
+	if (signo < 1 || signo > SIGNALS) {
 		return 0;
 	}
-	atomic_fetch_or(&pending, BIT(signo));
-	cairo_vm_interrupt(0);
-	kick(signo);
-	return 1;
+	pthread_mutex_lock(&kicks);
+	bool changing = kicks_held != 0 && atomic_load(&script_thread) != 0;
+	bool takes = changing || cairo_signal_installed(signo) == cairo_signal_handler;
+	if (takes) {
+		atomic_fetch_or(&pending, BIT(signo));
+		cairo_vm_interrupt(0);
+		kick(signo);
+	}
+	pthread_mutex_unlock(&kicks);
+	return takes;
 }
 
 // Hands PHP what is pending, on the script's thread. No other signal comes in
@@ -185,6 +214,18 @@ static void cairo_signals_interrupt(int tid)
 	}
 }
 
+// The end of hold_kicks(). With no scheduler a kick is all that brings a
+// signal, so one that came meanwhile is handed over here.
+static void let_kicks(void)
+{
+	pthread_mutex_lock(&kicks);
+	kicks_held--;
+	pthread_mutex_unlock(&kicks);
+	if (!atomic_load(&scheduled) && atomic_load(&pending) != 0) {
+		cairo_signals_raise_pending();
+	}
+}
+
 int cairo_signals_ask_again(int with_kick)
 {
 	uint64_t signals = atomic_load(&pending);
@@ -193,8 +234,10 @@ int cairo_signals_ask_again(int with_kick)
 	}
 	cairo_vm_interrupt(0);
 	int signo = __builtin_ctzll(signals) + 1;
-	if (with_kick && cairo_signal_installed(signo) == cairo_signal_handler) {
+	if (with_kick) {
+		pthread_mutex_lock(&kicks);
 		kick(signo);
+		pthread_mutex_unlock(&kicks);
 	}
 	return 1;
 }
@@ -244,6 +287,25 @@ static void cairo_signals_start_fiber(void)
 	own_call_no_args("Cairo\\Internal\\Signals::watch", &ret);
 }
 
+// PHP's own pcntl_signal(), and what Cairo does with the handler it left.
+// Returns whether Go receives the signal for the script from now on.
+static bool cairo_signal_install(int signo, bool handles, bool handled, INTERNAL_FUNCTION_PARAMETERS)
+{
+	hold_kicks();
+	zend_try {
+		pcntl_signal_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	} zend_catch {
+		let_kicks();
+		zend_bailout();
+	} zend_end_try();
+	bool listens = handles && (Z_TYPE_P(return_value) == IS_TRUE ? cairo_signal_interpose(signo) : handled);
+	if (!listens) {
+		cairo_signal_give_back(signo);   // SIG_DFL, SIG_IGN, or no handler after all
+	}
+	let_kicks();
+	return listens;
+}
+
 // pcntl_signal(), which stays PHP's: around it Go begins or ends to listen
 // for the signal. The signals are the script's, whose thread is the first: one
 // that answers a program's requests is replaced, and has none.
@@ -272,20 +334,23 @@ static ZEND_NAMED_FUNCTION(cairo_pcntl_signal)
 			go_handlers[signo] = go != cairo_signal_handler ? go : NULL;
 		}
 	}
-	pcntl_signal_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	if (signo == 0) {
-		return;
+		pcntl_signal_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	} else if (!cairo_signal_install(signo, handles, handled, INTERNAL_FUNCTION_PARAM_PASSTHRU)) {
+		goSignalStop(signo);
+	} else if (Z_TYPE_P(return_value) == IS_TRUE) {
+		cairo_signals_start_fiber();
+	}   // or refused: the handler from before stays
+}
+
+// pcntl's end of a PHP request, which gives every signal of the script back.
+static zend_result cairo_pcntl_request_end(SHUTDOWN_FUNC_ARGS)
+{
+	if ((pid_t)syscall(SYS_gettid) == atomic_load(&script_thread)) {
+		hold_kicks();   // for good: the script is over
+		atomic_store(&script_thread, 0);
 	}
-	if (handles && Z_TYPE_P(return_value) == IS_TRUE) {
-		if (cairo_signal_interpose(signo)) {
-			cairo_signals_start_fiber();
-			return;
-		}
-	} else if (handles && handled) {
-		return;   // refused: the handler from before stays
-	}
-	cairo_signal_give_back(signo);   // SIG_DFL, SIG_IGN, or no handler after all
-	goSignalStop(signo);
+	return pcntl_request_end(SHUTDOWN_FUNC_ARGS_PASSTHRU);
 }
 
 // cairo_signals_watch(bool $on): void says whether the fiber of
@@ -352,6 +417,10 @@ static void cairo_signals_startup(void)
 	if (fn != NULL && fn->type == ZEND_INTERNAL_FUNCTION) {
 		pcntl_signal_original = fn->internal_function.handler;
 		fn->internal_function.handler = cairo_pcntl_signal;
+	}
+	if (pcntl->request_shutdown_func != NULL) {
+		pcntl_request_end = pcntl->request_shutdown_func;
+		pcntl->request_shutdown_func = cairo_pcntl_request_end;
 	}
 }
 

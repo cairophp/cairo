@@ -90,6 +90,10 @@ void cairo_loop_handed_thread(void);
 // of all that ran since the last visit.
 void cairo_loop_resumes(void);
 
+// The calling thread runs PHP from now on without having come out of its
+// loop: a program's thread, whose first fiber no event starts.
+void cairo_loop_begins(void);
+
 // What a thread finds in its inbox: an event from Go, which begins a call (a
 // request) or does not, or what another PHP thread queued there, an offload
 // job or the result of one (offload.h). CAIRO_EVENT_LOCK is Go calling the

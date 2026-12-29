@@ -285,6 +285,9 @@ namespace Cairo\Internal {
             if (isset($event['error'])) {
                 if ($event['error'] === 'deadline_exceeded' || $event['error'] === 'canceled') {
                     $ctx->ended($event['error']);
+                    if ($ctx->endedAs() === 'task_failed') {
+                        $ctx->throwIfDone();   // a program's task failed, for which Go canceled the operation
+                    }
                 }
                 throw match ($event['error']) {
                     'deadline_exceeded' => new Context\DeadlineExceeded(),
@@ -443,6 +446,39 @@ namespace Cairo\Internal {
         }
 
         /**
+         * @internal Runs $file, a program, as request $id of this thread,
+         * until it ends: its tasks do not keep it, as Go's do not keep main.
+         */
+        public function main(int $id, \Closure $file): void
+        {
+            $over = false;
+            $this->answers['main'] = static function () use ($file, &$over): void {
+                \cairo_cli_script_stack(false);
+                try {
+                    $file();
+                } finally {
+                    $over = true;
+                }
+            };
+            $this->routes['main'] = static fn (): string => 'main';
+            \cairo_cli_script_stack(true);
+            $this->start(['type' => 'main', 'id' => $id]);
+            while (!$over) {
+                $idle = $this->runReady();
+                if (!$over && !($idle && Main::turn($this, $this->requests[$id]))) {
+                    $this->takeEvents($idle);
+                }
+            }
+        }
+
+        /** @internal What $fiber of request $id waits in, for as long as it is that wait; null when it only gave way. */
+        public function waitOf(\Fiber $fiber, int $id): ?string
+        {
+            $parked = \cairo_parked_by($fiber, $id);
+            return $parked < 0 ? null : $parked . '/' . array_search($fiber, $this->io, true);
+        }
+
+        /**
          * Handle an event from Go that is neither a request nor the end of
          * an operation, which the loop handles itself.
          *
@@ -459,6 +495,9 @@ namespace Cairo\Internal {
                         $context->ended((string) $event['error']);
                         $this->waits->end($context);
                     }
+                    break;
+                case 'stop':
+                    Main::stop();
                     break;
                 case 'offloaded':
                     $this->jobs->done($event);

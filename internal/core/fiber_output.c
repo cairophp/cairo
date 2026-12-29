@@ -49,7 +49,7 @@ MAKES_LIBC_ONE(left_by);
 // The fiber that leaves has buffers open: they wait in what Cairo keeps for
 // it, or among the orphans when it has ended. Out of line, as taken() is:
 // few switches have a buffer to move, and none of them pays for these.
-static zend_never_inline void left_open(void)
+static zend_never_inline void left_open(zend_fiber_context *of)
 {
 	OWN_LIBC_ONE(buffers, left);
 	if (!libc_one(left)) {
@@ -60,8 +60,8 @@ static zend_never_inline void left_open(void)
 	libc_at(left).running = OG(running);
 	zend_stack_init(&OG(handlers), sizeof(php_output_handler *));
 	OG(active) = OG(running) = NULL;
-	cairo_fiber_data *d = owner->status == ZEND_FIBER_STATUS_DEAD ? NULL : cairo_fiber_data_for(owner);
-	if (d == NULL) {
+	cairo_fiber_data *d = of->status == ZEND_FIBER_STATUS_DEAD ? NULL : cairo_fiber_data_for(of);
+	if (d == NULL || d->output != NULL) {
 		libc_move(libc_at(left).next, orphans);
 		libc_keep(orphans, left);
 	} else {
@@ -99,7 +99,7 @@ static void output_switch(zend_fiber_context *from, zend_fiber_context *to)
 		}
 	}
 	if (UNEXPECTED(OG(active) != NULL)) {
-		left_open();
+		left_open(owner);
 	}
 	owner = to;
 	cairo_fiber_data *d = cairo_fiber_data_of(to);
@@ -172,6 +172,21 @@ PHP_FUNCTION(cairo_output_end)
 		if (php_output_end() == FAILURE) {
 			return;
 		}
+	}
+}
+
+void cairo_fiber_output_to_thread(void)
+{
+	if (apart && OG(active) != NULL) {
+		left_open(EG(main_fiber_context));
+	}
+}
+
+void cairo_fiber_output_from(const zend_fiber_context *ctx)
+{
+	cairo_fiber_data *d = cairo_fiber_data_of(ctx);
+	if (apart && OG(active) == NULL && d != NULL && d->output != NULL) {
+		taken(d);
 	}
 }
 

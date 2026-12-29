@@ -127,6 +127,11 @@ namespace Cairo {
         {
         }
 
+        /** @internal What timeSlice() set, in seconds. */
+        public function slice(): float
+        {
+        }
+
         /**
          * The limits of what the PHP threads share by a name
          * (Cairo\Sync\Atomic, Cairo\Sync\Map). It is memory outside PHP's
@@ -172,6 +177,16 @@ namespace Cairo {
          * it up, for server.php to add its services.
          */
         public function grpc(?string $listen = null): Grpc\Server
+        {
+        }
+
+        /** @internal a server that a program made itself (Internal\Main) */
+        public function adopt(string $kind, Http\Server|Grpc\Server $server): void
+        {
+        }
+
+        /** @internal the place of $server among the App's servers of its kind */
+        public function indexOf(string $kind, object $server): int
         {
         }
     }
@@ -1872,10 +1887,24 @@ namespace Cairo\Http {
         use \Cairo\Configured;
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function serve(): void
+        {
+        }
+
+        /**
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':8080'. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
+         */
+        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
         {
         }
 
@@ -2776,30 +2805,60 @@ namespace Cairo\Grpc {
     {
         use \Cairo\Configured;
 
+        /**
+         * Listens and serves: returns once the server has stopped, its last
+         * requests answered. For a program that `cairo run` runs: in the file
+         * itself, or in a task beside others (`go(fn () => $server->serve())`).
+         * The first serve() of the file starts the threads that answer, so
+         * every server is made before it, with its routes or services.
+         */
+        public function serve(): void
+        {
+        }
+
         /** Add Go-side middleware: requestId(), accessLog(), timeout(); see Cairo\Middleware. */
         public function use(\Cairo\Middleware $middleware): static
         {
         }
 
         /**
-         * @internal
-         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls what cairo.yml sets of this server
+         * A server of a program (`cairo run`) that listens on $listen, such
+         * as ':9000'. serve() starts it.
+         *
+         * @param ?App $app @internal the App that makes it
+         * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly App $app, private readonly string $listen, array $calls = [])
+        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
         {
         }
 
-        /** A .proto file defining the services. Go compiles it at startup. */
+        /**
+         * A .proto file, for services that are registered by their names. Go
+         * compiles it at startup. A service with a generated interface needs
+         * none.
+         */
         public function proto(string $file): static
         {
         }
 
         /**
-         * @param string $name fully qualified service name, e.g. 'helloworld.Greeter'
-         * @param object|class-string $handler an object, or a class created once per thread.
-         *        Each RPC method is called as $handler->Method(array $request, Context $ctx): array
+         * Serve a service. With the interface that `cairo gen` wrote, the
+         * class that implements it is enough, and no .proto file is needed at
+         * run time:
+         *
+         *     $grpc->service(Orders::class)->service(new Stock($pool));
+         *
+         * A class that implements two of these interfaces is registered once
+         * for each: service(OrdersInterface::class, Shop::class). Without
+         * generated code, name the .proto file and the service:
+         * proto('orders.proto')->service('orders.Orders', Orders::class). Each
+         * method is then called with, and returns, protojson arrays.
+         *
+         * @param object|string $name the handler alone; or, with $handler, the generated interface of
+         *        its service or the service's full name in the .proto file ('orders.Orders')
+         * @param object|class-string|null $handler an object, or a class that is made once per thread
          */
-        public function service(string $name, object|string $handler): static
+        public function service(object|string $name, object|string|null $handler = null): static
         {
         }
 
@@ -2906,6 +2965,23 @@ namespace Cairo\Grpc {
 
         /** @return \Generator<int, TRequest> */
         public function getIterator(): \Generator
+        {
+        }
+    }
+}
+
+namespace Cairo\Grpc {
+    /**
+     * On each interface that `cairo gen` writes for a service: the service's
+     * name and the generated class with its compiled .proto file. A server
+     * finds it when a class that implements the interface is registered
+     * (Cairo\Grpc\Server::service()).
+     */
+    #[\Attribute(\Attribute::TARGET_CLASS)]
+    final class Service
+    {
+        /** @param class-string $proto */
+        public function __construct(public readonly string $name, public readonly string $proto)
         {
         }
     }
@@ -3367,12 +3443,12 @@ namespace Cairo {
      *     $pdo = $db->get();                        // this fiber's, until it ends
      *     $db->with(fn (PDO $pdo) => $pdo->query('SELECT 1'));   // only for the callback
      *
-     * Build pools in server.php: every PHP thread runs it, so every thread
-     * gets its own pool. When all connections are in use, get() suspends the
-     * fiber until one is returned, or until its request ends: at its
-     * deadline, or when it is cancelled (a Cairo\Context\ContextException).
-     * With $acquireTimeout the wait also ends after that many seconds (a
-     * PoolTimeout).
+     * Make a pool where the servers are made: every PHP thread has a pool of
+     * its own, with its own $max connections. When all connections are in
+     * use, get() suspends the fiber until one is returned, or until its
+     * request ends: at its deadline, or when it is cancelled (a
+     * Cairo\Context\ContextException). With $acquireTimeout the wait also
+     * ends after that many seconds (a PoolTimeout).
      *
      * A connection is reset before the next fiber gets it: a PDO
      * transaction left open is rolled back; pass $reset to do more, such as

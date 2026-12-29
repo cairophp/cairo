@@ -29,7 +29,7 @@ namespace Cairo {
             if ($listen === null) {
                 return $this->httpInFile[array_key_first($this->httpInFile) ?? throw self::noneInFile('http')];
             }
-            return $this->httpInFile[$listen] ?? ($this->servers['http'][] = new Http\Server($this, $listen));
+            return $this->httpInFile[$listen] ?? ($this->servers['http'][] = new Http\Server($listen, $this));
         }
 
         /**
@@ -42,7 +42,20 @@ namespace Cairo {
             if ($listen === null) {
                 return $this->grpcInFile[array_key_first($this->grpcInFile) ?? throw self::noneInFile('grpc')];
             }
-            return $this->grpcInFile[$listen] ?? ($this->servers['grpc'][] = new Grpc\Server($this, $listen));
+            return $this->grpcInFile[$listen] ?? ($this->servers['grpc'][] = new Grpc\Server($listen, $this));
+        }
+
+        /** @internal a server that a program made itself (Internal\Main) */
+        public function adopt(string $kind, Http\Server|Grpc\Server $server): void
+        {
+            Internal\Main::open($this);
+            $this->servers[$kind][] = $server;
+        }
+
+        /** @internal the place of $server among the App's servers of its kind */
+        public function indexOf(string $kind, object $server): int
+        {
+            return (int) array_search($server, $this->servers[$kind], true);
         }
 
         private static function noneInFile(string $kind): \LogicException
@@ -60,11 +73,11 @@ namespace Cairo {
         {
             $this->configure($config['app']);
             foreach ($config['http'] as $server) {
-                $this->httpInFile[$server['listen']] = $this->servers['http'][] = new Http\Server($this, $server['listen'], $server['calls']);
+                $this->httpInFile[$server['listen']] = $this->servers['http'][] = new Http\Server($server['listen'], $this, $server['calls']);
                 $this->configured['http'] ??= 'cairo.yml';
             }
             foreach ($config['grpc'] as $server) {
-                $this->grpcInFile[$server['listen']] = $this->servers['grpc'][] = new Grpc\Server($this, $server['listen'], $server['calls']);
+                $this->grpcInFile[$server['listen']] = $this->servers['grpc'][] = new Grpc\Server($server['listen'], $this, $server['calls']);
                 $this->configured['grpc'] ??= 'cairo.yml';
             }
         }

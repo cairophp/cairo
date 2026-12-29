@@ -16,6 +16,8 @@ namespace Cairo\Internal {
     {
         /** @var array<string, ?string> "class::method" => request class, or null for arrays */
         private array $requestClasses = [];
+        /** @var array<string, ?string> "class::service/method" => class of a stream's messages, or null for arrays */
+        private array $streamedClasses = [];
 
         public function __construct(private readonly Scheduler $scheduler)
         {
@@ -44,15 +46,34 @@ namespace Cairo\Internal {
         }
 
         /**
+         * The generated class of the messages that a streaming method of the
+         * service $name receives, or null when they are protojson arrays.
+         */
+        private function streamedClass(object $service, string $name, string $method): ?string
+        {
+            $key = $service::class . '::' . $name . '/' . $method;
+            if (array_key_exists($key, $this->streamedClasses)) {
+                return $this->streamedClasses[$key];
+            }
+            // The interfaces of an older `cairo gen` have the list themselves.
+            $const = $service::class . '::STREAMING';
+            $streaming = defined($const) ? constant($const) : [];
+            foreach (GrpcServices::of($service) as $generated) {
+                if ($generated->name === $name) {
+                    $streaming = $generated->proto::STREAMING;
+                }
+            }
+            return $this->streamedClasses[$key] = $streaming[$method][0] ?? null;
+        }
+
+        /**
          * A streaming method: server streaming handlers get (request, stream,
          * ctx) and send their replies; client-streaming and bidirectional ones
          * get (stream, ctx). A client-streaming handler returns its reply.
          */
         private function grpcStream(object $service, string $method, array $event, mixed $message): mixed
         {
-            // Generated interfaces list each streaming method's message classes.
-            $const = $service::class . '::STREAMING';
-            [$in] = (defined($const) ? (constant($const)[$method] ?? null) : null) ?? [null, null];
+            $in = $this->streamedClass($service, $this->scheduler->app()->routeName((int) $event['service']), $method);
             $stream = new Grpc\ServerStream((int) $event['stream'], $in);
             if (!empty($event['client_streaming'])) {
                 $result = $service->{$method}($stream, Context::current());

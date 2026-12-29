@@ -11,6 +11,11 @@
 //	TagList   uint32 count, values
 //	TagMap    uint32 count, (uint32 key length, key bytes, value) pairs
 //	TagJSON   uint32 length, JSON text (decoded by PHP's json extension)
+//	TagRecord uint16 number, values
+//
+// A record is a map whose keys the C decoder of the same binary has under
+// the number (record.go): only an Encoder writes one, for that decoder, and
+// it is no part of the format that Version counts.
 //
 // The C decoder checks every length against the buffer and limits nesting.
 //
@@ -46,6 +51,7 @@ const (
 	TagList   = 6
 	TagMap    = 7
 	TagJSON   = 8
+	TagRecord = 9
 )
 
 // MaxDepth is how deep lists and maps may nest in a value. The C decoder

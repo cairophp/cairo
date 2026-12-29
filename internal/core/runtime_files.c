@@ -8,6 +8,7 @@
 
 #include "extension.h"
 #include "runtime_files.h"
+#include "mainthread.h"
 #include "own.h"
 
 // The directory of the files, with no slash at its end. Written once, before
@@ -89,11 +90,12 @@ int cairo_runtime_run(const char *file)
 	bool ok = php_execute_script(&fh);
 	SG(options) = options;
 	zend_destroy_file_handle(&fh);
+	cairo_main_ended();
 	// PHP reports a script that exit() ended as one that failed, and a fatal
 	// error or an uncaught exception sets the status to 255: a failure with
 	// status 0 is exit(0), with which Symfony's front controller ends once
 	// its runner returns.
-	if (!ok && EG(exit_status) != 0) {
+	if (!ok && EG(exit_status) != 0 && !cairo_main_runs()) {
 		return -1;
 	}
 	return EG(exit_status);

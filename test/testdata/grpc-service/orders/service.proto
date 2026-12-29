@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package orders.v1;
+
+import "money.proto";
+
+message Order {
+  string id = 1;
+  common.Money price = 2;
+}
+
+service Orders {
+  rpc Get (Order) returns (Order);
+  // Watch has the name of Stock's streaming method, with another message.
+  rpc Watch (Order) returns (stream Order);
+  rpc Import (stream Order) returns (Order);
+}

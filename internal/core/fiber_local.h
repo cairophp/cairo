@@ -34,6 +34,11 @@ PHP_FUNCTION(cairo_local_end);
 // functions only (fibers.c), before the fiber runs for the request.
 void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request);
 
+// request is this thread's program (mainthread.c): its fibers have the
+// thread's own values, which the requests on the thread start from, and not
+// a copy of them.
+void cairo_local_program(zend_long request);
+
 // Whether slot, a static property, is registered.
 bool cairo_local_has(const zval *slot);
 

@@ -1,33 +1,37 @@
 package wire
 
-import "reflect"
+import (
+	"reflect"
+	"unsafe"
+)
 
-// Decoder reads values of one type as Unmarshal does, with the type's
-// decoder found once: a function that is called by name keeps one for its
-// argument, so a call asks no table for it.
-type Decoder[T any] struct{ read decoder }
+// Decoder reads values of one type as Unmarshal does, with the type's plan
+// found once: a function that is called by name keeps one for its argument,
+// so a call asks no table for it.
+type Decoder[T any] struct{ plan *plan }
 
 // DecoderOf is the decoder of T.
 func DecoderOf[T any]() Decoder[T] {
-	return Decoder[T]{decoderOf(reflect.TypeFor[T]())}
+	return Decoder[T]{planOf(reflect.TypeFor[T]())}
 }
 
 // Unmarshal reads data into v, as Unmarshal(data, v) does.
 func (d Decoder[T]) Unmarshal(data []byte, v *T) error {
-	return read(d.read, data, reflect.ValueOf(v).Elem())
+	return read(d.plan, data, unsafe.Pointer(v))
 }
 
 // Encoder writes values of one type as Marshal does, with the type's
-// encoder found once.
+// outline found once, and for PHP to read: its structs cross as records once
+// the binary's C side has their names (record.go).
 type Encoder[T any] struct {
-	write  encoder
-	copied bool
+	outline *outline
+	copied  bool
 }
 
 // EncoderOf is the encoder of T.
 func EncoderOf[T any]() Encoder[T] {
 	t := reflect.TypeFor[T]()
-	return Encoder[T]{encoderOf(t), addressCounts(t)}
+	return Encoder[T]{outlineOf(t), addressCounts(t)}
 }
 
 // Append appends *v to b, as AppendMarshal(b, *v) does. The value is read
@@ -36,7 +40,7 @@ func (e Encoder[T]) Append(b []byte, v *T) ([]byte, error) {
 	if e.copied {
 		return AppendMarshal(b, *v)
 	}
-	return e.write(b, reflect.ValueOf(v).Elem(), 0)
+	return e.outline.append(b, unsafe.Pointer(v), 0)
 }
 
 // addressCounts is whether a t is written differently where it has an
@@ -45,15 +49,14 @@ func (e Encoder[T]) Append(b []byte, v *T) ([]byte, error) {
 // have an address or have none wherever they are, is a type that only its
 // pointer writes (see newEncoder).
 func addressCounts(t reflect.Type) bool {
-	writes := func(t reflect.Type) bool { return t.Implements(jsonMarshaler) || t.Implements(textMarshaler) }
 	switch t.Kind() {
 	case reflect.Interface, reflect.Pointer, reflect.Slice, reflect.Map:
 		return false
 	}
-	if writes(t) {
+	if writesItself(t) {
 		return false
 	}
-	if writes(reflect.PointerTo(t)) {
+	if writesItself(reflect.PointerTo(t)) {
 		return true
 	}
 	switch t.Kind() {

@@ -413,6 +413,12 @@ void cairo_loop_resumes(void)
 	}
 }
 
+void cairo_loop_begins(void)
+{
+	fresh = true;
+	__atomic_store_n(&boxes[cairo_thread_id()].since, mono_ns(), __ATOMIC_RELAXED);
+}
+
 int64_t cairo_thread_runs_since(int tid)
 {
 	return tid < 0 || tid >= CAIRO_MAX_THREADS ? 0 : fiber_began(&boxes[tid]);

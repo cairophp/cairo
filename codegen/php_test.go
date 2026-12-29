@@ -11,17 +11,22 @@ import (
 
 // The example's committed classes match what cairo gen writes today.
 func TestExampleIsFresh(t *testing.T) {
-	files, err := Generate([]string{"../examples/greeter/proto/helloworld.proto"}, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		got, err := os.ReadFile(filepath.Join("../examples/greeter/gen", f.Path))
+	for _, c := range []struct{ proto, out string }{
+		{"examples/greeter/proto/helloworld.proto", "examples/greeter/gen"},
+		{"examples/run/proto/shop.proto", "examples/run/gen"},
+	} {
+		files, err := Generate([]string{filepath.Join("..", c.proto)}, Options{})
 		if err != nil {
-			t.Fatalf("%s: %v (run: cairo gen --out examples/greeter/gen examples/greeter/proto/helloworld.proto)", f.Path, err)
+			t.Fatal(err)
 		}
-		if string(got) != f.Content {
-			t.Fatalf("%s is stale; regenerate it with cairo gen", f.Path)
+		for _, f := range files {
+			got, err := os.ReadFile(filepath.Join("..", c.out, f.Path))
+			if err != nil {
+				t.Fatalf("%s: %v (run: cairo gen --out %s %s)", f.Path, err, c.out, c.proto)
+			}
+			if string(got) != f.Content {
+				t.Fatalf("%s is stale; run: cairo gen --out %s %s", f.Path, c.out, c.proto)
+			}
 		}
 	}
 }

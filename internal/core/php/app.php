@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Cairo {
 
+    #[\Cairo\Internal\Copied]
     final class App
     {
         use AppLimits;
@@ -513,6 +514,7 @@ namespace Cairo {
         /** @internal */
         public function register(mixed $handler, string $route = ''): int
         {
+            Internal\Main::open($this);
             $this->handlers[] = $handler;
             $this->routes[] = $route;
             return count($this->handlers) - 1;
@@ -534,7 +536,7 @@ namespace Cairo {
                     }
                 }
             }
-            return $this->servers !== [];
+            return array_filter($this->servers) !== [];
         }
 
         /** @internal the route of handler $id, as logs name it */

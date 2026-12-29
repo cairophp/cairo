@@ -35,8 +35,10 @@
 | `reentrant` error calling PHP from Go/Rust | No free place: `QuickFunc`, isolated/classic, or `maxInFlight()` | Call from `OnStart`/a goroutine, or with the `Func`'s own `ctx` in fiber mode without `maxInFlight()` |
 | Too many DB connections | threads × pool max (× in-flight in framework runtimes) | Size `max`, `in_flight`, `--concurrency` against the DB limit |
 | A relative path (`fopen('data/x.json')`, `require 'config.php'`) finds no file, or a file is written somewhere else | The working directory is the one `cairo serve` was started in, on every thread; a script of classic mode works in its own folder | `__DIR__ . '/data/x.json'` or the framework's base path; never rely on where the server is started |
-| `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` | Test for `cli` only where a terminal is meant |
+| `PHP_SAPI` checks misbehave | It is `cairo` under `cairo serve` and `cli` under `cairo php` and `cairo run` | Test for `cli` only where a terminal is meant |
 | `Request` has no host | No host accessor up to 0.19; `header('Host')` is null | Isolated/classic: `$_SERVER['HTTP_HOST']`; framework request; or a known config value |
+| A handler of a `cairo run` program changes a variable and the program (or the next request) does not see it | Each PHP thread has its own copy of what the handlers use | `Atomic::named()`, `Map::named()`, `Channel::named()`: [programs.md](programs.md) |
+| `cairo run` stops at `serve()` with "cannot be copied" | A handler uses a thing of the program's thread: a PDO, an open file, `use (&$x)`, an unnamed channel | The error names it and the way out: `Cairo\Pool`, a task that owns it, a named one |
 | amphp/Revolt script hangs or exits 255 under `cairo php` | Its own event loop expects to resume fibers | `CAIRO_SCHEDULER=off cairo php worker.php` |
 | Uploads > 2 MB fail | PHP defaults `upload_max_filesize=2M`, `post_max_size=8M` | A `php.ini` via `--php-ini` |
 | The server exits with a segfault once Datadog's `ddtrace` traces, or every span is a trace of its own | Cairo ≤ 0.16.0 left PHP no reserved pointer; before {{version}} nothing opened a root span per request in fiber/isolated mode | Upgrade Cairo: from {{version}} each HTTP request has its trace with nothing to write (deploy.md, Observability) |

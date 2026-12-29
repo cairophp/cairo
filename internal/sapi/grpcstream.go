@@ -55,6 +55,7 @@ var (
 
 func init() {
 	registerPHP("grpc.php")
+	registerPHP("grpc_service.php")
 	registerAnswering(core.RegisterTakingOp, "grpc.server.recv", grpcServerRecv)
 	registerAnswering(core.RegisterOp, "grpc.server.send", grpcServerSend)
 	registerAnswering(core.RegisterTakingOp, "grpc.stream.open", grpcStreamOpen)

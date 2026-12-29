@@ -37,7 +37,7 @@ function native_quick_way(): array
 }
 
 /**
- * Results around the room a result has on the stack (4096 bytes, five of
+ * Results around the room a result has on the stack (16,384 bytes, five of
  * which say that it is a string), arguments around what a thread keeps a
  * buffer for (64 KiB), and a failure longer than the room.
  *
@@ -46,7 +46,7 @@ function native_quick_way(): array
 function native_sizes(): array
 {
     $out = [];
-    foreach ([0, 1, 4090, 4091, 4092, 4097, 70_000, 2] as $i => $bytes) {
+    foreach ([0, 1, 4097, 16_378, 16_379, 16_380, 16_385, 70_000, 2] as $i => $bytes) {
         $got = Native::call('probe.big', ['bytes' => $bytes]);
         $out["a result of $bytes bytes ($i)"] = $got === str_repeat('x', $bytes) ? null : 'came back with ' . strlen((string) $got) . ' bytes';
     }
@@ -55,7 +55,7 @@ function native_sizes(): array
         $out["arguments of $bytes bytes ($i)"] = native_sorted(Native::call('probe.echo', $value)) === native_sorted($value) ? null : 'came back changed';
     }
     $got = native_thrown('probe.fail', ['how' => 'long']);
-    $out['a long failure'] = $got === 'error: ' . str_repeat('e', 5000) ? null : substr($got, 0, 100);
+    $out['a long failure'] = $got === 'error: ' . str_repeat('e', 20_000) ? null : substr($got, 0, 100);
     $out['a call after it'] = native_thrown('probe.fail', ['how' => 'fine']) === "returned 'fine'" ? null : 'failed';
     return $out;
 }

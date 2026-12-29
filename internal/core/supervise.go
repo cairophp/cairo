@@ -105,10 +105,8 @@ func (e *Engine) threadExited(t *thread, status int) {
 		return
 	}
 	if t.refused.Load() {
-		// It ran no PHP, and none that is started after it would: what is
-		// queued for a thread whose place it was to take waits for the new
-		// process, or for the end of this one.
-		e.report(fmt.Errorf("%w: %s", ErrRestartNeeded, noStarts()))
+		// It ran no PHP, and none that is started after it would.
+		e.lose(t, fmt.Errorf("%w: %s", ErrRestartNeeded, noStarts()))
 		return
 	}
 	if !t.came.Load() && (t.place.CompareAndSwap(placeSpare, placeNone) || t.place.Load() == placeNone) {
@@ -150,10 +148,10 @@ func (e *Engine) threadExited(t *thread, status int) {
 		return
 	}
 	if t.outdated.Load() {
-		// server.php changed on disk since the start (a deploy, or an edit
+		// The code changed on disk since the start (a deploy, or an edit
 		// that --watch has not acted on yet): no thread of this process can
 		// start any more, and a new one serves the new declaration.
-		e.report(ErrDeclarationChanged)
+		e.lose(t, e.outdated())
 		return
 	}
 	// An offload thread that a reload told to end starts anew under its id.
@@ -174,7 +172,7 @@ func (e *Engine) threadExited(t *thread, status int) {
 		t.crashes = 0
 	}
 	if t.crashes >= maxCrashLoop {
-		e.report(errors.New("php thread keeps stopping right after it starts; see the PHP errors above"))
+		e.lose(t, errors.New("php thread keeps stopping right after it starts; see the PHP errors above"))
 		return
 	}
 	e.lifeMu.Lock()
@@ -208,6 +206,20 @@ func (e *Engine) threadExited(t *thread, status int) {
 		e.counts.restarts.Add(1)
 		e.log.Warn("php thread restarted", "thread", t.id)
 	}()
+}
+
+// lose is the end of thread t where none starts in its place, because the
+// process ends for why. What is queued for t is answered as what it held
+// was, and it gets no other call: the servers wait for their requests as
+// they stop, and one that nobody takes would hold them for the whole grace
+// time.
+func (e *Engine) lose(t *thread, why error) {
+	t.lost.Store(true)
+	t.sendMu.Lock()
+	t.gone = true
+	e.failCalls(t, true)
+	t.sendMu.Unlock()
+	e.report(why)
 }
 
 // noStarts is why no PHP thread starts any more (startgate.h), or "".
@@ -314,7 +326,7 @@ func (e *Engine) keep(old, nt *thread, reason string) {
 	e.drained(old)
 	err := errors.New("the code on disk did not start (see the PHP errors above); the thread serves on with the code it has")
 	if nt.differs.Load() {
-		err = ErrDeclarationChanged
+		err = e.outdated()
 	}
 	again := min(time.Second<<old.kept, time.Minute)
 	old.kept = min(old.kept+1, 6)

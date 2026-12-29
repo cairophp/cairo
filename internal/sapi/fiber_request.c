@@ -306,10 +306,8 @@ static PHP_FUNCTION(cairo_request_stray)
 		return;
 	}
 	here->takes_output = false;
-	zval held;
-	if (cairo_http_page_end(&held)) {
-		OWN_VAL(text);
-		val_move(&text, &held);
+	OWN_VAL(text);
+	if (cairo_http_page_end(val_out(&text))) {
 		sapi_module.ub_write(Z_STRVAL_P(val_of(&text)), Z_STRLEN_P(val_of(&text)));
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +124,30 @@ func TestPlainPHPServerVariables(t *testing.T) {
 				"CAIRO_CONCURRENCY="+mode.name, "FROM_ENV=env", "HTTP_FROM_ENV=env", "REQUEST_METHOD=env")
 			for range 3 {
 				p.wants("/", plainAnswer{200, "Content-Type: application/json", mode.want})
+			}
+		})
+	}
+}
+
+// What a handler echoes beside an answer that it returns is not in the answer.
+// In fiber mode it goes to the server's output. Asked many times: the first
+// version let go of whatever its C stack held there, and the process crashed.
+func TestPlainPHPEchoBesideAnAnswer(t *testing.T) {
+	for _, mode := range []string{"fibers", "isolated", "classic"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			p := serveProgram(t, "", []string{"--threads", "1", "testdata/echo-beside/server.php"}, "CAIRO_CONCURRENCY="+mode)
+			const each = 20
+			for i := range each {
+				n := strconv.Itoa(i)
+				p.wants("/value?n="+n, plainAnswer{200, "Content-Type: application/json", `{"n":"` + n + `"}`})
+				p.wants("/response?n="+n, plainAnswer{200, "Content-Type: text/plain; charset=utf-8\nX-Seen: 1", "n=" + n})
+			}
+			if status := p.stop(); status != 0 {
+				t.Errorf("exit status %d", status)
+			}
+			if lines := strings.Count(p.out.String(), "beside"); mode == "fibers" && lines != each*201 {
+				t.Errorf("the server's output has %d of %d", lines, each*201)
 			}
 		})
 	}

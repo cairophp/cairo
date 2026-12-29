@@ -58,6 +58,7 @@ func TestADetachedOperationEndsWithItsThread(t *testing.T) {
 		t.Fatal("an operation ended with a request that it is to outlive")
 	case <-time.After(20 * time.Millisecond):
 	}
+	queued := a.queued()
 	a.endLife()
 	for range 3 {
 		select {
@@ -67,6 +68,13 @@ func TestADetachedOperationEndsWithItsThread(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("an operation went on after its thread had ended")
+		}
+	}
+	// The next test counts what is queued for the same thread id, so the
+	// three results are there before this one ends.
+	for end := time.Now().Add(5 * time.Second); a.queued() < queued+3; runtime.Gosched() {
+		if time.Now().After(end) {
+			t.Fatal("the results of the operations were not queued")
 		}
 	}
 	a.beginLife() // the thread starts anew under its id

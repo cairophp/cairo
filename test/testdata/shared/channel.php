@@ -65,10 +65,11 @@ echo 'across threads: ', json_encode([$left, $text, $job instanceof Job, $job->w
 // With no capacity a value goes from the sender's hands to the receiver's.
 $hand = Channel::named('handover');
 $got = new Channel(1);
+// Before the task: once it waits, the value would be its.
+$tried = $hand->trySend('nobody waits yet');
 go(static function () use ($hand, $got): void {
     $got->send($hand->recv());
 });
-$tried = $hand->trySend('nobody waits yet');
 $hand->send('handed over');
 echo 'no capacity: ', json_encode([$tried, $got->recv(), count($hand)]), "\n";
 

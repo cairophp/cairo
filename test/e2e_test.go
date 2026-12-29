@@ -18,7 +18,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -35,97 +34,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
-
-var (
-	httpAddr string
-	grpcAddr string
-	cairoBin string // the binary built for this test run
-	suitePid int    // the server that TestMain starts
-)
-
-func TestMain(m *testing.M) {
-	code, err := run(m)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "e2e setup:", err)
-		os.Exit(1)
-	}
-	os.Exit(code)
-}
-
-func run(m *testing.M) (int, error) {
-	dir, err := os.MkdirTemp("", "cairo-e2e-")
-	if err != nil {
-		return 0, err
-	}
-	defer os.RemoveAll(dir)
-	bin := filepath.Join(dir, "cairo")
-	if prebuilt := os.Getenv("CAIRO_TEST_BIN"); prebuilt != "" {
-		// A binary built elsewhere, such as the static one (Dockerfile.static).
-		if bin, err = filepath.Abs(prebuilt); err != nil {
-			return 0, err
-		}
-	} else {
-		// examplefuncs is for the native functions of the tests
-		// (native_test.go). CAIRO_TEST_RUST adds those written in Rust
-		// (native_rust_test.go), whose library cargo builds first.
-		tags, env := "examplefuncs", os.Environ()
-		if os.Getenv("CAIRO_TEST_RUST") != "" {
-			target, err := filepath.Abs("testdata/rustfuncs/target")
-			if err != nil {
-				return 0, err
-			}
-			lib := exec.Command("../scripts/rust-lib.sh", "testdata/rustfuncs", target)
-			lib.Stdout, lib.Stderr = os.Stderr, os.Stderr
-			if err := lib.Run(); err != nil {
-				return 0, fmt.Errorf("build the Rust functions of the tests: %w", err)
-			}
-			// cmd/cairo/rust.go links the library; the linker is told where it is.
-			tags += ",rust"
-			env = append(env, "CGO_LDFLAGS="+os.Getenv("CGO_LDFLAGS")+" -L"+target)
-		}
-		build := exec.Command("go", "build", "-tags", tags, "-o", bin, "../cmd/cairo")
-		build.Env = env
-		build.Stdout, build.Stderr = os.Stderr, os.Stderr
-		if err := build.Run(); err != nil {
-			return 0, fmt.Errorf("build cairo: %w", err)
-		}
-	}
-	if os.Getenv("CAIRO_TEST_MOVED_CODE") != "" {
-		// A copy that the kernel has no huge page of the file of, so the
-		// servers of the suite run code that moved (huge_code_moved_test.go).
-		moved := filepath.Join(dir, "moved", "cairo")
-		if err := os.Mkdir(filepath.Dir(moved), 0o755); err != nil {
-			return 0, err
-		}
-		if err := inPieces(bin, moved, 4096); err != nil {
-			return 0, err
-		}
-		if bin, err = filepath.EvalSymlinks(moved); err != nil {
-			return 0, err
-		}
-	}
-	cairoBin = bin
-
-	httpAddr, grpcAddr = freeAddr(), freeAddr()
-	cmd := exec.Command(bin, "serve", "../examples/greeter/server.php", "--threads", "1", "--offload-threads", "1")
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+httpAddr, "CAIRO_GRPC="+grpcAddr)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return 0, err
-	}
-	suitePid = cmd.Process.Pid
-	defer func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		_ = cmd.Wait()
-	}()
-	if err := waitFor(httpAddr, 10*time.Second); err != nil {
-		return 0, err
-	}
-	if err := waitFor(grpcAddr, 10*time.Second); err != nil {
-		return 0, err
-	}
-	return m.Run(), nil
-}
 
 func TestHTTPRouteAnswersFromPHP(t *testing.T) {
 	body := get(t, "/hello/Mohamed")

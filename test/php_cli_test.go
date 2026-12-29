@@ -2,6 +2,7 @@ package test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -14,6 +15,9 @@ import (
 )
 
 const cliScript = "../examples/cli/command.php"
+
+// cliLimit is far more than any script of the tests takes.
+const cliLimit = 2 * time.Minute
 
 type cliRun struct {
 	bin    string   // the program to start; empty is the cairo binary
@@ -34,12 +38,19 @@ func runCLI(t *testing.T, run cliRun) cliRun {
 		bin = cairoBin
 	}
 	tmp := t.TempDir()
-	cmd := exec.Command(bin, run.args...)
+	// A script that hangs fails its own test, and not the whole run at its end.
+	ctx, stop := context.WithTimeout(context.Background(), cliLimit)
+	defer stop()
+	cmd := exec.CommandContext(ctx, bin, run.args...)
+	cmd.WaitDelay = time.Second // for what a child of the script's keeps open
 	cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp), run.env...)
 	cmd.Stdin = strings.NewReader(run.stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		t.Fatalf("%s %v still ran after %v; stdout %q, stderr %q", bin, run.args, cliLimit, stdout.String(), stderr.String())
+	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		t.Fatalf("%s %v: %v", bin, run.args, err)

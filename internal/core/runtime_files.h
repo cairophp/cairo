@@ -12,6 +12,9 @@
 // long to keep.
 bool cairo_runtime_dir(const char *dir);
 
+// Whether the PHP code that runs right now is in one of the files.
+bool cairo_runtime_runs(void);
+
 // At module startup: from now on PHP loads the files of that directory
 // whatever open_basedir says, and every other file as before.
 void cairo_runtime_files_startup(void);

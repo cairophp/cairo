@@ -113,6 +113,9 @@ func (w *sendfileWriter) WriteHeader(status int) {
 	// The file's, which ServeContent sets: PHP's are those of no body.
 	h.Del("Content-Length")
 	h.Del("Content-Range")
+	if conn := lentConnOf(w.req); conn != nil {
+		conn.settle() // PHP's body is not sent
+	}
 	w.files.serve(w.ResponseWriter, w.req, name, accel)
 }
 

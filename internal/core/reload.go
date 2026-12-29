@@ -97,7 +97,7 @@ func (e *Engine) Reload() error {
 	for i := range e.offload {
 		t := e.offload[i].Load()
 		t.renewing.Store(true)
-		e.post(t, map[string]string{"type": "shutdown"}) // after the jobs it holds
+		e.post(t, eventLeave, map[string]string{"type": "shutdown"}) // after the jobs it holds
 	}
 	return nil
 }

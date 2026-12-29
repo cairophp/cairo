@@ -197,7 +197,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.redirect != nil {
 		_ = s.redirect.srv.Shutdown(ctx) // its requests are answered at once
 	}
-	defer s.intake.uploads.remove()
 	return s.srv.Shutdown(ctx)
 }
 
@@ -234,23 +233,7 @@ type event struct {
 	script  *script // the script of a request to $http->scripts() (scripts.go)
 	holds   *bodies // what the body's bytes are counted in, held of them
 	held    int64
-}
-
-// release gives back what the request's body held: its bytes of the
-// server's budget, and the files of its form, which stand in for the body
-// they came in and count until they are removed. A body that PHP read in
-// pieces ends here: PHP has answered, and the handler in Go still runs.
-func (ev *event) release() {
-	if ev.held > 0 {
-		ev.holds.give(ev.held)
-		ev.held = 0
-	}
-	if ev.form != nil {
-		ev.form.cleanup()
-	}
-	if ev.upload != nil {
-		ev.upload.end()
-	}
+	kept    bool // PHP reads on after the handler has returned (Keep)
 }
 
 // RouteName is the route's method and pattern, for the slow request log.

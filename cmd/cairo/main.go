@@ -344,9 +344,9 @@ func serve(args []string, program bool) error {
 		}
 	}
 
-	// The signals are ours before a server answers: a client that sees the
-	// server up may stop it at once, and Go's default for SIGTERM is to die
-	// without the drain.
+	// The signals are ours before a server answers (begin, below, a
+	// program's servers too): a client that sees the server up may stop it at
+	// once, and Go's default for SIGTERM is to die without the drain.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	restart := make(chan struct{}, 1)
@@ -356,10 +356,7 @@ func serve(args []string, program bool) error {
 	}, logs)
 	defer closeAdmin()
 	reloadOnSignal(engine, log, restart)
-	var errs <-chan error // of a program's servers, its serve() tells
-	if !engine.HasMain() {
-		errs = served.begin()
-	}
+	errs := served.begin()
 	if watchRoots != nil {
 		watchCtx, stopWatching := context.WithCancel(context.Background())
 		defer stopWatching()

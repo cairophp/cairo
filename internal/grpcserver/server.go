@@ -1,6 +1,7 @@
 // Package grpcserver serves the gRPC servers declared in server.php.
 //
-// Go compiles the declared .proto files at startup, so neither protoc nor
+// Go compiles the declared .proto files at startup, or takes the compiled
+// ones that `cairo gen` wrote into the app's PHP, so neither protoc nor
 // generated Go code is needed. For each call, Go converts the request with
 // the method's descriptor into the array protojson has for it, hands PHP that
 // array, and converts PHP's reply the same way (message.go). Health checking
@@ -85,6 +86,11 @@ func New(decl Declaration, php Dispatcher, log *slog.Logger, tel *telemetry.Tele
 	}
 	hs := health.NewServer()
 	for _, sv := range decl.Services {
+		if sv.Descriptors != "" {
+			if err := addDescriptors(files, sv); err != nil {
+				return nil, fmt.Errorf("gRPC service %q: %w", sv.Name, err)
+			}
+		}
 		d, err := files.FindDescriptorByName(protoreflect.FullName(sv.Name))
 		if err != nil {
 			return nil, fmt.Errorf("gRPC service %q is not defined in the declared .proto files", sv.Name)

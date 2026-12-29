@@ -2789,17 +2789,33 @@ namespace Cairo\Grpc {
         {
         }
 
-        /** A .proto file defining the services. Go compiles it at startup. */
+        /**
+         * A .proto file, for services that are registered by their names. Go
+         * compiles it at startup. A service with a generated interface needs
+         * none.
+         */
         public function proto(string $file): static
         {
         }
 
         /**
-         * @param string $name fully qualified service name, e.g. 'helloworld.Greeter'
-         * @param object|class-string $handler an object, or a class created once per thread.
-         *        Each RPC method is called as $handler->Method(array $request, Context $ctx): array
+         * Serve a service. With the interface that `cairo gen` wrote, the
+         * class that implements it is enough, and no .proto file is needed at
+         * run time:
+         *
+         *     $grpc->service(Orders::class)->service(new Stock($pool));
+         *
+         * A class that implements two of these interfaces is registered once
+         * for each: service(OrdersInterface::class, Shop::class). Without
+         * generated code, name the .proto file and the service:
+         * proto('orders.proto')->service('orders.Orders', Orders::class). Each
+         * method is then called with, and returns, protojson arrays.
+         *
+         * @param object|string $name the handler alone; or, with $handler, the generated interface of
+         *        its service or the service's full name in the .proto file ('orders.Orders')
+         * @param object|class-string|null $handler an object, or a class that is made once per thread
          */
-        public function service(string $name, object|string $handler): static
+        public function service(object|string $name, object|string|null $handler = null): static
         {
         }
 
@@ -2906,6 +2922,23 @@ namespace Cairo\Grpc {
 
         /** @return \Generator<int, TRequest> */
         public function getIterator(): \Generator
+        {
+        }
+    }
+}
+
+namespace Cairo\Grpc {
+    /**
+     * On each interface that `cairo gen` writes for a service: the service's
+     * name and the generated class with its compiled .proto file. A server
+     * finds it when a class that implements the interface is registered
+     * (Cairo\Grpc\Server::service()).
+     */
+    #[\Attribute(\Attribute::TARGET_CLASS)]
+    final class Service
+    {
+        /** @param class-string $proto */
+        public function __construct(public readonly string $name, public readonly string $proto)
         {
         }
     }

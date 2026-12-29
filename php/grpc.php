@@ -20,7 +20,7 @@ namespace Cairo\Grpc {
 
         /** @var list<string> */
         private array $protos = [];
-        /** @var list<array{id:int,name:string}> */
+        /** @var array<string, array{id: int, name: string, descriptors?: string}> by name */
         private array $services = [];
         private float $maxDuration = 0;
         private bool $reflection = false;
@@ -45,7 +45,11 @@ namespace Cairo\Grpc {
             $this->configure($calls);
         }
 
-        /** A .proto file defining the services. Go compiles it at startup. */
+        /**
+         * A .proto file, for services that are registered by their names. Go
+         * compiles it at startup. A service with a generated interface needs
+         * none.
+         */
         public function proto(string $file): static
         {
             $this->protos[] = $file;
@@ -53,14 +57,30 @@ namespace Cairo\Grpc {
         }
 
         /**
-         * @param string $name fully qualified service name, e.g. 'helloworld.Greeter'
-         * @param object|class-string $handler an object, or a class created once per thread.
-         *        Each RPC method is called as $handler->Method(array $request, Context $ctx): array
+         * Serve a service. With the interface that `cairo gen` wrote, the
+         * class that implements it is enough, and no .proto file is needed at
+         * run time:
+         *
+         *     $grpc->service(Orders::class)->service(new Stock($pool));
+         *
+         * A class that implements two of these interfaces is registered once
+         * for each: service(OrdersInterface::class, Shop::class). Without
+         * generated code, name the .proto file and the service:
+         * proto('orders.proto')->service('orders.Orders', Orders::class). Each
+         * method is then called with, and returns, protojson arrays.
+         *
+         * @param object|string $name the handler alone; or, with $handler, the generated interface of
+         *        its service or the service's full name in the .proto file ('orders.Orders')
+         * @param object|class-string|null $handler an object, or a class that is made once per thread
          */
-        public function service(string $name, object|string $handler): static
+        public function service(object|string $name, object|string|null $handler = null): static
         {
-            $id = $this->app->register($handler, $name);
-            $this->services[] = ['id' => $id, 'name' => $name];
+            [$name, $handler, $proto] = \Cairo\Internal\GrpcServices::declared($name, $handler);
+            if (isset($this->services[$name])) {
+                throw new \LogicException("The gRPC service $name is registered twice on the server $this->listen");
+            }
+            $this->services[$name] = ['id' => $this->app->register($handler, $name), 'name' => $name]
+                + ($proto !== null ? ['descriptors' => $proto::DESCRIPTORS] : []);
             return $this;
         }
 
@@ -103,7 +123,7 @@ namespace Cairo\Grpc {
                 'protos' => $this->protos,
                 'max_duration' => $this->maxDuration,
                 'reflection' => $this->reflection,
-                'services' => $this->services,
+                'services' => array_values($this->services),
                 'middleware' => array_map(static fn ($m) => $m->spec(), $this->middleware),
                 'tls' => $this->tls,
             ];

@@ -371,11 +371,12 @@ foreach (glob(__DIR__ . '/routes/*.php') ?: [] as $file) {
 }
 
 $grpc = $app->grpc(getenv('CAIRO_GRPC') ?: ':9000')
-    ->proto(__DIR__ . '/proto/helloworld.proto')
     ->maxDuration(30)
     ->use(Middleware::requestId());
 
-$grpc->service('helloworld.Greeter', Greeter::class);
+// The interface that Greeter implements names the service, and the generated
+// code has the compiled .proto file: the server needs no other.
+$grpc->service(Greeter::class);
 
 // Reflection lets grpcurl and Postman ask the server what it serves. It
 // describes the whole API to whoever reaches the port, so it is a choice.

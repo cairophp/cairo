@@ -65,7 +65,7 @@ func (f *File) at(key, format string, args ...any) error {
 }
 
 func (f *File) check() error {
-	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkShared, f.checkServers, f.checkTracing, f.checkBuild} {
+	for _, step := range []func() error{f.checkVersions, f.checkApp, f.checkINI, f.checkLimits, f.checkShared, f.checkExtensions, f.checkServers, f.checkTracing, f.checkBuild} {
 		if err := step(); err != nil {
 			return err
 		}

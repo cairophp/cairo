@@ -44,6 +44,10 @@ $app->nonBlocking(['pdo:dblib']);                                // a PDO driver
 $app->blocking(['memcached', 'pdo:odbc']);                       // take an entry off every list
 ```
 
+In `cairo.yml` the same lists are `non_blocking:` and `blocking:`, and
+`hooks:` turns a hook off ([config.md](config.md)); a list is in the file or
+in code, not both.
+
 | Level | Calls into the extension on one thread | Connections you need | Must know |
 |---|---|---|---|
 | taking turns (default entry) | one at a time; other requests still run | one per thread works | nothing |

@@ -42,6 +42,9 @@ type File struct {
 	OffloadThreads *Count            `yaml:"offload_threads"`
 	Limits         Limits            `yaml:"limits"`
 	Shared         *Shared           `yaml:"shared"`
+	Hooks          *Hooks            `yaml:"hooks"`        // false: none; or a hook's name: false
+	NonBlocking    []NonBlocking     `yaml:"non_blocking"` // extensions whose waits suspend only their fiber
+	Blocking       []string          `yaml:"blocking"`     // extensions whose waits block the thread, as under PHP
 	HTTP           []HTTP            `yaml:"http"`
 	GRPC           []GRPC            `yaml:"grpc"`
 	Diagnostics    Diagnostics       `yaml:"diagnostics"`

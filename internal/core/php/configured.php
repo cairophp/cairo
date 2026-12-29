@@ -43,7 +43,10 @@ namespace Cairo {
                 } catch (\InvalidArgumentException $e) {
                     throw new \InvalidArgumentException("$where: " . $e->getMessage(), 0, $e);
                 }
-                $this->configured[$setter] = $where;
+            }
+            // Only now: a setter that the file calls more than once refuses the code's calls, not the file's own.
+            foreach ($calls as [$setter, , $where]) {
+                $this->configured[$setter] ??= $where;
             }
         }
 

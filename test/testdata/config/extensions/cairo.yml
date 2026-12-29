@@ -1,0 +1,13 @@
+app:
+  entry: server.php
+http:
+  - listen: ${CAIRO_HTTP}
+hooks:
+  curl: false
+non_blocking:
+  - ctype
+  - name: tokenizer
+    per_connection: true
+  - {name: filter, concurrent: true, max: 8}
+  - {name: "pdo:sqlite", concurrent: true}
+blocking: ["standard:pclose"]

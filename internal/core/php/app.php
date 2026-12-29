@@ -16,7 +16,7 @@ namespace Cairo {
         use Configured;
 
         /** What cairo.yml may set of an App (config.File.Declaration in Go). */
-        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'sharedLimits', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'detectRaces', 'tracing'];
+        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'sharedLimits', 'hooks', 'nonBlocking', 'blocking', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'detectRaces', 'tracing'];
 
         private int $threads = 0;
         private int $offloadThreads = 0;
@@ -351,6 +351,7 @@ namespace Cairo {
          */
         public function hooks(int $flags): static
         {
+            $this->own(__FUNCTION__);
             $this->hooks = $flags;
             return $this;
         }
@@ -414,6 +415,7 @@ namespace Cairo {
          */
         public function nonBlocking(array $extensions, bool $concurrent = false, int $max = 0, bool $perConnection = false): static
         {
+            $this->own(__FUNCTION__);
             if ($max < 0 || $max > 64 || ($max !== 0 && !$concurrent)) {
                 throw new \InvalidArgumentException('nonBlocking(): max is 1 to 64, with concurrent: true');
             }
@@ -438,6 +440,7 @@ namespace Cairo {
          */
         public function blocking(array $extensions): static
         {
+            $this->own(__FUNCTION__);
             foreach ($extensions as $name) {
                 $this->blocking[self::entry('blocking', $name)] = true;
             }

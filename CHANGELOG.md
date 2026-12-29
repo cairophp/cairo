@@ -240,6 +240,15 @@ change the PHP API; patch versions do not.
   race with the detector on exits with status 66. `Cairo\handle()` declares
   a handler that Go and Rust code calls, as `$app->handle()` does.
 
+- **`hooks`, `non_blocking` and `blocking` in cairo.yml.** Which of PHP's
+  waits suspend only their fiber, and the extensions that an app lists with
+  `nonBlocking()` and `blocking()`, can be set without code: `hooks: {curl:
+  false}` turns one hook off and `hooks: false` every one, and an entry of
+  `non_blocking` is a name (`my_ext`) or a name with its level (`name`,
+  `concurrent`, `max`, `per_connection`). As with every setting, one that is
+  in the file and in code is an error that names both places. An older Cairo
+  CLI or runtime refuses the three keys as unknown.
+
 - **`new Http\Server()` and `new Grpc\Server()` with no address** listen where
   the first server of their kind in cairo.yml does, with its settings, as
   `$app->http()` does for a declaration. The address is written once, and

@@ -90,7 +90,9 @@ namespace Cairo\Internal {
 
         /**
          * Send $job, a serialized [$fn, $args], to an offload thread and
-         * suspend the current fiber until its serialized result is here.
+         * suspend the current fiber until its serialized result is here. In
+         * a program the offload threads start with its servers: until then
+         * a job runs in place, and ends as it would on one of them.
          * Throws when the fiber's context ends first: the job then runs on,
          * and its result finds nobody.
          */
@@ -103,6 +105,11 @@ namespace Cairo\Internal {
             $ctx->throwIfDone();
             while (($id = \cairo_offload_send($job, $ctx->requestId)) === 0) {
                 $this->waits->sleep(0.001);   // every offload thread has a full queue
+            }
+            if ($id < 0) {
+                $answer = OffloadWorker::answer($job);   // a program that has no servers, or none yet
+                $ctx->throwIfDone();
+                return $answer;
             }
             $this->waiting[$id] = $waiter = new Waiter();
             try {
@@ -212,6 +219,17 @@ namespace Cairo\Internal {
             return $values;
         }
 
+        /** Runs $job, a serialized [$fn, $args], and returns how it ended, serialized. */
+        public static function answer(string $job): string
+        {
+            try {
+                [$fn, $args] = unserialize($job);
+                return serialize(['ok' => true, 'value' => $fn instanceof \Cairo\OffloadTask ? $fn->run() : $fn(...$args)]);
+            } catch (\Throwable $e) {
+                return serialize(['ok' => false, 'class' => $e::class, 'message' => $e->getMessage()]);
+            }
+        }
+
         public function run(): void
         {
             self::$current = $this;
@@ -245,12 +263,7 @@ namespace Cairo\Internal {
                 foreach ($this->beforeJob as $before) {
                     $before();
                 }
-                try {
-                    [$fn, $args] = unserialize($event['payload']);
-                    $out = serialize(['ok' => true, 'value' => $fn instanceof \Cairo\OffloadTask ? $fn->run() : $fn(...$args)]);
-                } catch (\Throwable $e) {
-                    $out = serialize(['ok' => false, 'class' => $e::class, 'message' => $e->getMessage()]);
-                }
+                $out = self::answer($event['payload']);
                 \cairo_locks_job_ended();   // a Cairo\Sync lock that the job left taken
                 \cairo_offload_done($out);
                 foreach ($this->afterJob as $after) {

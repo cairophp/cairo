@@ -35,6 +35,12 @@ switch ($argv[1]) {
         };
         $s->get('/', fn () => Response::text((string) $o->n));
         break;
+    case 'closure of no name':
+        $o = new class {
+            public function handler(): Closure { return static fn () => Response::text('x'); }
+        };
+        $s->get('/', $o->handler());
+        break;
     case 'late server':
         Cairo\go(fn () => $s->serve());
         Cairo\sleep(0.3);

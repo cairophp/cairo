@@ -28,7 +28,8 @@ typedef struct {
 	int32_t from;
 } job_head;
 
-static LIBC_MEM(worker) pool;   // set before the PHP threads start
+static LIBC_MEM(worker) pool;   // set before any of these threads and the request threads start,
+static int pooled;              // but beside a program that runs by then, which so learns that it is
 static int64_t last_job;  // job ids are the process's, so that a thread never takes another's result for its own
 static __thread worker *me;
 
@@ -40,6 +41,7 @@ int cairo_offload_pool(const int *tids, int n)
 	for (int i = 0; i < n; i++) {
 		libc_mem_at(pool, i).tid = tids[i];
 	}
+	__atomic_store_n(&pooled, 1, __ATOMIC_RELEASE);
 	return 0;
 }
 
@@ -144,7 +146,8 @@ int64_t cairo_offload_lost(int tid, int *from)
 // carry: an event ['type' => 'offloaded', 'id' => ..., 'result' => ...] for
 // this thread, or with 'error' in place of the result when the offload
 // thread stopped first. Returns 0 when every offload thread has
-// CAIRO_OFFLOAD_QUEUE events waiting: the caller asks again later.
+// CAIRO_OFFLOAD_QUEUE events waiting: the caller asks again later. And -1 in
+// a program whose servers have not started: there are no offload threads yet.
 PHP_FUNCTION(cairo_offload_send)
 {
 	zend_string *job;
@@ -154,6 +157,9 @@ PHP_FUNCTION(cairo_offload_send)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
 	int tid = cairo_thread_id();
+	if (tid >= 0 && !__atomic_load_n(&pooled, __ATOMIC_ACQUIRE)) {
+		RETURN_LONG(-1);
+	}
 	if (tid < 0 || libc_mem_count(pool) == 0) {
 		zend_throw_error(NULL, "cairo_offload_send(): this thread has no offload threads to send to");
 		RETURN_THROWS();

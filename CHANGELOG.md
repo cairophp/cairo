@@ -205,7 +205,8 @@ change the PHP API; patch versions do not.
   copied (an open database connection, a file, a variable by reference)
   stops the program at `serve()`, with an error that names the handler, the
   variable and what to use instead. With `--threads 1` nothing is copied and
-  everything is shared, on one CPU. On SIGTERM the servers answer what is in
+  everything is shared, on one CPU. `offload()` runs its job in place in a
+  script, and in a program until its servers have started. On SIGTERM the servers answer what is in
   flight, the code after `serve()` runs, and what those requests deferred
   is finished before the process ends; an exception that nobody
   catches, in the file or in a task of it, ends the program with status 255

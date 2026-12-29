@@ -17,6 +17,7 @@ namespace Cairo\Grpc {
         use \Cairo\Configured;
 
         private readonly App $app;
+        private readonly string $listen;
 
         /**
          * Listens and serves: returns once the server has stopped, its last
@@ -65,17 +66,19 @@ namespace Cairo\Grpc {
 
         /**
          * A server of a program (`cairo run`) that listens on $listen, such
-         * as ':9000'. serve() starts it.
+         * as ':9000', or with no $listen on the address of cairo.yml's first
+         * gRPC server. serve() starts it.
          *
          * @param ?App $app @internal the App that makes it
          * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
             if ($app === null) {
-                [$app, $calls] = \Cairo\Internal\Main::server('grpc', $this, $listen);
+                [$app, $listen, $calls] = \Cairo\Internal\Main::server('grpc', $this, $listen);
             }
             $this->app = $app;
+            $this->listen = $listen;
             $this->configure($calls);
         }
 

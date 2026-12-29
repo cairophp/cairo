@@ -50,6 +50,8 @@ namespace Cairo\Internal {
         private static array $asked = [];
         /** @var array<string, array<string, list<array{0: string, 1: list<mixed>, 2: string}>>> what cairo.yml sets of a server, by its kind and address, until the program makes it */
         private static array $inFile = ['http' => [], 'grpc' => []];
+        /** @var array<string, string> the address of cairo.yml's first server of a kind */
+        private static array $first = [];
 
         /** @param array<string, mixed> $info */
         public static function run(array $info): void
@@ -57,6 +59,7 @@ namespace Cairo\Internal {
             foreach (['http', 'grpc'] as $kind) {
                 foreach (Runtime::$config[$kind] ?? [] as $server) {
                     self::$inFile[$kind][$server['listen']] = $server['calls'];
+                    self::$first[$kind] ??= $server['listen'];
                 }
                 if (Runtime::$config !== null) {
                     Runtime::$config[$kind] = [];
@@ -114,20 +117,21 @@ namespace Cairo\Internal {
         }
 
         /**
-         * A server that the program makes: the App it belongs to, and what
-         * cairo.yml sets of it.
+         * A server that the program makes: the App it belongs to, its
+         * address, and what cairo.yml sets of it.
          *
-         * @return array{App, list<array{0: string, 1: list<mixed>, 2: string}>}
+         * @return array{App, string, list<array{0: string, 1: list<mixed>, 2: string}>}
          */
-        public static function server(string $kind, object $server, string $listen): array
+        public static function server(string $kind, object $server, ?string $listen): array
         {
             if (self::$app === null) {
                 throw new \LogicException('a program makes its servers before it serves: start the file with `cairo run`, and make no server in a request');
             }
+            $listen ??= self::$first[$kind] ?? throw new \LogicException("cairo.yml declares no $kind server: name the address to listen on");
             self::$app->adopt($kind, $server);
             $calls = self::$inFile[$kind][$listen] ?? [];
             unset(self::$inFile[$kind][$listen]);
-            return [self::$app, $calls];
+            return [self::$app, $listen, $calls];
         }
 
         /** Refuses what comes after the threads have their copies of the servers. */

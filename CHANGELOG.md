@@ -225,6 +225,11 @@ change the PHP API; patch versions do not.
   `Channel::named()`. A signal that comes while the program computes waits in
   the channel, nothing interrupts the code, and pcntl is not needed.
 
+- **`new Http\Server()` and `new Grpc\Server()` with no address** listen where
+  the first server of their kind in cairo.yml does, with its settings, as
+  `$app->http()` does for a declaration. The address is written once, and
+  `cairo run --listen` changes it.
+
 ### Changed
 
 - **`offload()` jobs that follow one another no longer pay two thread

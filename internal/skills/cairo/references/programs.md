@@ -116,4 +116,6 @@ restart the program in place.
 
 Settings of the process are in `cairo.yml` or options of `cairo run`; a
 server in `cairo.yml` gives its settings to the program's server on the same
-address.
+address. `new Http\Server()` with no address is the first `http:` server of
+`cairo.yml` (`Grpc\Server()` the first `grpc:` one), so the address is written
+once and `--listen` changes it.

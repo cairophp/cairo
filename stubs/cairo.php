@@ -1910,12 +1910,13 @@ namespace Cairo\Http {
 
         /**
          * A server of a program (`cairo run`) that listens on $listen, such
-         * as ':8080'. serve() starts it.
+         * as ':8080', or with no $listen on the address of cairo.yml's first
+         * HTTP server. serve() starts it.
          *
          * @param ?App $app @internal the App that makes it
          * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
         }
 
@@ -2845,12 +2846,13 @@ namespace Cairo\Grpc {
 
         /**
          * A server of a program (`cairo run`) that listens on $listen, such
-         * as ':9000'. serve() starts it.
+         * as ':9000', or with no $listen on the address of cairo.yml's first
+         * gRPC server. serve() starts it.
          *
          * @param ?App $app @internal the App that makes it
          * @param list<array{0: string, 1: list<mixed>, 2: string}> $calls @internal what cairo.yml sets of this server
          */
-        public function __construct(private readonly string $listen, ?App $app = null, array $calls = [])
+        public function __construct(?string $listen = null, ?App $app = null, array $calls = [])
         {
         }
 

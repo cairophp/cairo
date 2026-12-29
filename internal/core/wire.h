@@ -6,7 +6,8 @@
 
 // The tags of internal/wire's values. Keep in sync with internal/wire/wire.go.
 enum {
-	TAG_NULL = 0, TAG_FALSE, TAG_TRUE, TAG_INT, TAG_FLOAT, TAG_STRING, TAG_LIST, TAG_MAP, TAG_JSON
+	TAG_NULL = 0, TAG_FALSE, TAG_TRUE, TAG_INT, TAG_FLOAT, TAG_STRING, TAG_LIST, TAG_MAP, TAG_JSON,
+	TAG_RECORD
 };
 
 // Decodes one internal/wire value filling all of buf into out. Returns

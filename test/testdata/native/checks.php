@@ -13,6 +13,7 @@ use Cairo\NativeException;
 
 require_once __DIR__ . '/quick.php';
 require_once __DIR__ . '/direct.php';
+require_once __DIR__ . '/records.php';
 
 /**
  * Runs every check.
@@ -24,7 +25,7 @@ function native_checks(): array
     $checked = 0;
     $wrong = [];
     foreach (['', '_later'] as $how) {
-        foreach ([...native_values($how), ...native_failures($how), ...native_vectors($how)] as $name => $problem) {
+        foreach ([...native_values($how), ...native_failures($how), ...native_vectors($how), ...native_records($how)] as $name => $problem) {
             $checked++;
             if ($problem !== null) {
                 $wrong[] = "$name$how: $problem";

@@ -93,7 +93,7 @@ func fail(_ context.Context, in struct {
 	case "plain":
 		return "", errors.New("the database said no")
 	case "long":
-		return "", errors.New(strings.Repeat("e", 5000))
+		return "", errors.New(strings.Repeat("e", 20_000))
 	case "panic":
 		panic("a bug in a native function")
 	}

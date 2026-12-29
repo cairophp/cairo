@@ -62,11 +62,10 @@ namespace Cairo\Internal {
     });
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        $app = $scheduler->app();
-        if ($app->classic() || Runtime::$commandLine) {
+        if ($scheduler->classic || Runtime::$commandLine) {
             return;   // the PHP request is the request's own, or the script's
         }
-        if (!$app->isolated()) {
+        if (!$scheduler->isolated) {
             \cairo_session_refuse();
             // A framework sets the default locale for each request, and PHP's
             // formatters read it in C: it is the request's own, as under

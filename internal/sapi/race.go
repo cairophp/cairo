@@ -6,12 +6,14 @@ package sapi
 import "C"
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/cairophp/cairo/internal/core"
 	"github.com/cairophp/cairo/internal/spec"
+	"github.com/cairophp/cairo/internal/wire"
 )
 
 // The race detector: `cairo serve --race`, App::detectRaces(). race.c
@@ -31,7 +33,29 @@ type raceLog struct {
 	found  int
 }
 
-func init() { registerC(&C.cairo_race_handover) }
+func init() {
+	registerC(&C.cairo_race_handover)
+	registerPHP("races.php")
+	core.RegisterOp("races.ask", func(_ context.Context, payload []byte) (any, error) {
+		var asked raceDeclaration
+		if err := wire.Unmarshal(payload, &asked); err != nil {
+			return nil, err
+		}
+		if races == nil {
+			return onRacesAsked != nil && onRacesAsked(), nil
+		}
+		races.leaveOut(asked.Ignore)
+		return false, nil
+	})
+}
+
+// onRacesAsked is told that a program asks for the detector in a process
+// that is without, and says whether the process starts anew with it.
+var onRacesAsked func() bool
+
+// OnRacesAsked sets what a program's Config::detectRaces() comes to, before
+// the engine starts.
+func OnRacesAsked(ask func() bool) { onRacesAsked = ask }
 
 // DetectRaces turns the race detector on in the server that is about to
 // start. PHP's JIT has to be off in it: PHP refuses to have it beside the
@@ -73,13 +97,18 @@ func (r *raceLog) start(e *core.Engine) error {
 	if err := e.Spec().Section("races", &declared); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, name := range declared.Ignore {
-		r.ignore[strings.TrimPrefix(name, `\`)] = true
-	}
+	r.leaveOut(declared.Ignore)
 	core.Logger().Info("race detector on: for development and tests, PHP's JIT is off with it")
 	return nil
+}
+
+// leaveOut has the detector say nothing of these properties.
+func (r *raceLog) leaveOut(properties []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, name := range properties {
+		r.ignore[strings.TrimPrefix(name, `\`)] = true
+	}
 }
 
 // first reports whether nothing was reported of property yet, and counts it.

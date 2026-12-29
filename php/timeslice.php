@@ -8,20 +8,31 @@ declare(strict_types=1);
 
 namespace Cairo\Internal {
 
+    use Cairo\App;
+
     // The watcher reads each request thread's CPU clock, which tells a fiber
     // that computes from one whose thread waits, where the requests of a
     // thread take turns: in fiber mode.
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        if ($scheduler->app()->isolated() || Runtime::$commandLine) {
+        if ($scheduler->isolated || Runtime::$commandLine) {
             return;
         }
-        \cairo_timeslice_thread();
-        if (Main::$app !== null) {
+        if (Main::$app === null) {
+            \cairo_timeslice_thread();
+        } else {
             // A program's tasks take turns from its start, whether it serves
             // later or not, and in every mode of its requests.
-            Go::callNow('slices.program', ['seconds' => Main::$app->slice()]);
+            slices(Main::$app);
         }
     });
+    Main::onSetting('timeSlice', slices(...));
+
+    /** The slices of a program's tasks: what $app says now. */
+    function slices(App $app): void
+    {
+        Go::callNow('slices.program', ['seconds' => $app->slice()]);
+        \cairo_timeslice_thread();
+    }
 
     // The last error of a call is each request's own (last_errors.c): an
     // offload thread runs the jobs of every request on PHP's main context,

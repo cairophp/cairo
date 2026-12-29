@@ -15,6 +15,12 @@ type scalarDecoder interface {
 	decodeScalar(n *yaml.Node) error
 }
 
+// shortDecoder is a section that has a short form, one value: an entry's name
+// alone, false for all of it.
+type shortDecoder interface {
+	decodeShort(n *yaml.Node) error
+}
+
 // decoder reads a node tree into a struct by the fields' yaml tags. It is
 // strict where yaml's own decoder is not, so that a typo is an error that
 // names its line and key rather than a setting that silently does nothing:
@@ -74,6 +80,12 @@ func (d *decoder) decode(n *yaml.Node, v reflect.Value, path string) error {
 		}
 		return nil
 	}
+	if s, ok := v.Addr().Interface().(shortDecoder); ok && n.Kind == yaml.ScalarNode && !isNull(n) {
+		if err := s.decodeShort(n); err != nil {
+			return d.fail(n, path, "%s, %s", err.Error(), d.got(n))
+		}
+		return nil
+	}
 	switch v.Kind() {
 	case reflect.Pointer:
 		return d.pointer(n, v, path)
@@ -95,7 +107,7 @@ func (d *decoder) decode(n *yaml.Node, v reflect.Value, path string) error {
 func (d *decoder) pointer(n *yaml.Node, v reflect.Value, path string) error {
 	elem := v.Type().Elem()
 	if elem.Kind() == reflect.Struct && n.Kind == yaml.ScalarNode {
-		if _, ok := reflect.New(elem).Interface().(scalarDecoder); !ok {
+		if !readsValue(reflect.New(elem).Interface()) {
 			switch {
 			case n.Value == "false":
 				return nil
@@ -112,6 +124,13 @@ func (d *decoder) pointer(n *yaml.Node, v reflect.Value, path string) error {
 	}
 	v.Set(p)
 	return nil
+}
+
+// readsValue says whether the section reads a single value by itself.
+func readsValue(section any) bool {
+	_, scalar := section.(scalarDecoder)
+	_, short := section.(shortDecoder)
+	return scalar || short
 }
 
 func (d *decoder) mapping(n *yaml.Node, v reflect.Value, path string) error {

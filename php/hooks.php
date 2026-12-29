@@ -270,8 +270,8 @@ namespace Cairo\Internal {
                 && !(($scheduler = Scheduler::instance())->script && $scheduler->waitsAlone($ctx));
         }
 
-        /** The app's Hook flags once its scheduler runs, when the declaration is over: read once. */
-        private static ?int $flags = null;
+        /** The app's Hook flags once its scheduler runs, when the declaration is over: read once. Null again when a program sets others. */
+        public static ?int $flags = null;
 
         /** The hooks that are on: none while no scheduler runs. */
         private static function flags(): int

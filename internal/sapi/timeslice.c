@@ -194,8 +194,11 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_timeslice_thread, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
 // cairo_timeslice_thread(): void
-// On a request thread whose scheduler starts: the watcher reads its CPU
-// clock from now on, and the thread gets its timer at its first fiber.
+// On a request thread whose scheduler starts, and on a program's thread
+// whose slices are others now: the watcher reads its CPU clock from now on.
+// The thread gets its timer at its first fiber, or here where a fiber runs:
+// a task that it starts runs in the same turn, and one that computed right
+// after Config::timeSlice() had the thread until it ended.
 PHP_FUNCTION(cairo_timeslice_thread)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -207,6 +210,7 @@ PHP_FUNCTION(cairo_timeslice_thread)
 	atomic_store(&cpu_clock[tid], clock);
 	for (int n = atomic_load(&named); n <= tid && !atomic_compare_exchange_weak(&named, &n, tid + 1);) {
 	}
+	timeslice_turn(EG(current_fiber_context));
 }
 
 // The thread ends: its id is another thread's next.

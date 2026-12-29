@@ -143,6 +143,11 @@ bool nb_each_inside(const void *conn)
 	return h != NULL && h->fiber == EG(active_fiber);
 }
 
+bool nb_each_in_use(void)
+{
+	return holds != NULL && zend_hash_num_elements(holds) > 0;
+}
+
 void nb_each_shutdown(void)
 {
 	table_drop(&holds);

@@ -694,6 +694,17 @@ static void gate(int e, zend_long places)
 	}
 }
 
+// Whether a fiber of the thread is inside a call that has a gate, or waits for one.
+static bool gates_in_use(void)
+{
+	for (int e = 0; e < NB_MAX; e++) {
+		if (list_count(&nb_gates[e].in) > 0 || nb_gates[e].waiting > 0) {
+			return true;
+		}
+	}
+	return nb_each_in_use();
+}
+
 // cairo_nonblocking(array $entries, float $watch): int
 // The thread's list: entries is name => flags (NB_*), a name being "ext",
 // "ext:function", "ext:Class::method" or "pdo:driver". A concurrent entry
@@ -702,7 +713,10 @@ static void gate(int e, zend_long places)
 // left out; the number of entries kept is returned. watch is
 // App::detectBlocking()'s threshold in seconds. Once in a PHP request, which
 // can be all of the thread's: a later call changes nothing and returns 0,
-// because fibers wait at the gates of the list that is there.
+// because fibers wait at the gates of the list that is there. But a program
+// (`cairo run`) sets its list as it goes (Cairo\Config), on its own thread:
+// its call counts while no fiber is at a gate or in a listed call that has
+// one, and is -1, with nothing changed, otherwise.
 PHP_FUNCTION(cairo_nonblocking)
 {
 	HashTable *entries;
@@ -713,7 +727,12 @@ PHP_FUNCTION(cairo_nonblocking)
 		Z_PARAM_DOUBLE(watch)
 	ZEND_PARSE_PARAMETERS_END();
 	if (nb_settled) {
-		RETURN_LONG(0);
+		if (!cairo_program_runs()) {
+			RETURN_LONG(0);
+		}
+		if (gates_in_use()) {
+			RETURN_LONG(-1);
+		}
 	}
 	nb_settled = true;
 	memset(nb_on, 0, sizeof(nb_on));

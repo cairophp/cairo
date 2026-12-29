@@ -167,7 +167,7 @@ func TestDeclarationOfTheThreadsThatRun(t *testing.T) {
 
 func TestMistakes(t *testing.T) {
 	cases := []struct{ name, yml, want string }{
-		{"unknown key", "cairo: \"0.17\"\nthreds: 4\n", ":2: threds: no such setting (the file has admin, app, build,"},
+		{"unknown key", "cairo: \"0.17\"\nthreds: 4\n", ":2: threds: no such setting (the file has admin, app, blocking, build,"},
 		{"unknown nested", "limits:\n  max_reqs: 5\n", ":2: limits.max_reqs: no such setting (limits has drain, grace,"},
 		{"twice", "threads: 2\nthreads: 3\n", ":2: threads: set twice"},
 		{"type", "limits:\n  max_requests: lots\n", ":2: limits.max_requests: want a whole number, got \"lots\""},

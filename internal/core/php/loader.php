@@ -93,7 +93,7 @@ namespace Cairo\Internal {
      */
     function autoload(array $info): array
     {
-        $onUse = $info['classes'] + ['Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php',
+        $onUse = $info['classes'] + ['Cairo\\Config' => 'config.php', 'Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php',
             'Cairo\\Internal\\MainCode' => 'main_code.php', 'Cairo\\Internal\\ProgramChanged' => 'main_code.php', 'Cairo\\Internal\\MainState' => 'main_state.php', 'Cairo\\Internal\\MainValues' => 'main_values.php', 'Cairo\\Internal\\MainObjects' => 'main_values.php', 'Cairo\\Internal\\Copied' => 'main_values.php', 'Cairo\\Internal\\NotCopied' => 'main_values.php'];
         spl_autoload_register(static function (string $class) use ($onUse): void {
             if (isset($onUse[$class])) {

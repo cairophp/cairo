@@ -12,8 +12,7 @@ declare(strict_types=1);
 namespace Cairo\Internal {
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
-        $app = $scheduler->app();
-        if (!$app->classic() || !$app->scriptsOnly()) {
+        if (!$scheduler->classic || !$scheduler->app()->scriptsOnly()) {
             return;
         }
         if (\cairo_cserve()) {

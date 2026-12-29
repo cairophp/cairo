@@ -74,18 +74,6 @@ func isProgram(asked bool, file string) (bool, error) {
 	return asked, nil
 }
 
-// alone says whether a program's own thread answers its requests: there is
-// one thread for them (--threads, else cairo.yml's threads), in fiber mode.
-func (p project) alone(threads int) bool {
-	if p.file == nil {
-		return threads == 1
-	}
-	if threads == 0 && p.file.Threads != nil {
-		threads = int(*p.file.Threads)
-	}
-	return threads == 1 && (p.file.App.Mode == "" || p.file.App.Mode == "fibers")
-}
-
 // ended is how the command ends for err: a program's status is its own.
 func ended(err error) error {
 	var program *core.MainStatus

@@ -53,6 +53,7 @@ namespace Cairo\Internal {
         }
         if ($info['program']) {
             load($info);
+            Main::$program = true;
             if ($info['mode'] === 'declare') {
                 Main::run($info);
                 return;

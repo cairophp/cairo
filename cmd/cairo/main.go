@@ -309,13 +309,13 @@ func serve(args []string, program bool) error {
 		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
 		PHPIni: iniPath, NoINI: noINI, INI: iniLines + string(defines) + races.start(), Config: proj.declaration(),
 		Entry: entry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
-		Program: program, Args: append([]string{file}, script...), Alone: proj.alone(*threads),
+		Program: program, Args: append([]string{file}, script...),
 	})
 	if races.declared {
 		return races.restart()
 	}
 	if err != nil {
-		return ended(err)
+		return cmp.Or(ended(err), races.end()) // also a script that has ended
 	}
 	// Whatever fails from here on, PHP is shut down: a server that could
 	// not listen leaves no thread and no file of the runtime behind. After

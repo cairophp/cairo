@@ -67,6 +67,14 @@ shared:                        # what the threads share by a name (Sync\Atomic, 
   value: 1M                    # one value with its key
   memory: 64M                  # all values; memory outside memory_limit
 
+hooks:                         # all are on; name the ones to turn off, or `hooks: false` for none
+  curl: true                   # sleep, sockets, connect, dns, curl, pgsql, extensions, loaded
+non_blocking:                  # nonBlocking(): C extensions that Cairo does not list itself
+  - my_ext                     # a name alone takes turns, the safe level
+  - {name: my_client, per_connection: true}
+  - {name: "pdo:sqlite", concurrent: true, max: 16}
+blocking: [mongodb]            # blocking(): off the list, their waits hold the thread
+
 http:
   - listen: ${PORT:-:8080}
     public_dir: public

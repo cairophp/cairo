@@ -82,6 +82,7 @@ func (f *File) appCalls() [][]any {
 		}
 		add("shared", "sharedLimits", names, value, memory)
 	}
+	calls = append(calls, f.extensionCalls()...)
 	d := f.Diagnostics
 	if d.SlowRequests != nil {
 		add("diagnostics.slow_requests", "slowRequests", d.SlowRequests.Seconds())

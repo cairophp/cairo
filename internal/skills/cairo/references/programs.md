@@ -65,8 +65,8 @@ Options of `cairo run` (`-d`, `--threads`) stand **before** the file. Errors
 are written to standard error.
 
 `session_start()` and `set_time_limit()` work in the program's own code. In
-a request's handler they need `app: mode: isolated` (sessions) or `classic`
-(both) in `cairo.yml`, as with `Cairo\App`.
+a request's handler they need `Config::concurrency('isolated')` (sessions) or
+`'classic'` (both), as with `Cairo\App`.
 
 ## How it ends
 
@@ -116,8 +116,32 @@ restart the program in place.
 | A site as a folder | `cairo serve public/` or `cairo run public/` |
 | Symfony's `public/index.php` | `cairo serve public/index.php`; `cairo run` would print one page |
 
-Settings of the process are in `cairo.yml` or options of `cairo run`; a
-server in `cairo.yml` gives its settings to the program's server on the same
+## Settings
+
+A server's settings are methods of its object (`$api->tls()`,
+`compress()`). The process's are `Cairo\Config`, before the first `serve()`:
+
+```php
+use Cairo\Config;
+
+Config::threads(8);              // default: one for each CPU
+Config::concurrency('isolated'); // default 'fibers'; 'classic' as PHP-FPM
+Config::maxMemory('256M');
+Config::slowRequests(1.0);
+```
+
+Its methods are those of `Cairo\App` with the same names (`hooks()`,
+`timeSlice()`, `maxInFlight()`, `detectBlocking()`, `detectRaces()`,
+`tracing()`, ...). A call after the servers have started, or in a request, is
+a `LogicException`. `cairo.yml` sets most of them without code; one that is in
+both is an error that names both places, and an option of `cairo run`
+(`--threads`, `--time-slice`, `--race`) wins over either. With one thread
+nothing is recycled (`maxRequests()`, `maxMemory()`).
+
+`Cairo\handle('orders.paid', fn (array $args, Context $ctx) => ...)` declares
+a handler that Go or Rust code in the binary calls, as `$app->handle()` does.
+
+A server in `cairo.yml` gives its settings to the program's server on the same
 address. `new Http\Server()` with no address is the first `http:` server of
 `cairo.yml` (`Grpc\Server()` the first `grpc:` one), so the address is written
 once and `--listen` changes it.

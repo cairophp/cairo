@@ -14,7 +14,7 @@ namespace Cairo\Internal {
      */
     function reportBlocking(int $ms): void
     {
-        if (!Scheduler::running() || Scheduler::instance()->app()->isolated()) {
+        if (!Scheduler::running() || Scheduler::instance()->isolated) {
             return;
         }
         // Frame i holds the line that called frame i's function, so the

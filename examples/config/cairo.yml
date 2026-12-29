@@ -31,6 +31,12 @@ limits:
 shared:
   memory: 128M
 
+# Extensions whose waits suspend only their request: a name alone takes
+# turns, the safe level for any, or a name with its level.
+non_blocking:
+  - sqlite3
+  - {name: "pdo:sqlite", concurrent: true, max: 16}
+
 http:
   - listen: ${CAIRO_HTTP:-:8080}
     public_dir: public

@@ -43,7 +43,10 @@ namespace Cairo {
                 } catch (\InvalidArgumentException $e) {
                     throw new \InvalidArgumentException("$where: " . $e->getMessage(), 0, $e);
                 }
-                $this->configured[$setter] = $where;
+            }
+            // Only now: a setter that the file calls more than once refuses the code's calls, not the file's own.
+            foreach ($calls as [$setter, , $where]) {
+                $this->configured[$setter] ??= $where;
             }
         }
 
@@ -56,8 +59,13 @@ namespace Cairo {
         {
             foreach ($setters as $setter) {
                 if (isset($this->configured[$setter])) {
-                    $call = \debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1] ?? [];
-                    $code = isset($call['file']) ? " and in {$call['file']}:{$call['line']}" : '';
+                    $code = '';
+                    foreach (\debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 5) as $call) {
+                        if (isset($call['file']) && !isset(Internal\Runtime::$files[$call['file']])) {   // not Cairo's own: Cairo\Config calls it too
+                            $code = " and in {$call['file']}:{$call['line']}";
+                            break;
+                        }
+                    }
                     throw new \LogicException("$setter() is set in {$this->configured[$setter]}$code: set it in one place, cairo.yml or the code");
                 }
             }

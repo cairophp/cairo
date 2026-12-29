@@ -64,6 +64,18 @@ func goSignalStop(signo C.int) {
 	}
 }
 
+// goSignalsEnd is called once the script is over and PHP has given all of its
+// signals back.
+//
+//export goSignalsEnd
+func goSignalsEnd() {
+	signalsMu.Lock()
+	defer signalsMu.Unlock()
+	for s, in := range signalsIn {
+		giveBack(s, in)
+	}
+}
+
 // giveBack ends the listening for s on in: s is Cairo's again, which stops a
 // program's servers for SIGTERM, or else Go's. A channel for each signal,
 // because signal.Reset() would take s from whoever else listens too. Cairo is
@@ -94,15 +106,7 @@ func deliverSignal(s syscall.Signal, in chan os.Signal) {
 				continue
 			}
 			if C.cairo_signal_deliver(C.int(s)) == 0 {
-				// PHP dropped the handler without a word, as it does when the
-				// script has ended, or the script just did: the signal does
-				// what it does without one.
-				signalsMu.Lock()
-				if signalsIn[s] == in {
-					giveBack(s, in)
-				}
-				signalsMu.Unlock()
-				_ = syscall.Kill(syscall.Getpid(), s)
+				nobodyTook(s, in)
 				continue
 			}
 			select {
@@ -117,6 +121,22 @@ func deliverSignal(s syscall.Signal, in chan os.Signal) {
 				again = time.After(time.Millisecond)
 			}
 		}
+	}
+}
+
+// nobodyTook is told of an s that came on in and found no handler of the
+// script's. One that the script gave back came before that, while it still
+// handled s, and is dropped, as PHP drops it. Otherwise something else took
+// the handler away without a word: s does what it does without one.
+func nobodyTook(s syscall.Signal, in chan os.Signal) {
+	signalsMu.Lock()
+	gone := signalsIn[s] == in
+	if gone {
+		giveBack(s, in)
+	}
+	signalsMu.Unlock()
+	if gone {
+		_ = syscall.Kill(syscall.Getpid(), s)
 	}
 }
 

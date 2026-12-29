@@ -421,8 +421,10 @@ change the PHP API; patch versions do not.
   handled the signal already and had given it back (`SIG_DFL`) or had
   ended: the script then ended as if it had no handler, sometimes after it
   had printed all of its output. A signal that arrived while
-  `pcntl_signal()` replaced a handler did the same. `cairo php` of 0.20.0
-  has this bug too.
+  `pcntl_signal()` replaced a handler did the same, and so did one that was
+  still on its way when the script took the handler off, also from inside
+  the handler, or ended. Such a signal is now dropped, as under PHP. `cairo
+  php` of 0.20.0 has this bug too.
 
 - **A server that starts anew because a PHP thread died does not wait for
   that thread.** Where a request ended its thread and none could start in its

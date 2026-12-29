@@ -63,3 +63,17 @@ func TestAWaitOfAScriptEndsWithDeadlineExceeded(t *testing.T) {
 		}
 	}
 }
+
+// The deadline does not stop the load of the runtime in the middle, in a
+// thread's first request as in its later ones: about one script of 150 that
+// ran out of time in its server's first request got an Exception in the place
+// of DeadlineExceeded, and a runtime that was half there.
+func TestTheRuntimesLoadIsNotStoppedInAThreadsFirstRequest(t *testing.T) {
+	addr := freeAddr()
+	base := startScripts(t, addr, []string{"testdata/deadline-script", "--listen", addr, "--threads", "1"}, nil)
+	for i := range 3 {
+		if _, body := classicGet(t, http.DefaultClient, base+"/runtime.php"); body != "yes" {
+			t.Errorf("request %d: the runtime counts the file that loads it as its own: %q, want yes", i+1, body)
+		}
+	}
+}

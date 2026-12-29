@@ -44,6 +44,10 @@ namespace Cairo\Internal {
             $info = \cairo_info();
             require_once __DIR__ . '/loader.php';
             load($info);
+            // This file is the runtime's too: PHP lists it as included only
+            // once opcache has it, so not in a thread's first request, whose
+            // deadline then stopped the steps below in the middle.
+            Runtime::$files[__FILE__] = true;
             autoload($info);
             /** @var array{id: int, deadline: ?int, values: array<string, mixed>} $call */
             $call = \cairo_plain_call();

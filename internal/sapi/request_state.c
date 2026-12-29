@@ -7,6 +7,7 @@
 #include <zend_exceptions.h>
 #include <zend_ini.h>
 #include <zend_modules.h>
+#include <ext/session/php_session.h>
 
 #include "filter_input.h"
 #include "request_state.h"
@@ -18,6 +19,7 @@ static zend_module_entry *rng;      // and its random extension (PHP 8.2)
 static zend_string *save_handler;   // "session.save_handler"
 static zend_string *default_locale; // "intl.default_locale"
 static zif_handler session_start_original, set_handler_original;
+static zif_handler write_close_original;
 static ZEND_INI_MH((*time_limit_original));
 
 // All of a thread, in the memory of its PHP request.
@@ -88,6 +90,61 @@ static PHP_FUNCTION(cairo_session_handler)
 		val_share(&arg, &handler[i]);
 		arr_push(return_value, &arg);
 	}
+}
+
+// The extension is asked through its module entry and not by its symbols,
+// which are not there where PHP loads it as a library of its own.
+bool cairo_session_is_open(void)
+{
+	return session != NULL
+		&& TSRMG_BULK(*session->globals_id_ptr, php_ps_globals *)->session_status == php_session_active;
+}
+
+// cairo_session_open(): bool
+// Whether the request has PHP's session open.
+static PHP_FUNCTION(cairo_session_open)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	RETURN_BOOL(cairo_session_is_open());
+}
+
+// cairo_session_save(): void
+// The session that the request has open is written and closed, before its
+// answer goes: the visitor's next request can be here as soon as they have
+// the answer, and must find what this one stored. PHP-FPM has it so, whose
+// answer ends once PHP's request has. $_SESSION stays readable, and code
+// that runs after the answer can open the session again, as after
+// session_write_close(), whose handler this is (php.ini can disable the
+// function itself). Throws what the save handler threw. One that calls
+// exit() ends itself and not the request, which has its page. Memory that
+// runs out unwinds the stack the same way, and stays the end of the PHP
+// request that it is (CG(unclean_shutdown) tells a fatal error).
+static PHP_FUNCTION(cairo_session_save)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	if (!cairo_session_is_open() || write_close_original == NULL) {
+		return;
+	}
+	write_close_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	RETVAL_NULL();
+	if (EG(exception) != NULL && zend_is_unwind_exit(EG(exception)) && !CG(unclean_shutdown) && !cairo_unwinding()) {
+		zend_clear_exception();
+	}
+}
+
+void cairo_session_save_now(void)
+{
+	if (!cairo_session_is_open()) {
+		return;
+	}
+#ifdef ZEND_HAS_OOM
+	if (ZEND_HAS_OOM()) {
+		return;   // PHP calls no function now, and writes the session as its request shuts down
+	}
+#endif
+	zend_function *save = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("cairo_session_save"));
+	OWN_VAL(ret);
+	zend_call_known_function(save, NULL, NULL, val_of(&ret), 0, NULL, NULL);
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_state_none, 0, 0, 0)
@@ -207,6 +264,8 @@ static const zend_function_entry state_functions[] = {
 	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_handler, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_open, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_save, arginfo_cairo_state_none)
 	PHP_FE(cairo_random_forget, arginfo_cairo_state_none)
 	PHP_FE(cairo_locale_reset, arginfo_cairo_locale_reset)
 	PHP_FE_END
@@ -245,6 +304,8 @@ static void state_startup(void)
 		save_handler = zend_string_init_interned(ZEND_STRL("session.save_handler"), true);
 		swap("session_start", session_start_alone, &session_start_original);
 		swap("session_set_save_handler", set_save_handler, &set_handler_original);
+		zend_function *write_close = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("session_write_close"));
+		write_close_original = write_close != NULL ? write_close->internal_function.handler : NULL;
 	}
 	// `cairo php` runs a script as PHP does: its time limit is the script's.
 	zend_ini_entry *limit = cairo_command_line() ? NULL

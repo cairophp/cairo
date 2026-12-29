@@ -353,8 +353,9 @@ static void serve(void)
 		php_output_end_all();
 	} zend_end_try();
 	zend_try {
-		cairo_plain_answer();
+		cairo_plain_answer(true);
 	} zend_end_try();
+	clear_exit();
 	cairo_plain_runtime_call("end");
 }
 

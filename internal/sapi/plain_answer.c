@@ -3,16 +3,16 @@
 // (HttpOutput::classic() in php/http_stream.php), or streamed from flush()
 // and from 1 MiB on; and fastcgi_finish_request() and headers_send().
 
-#include <time.h>
-
 #include <php.h>
 #include <php_output.h>
 #include <SAPI.h>
 #include <zend_smart_str.h>
 
 #include "extension.h"
+#include "hooks.h"
 #include "http_answer.h"
 #include "plain_answer.h"
+#include "request_state.h"
 #include "_cgo_export.h"
 #include "own.h"
 
@@ -200,9 +200,7 @@ static void answer_now(int status)
 static bool past_deadline(void)
 {
 	int64_t at = cairo_stack_deadline();
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return at != 0 && (int64_t)now.tv_sec * 1000000000 + now.tv_nsec >= at;
+	return at != 0 && cairo_mono_ns() >= at;
 }
 
 // Whether a fatal error ended the script (an uncaught exception too).
@@ -212,23 +210,47 @@ static bool fatal(void)
 		&& (PG(last_error_type) & (E_ERROR | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_PARSE | E_RECOVERABLE_ERROR));
 }
 
-void cairo_plain_answer(void)
+// The script has run to its end: the session that it left open is written
+// before its answer goes. The page is whole by now, so its head is made
+// first: a save handler that fails is for the log, and what it writes or
+// sends as a header is no part of the page. It has its time also where the
+// script used up its own, as Session::under() gives it in the runtime.
+static void save_session(bool late)
+{
+	if (!cairo_session_is_open()) {
+		return;
+	}
+	if (!late && !SG(headers_sent)) {
+		sapi_send_headers();
+	}
+	int64_t at = cairo_stack_deadline(), least = cairo_mono_ns() + CAIRO_SESSION_SAVE_NS;
+	if (at != 0 && at < least) {
+		cairo_stack_set_deadline(least);
+	}
+	zend_try {
+		cairo_plain_runtime_call("save");   // under a context, where the script loaded the runtime
+		cairo_session_save_now();
+	} zend_end_try();
+}
+
+void cairo_plain_answer(bool ended)
 {
 	if (answered) {
 		return;
 	}
 	answered = true;
-	if (past_deadline()) {
-		if (stream <= 0) {
-			cairo_plain_answer_text(504, "Gateway Timeout\n");   // as Go's own timeout answers
-		} else {
-			answer_now(504);
-		}
-		return;
-	}
+	bool late = past_deadline();
 	// A fatal error is PHP's own: a 500 with what was written, as under
 	// PHP-FPM, which PHP set unless the head had gone.
-	answer_now(fatal() ? 500 : 200);
+	int status = late ? 504 : fatal() ? 500 : 200;
+	if (ended) {
+		save_session(late);
+	}
+	if (late && stream <= 0) {
+		cairo_plain_answer_text(504, "Gateway Timeout\n");   // as Go's own timeout answers
+		return;
+	}
+	answer_now(status);
 }
 
 void cairo_plain_answer_closed(void)
@@ -269,7 +291,7 @@ static PHP_FUNCTION(fastcgi_finish_request)
 		RETURN_FALSE;
 	}
 	php_output_end_all();
-	cairo_plain_answer();
+	cairo_plain_answer(false);
 	cairo_stack_set_deadline(0);
 	cairo_plain_runtime_call("answered");
 	RETURN_TRUE;

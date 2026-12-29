@@ -68,6 +68,14 @@ namespace Cairo\Internal {
             self::$context?->markAnswered();
         }
 
+        /** @internal for plain_answer.c, before the answer: the session that the script left open is written */
+        public static function save(): void
+        {
+            if (self::$context !== null) {
+                Session::save();
+            }
+        }
+
         /** @internal for plain_request.c, once the script is answered: what the context still holds runs */
         public static function end(): void
         {

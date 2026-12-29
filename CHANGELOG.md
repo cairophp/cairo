@@ -409,6 +409,20 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A session is saved before its answer goes.** Isolated and classic mode
+  sent the answer of a request first and wrote its session
+  (`session_start()`) after it, so a visitor's next request could be served
+  by another PHP thread that still read the old session, and what the first
+  one stored was lost. PHP's own files hide this, because they lock the
+  session; a save handler with no lock (Redis by default, most of an app's
+  own) did not. In isolated mode a save handler that waits, for a server on
+  the network, could store nothing at all: its wait was refused, because the
+  request had ended. The session is written and closed first now, as under
+  PHP-FPM, also for a request that is past its deadline or whose client
+  left, which has 5 seconds for it. A save handler that fails is told in the
+  log, and the page goes out. What a request changes in `$_SESSION` after
+  its answer (`Context::defer()`) needs a `session_start()` of its own.
+
 - **One class can serve two gRPC services that both have streaming
   methods.** The interface that `cairo gen` wrote for each had a constant
   `STREAMING`, and PHP refuses a class that gets one constant from two

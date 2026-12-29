@@ -10,12 +10,6 @@
 // defer.c, which gives each function that defers a variable for its calls.
 void cairo_defer_startup(void);
 
-// Whether the calling code is what is left of a request that was stopped at
-// its deadline: its stack is being unwound. Such code gets the time again
-// that the request had to end by itself (cairo.c), so what the functions on
-// that stack deferred can run, one function after the other.
-bool cairo_unwinding(void);
-
 // cairo_run_deferred(?Cairo\Internal\Deferred $calls): runs the calls, the
 // last first, each whatever became of the others, and only once.
 PHP_FUNCTION(cairo_run_deferred);

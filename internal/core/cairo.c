@@ -524,18 +524,23 @@ void cairo_throw_deadline(void)
 	// the name (a frame of the exception's trace), which lives on after it.
 	zend_string *name = zend_string_init_interned("Cairo\\Context\\DeadlineExceeded", sizeof("Cairo\\Context\\DeadlineExceeded") - 1, 0);
 	zend_class_entry *ce = zend_lookup_class(name);
+	if (ce != NULL && EG(exception) != NULL && EG(exception)->ce == ce) {
+		return;   // the interrupt told it while the class was loading
+	}
 	zend_throw_exception(ce != NULL ? ce : zend_ce_exception, "context deadline exceeded", 0);
 }
 
 // The deadline that the running fiber should stop for, on hrtime()'s clock,
 // or 0: Cairo\Internal\interrupt($file). Without the runtime (a request
 // served in C), the request on the thread's own stack stops once its deadline
-// has passed.
+// has passed, but for the moment in which the runtime loads: stopped in the
+// middle, it would leave the request half of itself, and the load for
+// DeadlineExceeded that very exception with another class.
 static int64_t cairo_should_stop(void)
 {
 	if (zend_hash_str_find_ptr(EG(function_table), "cairo\\internal\\interrupt", sizeof("cairo\\internal\\interrupt") - 1) == NULL) {
 		int64_t at = cairo_stack_deadline();
-		return at != 0 && cairo_monotonic() >= at ? at : 0;
+		return at != 0 && cairo_monotonic() >= at && !cairo_runtime_runs() ? at : 0;
 	}
 	zend_string *file = zend_get_executed_filename_ex();
 	OWN_VAL(fn);
@@ -608,7 +613,11 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 		cairo_extensions_interrupt(cairo_tid);
 	}
 	// Outside any fiber too: a classic request runs on the thread's own stack.
-	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
+	// Where C made the call that has just returned and no PHP code is below
+	// it (a function registered for the shutdown), there is no frame: nothing
+	// is left to stop, and an unwind is thrown into a frame. The next code
+	// that runs is stopped, by this same poke.
+	if (execute_data != NULL && cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
 		&& atomic_exchange(&cairo_slots[cairo_tid].poked, false)) {
 		cairo_fiber_state *st = cairo_owner_state();
 		int64_t deadline = st != NULL ? cairo_should_stop() : 0;

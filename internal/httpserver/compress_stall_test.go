@@ -31,9 +31,9 @@ func noise(n int) []byte {
 // textPHP is phpFunc for a body that is text, which a server compresses.
 type textPHP func(ctx context.Context) (body []byte, release func())
 
-func (f textPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (f textPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	body, release := f(ctx)
-	return wire.AppendHeader(wire.AppendInt(nil, 200), http.Header{"Content-Type": {"text/plain"}}), body, release, nil
+	return wire.AppendHeader(wire.AppendInt(nil, 200), http.Header{"Content-Type": {"text/plain"}}), body, &loan{body, release}, nil
 }
 
 // smallBuffers gives each connection a send buffer of a few kilobytes, so
@@ -65,7 +65,7 @@ func serveCompressed(t *testing.T, next func(served) http.Handler) (addr string,
 		h.ServeHTTP(w, req)
 	}))
 	ts.Listener = smallBuffers{ts.Listener}
-	ts.Start()
+	startAsNew(ts)
 	t.Cleanup(ts.Close)
 	return ts.Listener.Addr().String(), done
 }

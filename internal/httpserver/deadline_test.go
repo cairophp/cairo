@@ -21,7 +21,7 @@ type watchingPHP struct {
 	deadline time.Time
 }
 
-func (p *watchingPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (p *watchingPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	if u, ok := ctx.(interface {
 		Pending() (context.Context, time.Time, bool)
 	}); ok {

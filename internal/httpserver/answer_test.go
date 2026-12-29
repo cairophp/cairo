@@ -53,7 +53,7 @@ func TestWriteLeavesTheResponseAlone(t *testing.T) {
 		w := httptest.NewRecorder()
 		w.Header().Add("Vary", "Origin")
 		w.Header().Add("X-A", "0")
-		r.write(w, 0)
+		r.write(w, nil, 0)
 		w.Header().Add("X-B", "3")
 		if got := w.Header(); !reflect.DeepEqual(got, http.Header{"Vary": {"Origin", "Accept"}, "X-A": {"0", "1"}, "X-B": {"2", "3"}}) {
 			t.Fatalf("client got %v", got)

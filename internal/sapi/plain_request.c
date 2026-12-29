@@ -96,7 +96,7 @@ static void begin(int64_t id, const char *event, size_t len)
 	cairo_plain_answer_begin(id);
 	// Before the PHP request starts, where a fatal error has nowhere to
 	// return to: an event past memory_limit is refused, not fatal.
-	if (cairo_wire_decode_event(event, len, ev) != SUCCESS || Z_TYPE_P(ev) != IS_ARRAY) {
+	if (cairo_wire_decode_event(event, len, NULL, 0, ev) != SUCCESS || Z_TYPE_P(ev) != IS_ARRAY) {
 		val_drop(ev);
 		return;
 	}

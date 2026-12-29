@@ -24,7 +24,7 @@ type fakePHP struct {
 	header http.Header
 }
 
-func (f *fakePHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (f *fakePHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	n := f.calls.Add(1)
 	if f.delay > 0 {
 		select {

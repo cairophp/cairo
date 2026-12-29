@@ -78,9 +78,14 @@ type began interface {
 }
 
 // end is the handler saying that it is about to return: nothing begins to
-// write after it. It returns what PHP began, if anything.
-func (ev *event) end() began {
-	ev.mu.Lock()
+// write after it. It returns what PHP began, if anything. A write of PHP's
+// that is under way waits for the client, so r does not hold PHP's memory
+// meanwhile.
+func (ev *event) end(r *response) began {
+	if !ev.mu.TryLock() {
+		r.keep()
+		ev.mu.Lock()
+	}
 	defer ev.mu.Unlock()
 	ev.ended = true
 	return ev.began

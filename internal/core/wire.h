@@ -25,9 +25,11 @@ int cairo_wire_decode_held(const char *buf, size_t len, zval *out);
 // request the thread has, or between two PHP requests, where it ends the
 // process. So an event that takes the thread past its memory_limit is no
 // fatal error: the limit is off while it is decoded, and one that does not
-// fit is freed again, CAIRO_WIRE_NO_ROOM returned and out null.
+// fit is freed again, CAIRO_WIRE_NO_ROOM returned and out null. The bytes of
+// the string that the event ends in can be elsewhere: tn at tail, or none
+// (tail is NULL).
 #define CAIRO_WIRE_NO_ROOM (-2)
-int cairo_wire_decode_event(const char *buf, size_t len, zval *out);
+int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out);
 
 // Finds the integer under key in an encoded map without decoding it, among
 // the entries before the map's first list or map. FAILURE when it is not

@@ -20,9 +20,13 @@ import (
 // phpFunc is a PHP handler in Go: it gets the context of its request's call.
 type phpFunc func(ctx context.Context) (body []byte, release func())
 
-func (f phpFunc) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (f phpFunc) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	body, release := f(ctx)
-	return wire.AppendHeader(wire.AppendInt(nil, 200), nil), body, release, nil
+	head := wire.AppendHeader(wire.AppendInt(nil, 200), nil)
+	if release == nil {
+		return head, body, nil, nil
+	}
+	return head, body, &loan{body, release}, nil
 }
 
 const testStall = 300 * time.Millisecond
@@ -34,12 +38,19 @@ func serveRoute(t *testing.T, r Route, php Dispatcher, srv served) (addr string,
 	t.Helper()
 	h := routeHandler(r, php, nil, slog.New(slog.DiscardHandler), srv)
 	done := make(chan struct{}, 16)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		defer func() { done <- struct{}{} }()
 		h.ServeHTTP(w, req)
 	}))
+	startAsNew(ts)
 	t.Cleanup(ts.Close)
 	return ts.Listener.Addr().String(), done
+}
+
+// startAsNew starts ts with the connections that New gives a server.
+func startAsNew(ts *httptest.Server) {
+	ts.Listener, ts.Config.ConnContext = lentListener{ts.Listener}, withLentConn
+	ts.Start()
 }
 
 // request sends head on a new connection, of which nothing is read.
@@ -128,6 +139,34 @@ func TestLargeAnswerToAClientThatReads(t *testing.T) {
 // A listener of topics that does not keep up is dropped. Its handler in Go
 // returns then, and the writer of its events must be done with the
 // connection before that: under the race detector this fails otherwise.
+// The time is each write's, not the answer's: a client that reads all the
+// time, but needs longer for the whole of it, gets it all, on a server that
+// compresses (and leaves this answer as it is) and on one that does not.
+func TestLargeAnswerToAClientThatReadsSlowly(t *testing.T) {
+	body := noise(1 << 20)
+	php := phpFunc(func(context.Context) ([]byte, func()) { return body, func() {} })
+	plain, _ := serveRoute(t, Route{ID: 1, Method: "GET", Path: "/"}, php, served{stall: testStall, paced: true})
+	compressing, _ := serveCompressed(t, route(php, nil))
+	for name, addr := range map[string]string{"plain": plain, "compressing": compressing} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			conn := request(t, addr, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+			_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+			got, piece := 0, make([]byte, 32<<10)
+			for {
+				time.Sleep(testStall / 10)
+				n, err := conn.Read(piece)
+				if got += n; err != nil {
+					break
+				}
+			}
+			if got < len(body) {
+				t.Errorf("%d bytes came, of a body of %d", got, len(body))
+			}
+		})
+	}
+}
+
 func TestTopicsListenerThatDoesNotRead(t *testing.T) {
 	const topic = "t.stalled"
 	answer := make(chan *topicsAnswer, 1)

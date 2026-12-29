@@ -16,7 +16,7 @@ func TestNoWriteAfterTheHandlerReturned(t *testing.T) {
 	if err := Hint(ev, http.StatusEarlyHints, map[string][]string{"Link": {"</a.css>; rel=preload"}}); err != nil {
 		t.Fatalf("a hint while the handler runs: %v", err)
 	}
-	if st := ev.end(); st != nil {
+	if st := ev.end(&response{}); st != nil {
 		t.Fatalf("a stream that nobody opened: %v", st)
 	}
 	if _, err := OpenStream(ev, 200, nil); !errors.Is(err, context.Canceled) {
@@ -40,7 +40,7 @@ func TestNoWriteAfterTheHandlerReturned(t *testing.T) {
 	if queued, err := TrySend(id, []byte("piece")); !queued || err != nil {
 		t.Errorf("a piece was not queued: %v, %v", queued, err)
 	}
-	ev.end().finish(false)
+	ev.end(&response{}).finish(false)
 	if got := ev.w.(*httptest.ResponseRecorder); got.Body.String() != "piece" || got.Header().Get("Content-Type") != "text/plain" {
 		t.Errorf("the client got %q with %v", got.Body, got.Header())
 	}
@@ -66,7 +66,7 @@ func TestAStreamKeepsTheHeadersOfMiddleware(t *testing.T) {
 	if _, err := OpenStream(ev, 200, map[string][]string{"vary": {"Accept"}}); err != nil {
 		t.Fatal(err)
 	}
-	ev.end().finish(false)
+	ev.end(&response{}).finish(false)
 	if got := w.Header().Values("Vary"); len(got) != 2 || got[0] != "Origin" || got[1] != "Accept" {
 		t.Errorf("Vary %q, want the middleware's and PHP's", got)
 	}

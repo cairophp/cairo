@@ -35,6 +35,10 @@ typedef php_json_error_code json_error;
 typedef struct {
 	const unsigned char *p;
 	const unsigned char *end;
+	// The bytes of the string that ends the value, when they are not behind
+	// its length: only that string gets them, and once.
+	const char *tail;
+	size_t tn;
 } wire_reader;
 
 static int read_u32(wire_reader *r, uint32_t *out)
@@ -64,7 +68,15 @@ static int read_u64(wire_reader *r, uint64_t *out)
 // A length-prefixed run of bytes, checked to fit in the buffer.
 static int read_bytes(wire_reader *r, const char **s, uint32_t *len)
 {
-	if (read_u32(r, len) == FAILURE || (uint64_t)(r->end - r->p) < *len) {
+	if (read_u32(r, len) == FAILURE) {
+		return FAILURE;
+	}
+	if (r->tail != NULL && r->p == r->end && *len == r->tn) {
+		*s = r->tail;
+		r->tail = NULL;
+		return SUCCESS;
+	}
+	if ((uint64_t)(r->end - r->p) < *len) {
 		return FAILURE;
 	}
 	*s = (const char *)r->p;
@@ -168,14 +180,19 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 	return FAILURE;
 }
 
-int cairo_wire_decode(const char *buf, size_t len, zval *out)
+// Decodes the one value that fills r.
+static int decode_all(wire_reader r, zval *out)
 {
-	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
 	ZVAL_NULL(out);
 	if (decode_value(&r, out, 0) == FAILURE) {
 		return FAILURE;
 	}
-	return r.p == r.end ? SUCCESS : drop(out);
+	return r.p == r.end && r.tail == NULL ? SUCCESS : drop(out);
+}
+
+int cairo_wire_decode(const char *buf, size_t len, zval *out)
+{
+	return decode_all((wire_reader){(const unsigned char *)buf, (const unsigned char *)buf + len, NULL, 0}, out);
 }
 
 int cairo_wire_decode_held(const char *buf, size_t len, zval *out)
@@ -198,10 +215,10 @@ static bool within_limit(void)
 	return zend_set_memory_limit((size_t)PG(memory_limit)) == SUCCESS;
 }
 
-int cairo_wire_decode_event(const char *buf, size_t len, zval *out)
+int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out)
 {
 	zend_set_memory_limit((size_t)-1);
-	int ok = cairo_wire_decode(buf, len, out);
+	int ok = decode_all((wire_reader){(const unsigned char *)buf, (const unsigned char *)buf + len, tail, tn}, out);
 	if (within_limit()) {
 		return ok;
 	}
@@ -212,7 +229,7 @@ int cairo_wire_decode_event(const char *buf, size_t len, zval *out)
 
 int cairo_wire_find_int(const char *buf, size_t len, const char *key, int64_t *out)
 {
-	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len};
+	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len, NULL, 0};
 	size_t want = strlen(key);
 	uint32_t n, klen, slen;
 	uint64_t u;

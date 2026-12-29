@@ -27,7 +27,7 @@ func newAPIPHP() *apiPHP {
 	})}
 }
 
-func (p *apiPHP) DispatchLent(_ context.Context, ev wire.Event) ([]byte, []byte, func(), error) {
+func (p *apiPHP) DispatchLent(_ context.Context, ev wire.Event) ([]byte, []byte, wire.Lent, error) {
 	p.buf = ev.AppendWire(p.buf[:0], 1, 0)
 	return p.answer, []byte(`{"ok":true}`), nil, nil
 }

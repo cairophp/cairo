@@ -1,6 +1,7 @@
 package core
 
 /*
+#include "lend.h"
 #include "outbox.h"
 #include "startgate.h"
 */
@@ -59,7 +60,7 @@ func (e *Engine) deliver() bool {
 		t := e.table[int(m.tid)].Load()
 		lent := false
 		switch m.kind {
-		case C.CAIRO_MSG_ANSWER:
+		case C.CAIRO_MSG_ANSWER, C.CAIRO_MSG_LENT:
 			lent = t.answer(m)
 		case C.CAIRO_MSG_READY:
 			t.came.Store(true)
@@ -82,9 +83,9 @@ func (e *Engine) deliver() bool {
 }
 
 // answer hands PHP's answer to a call that thread t took to the goroutine
-// that waits for it. It reports whether the call now owns m, which a large
-// body is lent from instead of being copied here, by the one goroutine that
-// collects for all threads.
+// that waits for it. It reports whether m is no longer the caller's: the call
+// has it, which a large body is lent with instead of being copied here, by
+// the one goroutine that collects for all threads, or PHP has it back.
 func (t *thread) answer(m *C.cairo_msg) (lent bool) {
 	id := int64(m.id)
 	t.mu.Lock()
@@ -92,20 +93,27 @@ func (t *thread) answer(m *C.cairo_msg) (lent bool) {
 	// Out of the table before the answer: Dispatch then reuses the call.
 	delete(t.calls, id)
 	t.mu.Unlock()
+	phps := m.kind == C.CAIRO_MSG_LENT
 	if !ok {
-		return false
+		if phps {
+			C.cairo_lend_back(m)
+		}
+		return phps
 	}
 	t.inflight.Add(-1)
 	data := unsafe.Add(unsafe.Pointer(m), C.sizeof_cairo_msg)
-	c.reply.meta = C.GoBytes(data, C.int(m.len))
-	switch body := unsafe.Add(data, m.len); {
-	case m.blen >= lendMin:
+	if phps {
+		l := (*C.cairo_lent)(data)
+		data = unsafe.Add(data, C.sizeof_cairo_lent)
+		c.reply.body = unsafe.Slice((*byte)(unsafe.Pointer(l.at)), int(m.blen))
+		c.reply.mem, c.reply.phps, lent = unsafe.Pointer(m), true, true
+	} else if body := unsafe.Add(data, m.len); m.blen >= lendMin {
 		c.reply.body = unsafe.Slice((*byte)(body), int(m.blen))
-		c.reply.lent = unsafe.Pointer(m)
-		lent = true
-	case m.blen > 0:
+		c.reply.mem, lent = unsafe.Pointer(m), true
+	} else if m.blen > 0 {
 		c.reply.body = C.GoBytes(body, C.int(m.blen))
 	}
+	c.reply.meta = C.GoBytes(data, C.int(m.len))
 	// Read before the send: once the reply is taken, c belongs to the next
 	// request. Released after it, so that the goroutine of the request that
 	// waits for this thread is the one that runs next.

@@ -16,7 +16,7 @@ import (
 // failingPHP is an engine that answers no request: each ends with err.
 type failingPHP struct{ err error }
 
-func (p failingPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, func(), error) {
+func (p failingPHP) DispatchLent(context.Context, wire.Event) ([]byte, []byte, wire.Lent, error) {
 	return nil, nil, nil, p.err
 }
 
@@ -62,7 +62,7 @@ func TestAnswerOfAFailedRequest(t *testing.T) {
 // client left does.
 type endedPHP struct{}
 
-func (endedPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, func(), error) {
+func (endedPHP) DispatchLent(ctx context.Context, _ wire.Event) ([]byte, []byte, wire.Lent, error) {
 	<-ctx.Done()
 	return nil, nil, nil, ctx.Err()
 }

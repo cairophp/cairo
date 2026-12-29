@@ -56,6 +56,7 @@
 #include "fibers.h"
 #include "giveway.h"
 #include "hardlimit.h"
+#include "lend.h"
 #include "interrupt_throw.h"
 #include "parked.h"
 #include "opcache_times.h"
@@ -843,6 +844,8 @@ static int cairo_deactivate(void)
 	if (cs != NULL) {
 		cs->closed();
 	}
+	// After the PHP request's last code, before its memory goes (lend.h).
+	cairo_lend_end();
 	return SUCCESS;
 }
 

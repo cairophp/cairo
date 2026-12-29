@@ -316,6 +316,16 @@ change the PHP API; patch versions do not.
   language went to everybody. The log says once for each route which header
   to add to `cache(vary: [...])`. `Accept-Encoding` counts only where PHP
   encoded the body itself.
+- **Large bodies are copied less.** From 16 KiB on, PHP reads a request's
+  body out of the memory the server read it into (one copy where there were
+  two), and an answer's body goes to the client straight out of PHP's own
+  string, where it was copied first. What a client does not take at once is
+  copied then, so a slow client never holds PHP's memory or its thread.
+  Against the same build without it, on 2 CPUs with 64 connections: answers
+  of 1 MiB 23% more requests a second and of 128 KiB 44%, a request body of
+  1 MiB 23%, 64 KiB 3 to 5% in both directions. Classic mode goes as
+  before, and so do answers over HTTPS or HTTP/2 and those under
+  `compress()`.
 
 ### Removed
 

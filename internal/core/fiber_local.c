@@ -84,7 +84,7 @@ REQUEST_PTR(cairo_local_store *, cairo_ini_live);  // whose settings PHP has now
 // there. What an entry's states point to is the extension's, which
 // frees it as the PHP request shuts down, so the thread forgets the entries
 // then (cairo_local_states_freed()) and frees nothing of theirs.
-#define CAIRO_REQUEST_STATES_MAX 4
+#define CAIRO_REQUEST_STATES_MAX 6
 #define CAIRO_REQUEST_BUCKETS 256
 static const cairo_request_keeps *cairo_states[CAIRO_REQUEST_STATES_MAX];
 static int cairo_state_count;
@@ -228,7 +228,7 @@ static void cairo_state_enter(zend_long request)
 {
 	cairo_request_entry *out = NULL;
 	bool looked = false;
-	for (int i = 0; i < cairo_state_count; i++) {
+	for (int i = cairo_state_count - 1; i >= 0; i--) {   // the code, which is the first, comes out last
 		if (cairo_states[i]->empty()) {
 			continue;
 		}
@@ -264,7 +264,7 @@ static void cairo_state_enter(zend_long request)
 // with none. e: its entry, when fibers of it run on.
 static void cairo_states_leave(cairo_request_entry *e)
 {
-	for (int i = 0; i < cairo_state_count; i++) {
+	for (int i = cairo_state_count - 1; i >= 0; i--) {
 		void *state = cairo_states[i]->empty() ? NULL : cairo_states[i]->take();
 		if (state == NULL) {
 			continue;
@@ -614,6 +614,11 @@ static void cairo_values_switch(zend_fiber_context *to)
 {
 	if (cairo_main_errors_test_seen != NULL && cairo_state_count > 0) {
 		cairo_main_errors_check(to);
+	}
+	if (to == EG(main_fiber_context) && cairo_state_count > 0 && cairo_states[0]->holds_code && !cairo_states[0]->empty()) {
+		// The thread's loop runs with the thread's own functions and
+		// classes, so the request leaves with all that it has.
+		cairo_state_enter(0);
 	}
 	if (cairo_state_count > 0) {
 		// To PHP's main context, or a fiber the app made: nothing moves.

@@ -245,8 +245,9 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 				return strings.Contains(p.logs.String(), "gave up, open: 1")
 			})
 		}
-		for range 5 {
-			wg.Go(func() { // all past their deadline of 1.5 s, but for the one that is first
+		for i := range 5 { // stopped at their deadlines of 1.5 s, one after another: the lock goes on just before the next one's
+			time.Sleep(time.Duration(i) * time.Millisecond)
+			wg.Go(func() {
 				if status, body, _, err := p.visit(context.Background(), id, "/visit?ms=1400"); err != nil || status != 200 && status != 504 {
 					t.Errorf("%d %q (%v)", status, body, err)
 				}
@@ -256,11 +257,16 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 		start := time.Now()
 		var n int
 		_, body, _, err := p.visit(context.Background(), id, "/visit")
-		if _, scan := fmt.Sscanf(body, id+" %d", &n); scan != nil || err != nil || n < 3 || n > 4 {
+		if _, scan := fmt.Sscanf(body, id+" %d", &n); scan != nil || err != nil {
 			t.Errorf("after the requests that gave up: %q (%v)", body, err)
 		}
 		if took := time.Since(start); took > 500*time.Millisecond {
 			t.Errorf("the session was still locked for %v", took)
+		}
+		counted := func() int { return strings.Count(p.logs.String(), "counted "+id) }
+		waitUntil(t, fmt.Sprintf("%d requests that had the session", n), func() bool { return counted() >= n })
+		if had := counted(); had != n {
+			t.Errorf("the session counts %d requests, and %d had it", n, had)
 		}
 	})
 }

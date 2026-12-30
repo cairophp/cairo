@@ -41,10 +41,16 @@ if (getenv('TURNED')) {
 $http = new Server((string) getenv('CAIRO_HTTP'));
 $http->use(Middleware::timeout(1.5));
 
-/** The visitor's page number n, which holds the session for ms. */
+/**
+ * The visitor's page number n, which holds the session for ms. A deadline
+ * stops code at a jump or after a call: a page that counted has said so.
+ */
 $http->get('/visit', function (): string {
     session_start();
-    $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+    $id = session_id();
+    $n = ($_SESSION['n'] ?? 0) + 1;
+    $_SESSION['n'] = $n;
+    error_log("counted $id");
     usleep(1000 * (int) ($_GET['ms'] ?? 0));
     return session_id() . ' ' . $_SESSION['n'];
 });

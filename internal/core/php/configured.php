@@ -51,9 +51,10 @@ namespace Cairo {
         }
 
         /**
-         * Refuses a setter whose setting cairo.yml set: the file and
-         * server.php would each think theirs counts. The message names both
-         * places, the file's and the code's that called the setter.
+         * Refuses a setter whose setting cairo.yml or the command line
+         * (cairo run --mode) set: each place would think that its own
+         * counts. The message names both, and the code's that called the
+         * setter.
          */
         private function own(string ...$setters): void
         {
@@ -66,7 +67,7 @@ namespace Cairo {
                             break;
                         }
                     }
-                    throw new \LogicException("$setter() is set in {$this->configured[$setter]}$code: set it in one place, cairo.yml or the code");
+                    throw new \LogicException("$setter() is set in {$this->configured[$setter]}$code: set it in one place");
                 }
             }
         }

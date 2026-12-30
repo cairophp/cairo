@@ -35,11 +35,13 @@ namespace Cairo\Internal {
         /** A thread that answers a program's requests runs Composer's files: what they set, the program has set. */
         public static bool $copies = false;
         /** The mode of the program's servers, on a thread that copies them. */
-        public static string $copiedMode = 'fibers';
+        public static string $copiedMode = '';
         /** @var array<string, list<\Closure(App): void>> what onSetting() was given, by the setting */
         private static array $settles = [];
         /** @var list<\Closure(Scheduler): void> what onAlone() was given */
         private static array $aloneStarts = [];
+        /** @var list<\Closure(): void> what onAlone() was given for the end */
+        private static array $aloneEnds = [];
         /** How many request threads the command line names (--threads); 0: none. */
         private static int $threads = 0;
         /** Its own thread answers the servers' requests, beside the program. */
@@ -180,8 +182,10 @@ namespace Cairo\Internal {
 
         public static function mode(): string
         {
-            $app = self::settings('Cairo\Config::mode()');
-            return $app === null ? self::$copiedMode : self::modeOf($app);
+            if (self::$copiedMode !== '') {
+                return self::$copiedMode;
+            }
+            return self::modeOf(self::$app ?? self::settings('Cairo\Config::mode()'));
         }
 
         public static function modeOf(App $app): string
@@ -212,13 +216,18 @@ namespace Cairo\Internal {
         /**
          * $start runs as the program's servers start, where its own thread
          * answers their requests: what Scheduler::onStart() is for on every
-         * other thread that does.
+         * other thread that does. $end runs once the program and the
+         * requests have ended, before the program's shutdown functions.
          *
          * @param \Closure(Scheduler): void $start
+         * @param ?\Closure(): void $end
          */
-        public static function onAlone(\Closure $start): void
+        public static function onAlone(\Closure $start, ?\Closure $end = null): void
         {
             self::$aloneStarts[] = $start;
+            if ($end !== null) {
+                self::$aloneEnds[] = $end;
+            }
         }
 
         /** serve() of a server: returns once it has stopped, its last requests answered. */
@@ -283,6 +292,9 @@ namespace Cairo\Internal {
                 $scheduler->call('server.stop', []);
                 $scheduler->finishBeside(self::$id);
             });
+            foreach (self::$aloneEnds as $end) {
+                $end();
+            }
         }
 
         /** Go gets the declaration, and the threads that answer start. */

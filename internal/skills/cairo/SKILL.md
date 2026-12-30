@@ -71,8 +71,8 @@ minors. Check before you write.
   thread** with no arguments, so it must hold no request state.
 - Go answers what needs no PHP: 404s, static files, cached responses,
   health and metrics, compression, TLS, topics.
-- `PHP_SAPI` is `cli` in a program and its handlers, and `cairo` in a
-  folder's scripts and under an `App`.
+- `PHP_SAPI` is `cli` in a program's own code, and `cairo` where a request is
+  answered: in handlers, a folder's scripts and under an `App`.
 - Nothing about a request outlives it in PHP unless you put it in a static,
   a global or a long-lived object, and in fiber mode those are shared by
   every request on the thread.
@@ -82,7 +82,7 @@ minors. Check before you write.
 | The code | Mode | How |
 |---|---|---|
 | New code, state only in locals, `Request`, `Context` | **fibers** (default) | nothing to set |
-| Keeps the current request in globals/statics/singletons | **isolated** | `Config::concurrency('isolated')` |
+| Keeps the current request in globals/statics/singletons | **isolated** | `Config::concurrency('isolated')`, or `cairo run --mode isolated` |
 | A set of scripts (WordPress, phpMyAdmin, legacy) | **classic** | `cairo run public/`, or `Config::concurrency('classic')` + `$http->scripts($dir)` |
 | The same, with many pages that wait (from {{version}}) | **fibers** | `$http->scripts($dir)`, with no mode set |
 | Laravel | runtime or Octane | `cairophp/laravel` (fibers, worlds) or `cairophp/laravel-octane`: the `cairo-laravel` skill |
@@ -90,7 +90,7 @@ minors. Check before you write.
 | A command, worker, cron, migration | none: a script | `cairo run script.php` |
 
 The mode is per app, for all its servers (`Cairo\Config`, before the first
-`serve()`, or `app.mode` in `cairo.yml`). `go()`, `async()`,
+`serve()`, `app.mode` in `cairo.yml`, or `cairo run --mode`). `go()`, `async()`,
 `await()`, `offload()`, channels and deadlines work in every mode. Details:
 [references/modes.md](references/modes.md).
 

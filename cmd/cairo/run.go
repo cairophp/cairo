@@ -52,12 +52,12 @@ func nothingToServe() bool {
 // usesApp finds a file of `cairo serve`: one that declares a Cairo\App. The
 // tokenizer of php/declares.php would say it better, but only a PHP that has
 // started has it, as one or the other.
-var usesApp = regexp.MustCompile(`(?m)^\s*use\s+\\?Cairo\\(App\b|\{[^}]*\bApp\b)|\bnew\s+\\?Cairo\\App\b`)
+var usesApp = regexp.MustCompile(`(?m)(?:^|;|<\?php)\s*use\s+\\?Cairo\\(App\b|\{[^}]*\bApp\b)|\bnew\s+\\?Cairo\\App\b`)
 
 // makesServers finds a file that makes its servers itself: a program for
 // `cairo serve` too, which is what an image starts with no file named, and not
 // a script that each request runs.
-var makesServers = regexp.MustCompile(`(?m)^\s*use\s+\\?Cairo\\(Http|Grpc)\\(Server\b|\{[^}]*\bServer\b)|\bnew\s+\\?(Cairo\\)?(Http|Grpc)\\Server\b`)
+var makesServers = regexp.MustCompile(`(?m)(?:^|;|<\?php)\s*use\s+\\?Cairo\\(Http|Grpc)\\(Server\b|\{[^}]*\bServer\b)|\bnew\s+\\?(Cairo\\)?(Http|Grpc)\\Server\b`)
 
 // isProgram says whether file runs once, as a program: any file for `cairo
 // run` (asked), and one that makes its servers for `cairo serve`. A folder is
@@ -72,6 +72,15 @@ func isProgram(asked bool, file string) (bool, error) {
 		return false, err
 	}
 	return asked || makesServers.Match(code), nil
+}
+
+// noArguments refuses what follows a folder, or a script that each request
+// runs: nobody would read it, and most often it is an option of cairo run.
+func noArguments(file string, script []string) error {
+	if code, err := os.ReadFile(file); err == nil && usesApp.Match(code) {
+		return nil
+	}
+	return fmt.Errorf("%s is served to each request and takes no arguments: %s stands before it, if it is an option of cairo run", file, script[0])
 }
 
 // noScheduler says whether the user wants no Cairo scheduler around a script:

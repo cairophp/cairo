@@ -7,7 +7,7 @@ fiber that waits, and `Cairo\go()`, `async()`, `await()`, channels,
 
 | | Fibers (default) | Isolated | Classic | A folder | A script |
 |---|---|---|---|---|---|
-| Start | `cairo run server.php` | `Config::concurrency('isolated')` | `Config::concurrency('classic')` + `$http->scripts($dir)` | `cairo run public/` | `cairo run file.php` |
+| Start | `cairo run server.php` | `cairo run --mode isolated server.php`, or `Config::concurrency('isolated')` | `cairo run --mode classic server.php`, or `Config::concurrency('classic')`; `$http->scripts($dir)` for scripts | `cairo run public/` | `cairo run file.php` |
 | Requests on a thread at once | many, a fiber each | one | one, in a new PHP request | one, PHP's own SAPI request | the script |
 | App boots | once, handlers copied to each thread | once, handlers copied to each thread | every request | every request | once |
 | Globals and statics | shared by the thread's requests | kept between requests (you reset) | fresh per request | fresh per request | the script's |
@@ -109,8 +109,9 @@ $http->serve();
 - It starts from what `server.php` set up (its functions, classes, constants,
   loaders, `ini_set()`), not its variables. Declaring the same function in both
   is `Cannot redeclare`: keep `server.php` small.
-- Still shared by the thread or the process: `setlocale()`, `umask()`, `mb_*`
-  encodings, `bcscale()`, libxml's switches, what a C extension keeps.
+- Also its own: `mb_*` encodings, `bcscale()`, libxml's switches.
+- Still shared by the process or the thread: `setlocale()`, `umask()`, what
+  another C extension keeps.
 - A fatal error ends that script only (500).
 - `threads()` is about the number of CPUs here, not of requests that wait;
   bound database connections with `maxInFlight()`.
@@ -225,6 +226,8 @@ scheduler:
   command with status 255 and a message, instead of hanging.
 - Programs with their own fiber event loop (amphp v3/Revolt) must run with
   `CAIRO_SCHEDULER=off cairo run worker.php` (a script, not a server).
+- Waits on standard input, a terminal, a pipe, a named pipe's other side and
+  a child (`pcntl_waitpid()`) hold only their own task (from {{version}}).
 - `pcntl` signals work (`pcntl_signal`, `pcntl_async_signals`,
   `pcntl_alarm`), not `pcntl_fork()`. A handler that waits needs the script
   to wait with its thread (one fiber).
@@ -233,6 +236,20 @@ scheduler:
   Cairo binary, so Laravel's scheduler, Symfony's `Process` and PHPUnit's
   process isolation (`PHP_BINARY` alone, the test on stdin) work.
 - `CAIRO_PHP_CLI=/usr/bin/php` hands every `cairo php` command to another PHP.
+
+## Choosing the mode at the command line
+
+`cairo run --mode fiber|isolated|classic server.php` (from {{version}}) takes
+the place of `app.mode` in `cairo.yml`. Code that calls
+`Config::concurrency()` with another mode is refused at start, naming both
+places: leave the call out of code whose mode the command should choose.
+
+- `--mode classic index.php`, a file that makes no servers: each request runs
+  it, as PHP-FPM would. Without the flag it runs once, as a script.
+- A folder is always classic: `--mode isolated public/` is an error, because
+  its scripts declare their functions again in every request.
+- `PHP_SAPI` is `cairo` in every handler and served script, `cli` in the
+  program's own code.
 
 ## Mixing modes
 

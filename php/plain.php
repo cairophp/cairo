@@ -63,7 +63,7 @@ namespace Cairo\Internal {
             if (!$app->configured('concurrency')) {
                 $app->concurrency('classic');
             } elseif (!$app->classic()) {
-                throw new \LogicException('cairo.yml: a folder or a script with no declaration runs in classic mode; leave app.mode out or make it classic');
+                throw new \LogicException('a folder, or a script that makes no servers, is served in classic mode, where each request runs its script in a fresh PHP: leave --mode and app.mode of cairo.yml out, or make it classic');
             }
             $app->servedByEntry();
             // cairo.yml's first server, where it has one (--listen has

@@ -339,6 +339,37 @@ static long locked(int (*fcntl_)(int, int, ...))
 	return rc;
 }
 
+// Three bytes from one pipe to another.
+static long g_splice(void)
+{
+	CALL(ssize_t, splice, int, off_t *, int, off_t *, size_t, unsigned)
+	int from[2], to[2];
+	if (pipe(from) != 0) {
+		return told(-1);
+	}
+	if (pipe(to) != 0 || syscall(SYS_write, from[1], "abc", 3) != 3) {
+		return told(-1);
+	}
+	long r = told(splice_(from[0], NULL, to[1], NULL, 8, 0));
+	for (int i = 0; i < 2; i++) {
+		syscall(SYS_close, from[i]);
+		syscall(SYS_close, to[i]);
+	}
+	return r;
+}
+
+static long g_sendfile(void)
+{
+	CALL(ssize_t, sendfile, int, int, off_t *, size_t)
+	int file = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/exe", O_RDONLY | O_CLOEXEC, 0);
+	if (file < 0) {
+		return told(-1);
+	}
+	long r = told(sendfile_(sink, file, NULL, 4));
+	syscall(SYS_close, file);
+	return r;
+}
+
 static long g_fcntl(void)
 {
 	CALL(int, fcntl, int, int, ...)
@@ -671,6 +702,7 @@ static const struct {
 	{"write", g_write}, {"writev", g_writev}, {"send", g_send}, {"sendto", g_sendto}, {"sendmsg", g_sendmsg},
 	{"connect", g_connect}, {"accept", g_accept}, {"accept4", g_accept4},
 	{"close", g_close}, {"dup2", g_dup2}, {"dup3", g_dup3}, {"fstat", g_fstat}, {"socketpair", g_socketpair},
+	{"splice", g_splice}, {"sendfile", g_sendfile},
 	{"fcntl", g_fcntl}, {"fcntl64", g_fcntl64},
 	{"flock", g_flock}, {"lockf", g_lockf}, {"lockf64", g_lockf64},
 	{"fsync", g_fsync}, {"fdatasync", g_fdatasync},

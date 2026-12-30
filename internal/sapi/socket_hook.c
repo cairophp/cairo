@@ -718,6 +718,17 @@ static ssize_t cairo_sock_write(php_stream *stream, const char *buf, size_t coun
 	return orig->write(stream, buf, count);
 }
 
+#ifdef PHP_STREAM_AS_FD_FOR_COPY
+// From PHP 8.6 on a copy (copy(), stream_copy_to_stream()) takes the
+// stream's socket and has the kernel move the bytes, with waits that are the
+// thread's and past the read and the write above. Without the socket PHP
+// copies with those two, as it did before.
+static int cairo_sock_cast(php_stream *stream, int castas, void **ret)
+{
+	return castas == PHP_STREAM_AS_FD_FOR_COPY ? FAILURE : find_orig_ops(stream->ops)->cast(stream, castas, ret);
+}
+#endif
+
 // The hooked copy of a socket ops table, made the first time a stream with
 // that table is created. The table only grows, under a mutex.
 static pthread_mutex_t sock_ops_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -741,6 +752,11 @@ static const php_stream_ops *hooked_ops_for(const php_stream_ops *ops, int kind)
 		if (ops->set_option != NULL) {
 			sock_ops_hooked[i].set_option = cairo_sock_set_option;
 		}
+#ifdef PHP_STREAM_AS_FD_FOR_COPY
+		if (ops->cast != NULL) {
+			sock_ops_hooked[i].cast = cairo_sock_cast;
+		}
+#endif
 		sock_ops_kind[i] = kind;
 		sock_ops_count++;
 		out = &sock_ops_hooked[i];

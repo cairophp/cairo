@@ -56,12 +56,13 @@ static __thread uint8_t nb_owner[NB_FDS];   // the entry that connected it, plus
 #define SYS_newfstatat SYS_fstatat   // its name on some architectures
 #endif
 
-static uint8_t kind_from(mode_t mode)
+static uint8_t kind_from(int fd, mode_t mode)
 {
 	return S_ISREG(mode) || S_ISDIR(mode) || S_ISBLK(mode) ? K_FILE   // never waits
 		: S_ISFIFO(mode) ? K_PIPE
 		: S_ISSOCK(mode) ? K_SOCKET
-		: K_OTHER;   // a terminal, a device
+		: S_ISCHR(mode) && isatty(fd) ? K_TERMINAL
+		: K_OTHER;   // another device
 }
 
 int nb_kind_of(int fd)
@@ -71,7 +72,7 @@ int nb_kind_of(int fd)
 	}
 	struct stat st;
 	int saved = errno;
-	int kind = syscall(SYS_newfstatat, fd, "", &st, AT_EMPTY_PATH) == 0 ? kind_from(st.st_mode) : K_OTHER;
+	int kind = syscall(SYS_newfstatat, fd, "", &st, AT_EMPTY_PATH) == 0 ? kind_from(fd, st.st_mode) : K_OTHER;
 	errno = saved;
 	if (fd >= 0 && fd < NB_FDS) {
 		nb_kind[fd] = (uint8_t)kind;
@@ -113,11 +114,12 @@ int nb_owner_flags(int fd, int fl)
 	return (owners & NB_CONCURRENT) ? owners : 0;
 }
 
-// read() and write(): a stream function waits for pipes, for a socket that
-// a listed extension connected and for an end of a socket pair.
+// read() and write(): a stream function waits for pipes, for a terminal
+// (somebody types there), for a socket that a listed extension connected and
+// for an end of a socket pair.
 static int flags_on(int fd, int kind, int fl)
 {
-	return kind != K_PIPE && (fl & NB_PIPES) ? nb_owner_flags(fd, fl) : fl;
+	return kind != K_PIPE && kind != K_TERMINAL && (fl & NB_PIPES) ? nb_owner_flags(fd, fl) : fl;
 }
 
 // PHP looks at each file it opens (fstat() in plain_wrapper.c): what it
@@ -126,7 +128,9 @@ int fstat(int fd, struct stat *st)
 {
 	int r = (int)syscall(SYS_newfstatat, fd, "", st, AT_EMPTY_PATH);
 	if (r == 0 && fd >= 0 && fd < NB_FDS) {
-		nb_kind[fd] = kind_from(st->st_mode);
+		int saved = errno;   // isatty() says no with an error
+		nb_kind[fd] = kind_from(fd, st->st_mode);
+		errno = saved;
 	}
 	return r;
 }
@@ -456,7 +460,7 @@ ssize_t read(int fd, void *buf, size_t len)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_read(fd, buf, len);
+		return NB_WATCHED("read", real_read(fd, buf, len));
 	}
 	if (kind == K_SOCKET) {
 		return nb_recv(fd, buf, len, 0, NULL, fl);
@@ -481,7 +485,7 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_readv(fd, iov, n);
+		return NB_WATCHED("readv", real_readv(fd, iov, n));
 	}
 	if (kind == K_SOCKET) {
 		struct msghdr m = over(iov, n);
@@ -553,7 +557,7 @@ ssize_t write(int fd, const void *buf, size_t len)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_write(fd, buf, len);
+		return NB_WATCHED("write", real_write(fd, buf, len));
 	}
 	if (kind == K_SOCKET) {
 		return nb_send(fd, buf, len, 0, NULL, fl);
@@ -573,7 +577,7 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_writev(fd, iov, n);
+		return NB_WATCHED("writev", real_writev(fd, iov, n));
 	}
 	if (kind == K_SOCKET) {
 		struct msghdr m = over(iov, n);
@@ -582,6 +586,56 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 	// Several buffers to a pipe: the wait for room is the fiber's, the rest
 	// of a large one the thread's.
 	return wait_first(fd, POLLOUT, fl) < 0 ? -1 : real_writev(fd, iov, n);
+}
+
+// ---- from one descriptor to another ----
+
+// What PHP's copies ask the kernel for from PHP 8.6 on (copy(),
+// stream_copy_to_stream()). The kernel waits in the middle of such a call
+// for a side that is not ready, so a pipe or a terminal is waited for
+// before it, and a call then moves what is there or has room and returns.
+// A socket of PHP's streams (a pair's) is refused as the kernel refuses
+// what it cannot do this way: PHP then copies with read() and write().
+// 1: the call can be made; -1: errno is set.
+static int copy_first(int in, int out, int fl)
+{
+	int from = nb_kind_of(in), to = nb_kind_of(out);
+	int in_fl = flags_on(in, from, fl), out_fl = flags_on(out, to, fl);
+	if ((fl & NB_PIPES) && ((from == K_SOCKET && in_fl != 0) || (to == K_SOCKET && out_fl != 0))) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (from != K_FILE && in_fl != 0 && wait_first(in, POLLIN, in_fl) < 0) {
+		return -1;
+	}
+	return to != K_FILE && out_fl != 0 && wait_first(out, POLLOUT, out_fl) < 0 ? -1 : 1;
+}
+
+ssize_t splice(int in, off_t *in_at, int out, off_t *out_at, size_t len, unsigned flags)
+{
+	int fl = flags & SPLICE_F_NONBLOCK ? 0 : nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("splice", (ssize_t)syscall(SYS_splice, in, in_at, out, out_at, len, flags));
+	}
+	return copy_first(in, out, fl) < 0 ? -1 : (ssize_t)syscall(SYS_splice, in, in_at, out, out_at, len, flags);
+}
+
+// The most that one call moves, whatever it is asked for (MAX_RW_COUNT).
+#define COPY_MOST ((size_t)0x7ffff000)
+
+// PHP 8.6.1 asks for as much as the type holds until the file ends. From
+// its second call on the file's position and that length pass what a
+// position can be, which the kernel refuses (EINVAL), and PHP takes the copy
+// for done: a pipe got the first 64 KiB of a file. So no call asks for more
+// than one moves.
+ssize_t sendfile(int out, int in, off_t *in_at, size_t len)
+{
+	size_t most = len < COPY_MOST ? len : COPY_MOST;
+	int fl = nb_listed();
+	if (fl == 0) {
+		return NB_WATCHED("sendfile", (ssize_t)syscall(SYS_sendfile, out, in, in_at, most));
+	}
+	return copy_first(in, out, fl) < 0 ? -1 : (ssize_t)syscall(SYS_sendfile, out, in, in_at, most);
 }
 
 // ---- a child's exit, sleeps ----

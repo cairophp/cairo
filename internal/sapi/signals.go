@@ -29,6 +29,7 @@ var (
 
 func init() {
 	registerC(&C.cairo_signals)
+	registerC(&C.cairo_pcntl_waits)
 	registerPHP("signals.php", `Cairo\Internal\Signals`)
 	core.RegisterOp("signals.wait", waitForSignal)
 }

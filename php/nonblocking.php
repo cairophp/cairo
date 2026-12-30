@@ -20,7 +20,7 @@ namespace Cairo\Internal {
         public const TURNS = 2;
         /** PHP code speaks the protocol: a wait that a context ends leaves the socket open. */
         public const RAW = 4;
-        /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
+        /** Only pipes, terminals, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
         /** One fiber of a thread at a time on each connection: the object a call is made on, or the connection it belongs to. */
         public const EACH = 16;
@@ -30,7 +30,12 @@ namespace Cairo\Internal {
         /**
          * Reviewed: these functions keep no lock and nothing of the thread
          * across a wait. The stream functions are every wrapper's, so they
-         * cover what PHP's own hooks do not: the pipes of a child process.
+         * cover what PHP's own hooks do not: the pipes of a child process,
+         * standard input, a terminal, and a named pipe, whose opening waits
+         * for the other side (fifo_open.c). SplFileObject's are named one by
+         * one: the whole extension listed would have the end of each of its
+         * objects go through Cairo. A child's end is waited for in
+         * pcntl_wait.c.
          * The last ones wait inside libc, where a thread of Go's makes the
          * call (nonblock_libc.c), or for a semaphore or a message queue,
          * which the fiber asks for again (nonblock_sysv.c). Of a session
@@ -40,19 +45,58 @@ namespace Cairo\Internal {
         public const DEFAULT = [
             'standard:stream_select' => self::CONCURRENT | self::RAW,
             'standard:proc_close' => self::CONCURRENT | self::RAW,
+            'pcntl:pcntl_wait' => self::CONCURRENT | self::RAW,
+            'pcntl:pcntl_waitpid' => self::CONCURRENT | self::RAW,
+            'pcntl:pcntl_waitid' => self::CONCURRENT | self::RAW,
             'standard:shell_exec' => self::CONCURRENT | self::RAW,
             'standard:exec' => self::CONCURRENT | self::RAW,
             'standard:system' => self::CONCURRENT | self::RAW,
             'standard:passthru' => self::CONCURRENT | self::RAW,
             'standard:stream_socket_accept' => self::CONCURRENT | self::RAW,
             'standard:flock' => self::CONCURRENT | self::RAW,
+            'spl:splfileobject::flock' => self::CONCURRENT | self::RAW,
             'standard:fsync' => self::CONCURRENT | self::RAW,
             'standard:fdatasync' => self::CONCURRENT | self::RAW,
             'standard:fread' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:fgets' => self::CONCURRENT | self::RAW | self::PIPES,
-            'standard:fwrite' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fgetc' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fgetcsv' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fscanf' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fpassthru' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:stream_get_line' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:stream_get_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:stream_copy_to_stream' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fopen' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:file_get_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:readfile' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:copy' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:md5_file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:sha1_file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fwrite' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fputs' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fputcsv' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:fprintf' => self::CONCURRENT | self::RAW | self::PIPES,
+            'standard:vfprintf' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:file_put_contents' => self::CONCURRENT | self::RAW | self::PIPES,
+            'hash:hash_file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'hash:hash_hmac_file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'hash:hash_update_file' => self::CONCURRENT | self::RAW | self::PIPES,
+            'hash:hash_update_stream' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::__construct' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fread' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fgets' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fgetc' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fgetcsv' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fscanf' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fpassthru' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::current' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::next' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::valid' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::rewind' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::seek' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fwrite' => self::CONCURRENT | self::RAW | self::PIPES,
+            'spl:splfileobject::fputcsv' => self::CONCURRENT | self::RAW | self::PIPES,
             'standard:pclose' => self::CONCURRENT | self::RAW,
             'standard:mail' => self::CONCURRENT | self::RAW,
             'mbstring:mb_send_mail' => self::CONCURRENT | self::RAW,

@@ -50,13 +50,13 @@ namespace Cairo\Internal {
             return;
         }
         if ($info['program']) {
+            Runtime::$mode = $info['mode'] === 'declare' ? '' : $info['mode'];   // before the files that ask for it
             load($info);
             Main::$program = true;
             if ($info['mode'] === 'declare') {
                 Main::run($info);
                 return;
             }
-            Runtime::$mode = $info['mode'];
             try {
                 $app = MainCode::unpack(\cairo_code_get());
             } catch (ProgramChanged $e) {

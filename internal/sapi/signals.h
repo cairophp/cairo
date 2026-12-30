@@ -6,6 +6,7 @@
 // Signals for the scripts of `cairo php` (signals.c); signals.go adds it to
 // the SAPI module.
 extern const cairo_extension cairo_signals;
+extern const cairo_extension cairo_pcntl_waits;   // pcntl_wait.c
 
 // Called by Go for a signal that os/signal gave it: brings it to the
 // script's thread. Returns 0 when the script no longer handles the signal,

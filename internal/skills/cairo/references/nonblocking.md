@@ -14,7 +14,7 @@ change. Know what is covered before you pick a library.
 | `Hook::DNS` | `gethostbyname()`, `gethostbynamel()` |
 | `Hook::CURL` | `curl_exec()`, `curl_multi_select()` (Guzzle, Laravel's `Http`) |
 | `Hook::PGSQL` | PDO `pgsql:` (libpq): queries, connects, COPY, LISTEN/`getNotify()` |
-| `Hook::EXTENSIONS` | `stream_select()`, `exec()`/`shell_exec()`/`proc_open()` pipes and sockets, `stream_socket_pair()` streams, `proc_close()`, `flock()`, `fsync()`, `dns_get_record()`, `mail()`, `popen()`/`pclose()`, System V semaphores/queues, and listed C extensions |
+| `Hook::EXTENSIONS` | `stream_select()`, `exec()`/`shell_exec()`/`proc_open()` pipes and sockets, `stream_socket_pair()` streams, `proc_close()`, STDIN, terminals, named pipes and `pcntl_wait()`/`pcntl_waitpid()` (from {{version}}), `flock()`, `fsync()`, `dns_get_record()`, `mail()`, `popen()`/`pclose()`, System V semaphores/queues, and listed C extensions |
 | `Hook::LOADED` | the measured C extensions below, with no line of yours |
 
 Outgoing TLS (`https://` streams, `tls://`, `stream_socket_enable_crypto()`)

@@ -1,7 +1,8 @@
 // What PHP_SAPI and php_sapi_name() say. PHP has one name for the process,
 // and a program that starts a server (cairo run) is two things: its own code
-// runs on a command line ("cli", what a console tool asks for), and a script
-// that it serves answers a request ("cairo", as in a server). A framework
+// and its tasks run on a command line ("cli", what a console tool asks for),
+// and what it serves, a handler or a script, answers a request ("cairo", as
+// in a server). A framework
 // asks to know which: with "cli" Laravel takes a page for a console command
 // and Symfony writes its error page for a terminal.
 //
@@ -12,8 +13,14 @@
 // knows by then unless it is told not to, as opcache tells it. So on a
 // program's threads the constant is one of the thread's from before the app's
 // first file is compiled until the PHP request ends, and compiled code looks
-// it up. PHP frees no constant of ours: the table has its own back before PHP
-// goes through it.
+// it up. Once: it keeps the address of the constant that it found, so a
+// thread has one of its own and what changes is the value in it. PHP frees no
+// constant of ours: the table has its own back before PHP goes through it.
+//
+// A thread that answers a program's requests says "cairo" for its life. With
+// one thread (--threads 1) the requests are fibers beside the program on its
+// own thread, and there "cli" is what the program's request keeps
+// (cairo_request_keeps): whichever request runs, the name is its own.
 
 #include <string.h>
 #include <php.h>
@@ -26,23 +33,20 @@
 #define NAME "PHP_SAPI"
 
 // Written as PHP starts, before it has a thread, and only read from then on.
-static zend_constant programs, scripts;
+static zend_string *programs, *scripts;   // interned: no count of theirs
 static bool two_names;
 
+static __thread zend_constant own;     // what the thread's table has in the place of PHP's
+
 static __thread zend_constant *phps;   // PHP's own, while the thread's table has one of ours in its place
+
+static __thread bool beside;           // requests run beside the program on its thread
 
 static zval *place(void)
 {
 	return zend_hash_str_find(EG(zend_constants), NAME, sizeof(NAME) - 1);
 }
 
-static void name_it(zend_constant *c, const zend_constant *from, const char *value)
-{
-	*c = *from;
-	int module = ZEND_CONSTANT_MODULE_NUMBER(from);
-	val_set_str_shared(&c->value, zend_string_init_interned(value, strlen(value), true));
-	ZEND_CONSTANT_SET_FLAGS(c, CONST_NO_FILE_CACHE, module);
-}
 
 static PHP_FUNCTION(cairo_php_sapi_name)
 {
@@ -57,42 +61,51 @@ static void startup(void)
 	zend_function *fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("php_sapi_name"));
 	two_names = cairo_terminal() && !cairo_command_line() && c != NULL && fn != NULL;
 	if (two_names) {
-		name_it(&programs, Z_PTR_P(c), "cli");
-		name_it(&scripts, Z_PTR_P(c), "cairo");
+		programs = zend_string_init_interned(ZEND_STRL("cli"), true);
+		scripts = zend_string_init_interned(ZEND_STRL("cairo"), true);
 		fn->internal_function.handler = ZEND_FN(cairo_php_sapi_name);
 		fn->common.fn_flags &= ~ZEND_ACC_COMPILE_TIME_EVAL;   // opcache writes the result of a call into the code too
 	}
 }
 
-static void set(zend_constant *c)
+static void set(zend_string *name)
 {
-	zval *at = two_names ? place() : NULL;
-	if (at == NULL) {
+	if (!two_names) {
 		return;
 	}
-	zend_constant *was = Z_PTR_P(at);
-	if (was != &programs && was != &scripts) {
-		phps = was;
+	if (phps == NULL) {
+		zval *at = place();
+		if (at == NULL) {
+			return;
+		}
+		phps = Z_PTR_P(at);
+		own = *phps;
+		ZEND_CONSTANT_SET_FLAGS(&own, CONST_NO_FILE_CACHE, ZEND_CONSTANT_MODULE_NUMBER(phps));
+		Z_PTR_P(at) = &own;
 	}
-	Z_PTR_P(at) = c;
+	val_set_str_shared(&own.value, name);
 }
 
 void cairo_sapi_name_of_script(void)
 {
-	set(&scripts);
+	set(scripts);
 }
 
 static PHP_FUNCTION(cairo_sapi_name_of_script)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	set(&scripts);
+	set(scripts);
 }
 
 // Called as a thread's PHP request starts, before the app's first file.
+// served: the thread is one that answers the program's requests.
 static PHP_FUNCTION(cairo_sapi_name_of_program)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	set(&programs);
+	bool served;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_BOOL(served)
+	ZEND_PARSE_PARAMETERS_END();
+	set(served ? scripts : programs);
 	if (two_names) {
 		CG(compiler_options) |= ZEND_COMPILE_NO_CONSTANT_SUBSTITUTION;
 	}
@@ -107,15 +120,53 @@ static void request_shutdown(void)
 		}
 		phps = NULL;
 	}
+	beside = false;
 }
+
+// The program's servers start on its own thread, whose requests run beside it
+// from now on: "cli" is the program's alone.
+static PHP_FUNCTION(cairo_sapi_name_beside)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	beside = two_names;
+}
+
+static bool named_script(void)
+{
+	return !beside || Z_STR(own.value) != programs;
+}
+
+static void *take_program(void)
+{
+	set(scripts);
+	return programs;
+}
+
+static void give_program(void *state)
+{
+	set(state);
+}
+
+static void drop_program(void *state)
+{
+}
+
+static const cairo_request_keeps keeps = {
+	.empty = named_script, .take = take_program, .give = give_program, .drop = drop_program,
+};
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nothing, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_of_program, 0, 1, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, served, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry functions[] = {
 	PHP_FE(cairo_sapi_name_of_script, arginfo_nothing)
-	PHP_FE(cairo_sapi_name_of_program, arginfo_nothing)
+	PHP_FE(cairo_sapi_name_of_program, arginfo_of_program)
+	PHP_FE(cairo_sapi_name_beside, arginfo_nothing)
 	PHP_FE_END
 };
 
-const cairo_extension cairo_sapi_name = {.startup = startup, .request_shutdown = request_shutdown, .functions = functions};
+const cairo_extension cairo_sapi_name = {.startup = startup, .request_shutdown = request_shutdown, .functions = functions, .request_keeps = &keeps};

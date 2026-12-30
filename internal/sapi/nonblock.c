@@ -50,7 +50,7 @@
 
 // ---- the entries of the process, and the mark of a listed function ----
 
-#define NB_MAX 128
+#define NB_MAX 192   // below NB_PAIRED: nb_owner (nonblock_calls.c) has an entry in a byte
 #define NB_NONE 0xffff   // no entry
 #define NB_STACK ((zend_fiber *)(uintptr_t)1)   // who is inside when no fiber is: the thread's own stack
 

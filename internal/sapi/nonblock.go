@@ -19,6 +19,7 @@ import (
 // the list is nonblocking.php's and App::nonBlocking()'s.
 func init() {
 	registerC(&C.cairo_nonblock)
+	registerC(&C.cairo_fifo_open)
 	registerPHP("nonblocking.php")
 	core.RegisterFiberOp("filewait", opFileWait)
 }

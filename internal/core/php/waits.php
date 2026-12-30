@@ -69,12 +69,15 @@ namespace Cairo\Internal {
          * nothing else to run, for $seconds at most (cairo_give_way() in
          * parked.c). Its code did not ask to wait, so nothing is thrown: a
          * context that ended ends the wait, and the code finds that out
-         * where it would have. Only where
-         * cairo_fiber_may_give_way() allows it (giveway.c).
+         * where it would have. A request whose client left goes on giving
+         * way until its deadline, or it would keep the thread for itself
+         * until then; past the deadline its code is on its way out and
+         * runs to its end. Only where cairo_fiber_may_give_way() allows it
+         * (giveway.c).
          */
         public function giveWay(Context $ctx, float $seconds): void
         {
-            if ($ctx->requestId === 0 || $ctx->endedAs() !== null) {
+            if ($ctx->requestId === 0 || $ctx->overdue()) {
                 return;
             }
             $at = min($ctx->deadlineTick(), hrtime(true) + (int) ($seconds * 1e9));

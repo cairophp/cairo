@@ -324,6 +324,7 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_sleep, arginfo_cairo_sleep)
 	PHP_FE(cairo_select, arginfo_cairo_select)
 	PHP_FE(cairo_atomic, arginfo_cairo_atomic)
+	PHP_FE(cairo_kept, arginfo_cairo_kept)
 	PHP_FE(cairo_locks_job_ended, arginfo_cairo_none)
 	PHP_FE(cairo_shared, arginfo_cairo_shared)
 	PHP_FE(cairo_give_way, arginfo_cairo_give_way)

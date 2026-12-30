@@ -69,7 +69,11 @@ namespace Cairo\Sync {
          */
         public static function named(string $name): self
         {
-            return self::$named[$name] ??= \Cairo\Internal\Main::named(SharedLocks::share(new self(), SharedLocks::MUTEX, $name, 1), [self::class, 'named'], $name);
+            if (!isset(self::$named[$name])) {
+                $kept = \cairo_kept($name);
+                self::$named[$kept] = \Cairo\Internal\Main::named(SharedLocks::share(new self(), SharedLocks::MUTEX, $kept, 1), [self::class, 'named'], $kept);
+            }
+            return self::$named[$name];
         }
     }
 
@@ -128,9 +132,10 @@ namespace Cairo\Sync {
         {
             [$lock, $has] = self::$named[$name] ?? [null, 0];
             if ($lock === null) {
-                $lock = SharedLocks::share(new self($permits), SharedLocks::SEMAPHORE, $name, $permits);
-                self::$named[$name] = [$lock, $permits];
-                \Cairo\Internal\Main::named($lock, [self::class, 'named'], $name, $permits);
+                $kept = \cairo_kept($name);
+                $lock = SharedLocks::share(new self($permits), SharedLocks::SEMAPHORE, $kept, $permits);
+                self::$named[$kept] = [$lock, $permits];
+                \Cairo\Internal\Main::named($lock, [self::class, 'named'], $kept, $permits);
             } elseif ($has !== $permits) {
                 throw new \LogicException("the shared semaphore '$name' has $has permits, and was asked for with $permits");
             }

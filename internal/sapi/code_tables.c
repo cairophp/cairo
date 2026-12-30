@@ -11,18 +11,22 @@
 // class has places by number, because opcache's code is one for all threads
 // and cannot hold what is a thread's: a function's statics and its cache, a
 // class's statics. The copy has the thread's own entries, so Cairo's classes
-// have the statics that the thread gave them, but for the caches of the app's
-// functions: a cache remembers what a name stood for, and what a script
-// declared is gone with the script.
+// have the statics that the thread gave them, but not the caches of the
+// functions: a cache remembers what a name stood for and which function a
+// call went to, and what a script declared is gone with the script. PHP makes
+// a function's cache as the caller looks the function up, and a caller that
+// remembers one from its last call takes it for made: a function of Cairo's
+// that remembered one of the script before would call it with no cache at
+// all. So a set has an empty cache for every function of the thread.
 //
-// Cairo's functions keep one cache for all, because calls of theirs are under
-// way as a script begins and as it ends. PHP makes a function's cache as the
-// caller looks the function up, and a caller that remembers one from its last
-// call takes it for made. So every function has its cache before a script can
-// run, and a set has one for each. What Cairo's functions remember of a
-// script's own classes goes with those (forget_classes()).
+// A call of Cairo's that is under way as the script begins goes on with the
+// thread's cache. It calls Cairo's own functions, which are there before the
+// first script (Scripts::run() loads all of them) and have their caches in
+// every set; what it remembers of a script's classes goes with those
+// (cairo_code_tables_forget_classes()).
 #include <php.h>
 #include <zend_constants.h>
+#include <zend_fibers.h>
 #include <zend_map_ptr.h>
 
 #include "code_tables.h"
@@ -39,11 +43,14 @@
 
 #define EXCHANGE(type, a, b) do { type was = (a); (a) = (b); (b) = was; } while (0)
 
-// The functions that the thread has with a cache: Cairo's and the app's.
+// The functions that the thread has with a cache, for which a set has caches
+// of its own, and those of them that are Cairo's.
+REQUEST_LIST(zend_op_array *, threads);
 REQUEST_LIST(zend_op_array *, cairos);
-REQUEST_LIST(zend_op_array *, apps);
-static __thread size_t apps_size;     // of the app's caches together
-static __thread uint32_t apps_direct;  // how many of them are not in the map
+static __thread size_t caches_size;     // of the threads' caches together
+static __thread uint32_t caches_direct;  // how many of them are not in the map
+// What the fibers begin with, which serves one request after the other.
+static __thread const zend_op *serving;
 
 static void exchange_map(cairo_code_tables *t)
 {
@@ -91,16 +98,32 @@ bool cairo_is_own_file(const zend_string *file)
 	return file != NULL && ZSTR_LEN(file) > len && ZSTR_VAL(file)[len] == '/' && memcmp(ZSTR_VAL(file), dir, len) == 0;
 }
 
+// The function that the running fiber began with.
+static const zend_op *first_of_fiber(void)
+{
+	const zend_execute_data *frame = EG(current_execute_data);
+	const zend_op *first = NULL;
+	for (; EG(active_fiber) != NULL && frame != NULL && frame != EG(active_fiber)->stack_bottom; frame = frame->prev_execute_data) {
+		first = frame->func != NULL && ZEND_USER_CODE(frame->func->type) ? frame->func->op_array.opcodes : first;
+	}
+	return first;
+}
+
 // The function's cache, and those of the closures that are written in it.
 static void prepare_cache(zend_op_array *code)
 {
 	zend_init_func_run_time_cache(code);
-	if (cairo_is_own_file(code->filename)) {
-		list_push(&cairos, code);
-	} else if (code->cache_size > 0) {
-		list_push(&apps, code);
-		apps_size += code->cache_size;
-		apps_direct += !ZEND_MAP_PTR_IS_OFFSET(code->run_time_cache);
+	if (code->cache_size > 0) {
+		if (cairo_is_own_file(code->filename)) {
+			list_push(&cairos, code);
+		}
+		// A call goes on with the cache it began with, and this one goes on
+		// after the script: it has the thread's in every set.
+		if (code->opcodes != serving) {
+			list_push(&threads, code);
+			caches_size += code->cache_size;
+			caches_direct += !ZEND_MAP_PTR_IS_OFFSET(code->run_time_cache);
+		}
 	}
 	for (uint32_t i = 0; i < code->num_dynamic_func_defs; i++) {
 		prepare_cache(code->dynamic_func_defs[i]);
@@ -148,10 +171,11 @@ static void each_function(zend_class_entry *ce, void (*with)(zend_op_array *))
 
 static void prepare(void)
 {
+	list_cut(&threads, 0);
 	list_cut(&cairos, 0);
-	list_cut(&apps, 0);
-	apps_size = 0;
-	apps_direct = 0;
+	caches_size = 0;
+	caches_direct = 0;
+	serving = first_of_fiber();
 	zend_op_array *code;
 	EACH_PTR(EG(function_table), code) {
 		prepare_function(code);
@@ -210,16 +234,16 @@ static void copy_map(cairo_code_tables *t)
 	t->map_last = last;
 }
 
-// Empty caches for the app's functions. The set has the thread's map by now.
+// Empty caches for the thread's functions. The set has the thread's map by now.
 static bool new_caches(cairo_code_tables *t)
 {
-	if (!libc_mem_new(t->caches, apps_size) || !libc_mem_new(t->direct, apps_direct)) {
+	if (!libc_mem_new(t->caches, caches_size) || !libc_mem_new(t->direct, caches_direct)) {
 		return false;
 	}
 	size_t at = 0;
 	uint32_t direct = 0;
-	for (uint32_t i = 0; i < list_count(&apps); i++) {
-		zend_op_array *code = list_at(&apps, i);
+	for (uint32_t i = 0; i < list_count(&threads); i++) {
+		zend_op_array *code = list_at(&threads, i);
 		void *cache = &libc_mem_at(t->caches, at);
 		if (ZEND_MAP_PTR_IS_OFFSET(code->run_time_cache)) {
 			*(void **)((char *)t->map_base + (uintptr_t)ZEND_MAP_PTR(code->run_time_cache)) = cache;
@@ -371,9 +395,7 @@ static bool classes_live(uint32_t own, bool *any)
 	return found;
 }
 
-// What Cairo's functions remember of classes, by their address, that are gone:
-// the next class there can be another. PHP looks up again what a cache lacks.
-static void forget_classes(void)
+void cairo_code_tables_forget_classes(void)
 {
 	for (uint32_t i = 0; i < list_count(&cairos); i++) {
 		const zend_op_array *code = list_at(&cairos, i);
@@ -381,20 +403,17 @@ static void forget_classes(void)
 	}
 }
 
-bool cairo_code_tables_cut(const cairo_code_tables *t, bool *forgot)
+bool cairo_code_tables_cut(const cairo_code_tables *t, bool *gone)
 {
 	bool own;
-	*forgot = false;
+	*gone = false;
 	cut(EG(zend_constants), t->own_constants);
 	if (classes_live(t->own_classes, &own)) {
 		return false;
 	}
 	cut(EG(function_table), t->own_functions);
 	cut(EG(class_table), t->own_classes);
-	if (own) {
-		forget_classes();
-		*forgot = true;
-	}
+	*gone = own;
 	return true;
 }
 
@@ -413,7 +432,7 @@ void cairo_code_tables_end(cairo_code_tables *t)
 void cairo_code_tables_shutdown(void)
 {
 	if (!CG(unclean_shutdown)) {
+		list_drop(&threads);
 		list_drop(&cairos);
-		list_drop(&apps);
 	}
 }

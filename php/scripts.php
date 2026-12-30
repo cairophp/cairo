@@ -28,7 +28,9 @@ namespace Cairo\Internal {
                 return;
             }
             // Beside other scripts on this thread: with functions, classes
-            // and globals of its own.
+            // and globals of its own, and with Cairo's as the thread has them.
+            Runtime::loadRest();
+            Context::current()->root()->onces = [];
             \cairo_code_begin();
             $clean = true;
             try {

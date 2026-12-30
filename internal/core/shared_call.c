@@ -198,3 +198,22 @@ PHP_FUNCTION(cairo_shared)
 		RETURN_THROWS();
 	}
 }
+
+// cairo_kept(string $text): string. The text for something that the thread
+// keeps, the name of a shared thing: a literal of a script that opcache does
+// not have goes with the script (code_tables.c), whoever still has it, because
+// PHP counts no reference to a literal.
+PHP_FUNCTION(cairo_kept)
+{
+	zend_string *text;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(text)
+	ZEND_PARSE_PARAMETERS_END();
+	if (ZSTR_IS_INTERNED(text) && (GC_FLAGS(text) & IS_STR_PERMANENT) == 0) {
+		OWN_STR(copy);
+		str_set(&copy, ZSTR_VAL(text), ZSTR_LEN(text));
+		val_set_str(return_value, &copy);
+		return;
+	}
+	val_set_str_shared(return_value, text);
+}

@@ -412,8 +412,8 @@ static void end(code_state *k)
 	zend_fiber_switch_block();
 	let_go(k);
 	cairo_code_closures_end(&k->closures);
-	bool forgot;
-	k->kept = !cairo_code_tables_cut(&k->tables, &forgot);
+	bool gone;
+	k->kept = !cairo_code_tables_cut(&k->tables, &gone);
 	table_end(&EG(included_files));
 #if PHP_VERSION_ID < 80600
 	table_drop(&EG(in_autoload));
@@ -425,7 +425,8 @@ static void end(code_state *k)
 	zend_fiber_switch_unblock();
 	ending = false;
 	take();
-	if (forgot) {
+	if (gone) {
+		cairo_code_tables_forget_classes();
 		cairo_code_closures_forget();
 	}
 	table_end(&k->symbols);

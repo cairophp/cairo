@@ -200,6 +200,11 @@ static void cairo_import_env(zval *array)
 	}
 }
 
+void cairo_cgi_env_exchange(zval *other)
+{
+	val_swap(cgi, other);
+}
+
 // cairo_cgi_env(array $server): void
 // The CGI variables of the classic script about to run: its $_SERVER.
 PHP_FUNCTION(cairo_cgi_env)

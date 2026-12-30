@@ -60,6 +60,15 @@ namespace Cairo {
 
         private bool $answered = false;
 
+        /**
+         * @internal The named Onces of a script that has classes of its own
+         * (Scripts::run()): what they keep can be objects of these, which no
+         * other script knows. Null for every other request: the thread's.
+         *
+         * @var array<string, Sync\Once>|null
+         */
+        public ?array $onces = null;
+
         /** @internal the request has been answered; its code is no longer stopped at the deadline */
         public function markAnswered(): void
         {

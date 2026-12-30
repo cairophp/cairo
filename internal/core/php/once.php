@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Cairo\Sync {
 
+    use Cairo\Context;
     use Cairo\Internal\Shared;
     use Cairo\Internal\SharedLocks;
 
@@ -63,14 +64,25 @@ namespace Cairo\Sync {
          */
         public static function named(string $name): self
         {
+            $request = Context::current()->root();
+            if ($request->onces !== null) {
+                return $request->onces[$name] ??= self::shared($name);
+            }
             if (!isset(self::$named[$name])) {
-                $once = new self();
-                $once->shared = SharedLocks::number(SharedLocks::ONCE, $name, 1);
-                $once->running->share(SharedLocks::ONCE, $once->shared);
-                self::$named[$name] = $once;
-                \Cairo\Internal\Main::named($once, [self::class, 'named'], $name);
+                $kept = \cairo_kept($name);
+                self::$named[$kept] = self::shared($kept);
+                \Cairo\Internal\Main::named(self::$named[$kept], [self::class, 'named'], $kept);
             }
             return self::$named[$name];
+        }
+
+        /** An object of this thread for the Once that the threads share under $name. */
+        private static function shared(string $name): self
+        {
+            $once = new self();
+            $once->shared = SharedLocks::number(SharedLocks::ONCE, $name, 1);
+            $once->running->share(SharedLocks::ONCE, $once->shared);
+            return $once;
         }
 
         /** Call $fn unless a do() of this Once has run its function already; waits for one that is running. */

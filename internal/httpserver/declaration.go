@@ -113,8 +113,8 @@ func Declared(s *spec.Spec, claims *spec.Claims) ([]Declaration, error) {
 		if err := decls[i].validate(claims); err != nil {
 			return nil, err
 		}
-		if decls[i].Scripts != "" && !s.Classic {
-			return nil, fmt.Errorf("http %s: scripts() needs App::concurrency('classic'): a script defines its functions once per PHP request", decls[i].Listen)
+		if decls[i].Scripts != "" && s.Isolated && !s.Classic {
+			return nil, fmt.Errorf("http %s: scripts() needs fiber mode or classic mode: in isolated mode a script would define its functions once for all requests of its thread", decls[i].Listen)
 		}
 		for j := range decls[i].Routes {
 			decls[i].Routes[j].RawBody = s.ScriptsOnly && decls[i].Routes[j].Scripts

@@ -20,17 +20,20 @@ array_search	Cairo\AppServers, Cairo\Internal\Scheduler
 array_shift	Cairo\Grpc\ClientStream, Cairo\Grpc\ServerStream
 array_slice	Cairo\Internal\Deadlock, Cairo\Internal\Leaks, Cairo\Internal\MainCode
 array_splice	Cairo\Internal\MainValues
-array_unique	Cairo\Internal\HttpOutput, internal/core/php/runtime.php
+array_unique	Cairo\Internal\HttpOutput
 array_unshift	Cairo\Context, Cairo\Internal\Scheduler
 array_values	Cairo\Cache, Cairo\Grpc\Server, Cairo\Http\Response, Cairo\Http\Server, Cairo\Http\WebSocket, Cairo\Internal\HttpOutput, Cairo\Internal\MainCode
 array_walk_recursive	Cairo\Internal\Form
 base64_decode	Cairo\Internal\Superglobals
 basename	Cairo\Http\Server, Cairo\Internal\MainCode, Cairo\Internal\Plain
 cairo_atomic	Cairo\Sync\Atomic
+cairo_call_header_callback	Cairo\Internal\HttpOutput
 cairo_cgi_env	Cairo\Internal\Scripts
 cairo_cli_script	internal/core/php/runtime.php
 cairo_cli_script_stack	Cairo\Internal\Scheduler
+cairo_code_begin	Cairo\Internal\Scripts
 cairo_code_closure	Cairo\Internal\MainObjects
+cairo_code_finish	Cairo\Internal\Scripts
 cairo_code_get	internal/core/php/runtime.php
 cairo_code_keep	Cairo\Internal\MainCode
 cairo_code_load	Cairo\Internal\MainCode
@@ -64,6 +67,7 @@ cairo_http_send	Cairo\Http\Stream
 cairo_info	Cairo\Internal\PlainRequest, internal/core/php/runtime.php
 cairo_input_for_filter	Cairo\Internal\Superglobals
 cairo_keep_turn	internal/core/php/async.php
+cairo_kept	Cairo\Sync\Atomic, Cairo\Sync\Map, Cairo\Sync\Mutex, Cairo\Sync\Once, Cairo\Sync\Semaphore
 cairo_last_errors_forget	php/timeslice.php
 cairo_local_end	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_local_ini	php/request_state.php
@@ -105,6 +109,8 @@ cairo_retire	Cairo\Internal\Scheduler
 cairo_run_deferred	Cairo\Internal\Deferred
 cairo_run_ready	Cairo\Internal\Scheduler
 cairo_run_script	Cairo\Internal\Scripts
+cairo_sapi_name_of_program	php/request_state.php
+cairo_sapi_name_of_script	Cairo\Internal\Scripts
 cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_server_vars	Cairo\Internal\Superglobals
@@ -179,7 +185,7 @@ headers_list	Cairo\Internal\HttpOutput
 hrtime	Cairo\Context, Cairo\Internal\Scheduler, Cairo\Internal\Waits, Cairo\Pool
 http_response_code	Cairo\Internal\HttpAnswer, Cairo\Internal\HttpOutput
 implode	Cairo\Internal\Deadlock, Cairo\Internal\Form, Cairo\Internal\GrpcServices, Cairo\Internal\MainCode, php/blocking.php, php/net.php
-in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues, Cairo\Internal\Notified
+in_array	Cairo\Configured, Cairo\Http\WebSocket, Cairo\Internal\MainCode, Cairo\Internal\MainValues, Cairo\Internal\Notified, Cairo\Internal\Superglobals
 ini_get	Cairo\Http\Server, php/request_state.php
 ini_parse_quantity	Cairo\Http\Server
 interface_exists	Cairo\Internal\GrpcServices

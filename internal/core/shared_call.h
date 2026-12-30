@@ -27,6 +27,11 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_shared, 0, 0, 2)
 	ZEND_ARG_INFO(0, b)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_kept, 0, 0, 1)
+	ZEND_ARG_INFO(0, text)
+ZEND_END_ARG_INFO()
+
+PHP_FUNCTION(cairo_kept);
 PHP_FUNCTION(cairo_atomic);
 PHP_FUNCTION(cairo_shared);
 

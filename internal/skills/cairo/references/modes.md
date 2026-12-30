@@ -86,6 +86,37 @@ Tools for code you cannot change:
 A static that holds what every request shares (config, a compiled route
 table, a template cache) is fine.
 
+### Whole scripts in fiber mode
+
+From {{version}} `$http->scripts($dir)` needs no mode: in fiber mode many
+scripts run at once on a thread, and a script that waits lets the others run.
+WordPress, Laravel and Symfony run from their own `index.php`, unchanged.
+
+```php
+<?php // server.php
+use Cairo\Http\Server;
+use Cairo\Middleware;
+
+$http = new Server(':8080');
+$http->use(Middleware::timeout(30));
+$http->scripts(__DIR__ . '/wordpress');
+$http->serve();
+```
+
+- Each script has its own globals, functions, classes, statics, constants,
+  included files, class loaders, error handlers, shutdown functions,
+  `ini_set()`, time zone, session and working directory.
+- It starts from what `server.php` set up (its functions, classes, constants,
+  loaders, `ini_set()`), not its variables. Declaring the same function in both
+  is `Cannot redeclare`: keep `server.php` small.
+- Still shared by the thread or the process: `setlocale()`, `umask()`, `mb_*`
+  encodings, `bcscale()`, libxml's switches, what a C extension keeps.
+- A fatal error ends that script only (500).
+- `threads()` is about the number of CPUs here, not of requests that wait;
+  bound database connections with `maxInFlight()`.
+- Choose classic mode for an app whose extensions block (`detectBlocking()`
+  finds them), or that needs one of the shared things.
+
 ## Isolated mode
 
 ```php

@@ -956,6 +956,15 @@ namespace Cairo {
         {
         }
 
+        /**
+         * @internal The named Onces of a script that has classes of its own
+         * (Scripts::run()): what they keep can be objects of these, which no
+         * other script knows. Null for every other request: the thread's.
+         *
+         * @var array<string, Sync\Once>|null
+         */
+        public ?array $onces = null;
+
         /** @internal the request has been answered; its code is no longer stopped at the deadline */
         public function markAnswered(): void
         {
@@ -1790,6 +1799,8 @@ namespace Cairo\Sync {
 }
 
 namespace Cairo\Sync {
+    use Cairo\Context;
+
     /**
      * Runs a function once, as Go's sync.Once: the first do() calls its
      * function, and every do() that comes while it runs waits for it and
@@ -2338,10 +2349,14 @@ namespace Cairo\Http {
          * a directory runs its index.php, and a path that names nothing runs
          * $front, the front controller ($dir/index.php by default). The other files under $dir
          * are served by Go, as publicDir() serves them; the source of a
-         * script never is, nor hidden files. Needs
-         * App::concurrency('classic'): each request has a PHP request of its
-         * own. The script sees the superglobals, php://input, echo and
-         * header() as under PHP-FPM.
+         * script never is, nor hidden files. The script sees the
+         * superglobals, php://input, echo and header() as under PHP-FPM.
+         *
+         * In classic mode each request is a PHP request of its own and has
+         * a thread until it ends. In fiber mode many scripts run at once on
+         * a thread, each with globals, functions, classes and settings of
+         * its own, and one that waits lets the others run. Not in isolated
+         * mode.
          */
         public function scripts(string $dir, string $front = 'index.php'): static
         {

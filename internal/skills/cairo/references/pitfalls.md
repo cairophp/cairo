@@ -20,7 +20,7 @@
 | `catch (\Throwable)` swallows the deadline, request still killed | 50 ms later the request is unwound like `exit()` | Let `ContextException` propagate; rethrow it in broad catches |
 | `ini_set()`/time zone/locale "leaks" between requests | Thread-wide PHP state | Set once in `server.php`; isolated: undo in `resetAfterRequest()` |
 | `set_time_limit()` does nothing | PHP's timer is per thread | `Middleware::timeout()` |
-| Settings in `server.php` missing in WordPress scripts | Scripts-only classic apps don't run `server.php` per request | `php.ini` or `auto_prepend_file` |
+| Settings in `server.php` missing in WordPress scripts | Scripts-only classic apps don't run `server.php` per request (scripts in fiber mode do start from it) | `php.ini` or `auto_prepend_file` |
 | Controller keeps data from a previous request | `[Ctrl::class, 'm']` is built once per thread | No properties holding request data; pass via arguments |
 | Changes in `src/` not visible | Threads keep loaded code | `--watch` in dev; `SIGUSR1`, `cairo:reload`, `octane:reload` in prod |
 | `SIGUSR1` reload refused (a file that returns an `App`) | The declaration changed (routes/servers) | Restart the process |

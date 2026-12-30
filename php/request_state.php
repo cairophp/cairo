@@ -90,6 +90,9 @@ namespace Cairo\Internal {
         session_set_save_handler(...$handler);
     });
 
+    // Before the app's first file is compiled (internal/sapi/sapi_name.c).
+    \cairo_sapi_name_of_program();
+
     Scheduler::onStart(static function (Scheduler $scheduler): void {
         if ($scheduler->classic || Runtime::$commandLine) {
             return;   // the PHP request is the request's own, or the script's

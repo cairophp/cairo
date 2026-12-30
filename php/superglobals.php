@@ -11,6 +11,11 @@ namespace Cairo\Internal {
     /** Gives a request PHP's superglobals. */
     final class Superglobals
     {
+        /** What PHP has in $_SERVER for a script of the command line. */
+        private const COMMAND_LINE = [
+            'argv', 'argc', 'PHP_SELF', 'SCRIPT_NAME', 'SCRIPT_FILENAME', 'PATH_TRANSLATED', 'DOCUMENT_ROOT', 'REQUEST_TIME', 'REQUEST_TIME_FLOAT',
+        ];
+
         /** @var ?array<string, mixed> what the app put in $_SERVER as its thread started */
         private static ?array $thread = null;
         /** @var ?array<string, mixed> fiber mode: all that $_SERVER had as the thread started, the process's environment too */
@@ -27,7 +32,7 @@ namespace Cairo\Internal {
         /** Isolated and classic mode: the thread runs one request at a time, and they are its own. */
         public static function fill(array $event): void
         {
-            $thread = self::$thread ??= self::ofThread();
+            $thread = self::$thread ??= self::ofThread($_SERVER);
             [$_GET, $_POST, $_COOKIE, $_SERVER, $_FILES, $_REQUEST] = self::of($event);
             $_SERVER += $thread;
             \cairo_input_for_filter($_GET, $_POST, $_COOKIE, $_SERVER);   // for filter_input()
@@ -41,7 +46,9 @@ namespace Cairo\Internal {
          * one, $_SERVER was the thread's here, with the process's
          * environment in it, and apps read their settings there: it stays,
          * under the request's own keys. No HTTP_ name does: in a request
-         * that is a header of its client.
+         * that is a header of its client. A script (Http\Server::scripts())
+         * has what it has in classic mode, where getenv() is the way to the
+         * environment: old code prints its $_SERVER for all to see.
          */
         public static function begin(array $event): void
         {
@@ -51,7 +58,8 @@ namespace Cairo\Internal {
                 ARRAY_FILTER_USE_KEY,
             );
             $of = self::of($event);
-            $of[3] = array_replace(self::$before, $of[3]);
+            $thread = isset($event['script']) ? self::$thread ??= self::ofThread(self::$before) : self::$before;
+            $of[3] = array_replace($thread, $of[3]);
             \cairo_request_begin((string) ($event['body'] ?? ''), ...$of);
         }
 
@@ -67,23 +75,27 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Isolated and classic mode: what the app put in $_SERVER as its
-         * thread started: Symfony's runtime and Dotenv put the app's settings there, and read them
-         * there. The process's own environment is left out: getenv() has it,
-         * and copying it into every request measured 2.6% of a real request.
+         * Isolated and classic mode, and a script in fiber mode: what the
+         * app put in $_SERVER as its thread started: Symfony's runtime and
+         * Dotenv put the app's settings there, and read them there. The
+         * process's own environment is left out: getenv() has it, and
+         * copying it into every request measured 2.6% of a real request. So
+         * is what PHP put there for a program's command line (cairo run).
          * A classic request does this each time (its statics die with it),
          * and each getenv() takes the process's environment lock: while
          * $_SERVER holds the environment, one getenv() for all keys is
          * cheaper; without it (a classic thread's later requests), one per
          * key.
+         * @param array<int|string, mixed> $server
          * @return array<string, mixed>
          */
-        private static function ofThread(): array
+        private static function ofThread(array $server): array
         {
-            $env = \count($_SERVER) > 32 ? getenv() : null;
+            $env = \count($server) > 32 ? getenv() : null;
             return array_filter(
-                $_SERVER,
+                $server,
                 static fn (mixed $value, int|string $key): bool => is_string($key) && !str_starts_with($key, 'HTTP_')
+                    && !\in_array($key, self::COMMAND_LINE, true)
                     && ($env === null ? getenv($key) : $env[$key] ?? false) !== $value,
                 ARRAY_FILTER_USE_BOTH,
             );

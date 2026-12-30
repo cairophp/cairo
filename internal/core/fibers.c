@@ -597,8 +597,9 @@ static void reports_as_new(void)
 	if (EXPECTED(EG(error_reporting) == reporting)) {
 		return;
 	}
-	const zend_string *set = zend_ini_get_value(ZSTR_KNOWN(ZEND_STR_ERROR_REPORTING));
-	reporting = set == NULL ? E_ALL : (int)ZEND_STRTOL(ZSTR_VAL(set), NULL, 0);
+	bool there = false;
+	const char *set = zend_ini_string_ex(ZEND_STRL("error_reporting"), 0, &there);   // NULL: nobody set it
+	reporting = set == NULL ? E_ALL : (int)ZEND_STRTOL(set, NULL, 0);
 	EG(error_reporting) = reporting;
 }
 

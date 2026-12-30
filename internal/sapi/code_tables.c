@@ -193,7 +193,7 @@ static void prepare(void)
 	}
 }
 
-static uint32_t copy_table(HashTable **to, const HashTable *from)
+static uint32_t copy_table(HashTable **to, HashTable *from)
 {
 	table_new(to, from->nNumOfElements + ROOM, from->pDestructor);
 	zend_hash_real_init_mixed(*to);

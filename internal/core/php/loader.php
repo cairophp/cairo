@@ -22,8 +22,6 @@ namespace Cairo\Internal {
         public static ?array $first = null;
         /** @var ?array<string, mixed> what cairo.yml declares (config.File.Declaration in Go), for each App to start from; null: no file */
         public static ?array $config = null;
-        /** @var array<string, string> class => file: what loads on first use */
-        public static array $onUse = [];
 
         /**
          * What this directory has loaded by now is the runtime; the server
@@ -44,21 +42,6 @@ namespace Cairo\Internal {
         {
             self::$files[__DIR__ . '/' . $file] = true;
             require_once __DIR__ . '/' . $file;
-        }
-
-        /**
-         * Loads what is still to be loaded on first use: from here on
-         * Cairo's classes are the thread's, whoever uses one first.
-         */
-        public static function loadRest(): void
-        {
-            foreach (self::$onUse as $file) {
-                // PHP's own list is a program's by now, without these files.
-                if (!isset(self::$files[__DIR__ . '/' . $file])) {
-                    self::loadOnUse($file);
-                }
-            }
-            self::$onUse = [];
         }
     }
 
@@ -106,8 +89,9 @@ namespace Cairo\Internal {
      * in internal/core) on that first use.
      *
      * @param array<string, mixed> $info what cairo_info() says of the thread
+     * @return array<string, string> class => file
      */
-    function autoload(array $info): void
+    function autoload(array $info): array
     {
         $onUse = $info['classes'] + ['Cairo\\Config' => 'config.php', 'Cairo\\RequestLocal' => 'request_local.php', 'Cairo\\World' => 'world.php', 'Cairo\\Sync\\WaitGroup' => 'waitgroup.php', 'Cairo\\Sync\\Group' => 'waitgroup.php', 'Cairo\\Sync\\Mutex' => 'sync.php', 'Cairo\\Sync\\Semaphore' => 'sync.php', 'Cairo\\Sync\\Once' => 'once.php', 'Cairo\\Sync\\Cond' => 'sync.php', 'Cairo\\Internal\\SharedLocks' => 'sync.php', 'Cairo\\Sync\\Atomic' => 'atomic.php', 'Cairo\\Sync\\Map' => 'shared.php', 'Cairo\\Internal\\SharedChannel' => 'shared.php', 'Cairo\\Internal\\Shared' => 'shared.php',
             'Cairo\\Internal\\MainCode' => 'main_code.php', 'Cairo\\Internal\\ProgramChanged' => 'main_code.php', 'Cairo\\Internal\\MainState' => 'main_state.php', 'Cairo\\Internal\\MainValues' => 'main_values.php', 'Cairo\\Internal\\MainObjects' => 'main_values.php', 'Cairo\\Internal\\Copied' => 'main_values.php', 'Cairo\\Internal\\NotCopied' => 'main_values.php'];
@@ -116,6 +100,6 @@ namespace Cairo\Internal {
                 Runtime::loadOnUse($onUse[$class]);
             }
         });
-        Runtime::$onUse = $onUse;
+        return $onUse;
     }
 }

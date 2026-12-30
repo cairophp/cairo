@@ -587,22 +587,6 @@ PHP_FUNCTION(cairo_fiber_reuse)
 	RETURN_FALSE;
 }
 
-static __thread int reporting = -1;   // error_reporting, as a fiber had it that took a job last
-
-// PHP keeps what error_reporting() set for each fiber, and a new one has the
-// setting's. A fiber that takes its next job has it too, whatever the job
-// before left (a script's error_reporting(), an @ that was unwound).
-static void reports_as_new(void)
-{
-	if (EXPECTED(EG(error_reporting) == reporting)) {
-		return;
-	}
-	bool there = false;
-	const char *set = zend_ini_string_ex(ZEND_STRL("error_reporting"), 0, &there);   // NULL: nobody set it
-	reporting = set == NULL ? E_ALL : (int)ZEND_STRTOL(set, NULL, 0);
-	EG(error_reporting) = reporting;
-}
-
 // cairo_fiber_idle(): mixed
 // The running fiber has done its job: it lets go of its context and its
 // request, and waits for the next job, which cairo_fiber_reuse() returns
@@ -629,7 +613,6 @@ PHP_FUNCTION(cairo_fiber_idle)
 	if (cairo_fiber_suspend(return_value) == FAILURE) {
 		RETURN_THROWS();
 	}
-	reports_as_new();
 }
 
 // cairo_suspend(?object $task = null): mixed

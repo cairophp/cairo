@@ -12,9 +12,7 @@
 // what passing memory_limit was before there were two limits, at the same
 // places of the allocator: a fatal error, which ends the PHP request of the
 // thread (the request's own in classic mode; else the thread's, which the
-// supervisor starts anew). It is that for a script that a program serves as
-// well (script_fatal.c), also on the program's own thread, where only the
-// script ends. Every other call is the system call.
+// supervisor starts anew). Every other call is the system call.
 //
 // Before it exits there PHP removes the temporary files of every thread
 // (zend_on_hard_exit, from 8.3.38, 8.4.29, 8.5.14 and 8.6.1 on), and takes
@@ -30,14 +28,13 @@
 #include <php.h>
 
 #include "hardlimit.h"
-#include "script_fatal.h"
 #include "own.h"
 
 // What reporting the error may allocate: the heap is at its limit.
 #define ROOM (4 << 20)
 
 static __thread bool serving;     // the thread is in a PHP request of the server
-static pid_t server;              // the server's process, set before its threads start and only read then
+static __thread pid_t server;     // the server's process, asked once: no system call for each request
 static __thread bool reporting;
 
 // Not in every PHP that Cairo builds with: then it has no address.
@@ -46,12 +43,10 @@ static void (*php_on_hard_exit)(void);
 
 void cairo_hardlimit_request(bool on)
 {
+	if (on && server == 0) {
+		server = getpid();
+	}
 	serving = on;
-	reporting = false;
-}
-
-void cairo_hardlimit_reported(void)
-{
 	reporting = false;
 }
 
@@ -60,7 +55,7 @@ void cairo_hardlimit_reported(void)
 // return to (between two steps of a request's start or shutdown).
 static bool ends_the_request(void)
 {
-	return (serving || (tsrm_get_ls_cache() != NULL && cairo_script_runs())) && server == getpid() && EG(bailout) != NULL;
+	return serving && server == getpid() && EG(bailout) != NULL;
 }
 
 static void on_hard_exit(void)
@@ -72,7 +67,6 @@ static void on_hard_exit(void)
 
 void cairo_hardlimit_init(void)
 {
-	server = getpid();
 	if (&zend_on_hard_exit != NULL && zend_on_hard_exit != NULL) {
 		php_on_hard_exit = zend_on_hard_exit;
 		zend_on_hard_exit = on_hard_exit;

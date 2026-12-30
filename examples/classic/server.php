@@ -11,7 +11,7 @@ use Cairo\Config;
 use Cairo\Http\Server;
 use Cairo\Middleware;
 
-Config::concurrency(getenv('CAIRO_CONCURRENCY') ?: 'classic');
+Config::concurrency('classic');
 Config::threads((int) (getenv('CAIRO_THREADS') ?: 4));
 
 $http = new Server(getenv('CAIRO_HTTP') ?: ':8080');

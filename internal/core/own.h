@@ -399,18 +399,6 @@ OWN_FN_ zend_object *own_obj_counted_(zend_object *object)
 #define obj_new(place, maker, ...) \
 	(OWN_SAID_(MAKES_OBJ, maker), own_obj_put_(OWN_OBJ_PLACE_(place), maker(__VA_ARGS__)))
 
-// A resource that a field of PHP's holds the count of: given up, and the
-// field is NULL. With its last count it leaves PHP's list and is destroyed.
-OWN_FN_ void own_res_drop_(zend_resource **place)
-{
-	zend_resource *was = *place;
-	*place = NULL;
-	if (was != NULL) {
-		zend_list_delete(was);
-	}
-}
-#define res_drop(place) own_res_drop_(place)
-
 OWN_FN_ void own_obj_move_(zend_object **to, zend_object **from)
 {
 	if (to == from) {

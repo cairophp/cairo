@@ -39,7 +39,7 @@ if (getenv('TURNED')) {
 }
 
 $http = new Server((string) getenv('CAIRO_HTTP'));
-$http->use(Middleware::timeout(1.5));
+$http->use(Middleware::timeout((float) (getenv('DEADLINE') ?: 10)));
 
 /**
  * The visitor's page number n, which holds the session for ms. A deadline

@@ -111,11 +111,9 @@ bool cairo_extensions_output(const char *str, size_t len)
 int cairo_extensions_request_keeps(const cairo_request_keeps **out, int max)
 {
 	int n = 0;
-	for (int code = 1; code >= 0; code--) {   // the one that holds the code is the first
-		for (int i = 0; i < extension_count && n < max; i++) {
-			if (extensions[i]->request_keeps != NULL && extensions[i]->request_keeps->holds_code == (code == 1)) {
-				out[n++] = extensions[i]->request_keeps;
-			}
+	for (int i = 0; i < extension_count && n < max; i++) {
+		if (extensions[i]->request_keeps != NULL) {
+			out[n++] = extensions[i]->request_keeps;
 		}
 	}
 	return n;

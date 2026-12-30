@@ -27,13 +27,6 @@ func startClassic(t *testing.T, threads int, env ...string) string {
 		append([]string{"CAIRO_HTTP=" + addr, fmt.Sprintf("CAIRO_THREADS=%d", threads)}, env...))
 }
 
-// startFiberScripts serves the same scripts in fiber mode, where a thread runs
-// several at once, each with a PHP state of its own.
-func startFiberScripts(t *testing.T, threads int, env ...string) string {
-	t.Helper()
-	return startClassic(t, threads, append([]string{"CAIRO_CONCURRENCY=fibers"}, env...)...)
-}
-
 // startPlainClassic serves examples/classic's site/ with no declaration, as
 // PHP-FPM serves a folder: what server.php declares, from the command line.
 func startPlainClassic(t *testing.T, threads int, env ...string) string {
@@ -47,10 +40,7 @@ func startPlainClassic(t *testing.T, threads int, env ...string) string {
 var classicWays = []struct {
 	name  string
 	start func(t *testing.T, threads int, env ...string) string
-}{{"declared", startClassic}, {"plain", startPlainClassic}, {"fibers", startFiberScripts}}
-
-// inFiberMode tells the way that a test of eachClassic() runs.
-func inFiberMode(t *testing.T) bool { return strings.HasSuffix(t.Name(), "/fibers") }
+}{{"declared", startClassic}, {"plain", startPlainClassic}}
 
 // eachClassic runs test on examples/classic served each way, on the given
 // number of PHP threads.
@@ -98,9 +88,7 @@ func TestClassicRequestsStartFresh(t *testing.T) {
 	eachClassic(t, 1, func(t *testing.T, base string) {
 		for i := range 3 {
 			_, body := classicGet(t, http.DefaultClient, base+"/state.php")
-			// Cairo's classes are there where a program serves the scripts.
-			want := fmt.Sprintf(`{"hits":1,"defined":false,"statics":0,"cairo":%t}`+"\n", inFiberMode(t))
-			if body != want {
+			if body != `{"hits":1,"defined":false,"statics":0,"cairo":false}`+"\n" {
 				t.Fatalf("request %d: %q, want a fresh PHP request", i, body)
 			}
 		}
@@ -274,7 +262,6 @@ func TestClassicDeadlineStopsTheScript(t *testing.T) {
 	silent := "CAIRO_SILENT_PEER=" + peer.Addr().String()
 	starts := map[string]func() string{
 		"declared": func() string { return startClassic(t, 1, "CAIRO_TIMEOUT=0.5", silent) },
-		"fibers":   func() string { return startFiberScripts(t, 1, "CAIRO_TIMEOUT=0.5", silent) },
 		"plain": func() string {
 			addr := freeAddr()
 			return startScripts(t, addr, []string{"../examples/classic/site", "--listen", addr, "--threads", "1", "--offload-threads", "1", "--timeout", "500ms"}, []string{silent})

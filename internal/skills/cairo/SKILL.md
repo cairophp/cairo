@@ -84,7 +84,6 @@ minors. Check before you write.
 | New code, state only in locals, `Request`, `Context` | **fibers** (default) | nothing to set |
 | Keeps the current request in globals/statics/singletons | **isolated** | `Config::concurrency('isolated')`, or `cairo run --mode isolated` |
 | A set of scripts (WordPress, phpMyAdmin, legacy) | **classic** | `cairo run public/`, or `Config::concurrency('classic')` + `$http->scripts($dir)` |
-| The same, with many pages that wait (from {{version}}) | **fibers** | `$http->scripts($dir)`, with no mode set |
 | Laravel | runtime or Octane | `cairophp/laravel` (fibers, worlds) or `cairophp/laravel-octane`: the `cairo-laravel` skill |
 | Symfony | runtime | `cairophp/symfony-runtime`, `cairo serve public/index.php`: the `cairo-symfony` skill |
 | A command, worker, cron, migration | none: a script | `cairo run script.php` |

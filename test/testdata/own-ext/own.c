@@ -539,22 +539,6 @@ PHP_FUNCTION(own_t_object_new)
 	val_set_obj(return_value, &made);
 }
 
-// A resource whose one count a field holds, as a field of PHP's does: it
-// leaves PHP's list with that count, and a field that has none is dropped as
-// well. [it was in the list, it is no more, the field is empty].
-PHP_FUNCTION(own_t_resource)
-{
-	ZEND_PARSE_PARAMETERS_NONE();
-	zend_resource *field = php_stream_context_alloc()->res;
-	int handle = field->handle;
-	array_init(return_value);
-	add_next_index_bool(return_value, zend_hash_index_exists(&EG(regular_list), handle));
-	res_drop(&field);
-	add_next_index_bool(return_value, !zend_hash_index_exists(&EG(regular_list), handle));
-	res_drop(&field);
-	add_next_index_bool(return_value, field == NULL);
-}
-
 // Structs of the thread's: n numbers more in the list of each. [the count
 // of the first one's list, the places of the last].
 PHP_FUNCTION(own_t_gates)
@@ -987,7 +971,6 @@ static const zend_function_entry functions[] = {
 	PHP_FE(own_t_buffer, two_args)
 	PHP_FE(own_t_object, one_arg)
 	PHP_FE(own_t_array, one_arg)
-	PHP_FE(own_t_resource, no_args)
 	PHP_FE(own_t_tables, one_arg)
 	PHP_FE(own_t_named, one_arg)
 	PHP_FE(own_t_seen, no_args)

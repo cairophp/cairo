@@ -91,12 +91,6 @@ void cairo_sapi_name_of_script(void)
 	set(scripts);
 }
 
-static PHP_FUNCTION(cairo_sapi_name_of_script)
-{
-	ZEND_PARSE_PARAMETERS_NONE();
-	set(scripts);
-}
-
 // Called as a thread's PHP request starts, before the app's first file.
 // served: the thread is one that answers the program's requests.
 static PHP_FUNCTION(cairo_sapi_name_of_program)
@@ -163,7 +157,6 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_of_program, 0, 1, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
 static const zend_function_entry functions[] = {
-	PHP_FE(cairo_sapi_name_of_script, arginfo_nothing)
 	PHP_FE(cairo_sapi_name_of_program, arginfo_of_program)
 	PHP_FE(cairo_sapi_name_beside, arginfo_nothing)
 	PHP_FE_END

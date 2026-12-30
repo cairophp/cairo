@@ -29,13 +29,15 @@ namespace Cairo\Internal {
         // those to load at start, and the classes whose first use loads the others.
         $info = \cairo_info();
         Runtime::$config = $info['config'] ?? null;
-        autoload($info);
+        $onUse = autoload($info);
         if ($info['mode'] === 'cli') {
             Runtime::$commandLine = true;
             load($info);
             // Cairo's files are removed once the script begins (goCLILoaded),
             // so what a first use would load is loaded now.
-            Runtime::loadRest();
+            foreach (array_unique($onUse) as $file) {
+                Runtime::loadOnUse($file);
+            }
             cli($info);
             return;
         }

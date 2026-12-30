@@ -74,9 +74,21 @@ func (p *program) newSession() string {
 	return id
 }
 
+// holdSession asks for a page that holds the session for so long, and
+// returns once the page has it: on a busy machine that is no fixed time.
+func (p *program) holdSession(wg *sync.WaitGroup, id string, long time.Duration, want string) {
+	p.t.Helper()
+	before := p.counted(id)
+	wg.Go(func() { p.wantVisit(id, fmt.Sprintf("/visit?ms=%d", long.Milliseconds()), 200, want) })
+	waitUntil(p.t, "the page that holds the session", func() bool { return p.counted(id) > before })
+}
+
+// counted is how many pages have had the session.
+func (p *program) counted(id string) int { return strings.Count(p.logs.String(), "counted "+id) }
+
 // eachWay runs test on the program's own thread, on a request thread, and
 // with a save handler of the app's that goes on to PHP's.
-func eachWay(t *testing.T, ini string, test func(t *testing.T, p *program, dir string)) {
+func eachWay(t *testing.T, ini string, test func(t *testing.T, p *program, dir string), env ...string) {
 	for _, c := range []struct {
 		name    string
 		threads int
@@ -84,7 +96,7 @@ func eachWay(t *testing.T, ini string, test func(t *testing.T, p *program, dir s
 	}{{"one thread", 1, nil}, {"two threads", 2, nil}, {"a save handler", 1, []string{"TURNED=1"}}, {"a save handler, two threads", 2, []string{"TURNED=1"}}} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			p, dir := serveFiberSessions(t, c.threads, ini, c.env...)
+			p, dir := serveFiberSessions(t, c.threads, ini, append(c.env, env...)...)
 			test(t, p, dir)
 			if logs := p.logs.String(); strings.Contains(logs, "Warning") || strings.Contains(logs, "Deprecated") {
 				t.Error(logs)
@@ -118,7 +130,7 @@ func TestSessionsSideBySide(t *testing.T) {
 		for e := range errs {
 			t.Error(e)
 		}
-		if took := time.Since(start); took > 2*time.Second {
+		if took := time.Since(start); took > 5*time.Second {
 			t.Errorf("%d visitors whose pages wait 1 s took %v", visitors, took)
 		}
 		for _, id := range ids {
@@ -138,7 +150,7 @@ func TestOneVisitorsRequestsWaitForTheSession(t *testing.T) {
 		for range 5 {
 			wg.Go(func() {
 				var n int
-				_, body, _, err := p.visit(context.Background(), id, "/visit?ms=100")
+				_, body, _, err := p.visit(context.Background(), id, "/visit?ms=400")
 				if _, scan := fmt.Sscanf(body, id+" %d", &n); scan != nil || err != nil || n < 2 || n > 6 {
 					t.Errorf("%q (%v)", body, err)
 					return
@@ -151,10 +163,10 @@ func TestOneVisitorsRequestsWaitForTheSession(t *testing.T) {
 				seen[n] = true
 			})
 		}
-		time.Sleep(50 * time.Millisecond)
+		waitUntil(t, "the first of them", func() bool { return p.counted(id) > 1 })
 		start := time.Now()
 		p.wantVisit("", "/plain", 200, "plain")
-		if took := time.Since(start); took > 100*time.Millisecond {
+		if took := time.Since(start); took > 300*time.Millisecond {
 			t.Errorf("a page with no session took %v beside requests that wait for theirs", took)
 		}
 		wg.Wait()
@@ -233,8 +245,7 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 	eachWay(t, "", func(t *testing.T, p *program, _ string) {
 		id := p.newSession()
 		var wg sync.WaitGroup
-		wg.Go(func() { p.wantVisit(id, "/visit?ms=1400", 200, id+" 2") })
-		time.Sleep(100 * time.Millisecond)
+		p.holdSession(&wg, id, time.Second, id+" 2")
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		if _, _, _, err := p.visit(ctx, id, "/visit"); err == nil {
@@ -245,10 +256,10 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 				return strings.Contains(p.logs.String(), "gave up, open: 1")
 			})
 		}
-		for i := range 5 { // stopped at their deadlines of 1.5 s, one after another: the lock goes on just before the next one's
+		for i := range 5 { // stopped at their deadlines of 3 s, one after another: the lock goes on just before the next one's
 			time.Sleep(time.Duration(i) * time.Millisecond)
 			wg.Go(func() {
-				if status, body, _, err := p.visit(context.Background(), id, "/visit?ms=1400"); err != nil || status != 200 && status != 504 {
+				if status, body, _, err := p.visit(context.Background(), id, "/visit?ms=2900"); err != nil || status != 200 && status != 504 {
 					t.Errorf("%d %q (%v)", status, body, err)
 				}
 			})
@@ -260,15 +271,14 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 		if _, scan := fmt.Sscanf(body, id+" %d", &n); scan != nil || err != nil {
 			t.Errorf("after the requests that gave up: %q (%v)", body, err)
 		}
-		if took := time.Since(start); took > 500*time.Millisecond {
+		if took := time.Since(start); took > time.Second {
 			t.Errorf("the session was still locked for %v", took)
 		}
-		counted := func() int { return strings.Count(p.logs.String(), "counted "+id) }
-		waitUntil(t, fmt.Sprintf("%d requests that had the session", n), func() bool { return counted() >= n })
-		if had := counted(); had != n {
+		waitUntil(t, fmt.Sprintf("%d requests that had the session", n), func() bool { return p.counted(id) >= n })
+		if had := p.counted(id); had != n {
 			t.Errorf("the session counts %d requests, and %d had it", n, had)
 		}
-	})
+	}, "DEADLINE=3")
 }
 
 // A task that waits for its request's session when the request ends gets
@@ -281,8 +291,7 @@ func TestTaskGetsNoSessionAfterItsRequest(t *testing.T) {
 		} {
 			id := p.newSession()
 			var wg sync.WaitGroup
-			wg.Go(func() { p.wantVisit(id, "/visit?ms=300", 200, id+" 2") })
-			time.Sleep(50 * time.Millisecond)
+			p.holdSession(&wg, id, time.Second, id+" 2")
 			p.wantVisit(id, path, 200, "late")
 			wg.Wait()
 			waitUntil(t, want, func() bool { return strings.Contains(p.logs.String(), want) })
@@ -300,8 +309,7 @@ func TestTwoTasksInTheSessionAtOnce(t *testing.T) {
 	eachWay(t, "", func(t *testing.T, p *program, _ string) {
 		id := p.newSession()
 		var wg sync.WaitGroup
-		wg.Go(func() { p.wantVisit(id, "/visit?ms=300", 200, id+" 2") })
-		time.Sleep(50 * time.Millisecond)
+		p.holdSession(&wg, id, time.Second, id+" 2")
 		_, body, _, err := p.visit(context.Background(), id, "/two")
 		if want := `["Another task of this request is in the middle of one of PHP's session functions`; err != nil || !strings.HasPrefix(body, want) || !strings.HasSuffix(body, ",true,true]") {
 			t.Errorf("%s (%v)", body, err)

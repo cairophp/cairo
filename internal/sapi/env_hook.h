@@ -11,8 +11,4 @@ extern const cairo_extension cairo_env_hook;
 // into an array on their first use, as the SAPI registers $_SERVER's.
 void cairo_cgi_env_from(void (*fill)(struct _zval_struct *array));
 
-// The CGI variables of the script that runs change places with other's, where
-// scripts run side by side (code_state.c).
-void cairo_cgi_env_exchange(struct _zval_struct *other);
-
 #endif

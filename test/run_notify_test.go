@@ -26,7 +26,7 @@ func stops(t *testing.T, args []string, do, path string, signals ...syscall.Sign
 		res.Body.Close()
 		slow <- res.Status
 	}()
-	time.Sleep(300 * time.Millisecond) // the request is under way
+	waitUntil(t, "the request under way", func() bool { return strings.Contains(p.logs.String(), "a slow page") })
 	for _, s := range signals {
 		if err := p.cmd.Process.Signal(s); err != nil {
 			t.Fatal(err)

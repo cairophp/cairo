@@ -39,7 +39,6 @@
 #include "sighandlers.h"
 #include "_cgo_export.h"
 #include "tsrm_cache.h"
-#include "script_fatal.h"
 #include "own.h"
 
 #define CLI_STDIN_NAME "Standard input code"
@@ -235,6 +234,32 @@ PHP_FUNCTION(cairo_cli_script_stack)
 	}
 }
 
+// The globals of a script that a fatal error ended go home to their table.
+// PHP keeps a global in the frame of the top-level code that runs (the
+// script's, a file's that it includes) and has the table point there. Code
+// that returns writes them back (zend_detach_symbol_table()); a fatal error
+// jumps past that. The frames are on the stack of the script's fiber, which
+// is freed with the fiber, and the shutdown functions and the destructors
+// read the globals after that: so what the table points to moves into it
+// while the stack is there, and a variable that was never set leaves it.
+static int cli_global_home(zval *global)
+{
+	if (Z_TYPE_P(global) != IS_INDIRECT) {
+		return ZEND_HASH_APPLY_KEEP;
+	}
+	zval *place = Z_INDIRECT_P(global);
+	if (Z_TYPE_P(place) == IS_UNDEF) {
+		return ZEND_HASH_APPLY_REMOVE;
+	}
+	val_move(global, place);
+	return ZEND_HASH_APPLY_KEEP;
+}
+
+static void cli_globals_home(void)
+{
+	zend_hash_apply(&EG(symbol_table), cli_global_home);
+}
+
 // unsafe: PHP returns the code of a file in the request's memory, for its
 // caller to free.
 MAKES_MEM(compile_filename);
@@ -272,7 +297,7 @@ PHP_FUNCTION(cairo_main_script)
 	cairo_main_file(false);
 	EG(current_execute_data) = caller;
 	if (fatal) {
-		cairo_globals_home();
+		cli_globals_home();
 		zend_bailout();
 	}
 	cairo_code_end(&mem_at(op, 0));
@@ -319,7 +344,7 @@ PHP_FUNCTION(cairo_cli_script)
 	EG(current_execute_data) = caller;
 	goCLIEnded();
 	if (fatal || CG(unclean_shutdown)) {
-		cairo_globals_home();
+		cli_globals_home();
 		zend_bailout();
 	}
 }

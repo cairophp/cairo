@@ -723,12 +723,20 @@ static void cairo_requests_table(void)
 	}
 }
 
-bool cairo_local_ini_own(zend_ini_entry *e)
+bool cairo_local_ini_is(const zend_ini_entry *e)
 {
 	for (uint32_t i = 0; i < cairo_ini_count; i++) {
 		if (cairo_inis[i] == e) {
 			return true;
 		}
+	}
+	return false;
+}
+
+bool cairo_local_ini_own(zend_ini_entry *e)
+{
+	if (cairo_local_ini_is(e)) {
+		return true;
 	}
 	if (cairo_ini_count == CAIRO_LOCAL_INI_MAX || !cairo_local_open()) {
 		return false;

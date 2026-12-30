@@ -31,6 +31,7 @@
 
 #include "code_closures.h"
 #include "code_loaders.h"
+#include "code_settings.h"
 #include "code_state.h"
 #include "code_tables.h"
 #include "env_hook.h"
@@ -58,7 +59,7 @@ struct code_state {
 	cwd_state directory;
 	zval on_error, on_exception;
 	int on_error_level;
-	int error_reporting;
+	cairo_code_settings settings;
 	zend_stack error_levels, error_handlers, exception_handlers;
 	uint32_t next_key;          // the number in the name of the next class or function that a file declares in an if
 	bool finished;              // what it held has gone once
@@ -100,7 +101,6 @@ static void exchange(code_state *k)
 	val_swap(&EG(user_error_handler), &k->on_error);
 	val_swap(&EG(user_exception_handler), &k->on_exception);
 	EXCHANGE(int, EG(user_error_handler_error_reporting), k->on_error_level);
-	EXCHANGE(int, EG(error_reporting), k->error_reporting);
 	EXCHANGE(zend_stack, EG(user_error_handlers_error_reporting), k->error_levels);
 	EXCHANGE(zend_stack, EG(user_error_handlers), k->error_handlers);
 	EXCHANGE(zend_stack, EG(user_exception_handlers), k->exception_handlers);
@@ -133,6 +133,7 @@ static bool empty(void)
 static void *take(void)
 {
 	code_state *k = here;
+	cairo_code_settings_take(&k->settings);
 	exchange(k);
 	here = NULL;
 	return k;
@@ -142,6 +143,7 @@ static void give(void *state)
 {
 	here = state;
 	exchange(here);
+	cairo_code_settings_give(&here->settings);
 }
 
 static void drop(void *state)
@@ -221,7 +223,7 @@ static bool begin(code_state *k)
 	val_share(&k->on_error, &EG(user_error_handler));
 	val_share(&k->on_exception, &EG(user_exception_handler));
 	k->on_error_level = EG(user_error_handler_error_reporting);
-	k->error_reporting = EG(error_reporting);
+	cairo_code_settings_begin(&k->settings);
 	zend_stack_init(&k->error_levels, sizeof(int));
 	zend_stack_init(&k->error_handlers, sizeof(zval));
 	zend_stack_init(&k->exception_handlers, sizeof(zval));
@@ -393,6 +395,7 @@ static void end(code_state *k)
 	mem_drop(k->directory.cwd);
 	val_drop(&k->loaders);
 	val_drop(&k->environment);
+	cairo_code_settings_end(&k->settings);
 	if (!k->kept) {
 		cairo_code_tables_forget_strings(&k->tables);
 	}

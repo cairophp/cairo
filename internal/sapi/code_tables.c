@@ -366,7 +366,6 @@ static bool classes_live(uint32_t own, bool *any)
 	for (uint32_t i = 1; *any && i < EG(objects_store).top && !found; i++) {
 		const zend_object *object = EG(objects_store).object_buckets[i];
 		found = IS_OBJ_VALID(object) && zend_hash_index_exists(&gone, (zend_ulong)(uintptr_t)object->ce);
-		if (found) fprintf(stderr, "DBG live %s #%u count %u of %u going\n", ZSTR_VAL(object->ce->name), i, GC_REFCOUNT(object), zend_hash_num_elements(&gone));
 	}
 	table_end(&gone);
 	return found;

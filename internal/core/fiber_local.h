@@ -29,6 +29,8 @@ PHP_FUNCTION(cairo_local_ini);
 // The setting is each request's own from now on (cairo_local_ini()). False
 // when there is no room for one more, or a request has started.
 bool cairo_local_ini_own(zend_ini_entry *e);
+// Whether it is: it moves by itself at a switch.
+bool cairo_local_ini_is(const zend_ini_entry *e);
 
 // Whether a setting gets the value of the request that runs next, right now:
 // for a setting's own handler, which no code of the app asked then.

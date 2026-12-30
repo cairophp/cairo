@@ -85,7 +85,7 @@ REQUEST_PTR(cairo_local_store *, cairo_ini_live);  // whose settings PHP has now
 // there. What an entry's states point to is the extension's, which
 // frees it as the PHP request shuts down, so the thread forgets the entries
 // then (cairo_local_states_freed()) and frees nothing of theirs.
-#define CAIRO_REQUEST_STATES_MAX 6
+#define CAIRO_REQUEST_STATES_MAX 8
 #define CAIRO_REQUEST_BUCKETS 256
 static const cairo_request_keeps *cairo_states[CAIRO_REQUEST_STATES_MAX];
 static int cairo_state_count;

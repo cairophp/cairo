@@ -9,6 +9,8 @@
 #include <zend_modules.h>
 #include <ext/session/php_session.h>
 
+#include "fiber_request.h"
+#include "fiber_session.h"
 #include "filter_input.h"
 #include "http_input.h"
 #include "plain_request.h"
@@ -66,15 +68,54 @@ static ZEND_NAMED_FUNCTION(set_save_handler)
 	}
 }
 
-// session_start(). PHP has one session for a thread, with one $_SESSION. On
-// a program's thread that is the program's, as a script has one.
+// The save handler that is kept is set for the request that runs. Nothing
+// without one.
+static void apply_handler(void)
+{
+	zend_function *set = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("session_set_save_handler"));
+	uint32_t argc = handler_argc();
+	if (argc == 0 || set == NULL) {
+		return;
+	}
+	OWN_VAL(ret);
+	applying = true;
+	zend_call_known_function(set, NULL, NULL, val_of(&ret), argc, handler, NULL);
+	applying = false;
+}
+
+// session_start(). On a thread whose requests run side by side it is the
+// request's own session (fiber_session.c), with the save handler that was
+// set for all of them unless the request set one itself. On a program's
+// thread the program's session is the program's, as a script has one.
 static ZEND_NAMED_FUNCTION(session_start_alone)
 {
-	if (shared && !cairo_program_runs()) {
-		zend_throw_error(NULL, "session_start(): PHP has one session for a thread, which the requests that a thread runs side by side would share. Serve the app with concurrency('isolated') to use PHP's sessions");
+	if (!shared || cairo_program_runs()) {
+		session_start_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+		return;
+	}
+	if (!cairo_request_begun()) {
+		zend_throw_error(NULL, "session_start(): only an HTTP request has a session, for as long as it runs");
 		RETURN_THROWS();
 	}
+	bool opened = cairo_session_is_open();
+	if (!opened && !cairo_fiber_session_handled()) {
+		apply_handler();
+		if (EG(exception) != NULL) {
+			RETURN_THROWS();
+		}
+	}
 	session_start_original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	cairo_fiber_session_started(opened);
+}
+
+// cairo_session_auto_start(): void
+// A request has its cookies, on a thread whose requests run side by side
+// and where php.ini has session.auto_start: its session starts.
+static PHP_FUNCTION(cairo_session_auto_start)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	session_start_alone(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+	RETVAL_NULL();
 }
 
 // cairo_session_handler(): ?array
@@ -99,7 +140,7 @@ static PHP_FUNCTION(cairo_session_handler)
 // which are not there where PHP loads it as a library of its own.
 bool cairo_session_is_open(void)
 {
-	return session != NULL
+	return session != NULL && !cairo_fiber_session_busy()
 		&& TSRMG_BULK(*session->globals_id_ptr, php_ps_globals *)->session_status == php_session_active;
 }
 
@@ -177,15 +218,20 @@ static zend_result session_request_startup(INIT_FUNC_ARGS)
 	return began;
 }
 
-// cairo_session_refuse(): void
-// The requests of the calling thread run side by side: session_start()
-// throws there from now on. Nothing once the thread has come to its loop.
-static PHP_FUNCTION(cairo_session_refuse)
+// cairo_session_share(): bool
+// The requests of the calling thread run side by side: from now on each
+// has a session of its own. Nothing once the thread has come to its loop,
+// but for a program whose servers start on its own thread. Returns whether
+// a request starts its session as it begins (session.auto_start).
+static PHP_FUNCTION(cairo_session_share)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
-	if (!cairo_loop_reached()) {
-		shared = true;
+	if (session == NULL || (cairo_loop_reached() && !cairo_program_runs())) {
+		RETURN_FALSE;
 	}
+	shared = true;
+	cairo_fiber_session_on();
+	RETURN_BOOL(TSRMG_BULK(*session->globals_id_ptr, php_ps_globals *)->auto_start);
 }
 
 // cairo_request_state_end(): void
@@ -271,24 +317,18 @@ static PHP_FUNCTION(cairo_session_begin)
 	if (cairo_session_is_open()) {
 		return;   // server.php of a classic app opened one
 	}
-	zend_function *set = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("session_set_save_handler"));
-	uint32_t argc = handler_argc();
-	if (argc > 0 && set != NULL) {
-		// Before the extension's request start: session.auto_start must
-		// find the handler. Without it the start reads the setting, which
-		// stands for the handler by then.
-		OWN_VAL(ret);
-		applying = true;
-		zend_call_known_function(set, NULL, NULL, val_of(&ret), argc, handler, NULL);
-		applying = false;
-	}
+	// Before the extension's request start: session.auto_start must find
+	// the handler. Without it the start reads the setting, which stands for
+	// the handler by then.
+	apply_handler();
 	if (session_begins != NULL && EG(exception) == NULL) {
 		session_begins(session->type, session->module_number);
 	}
 }
 
 static const zend_function_entry state_functions[] = {
-	PHP_FE(cairo_session_refuse, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_share, arginfo_cairo_state_none)
+	PHP_FE(cairo_session_auto_start, arginfo_cairo_state_none)
 	PHP_FE(cairo_request_state_end, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_begin, arginfo_cairo_state_none)
 	PHP_FE(cairo_session_handler, arginfo_cairo_state_none)

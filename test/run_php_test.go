@@ -99,8 +99,8 @@ func TestRunTimeLimit(t *testing.T) {
 	}
 }
 
-// The program has a session of its own, and its requests have theirs where
-// a PHP request is one request's, with the save handler that the program set.
+// The program has a session of its own, and its requests have theirs, with
+// the save handler that the program set.
 func TestRunSessions(t *testing.T) {
 	for _, mode := range []string{"fibers", "isolated", "classic"} {
 		for _, threads := range []int{1, 2} {
@@ -126,11 +126,7 @@ func TestRunSessions(t *testing.T) {
 					return string(body)
 				}
 				for _, n := range []string{"1", "2", "3"} {
-					want := "visitor " + n
-					if mode == "fibers" {
-						want = "refused: session_start()"
-					}
-					if got := visit(); got != want {
+					if got, want := visit(), "visitor "+n; got != want {
 						t.Fatalf("%q, want %q", got, want)
 					}
 				}

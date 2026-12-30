@@ -63,9 +63,9 @@ A task that computes gives way to the others every 5 ms.
 Options of `cairo run` (`-d`, `--threads`) stand **before** the file. Errors
 are written to standard error.
 
-`session_start()` and `set_time_limit()` work in the program's own code. In
-a request's handler they need `Config::concurrency('isolated')` (sessions) or
-`'classic'` (both).
+`session_start()` works in the program's own code and in a request's handler,
+in every mode. `set_time_limit()` works in the program's own code; in a
+request's handler it needs `Config::concurrency('classic')`.
 
 ## How it ends
 

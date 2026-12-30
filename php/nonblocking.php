@@ -24,7 +24,7 @@ namespace Cairo\Internal {
         public const PIPES = 8;
         /** One fiber of a thread at a time on each connection: the object a call is made on, or the connection it belongs to. */
         public const EACH = 16;
-        /** Only the library's sleeps: its other calls are the disk's, and stay on the thread. */
+        /** Only the library's sleeps and its waits in flock(): its other calls stay on the thread. */
         public const SLEEPS = 32;
 
         /**
@@ -33,7 +33,9 @@ namespace Cairo\Internal {
          * cover what PHP's own hooks do not: the pipes of a child process.
          * The last ones wait inside libc, where a thread of Go's makes the
          * call (nonblock_libc.c), or for a semaphore or a message queue,
-         * which the fiber asks for again (nonblock_sysv.c).
+         * which the fiber asks for again (nonblock_sysv.c). Of a session
+         * only the wait for its lock is here: another extension's save
+         * handler can have one connection for all of a thread's sessions.
          */
         public const DEFAULT = [
             'standard:stream_select' => self::CONCURRENT | self::RAW,
@@ -64,6 +66,7 @@ namespace Cairo\Internal {
             'sysvsem:sem_acquire' => self::CONCURRENT | self::RAW,
             'sysvmsg:msg_send' => self::CONCURRENT | self::RAW,
             'sysvmsg:msg_receive' => self::CONCURRENT | self::RAW,
+            'session' => self::CONCURRENT | self::RAW | self::SLEEPS,
         ];
 
         /**

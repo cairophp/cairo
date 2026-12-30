@@ -136,24 +136,46 @@ static zend_never_inline cairo_request_entry *cairo_entry_new(zend_long request)
 	return libc_in(*first);
 }
 
-static void cairo_entry_drop_states(cairo_request_entry *e)
+// Drops the states that wait in e: all of them, or without those that a
+// fiber of its request may be in the middle of (with_fibers).
+static void cairo_entry_drop_states(cairo_request_entry *e, bool all)
 {
 	if (!e->held) {
 		return;
 	}
+	bool stays = false;
 	for (int i = 0; i < cairo_state_count && i < CAIRO_REQUEST_STATES_MAX; i++) {
-		if (e->states[i] != NULL) {
-			cairo_states[i]->drop(e->states[i]);
-			e->states[i] = NULL;
+		if (e->states[i] == NULL) {
+			continue;
 		}
+		if (!all && cairo_states[i]->with_fibers) {
+			stays = true;
+			continue;
+		}
+		cairo_states[i]->drop(e->states[i]);
+		e->states[i] = NULL;
 	}
-	e->held = false;
-	cairo_held_count--;
+	if (!stays) {
+		e->held = false;
+		cairo_held_count--;
+	}
+}
+
+// State i waits in e until a fiber of its request runs.
+static void cairo_entry_put(cairo_request_entry *e, int i, void *state)
+{
+	if (!e->held) {
+		e->held = true;
+		cairo_held_count++;
+	} else if (e->states[i] != NULL) {
+		cairo_states[i]->drop(e->states[i]);
+	}
+	e->states[i] = state;
 }
 
 static zend_never_inline void cairo_entry_remove(cairo_request_entry *e)
 {
-	cairo_entry_drop_states(e);
+	cairo_entry_drop_states(e, true);
 	cairo_entry_slot *at = cairo_bucket(e->request);
 	while (libc_in(*at) != NULL && libc_in(*at) != e) {
 		at = &libc_in(*at)->next;
@@ -213,22 +235,13 @@ static void cairo_state_enter(zend_long request)
 		}
 		if (!looked) {
 			out = cairo_state_request != 0 ? cairo_entry(cairo_state_request) : NULL;
-			if (out != NULL && out->ended) {
-				out = NULL;  // a task that outlived its request: nobody's
-			}
 			looked = true;
 		}
-		if (out == NULL) {
+		if (out == NULL || (out->ended && !cairo_states[i]->with_fibers)) {
 			cairo_states[i]->drop(state);  // nobody's: a request that ended, or the thread's own code
 			continue;
 		}
-		if (!out->held) {
-			out->held = true;
-			cairo_held_count++;
-		} else if (out->states[i] != NULL) {
-			cairo_states[i]->drop(out->states[i]);
-		}
-		out->states[i] = state;
+		cairo_entry_put(out, i, state);
 	}
 	cairo_request_entry *in = cairo_held_count > 0 ? cairo_entry(request) : NULL;
 	if (in != NULL && in->held) {
@@ -245,12 +258,17 @@ static void cairo_state_enter(zend_long request)
 }
 
 // The request whose state is in PHP's globals is over: the thread is left
-// with none.
-static void cairo_states_leave(void)
+// with none. e: its entry, when fibers of it run on.
+static void cairo_states_leave(cairo_request_entry *e)
 {
 	for (int i = 0; i < cairo_state_count; i++) {
 		void *state = cairo_states[i]->empty() ? NULL : cairo_states[i]->take();
-		if (state != NULL) {
+		if (state == NULL) {
+			continue;
+		}
+		if (e != NULL && cairo_states[i]->with_fibers) {
+			cairo_entry_put(e, i, state);
+		} else {
 			cairo_states[i]->drop(state);
 		}
 	}
@@ -788,17 +806,18 @@ PHP_FUNCTION(cairo_local_end)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
 	cairo_request_entry *e = cairo_entry_count > 0 ? cairo_entry(request) : NULL;
+	cairo_request_entry *tasks = e != NULL && e->fibers > 1 ? e : NULL;  // besides the fiber that ends it
 	if (e != NULL) {
 		e->ended = true;  // a fiber of it that runs on leaves nothing
 		if (e->fibers == 0) {
 			cairo_entry_remove(e);
 		} else {
-			cairo_entry_drop_states(e);
+			cairo_entry_drop_states(e, tasks == NULL);
 		}
 	}
 	if (cairo_state_request == request) {
 		cairo_state_request = 0;
-		cairo_states_leave();  // what it left in PHP's globals is nobody's
+		cairo_states_leave(tasks);  // what it left in PHP's globals is nobody's
 	}
 	cairo_states_sweep();
 	if (!cairo_requests_init) {

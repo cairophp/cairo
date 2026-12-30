@@ -4,21 +4,26 @@
  * What PHP keeps for a request, where one PHP request serves all of a
  * thread's requests: an isolated thread ends PHP's session and forgets a
  * random seed after each request, and a thread whose requests run side by
- * side refuses PHP's session (internal/sapi/request_state.c) and keeps the
- * default locale apart for each of them, and so does an offload thread for
- * its jobs.
+ * side keeps PHP's session (internal/sapi/fiber_session.c) and the default
+ * locale apart for each of them. An offload thread keeps the locale apart
+ * for its jobs.
  */
 
 declare(strict_types=1);
 
 namespace Cairo\Internal {
 
-    use Cairo\App;
     use Cairo\Context;
 
-    /** PHP's session on a thread that runs one request at a time. */
+    /**
+     * PHP's session: the request's own on a thread that runs its requests
+     * side by side too (fiber_session.c).
+     */
     final class Session
     {
+        /** Whether a request on a thread of fibers starts its session as it begins (session.auto_start). */
+        private static bool $starts = false;
+
         /** The least time that saving a session gets, whatever became of its request (CAIRO_SESSION_SAVE_NS in request_state.h). */
         private const SAVE_SECONDS = 5.0;
 
@@ -32,6 +37,31 @@ namespace Cairo\Internal {
             if (\cairo_session_open()) {
                 self::under(static fn () => \cairo_session_save());
             }
+        }
+
+        /** A thread's requests run side by side: each has a session of its own. */
+        public static function share(): void
+        {
+            self::$starts = \cairo_session_share();
+        }
+
+        /** A request of such a thread has its cookies. */
+        public static function begin(): void
+        {
+            if (self::$starts) {
+                \cairo_session_auto_start();
+            }
+        }
+
+        /**
+         * The running request of such a thread started its session: called
+         * from C, once. The answer saves it (HttpAnswer), and what runs
+         * after the answer can open it again: what is open as the request
+         * ends is saved then, as PHP does.
+         */
+        public static function began(): void
+        {
+            Context::own()->root()->atEnd(self::save(...));
         }
 
         /**
@@ -53,10 +83,9 @@ namespace Cairo\Internal {
         }
     }
 
-    // A program sets the save handler of the sessions for its handlers, where
-    // they can have one.
-    Main::also("the session's save handler", static function (App $app): ?array {
-        return $app->isolated() || $app->classic() ? \cairo_session_handler() : null;
+    // A program sets the save handler of the sessions for its handlers.
+    Main::also("the session's save handler", static function (): ?array {
+        return \cairo_session_handler();
     }, static function (array $handler): void {
         session_set_save_handler(...$handler);
     });
@@ -66,7 +95,7 @@ namespace Cairo\Internal {
             return;   // the PHP request is the request's own, or the script's
         }
         if (!$scheduler->isolated) {
-            \cairo_session_refuse();
+            Session::share();
             // A framework sets the default locale for each request, and PHP's
             // formatters read it in C: it is the request's own, as under
             // PHP-FPM. False without ext/intl.
@@ -88,6 +117,15 @@ namespace Cairo\Internal {
         };
         $end();   // a session that server.php opened is no visitor's
         $scheduler->afterRequest($end);
+    });
+
+    // With one PHP thread a program's own thread answers its requests. A
+    // session of the program's own is saved as the program ends.
+    Main::onAlone(static function (Scheduler $scheduler): void {
+        if (!$scheduler->isolated && !$scheduler->classic) {
+            Session::share();
+            Session::began();
+        }
     });
 
     // An offload thread runs the jobs of every request: each job begins

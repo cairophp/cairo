@@ -4,7 +4,8 @@
 |---|---|---|
 | A user sees another user's data, randomly, under load | Request state in a static, global or singleton in fiber mode | Locals, `Request`, `Context::set()`; `RequestLocal::register()`; `cairo run --race` and `detectLeaks()` to find it; or isolated mode |
 | `$_GET`/`$_POST`/`$_SERVER` empty, `filter_input()` null | Before {{version}} fiber mode filled no superglobals; since then: a task that outlived its request | Upgrade; `$req->query()`, `form()`, `json()`, `header()` work everywhere |
-| `session_start()` throws `Error` | One PHP session per thread in fiber mode | Isolated mode; Symfony: `CairoSymfonyBundle`; or a token/cookie store of your own |
+| `session_start()` throws `Error` | Before {{version}}: one PHP session per thread in fiber mode. From {{version}}: called outside an HTTP request (a gRPC method, a task after its request) | Update; start the session in the request's handler |
+| `session_start()` throws `RuntimeException` ("Another task of this request…") | Two tasks of one request use its session at once | Read the session before `go()`, write it after `wait()` |
 | Every GET path returns the home page | `GET /` is a catch-all in Go's patterns | Declare the root as `/{$}` |
 | `echo` output never reaches the client | The handler also returned an answer, or a task echoed (before {{version}}: any `echo` in fiber mode) | Return `Response::text()`/`json()`, or echo and return nothing |
 | All requests on a thread stall together | One long call of a C function (an image, a big `json_decode()`) or an unhooked blocking call in a fiber; PHP code that computes with time slices off (`--time-slice 0`, isolated mode) | `detectBlocking()`, `heavyRoutes()`; `offload()` for CPU; `nonBlocking([...])` for the extension |

@@ -64,7 +64,7 @@ func (v visitor) get(path string) (body, cookie string) {
 	return string(b), cookie
 }
 
-// PHP's session is each visitor's own in isolated mode, where one PHP
+// PHP's session is each visitor's own in isolated and fiber mode, where one PHP
 // request serves every request of the thread: a visitor with no cookie
 // gets a session of their own, not the one of the visitor before, whether
 // the handler starts it, php.ini does, or nothing does.
@@ -79,58 +79,50 @@ func TestSessionsAreEachVisitorsOwn(t *testing.T) {
 		"a save handler of server.php":               {"", "SESSIONS=memory", "/me", "user 3"},
 		"a save handler that the first request sets": {"", "SESSIONS=lazy", "/me", "user 3"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			s := serveRequestState(t, c.ini, c.env)
-			alice, bob, stranger := newVisitor(t, s), newVisitor(t, s), newVisitor(t, s)
-			login := "/login?as="
-			if c.me == "/peek" {
-				login = "/peek?as="
+		for _, mode := range []string{"isolated", "fibers"} {
+			if mode == "fibers" && c.env == "SESSIONS=lazy" {
+				continue // a handler that a request sets is that request's
 			}
-			_, aliceID := alice.get(login + "alice")
-			if aliceID == "" {
-				t.Fatalf("the login set no session cookie\n%s", s.logs.String())
-			}
-			if body, id := stranger.get(c.me); body != "nobody" || id == aliceID {
-				t.Fatalf("a visitor with no cookie is %q with session %q (alice has %q), want nobody with one of their own", body, id, aliceID)
-			}
-			if body, _ := newVisitor(t, s).get("/peek"); body != "nobody" && c.me != "/peek" {
-				t.Fatalf("$_SESSION with no session started holds %q, want nothing", body)
-			}
-			if _, id := bob.get(login + "bob"); id == "" || id == aliceID {
-				t.Fatalf("bob's session is %q, alice's %q", id, aliceID)
-			}
-			for range 2 {
-				if body, _ := alice.get(c.me); body != "alice" {
-					t.Fatalf("alice is %q after bob's login, want alice", body)
+			t.Run(name+", "+mode, func(t *testing.T) {
+				s := serveRequestState(t, c.ini, c.env, "CAIRO_MODE="+mode)
+				alice, bob, stranger := newVisitor(t, s), newVisitor(t, s), newVisitor(t, s)
+				login := "/login?as="
+				if c.me == "/peek" {
+					login = "/peek?as="
 				}
-				if body, _ := bob.get(c.me); body != "bob" {
-					t.Fatalf("bob is %q, want bob", body)
+				_, aliceID := alice.get(login + "alice")
+				if aliceID == "" {
+					t.Fatalf("the login set no session cookie\n%s", s.logs.String())
 				}
-			}
-			if body, _ := newVisitor(t, s).get("/store"); body != c.store {
-				t.Fatalf("/store answers %q, want %q (the save handler, and how many sessions server.php's holds)", body, c.store)
-			}
-		})
+				if body, id := stranger.get(c.me); body != "nobody" || id == aliceID {
+					t.Fatalf("a visitor with no cookie is %q with session %q (alice has %q), want nobody with one of their own", body, id, aliceID)
+				}
+				if body, _ := newVisitor(t, s).get("/peek"); body != "nobody" && c.me != "/peek" {
+					t.Fatalf("$_SESSION with no session started holds %q, want nothing", body)
+				}
+				if _, id := bob.get(login + "bob"); id == "" || id == aliceID {
+					t.Fatalf("bob's session is %q, alice's %q", id, aliceID)
+				}
+				for range 2 {
+					if body, _ := alice.get(c.me); body != "alice" {
+						t.Fatalf("alice is %q after bob's login, want alice", body)
+					}
+					if body, _ := bob.get(c.me); body != "bob" {
+						t.Fatalf("bob is %q, want bob", body)
+					}
+				}
+				if mode == "fibers" { // the setting stands for the handler in a request that has a session
+					c.store = strings.Replace(c.store, "user", "files", 1)
+				}
+				if body, _ := newVisitor(t, s).get("/store"); body != c.store {
+					t.Fatalf("/store answers %q, want %q (the save handler, and how many sessions server.php's holds)", body, c.store)
+				}
+				if logs := s.logs.String(); strings.Contains(logs, "headers have already been sent") {
+					t.Fatalf("PHP refused server.php a setting of the session as it booted:\n%s", logs)
+				}
+			})
+		}
 	}
-}
-
-// Where a thread's requests run side by side there is no session of one
-// request: session_start() says so, and names the mode that has one.
-func TestSessionStartThrowsInFiberMode(t *testing.T) {
-	s := serveRequestState(t, "", "CAIRO_MODE=fibers")
-	resp, err := http.Get("http://" + s.addr + "/me")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 500 || resp.Header.Get("Set-Cookie") != "" {
-		t.Fatalf("status %d with cookie %q, want 500 and none", resp.StatusCode, resp.Header.Get("Set-Cookie"))
-	}
-	// The line is written before the answer, but it reaches the test through
-	// a pipe: the answer can be here first.
-	waitUntil(t, "the log names isolated mode", func() bool {
-		return strings.Contains(s.logs.String(), "concurrency('isolated')")
-	})
 }
 
 // A seed that a request gives mt_rand() is gone for the next request of an

@@ -1,8 +1,7 @@
 <?php
 
 // What PHP keeps for a request ends with it, as under PHP-FPM: PHP's
-// session, a random seed. In isolated mode a thread serves one request at a
-// time, so PHP's own sessions (session_start(), $_SESSION) work there.
+// session (session_start(), $_SESSION), a random seed.
 //
 //     cairo run server.php
 //     curl -c jar 'localhost:8080/login?as=alice'
@@ -10,7 +9,7 @@
 //     curl localhost:8080/me               # nobody
 //
 // CAIRO_MODE=fibers serves it with a thread's requests side by side: there
-// session_start() throws, and an output buffer is its fiber's.
+// a session is its request's, and an output buffer its fiber's.
 
 declare(strict_types=1);
 

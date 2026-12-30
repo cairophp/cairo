@@ -44,7 +44,12 @@ namespace Cairo\Internal {
             try {
                 // Inside the try: parsing a request's input can warn (past
                 // max_input_vars), and an app's error handler may throw.
-                $isolated ? Superglobals::fill($event) : Superglobals::begin($event);
+                if ($isolated) {
+                    Superglobals::fill($event);
+                } else {
+                    Superglobals::begin($event);
+                    Session::begin();
+                }
                 if (isset($event['files'])) {
                     Form::track($event['files'], $id);
                 }
@@ -67,9 +72,7 @@ namespace Cairo\Internal {
                 }
                 $response = Http\Response::text("Internal Server Error\n", 500);
             }
-            if ($isolated) {
-                Session::save();   // before the answer: the visitor's next request can follow it at once
-            }
+            Session::save();   // before the answer: the visitor's next request can follow it at once
             if (isset($event['files'])) {
                 Form::untrack($event['files']);   // Go removes what is left once we respond
             }

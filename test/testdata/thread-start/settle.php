@@ -15,7 +15,7 @@ if (!class_exists('OtherChanges', false)) {
 cairo_cserve();
 cairo_thread_check_passed();
 cairo_see_new_code();
-cairo_session_refuse();
+cairo_session_share();
 cairo_fiber_buffers();
 cairo_env_local(OtherChanges::class, 'changes');
 cairo_nonblocking([]);

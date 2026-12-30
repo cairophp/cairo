@@ -1054,7 +1054,9 @@ int cairo_boot(const char *runtime_file, const char *php_ini, bool no_ini, const
 	}
 	cairo_signals_onstack();
 	if (argc == 0) {
-		SG(headers_sent) = 1;
+		// server.php runs here with nobody to answer. Its headers are not
+		// marked as sent: PHP then refuses session_name() and the session's
+		// settings, which it takes on every request thread.
 		SG(request_info).no_headers = 1;
 	} else {
 		sapi_header_op(SAPI_HEADER_DELETE_ALL, NULL);   // X-Powered-By: a program has none, as a script

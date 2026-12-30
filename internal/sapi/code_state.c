@@ -29,6 +29,7 @@
 #include <zend_virtual_cwd.h>
 #include <ext/standard/basic_functions.h>
 
+#include "code_closures.h"
 #include "code_loaders.h"
 #include "code_state.h"
 #include "code_tables.h"
@@ -46,6 +47,7 @@ LIBC_SLOT(code_state, code_slot);
 struct code_state {
 	code_slot next;
 	cairo_code_tables tables;
+	cairo_code_closures closures;
 	HashTable symbols;
 	HashTable included;
 	HashTable *autoloading;     // names whose loaders run right now
@@ -58,6 +60,8 @@ struct code_state {
 	int on_error_level;
 	int error_reporting;
 	zend_stack error_levels, error_handlers, exception_handlers;
+	uint32_t next_key;          // the number in the name of the next class or function that a file declares in an if
+	bool finished;              // what it held has gone once
 	bool kept;                  // its classes still have objects: it is for nobody else
 };
 
@@ -65,6 +69,8 @@ static __thread code_slot live;   // of the requests in flight
 static __thread code_slot over;   // to be ended, once no switch is under way
 static __thread code_slot idle;   // for the next request
 static __thread uint32_t idle_count;
+static __thread uint32_t under_way;   // scripts that have begun and not finished
+static __thread uint32_t uncollected; // that finished since PHP's collector ran for them
 REQUEST_PTR(code_state *, here);  // the one that is in place
 
 // The thread's working directory. PHP keeps it to itself where it is a
@@ -80,6 +86,7 @@ static cwd_state *directory_now(void)
 static void exchange(code_state *k)
 {
 	cairo_code_tables_exchange(&k->tables);
+	cairo_code_closures_exchange(&k->closures);
 	EXCHANGE(HashTable, EG(symbol_table), k->symbols);
 	EXCHANGE(HashTable, EG(included_files), k->included);
 #if PHP_VERSION_ID < 80600   // its own file's from then on: a class that two requests load at once is each one's
@@ -97,6 +104,7 @@ static void exchange(code_state *k)
 	EXCHANGE(zend_stack, EG(user_error_handlers_error_reporting), k->error_levels);
 	EXCHANGE(zend_stack, EG(user_error_handlers), k->error_handlers);
 	EXCHANGE(zend_stack, EG(user_exception_handlers), k->exception_handlers);
+	EXCHANGE(uint32_t, CG(rtd_key_counter), k->next_key);
 }
 
 static void to_list(code_slot *list, code_state *k, code_slot *from)
@@ -200,11 +208,13 @@ static bool begin(code_state *k)
 	if (!cairo_code_tables_begin(&k->tables)) {
 		return false;
 	}
+	cairo_code_closures_begin(&k->closures);
 	first_globals(&k->symbols);
 	same_files(&k->included);
 	same_directory(&k->directory);
 	k->autoloading = NULL;
 	k->shutdown = NULL;
+	k->finished = false;
 	k->arena = zend_arena_create(ARENA);
 	array_init(&k->loaders);
 	ZVAL_UNDEF(&k->environment);
@@ -215,6 +225,7 @@ static bool begin(code_state *k)
 	zend_stack_init(&k->error_levels, sizeof(int));
 	zend_stack_init(&k->error_handlers, sizeof(zval));
 	zend_stack_init(&k->exception_handlers, sizeof(zval));
+	k->next_key = CG(rtd_key_counter);   // PHP keeps each name for the thread's life: the same ones for every script
 	return true;
 }
 
@@ -253,6 +264,7 @@ static PHP_FUNCTION(cairo_code_begin)
 	}
 	libc_move(libc_at(made).next, live);
 	libc_keep(live, made);
+	under_way++;
 	cairo_local_states_around(install, libc_in(live));
 }
 
@@ -310,6 +322,21 @@ static void drop_handlers(void)
 	zend_stack_clean(&EG(user_exception_handlers), (void (*)(void *))ZVAL_PTR_DTOR, 1);
 }
 
+// What a script leaves in cycles (a container and its services, with their
+// connections) is PHP's collector's to find: PHP-FPM ends a request with every
+// object of it, and here others' are among them. The collector also goes over
+// what the scripts under way hold, so it runs once as many have finished as
+// there are: a script pays for one, however many run beside it.
+static void collect(void)
+{
+	if (++uncollected >= under_way) {
+		uncollected = 0;
+		zend_gc_collect_cycles();
+		tell_thrown();
+	}
+	under_way--;
+}
+
 // What the code holds is let go of, with the code still there.
 static void drop_values(code_state *k)
 {
@@ -322,6 +349,10 @@ static void drop_values(code_state *k)
 	val_drop(&none);
 	cairo_code_tables_drop_values(&k->tables);
 	tell_thrown();
+	if (!k->finished) {   // the first time: a destructor can have left more for the second
+		k->finished = true;
+		collect();
+	}
 }
 
 // cairo_code_finish(): void. The script has run and its shutdown functions
@@ -342,7 +373,9 @@ static void end(code_state *k)
 	give(k);
 	zend_fiber_switch_block();
 	drop_values(k);
-	k->kept = !cairo_code_tables_cut(&k->tables);
+	cairo_code_closures_end(&k->closures);
+	bool forgot;
+	k->kept = !cairo_code_tables_cut(&k->tables, &forgot);
 	table_end(&EG(included_files));
 #if PHP_VERSION_ID < 80600
 	table_drop(&EG(in_autoload));
@@ -353,6 +386,9 @@ static void end(code_state *k)
 	CG(arena) = NULL;
 	zend_fiber_switch_unblock();
 	take();
+	if (forgot) {
+		cairo_code_closures_forget();
+	}
 	table_end(&k->symbols);
 	mem_drop(k->directory.cwd);
 	val_drop(&k->loaders);
@@ -399,7 +435,8 @@ static void request_shutdown(void)
 			cairo_code_tables_end(&libc_at(out).tables);
 		}
 	}
-	idle_count = 0;
+	idle_count = under_way = uncollected = 0;
+	cairo_code_tables_shutdown();
 }
 
 static const zend_function_entry functions[] = {

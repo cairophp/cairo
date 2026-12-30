@@ -90,13 +90,9 @@ bool cairo_is_own_file(const zend_string *file)
 	return file != NULL && ZSTR_LEN(file) > len && ZSTR_VAL(file)[len] == '/' && memcmp(ZSTR_VAL(file), dir, len) == 0;
 }
 
-// Every value of a function or a class that is made on its first use is made
-// now, in the thread's map: made in a request's it would be gone with it.
-static void prepare_function(zend_op_array *code)
+// The function's cache, and those of the closures that are written in it.
+static void prepare_cache(zend_op_array *code)
 {
-	if (code->type != ZEND_USER_FUNCTION) {
-		return;
-	}
 	zend_init_func_run_time_cache(code);
 	if (cairo_is_own_file(code->filename)) {
 		list_push(&cairos, code);
@@ -105,12 +101,22 @@ static void prepare_function(zend_op_array *code)
 		apps_size += code->cache_size;
 		apps_direct += !ZEND_MAP_PTR_IS_OFFSET(code->run_time_cache);
 	}
+	for (uint32_t i = 0; i < code->num_dynamic_func_defs; i++) {
+		prepare_cache(code->dynamic_func_defs[i]);
+	}
+}
+
+// Every value of a function or a class that is made on its first use is made
+// now, in the thread's map: made in a request's it would be gone with it.
+static void prepare_function(zend_op_array *code)
+{
+	if (code->type != ZEND_USER_FUNCTION) {
+		return;
+	}
+	prepare_cache(code);
 	zend_array **statics = statics_of(code);
 	if (statics != NULL && *statics == NULL) {
 		arr_copy(statics, code->static_variables);
-	}
-	for (uint32_t i = 0; i < code->num_dynamic_func_defs; i++) {
-		prepare_function(code->dynamic_func_defs[i]);
 	}
 }
 
@@ -305,9 +311,10 @@ static void forget_classes(void)
 	}
 }
 
-bool cairo_code_tables_cut(const cairo_code_tables *t)
+bool cairo_code_tables_cut(const cairo_code_tables *t, bool *forgot)
 {
 	bool own;
+	*forgot = false;
 	cut(EG(zend_constants), t->own_constants);
 	if (classes_live(t->own_classes, &own)) {
 		return false;
@@ -322,13 +329,27 @@ bool cairo_code_tables_cut(const cairo_code_tables *t)
 	cut(EG(class_table), t->own_classes);
 	if (own) {
 		forget_classes();
+		*forgot = true;
 	}
 	return true;
 }
 
 void cairo_code_tables_end(cairo_code_tables *t)
 {
+	if (!CG(unclean_shutdown)) {   // or PHP drops the request's memory as it is
+		forget_table(&t->functions);
+		forget_table(&t->classes);
+		forget_table(&t->constants);
+	}
 	mem_drop_persistent(t->map_real);
 	libc_mem_drop(t->caches);
 	libc_mem_drop(t->direct);
+}
+
+void cairo_code_tables_shutdown(void)
+{
+	if (!CG(unclean_shutdown)) {
+		list_drop(&cairos);
+		list_drop(&apps);
+	}
 }

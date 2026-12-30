@@ -40,10 +40,14 @@ void cairo_code_tables_drop_values(const cairo_code_tables *t);
 
 // With the set in place: takes what the script declared out again. False
 // when objects of classes that go with it still live: then they stay, and
-// the set is not for another request.
-bool cairo_code_tables_cut(const cairo_code_tables *t);
+// the set is not for another request. *forgot: Cairo's own functions have empty
+// caches now.
+bool cairo_code_tables_cut(const cairo_code_tables *t, bool *forgot);
 
-// The thread's PHP request ends: what the set has outside its memory.
+// The set is for nobody any more: its memory goes.
 void cairo_code_tables_end(cairo_code_tables *t);
+
+// The thread's PHP request ends, and every set of its has.
+void cairo_code_tables_shutdown(void);
 
 #endif

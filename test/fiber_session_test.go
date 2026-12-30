@@ -74,13 +74,14 @@ func (p *program) newSession() string {
 	return id
 }
 
-// holdSession asks for a page that holds the session for so long, and
-// returns once the page has it: on a busy machine that is no fixed time.
-func (p *program) holdSession(wg *sync.WaitGroup, id string, long time.Duration, want string) {
+// holdSession asks for the second page of a new session, which holds it for so
+// long, and returns once the page has it: on a busy machine that is no fixed
+// time. The pages are counted from the first, whose line of the log can still
+// be on its way when its answer is here.
+func (p *program) holdSession(wg *sync.WaitGroup, id string, long time.Duration) {
 	p.t.Helper()
-	before := p.counted(id)
-	wg.Go(func() { p.wantVisit(id, fmt.Sprintf("/visit?ms=%d", long.Milliseconds()), 200, want) })
-	waitUntil(p.t, "the page that holds the session", func() bool { return p.counted(id) > before })
+	wg.Go(func() { p.wantVisit(id, fmt.Sprintf("/visit?ms=%d", long.Milliseconds()), 200, id+" 2") })
+	waitUntil(p.t, "the page that holds the session", func() bool { return p.counted(id) >= 2 })
 }
 
 // counted is how many pages have had the session.
@@ -245,7 +246,7 @@ func TestRequestThatLeavesTheSessionsLine(t *testing.T) {
 	eachWay(t, "", func(t *testing.T, p *program, _ string) {
 		id := p.newSession()
 		var wg sync.WaitGroup
-		p.holdSession(&wg, id, time.Second, id+" 2")
+		p.holdSession(&wg, id, time.Second)
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		if _, _, _, err := p.visit(ctx, id, "/visit"); err == nil {
@@ -291,7 +292,7 @@ func TestTaskGetsNoSessionAfterItsRequest(t *testing.T) {
 		} {
 			id := p.newSession()
 			var wg sync.WaitGroup
-			p.holdSession(&wg, id, time.Second, id+" 2")
+			p.holdSession(&wg, id, time.Second)
 			p.wantVisit(id, path, 200, "late")
 			wg.Wait()
 			waitUntil(t, want, func() bool { return strings.Contains(p.logs.String(), want) })
@@ -309,7 +310,7 @@ func TestTwoTasksInTheSessionAtOnce(t *testing.T) {
 	eachWay(t, "", func(t *testing.T, p *program, _ string) {
 		id := p.newSession()
 		var wg sync.WaitGroup
-		p.holdSession(&wg, id, time.Second, id+" 2")
+		p.holdSession(&wg, id, time.Second)
 		_, body, _, err := p.visit(context.Background(), id, "/two")
 		if want := `["Another task of this request is in the middle of one of PHP's session functions`; err != nil || !strings.HasPrefix(body, want) || !strings.HasSuffix(body, ",true,true]") {
 			t.Errorf("%s (%v)", body, err)

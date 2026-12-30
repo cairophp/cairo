@@ -242,7 +242,12 @@ func serve(args []string, program bool) error {
 	if err != nil {
 		return err
 	}
-	proj, err := loadProject(*configFile)
+	proj, err := project{}, error(nil)
+	if program {
+		proj, err = runProject(*configFile, file)
+	} else {
+		proj, err = loadProject(*configFile)
+	}
 	if err != nil {
 		return err
 	}

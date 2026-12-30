@@ -164,9 +164,9 @@ static int nb_collect(void)
 	return found;
 }
 
-bool cairo_hook_collecting(void)
+bool cairo_hook_held(void)
 {
-	return collecting > 0 && (zend_fiber_switch_blocked() || !cairo_fiber_parks());
+	return zend_fiber_switch_blocked() || (collecting > 0 && !cairo_fiber_parks());
 }
 
 void nb_free_startup(void)

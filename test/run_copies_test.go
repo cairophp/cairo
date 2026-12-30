@@ -89,3 +89,25 @@ func TestRunOffload(t *testing.T) {
 		})
 	}
 }
+
+// The threads that answer a program's requests have what it set with the
+// functions of PHP's extensions, the loader of XML's external entities among
+// it, the classes that its functions declared, and objects of PHP's own that
+// are made of others.
+func TestRunCopiesSettingsAndLateClasses(t *testing.T) {
+	const want = `{"inside":"inside made","days":"4 from 2026-01-01","wrapper":"a note","filter":"abc","default":{"http":{"timeout":3.5}},` +
+		`"xml errors":true,"entities":true,"mbstring":"ISO-8859-1 12307","mysqli":0}`
+	for _, mode := range []string{"fiber", "isolated", "classic"} {
+		for _, opcache := range []string{"1", "0"} {
+			t.Run(mode+", opcache "+opcache, func(t *testing.T) {
+				t.Parallel()
+				p := serveProgram(t, "", []string{"--threads", "2", "--mode", mode, "-d", "opcache.enable=" + opcache, "-d", "opcache.enable_cli=" + opcache, "testdata/run/copied.php"})
+				for range 4 {
+					if got := p.get("/"); got != want {
+						t.Errorf("got  %s\nwant %s", got, want)
+					}
+				}
+			})
+		}
+	}
+}

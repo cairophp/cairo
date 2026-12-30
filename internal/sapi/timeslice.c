@@ -15,6 +15,7 @@
 #include <zend_fibers.h>
 
 #include "last_errors.h"
+#include "own_handlers.h"
 #include "sched_batch.h"
 #include "timeslice.h"
 #include "own.h"
@@ -571,14 +572,29 @@ static void cairo_timeslice_interrupt(int tid)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_last_errors_forget, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
+// cairo_error_handler_stays(): void. The error handler that a program has set
+// by now is that of the requests which its own thread answers.
+static PHP_FUNCTION(cairo_error_handler_stays)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	cairo_own_handlers_stay();
+}
+
 static const zend_function_entry timeslice_functions[] = {
 	PHP_FE(cairo_timeslice_thread, arginfo_cairo_timeslice_thread)
 	PHP_FE(cairo_last_errors_forget, arginfo_cairo_last_errors_forget)
+	PHP_FE(cairo_error_handler_stays, arginfo_cairo_last_errors_forget)
 	PHP_FE_END
 };
 
+static void timeslice_request_end(void)
+{
+	cairo_timeslice_thread_end();
+	cairo_own_handlers_request_end();
+}
+
 const cairo_extension cairo_timeslice = {
-	.request_end = cairo_timeslice_thread_end,
+	.request_end = timeslice_request_end,
 	.turn = timeslice_turn,
 	.request_shutdown = cairo_last_errors_shutdown,
 	.request_keeps = &cairo_last_errors_state,

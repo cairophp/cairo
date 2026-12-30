@@ -55,6 +55,7 @@ typedef struct cairo_request_keeps {
 	void (*drop)(void *state);    // one that no request takes back
 	void (*sweep)(void);          // a request has ended, and no switch is under way: frees what drop() could not. May be NULL
 	bool with_fibers;             // a state ends with the last fiber of its request
+	void (*stays)(void);          // the thread's own code ran, or a request is over: called first, for what stays for the next ones. May be NULL
 } cairo_request_keeps;
 
 // The C side of an extension: what the SAPI module (cairo.c) does on its
@@ -181,6 +182,9 @@ int cairo_fiber_may_give_way(struct _zend_string **file);
 // nothing to tell the two apart but that no other fiber ran between them: a
 // question on a persistent stream and the read of its answer.
 void cairo_fiber_keeps_turn(void);
+// The error and exception handlers that are set now are those that the turn
+// began with: its request has just got its own back.
+void cairo_giveway_note_handlers(void);
 
 // For how long the calling PHP thread has run the fiber it is in, in
 // nanoseconds: since it left its loop, or went on to that fiber from

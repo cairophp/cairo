@@ -116,12 +116,12 @@ bool cairo_hook_ended(void)
 
 bool cairo_hook_fiber(void)
 {
-	return EG(active_fiber) != NULL && !cairo_hook_collecting();
+	return EG(active_fiber) != NULL && !cairo_hook_held();
 }
 
 bool cairo_hook_parks(void)
 {
-	return cairo_fiber_parks() && !cairo_hook_collecting();
+	return cairo_fiber_parks() && !cairo_hook_held();
 }
 
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql)

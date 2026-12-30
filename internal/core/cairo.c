@@ -50,6 +50,8 @@
 #include "waitops.h"
 #include "fiber_data.h"
 #include "fiber_local.h"
+#include "autoload.h"
+#include "world_repeats.h"
 #include "worlds.h"
 #include "fiber_output.h"
 #include "fibers.h"
@@ -360,11 +362,13 @@ static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 			d->state.error_handling = EG(error_handling);
 			d->state.exception_class = EG(exception_class);
 		}
+		cairo_fiber_calls_leave(d != NULL ? &d->state.calls : NULL);
 	}
 	cairo_fiber_data *next = cairo_fiber_data_of(to);
 	if (next != NULL) {
 		EG(error_handling) = next->state.error_handling;
 		EG(exception_class) = next->state.exception_class;
+		cairo_fiber_calls_return(&next->state.calls);
 	} else if (to->status == ZEND_FIBER_STATUS_INIT) {
 		// A new fiber starts with PHP's normal error handling.
 		EG(error_handling) = EH_NORMAL;
@@ -617,6 +621,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_defer_startup();
 	cairo_records_startup();
 	cairo_runtime_files_startup();
+	cairo_autoload_startup();
 	zend_observer_fiber_switch_register(cairo_fiber_switch);
 	cairo_prev_interrupt = zend_interrupt_function;
 	zend_interrupt_function = cairo_on_interrupt;
@@ -638,6 +643,8 @@ static PHP_RSHUTDOWN_FUNCTION(cairo)
 	// memory is freed, not left for PHP to find when it frees the rest.
 	cairo_local_shutdown();
 	cairo_worlds_shutdown();
+	cairo_world_repeats_shutdown();
+	cairo_autoload_shutdown();
 	cairo_code_shutdown();
 	cairo_parked_shutdown();   // the tables of a wait since then: a destructor can wait
 	cairo_channel_shutdown();

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -16,7 +17,7 @@ import (
 	"github.com/cairophp/cairo/config"
 )
 
-// project is the cairo.yml that cairo serve and cairo php go by, or none
+// project is the cairo.yml that cairo serve, run and php go by, or none
 // (nil): the methods answer for both. The file is the one --config or
 // CAIRO_CONFIG names, else cairo.yml in the current directory. The runtime
 // looks no further up: the CLI (cairo) finds a project's file and names it.
@@ -37,6 +38,26 @@ func loadProject(named string) (project, error) {
 		path = config.Name
 	}
 	return loadFile(path)
+}
+
+// runProject is the file of cairo run, which is typed in any directory as
+// cairo php is: the one named, or cairo.yml here when this user or root owns
+// it, or whoever owns the script or folder that is run (an app's files in a
+// container have the uid of the machine they come from): they choose the code
+// anyway. With no file named the directory's app is what was asked for.
+func runProject(named, file string) (project, error) {
+	if named != "" || os.Getenv("CAIRO_CONFIG") != "" || file == "" {
+		return loadProject(named)
+	}
+	var owners []int
+	if info, err := os.Stat(file); err == nil {
+		owners = append(owners, ownerOf(info))
+	}
+	p, err := readOwn(config.Name, owners...)
+	if errors.Is(err, fs.ErrNotExist) {
+		return project{}, nil
+	}
+	return p, err
 }
 
 // foundEnv names, beside CAIRO_CONFIG, the file that cairo php or cairo
@@ -74,10 +95,11 @@ func ownProject() (project, error) {
 	return p, err
 }
 
-// readOwn reads the file at name when this user or root owns it (openOwn),
-// and names it in CAIRO_CONFIG as one that was found (foundEnv).
-func readOwn(name string) (project, error) {
-	f, err := openOwn(name)
+// readOwn reads the file at name when this user or root owns it, or one of
+// owners (openOwn), and names it in CAIRO_CONFIG as one that was found
+// (foundEnv).
+func readOwn(name string, owners ...int) (project, error) {
+	f, err := openOwn(name, owners...)
 	if err != nil {
 		return project{}, err
 	}
@@ -87,20 +109,25 @@ func readOwn(name string) (project, error) {
 		return project{}, err
 	}
 	_ = os.Setenv("CAIRO_CONFIG", file.Path)
-	_ = os.Setenv(foundEnv, file.Path)
+	if info, err := f.Stat(); err == nil && ours(info) {
+		_ = os.Setenv(foundEnv, file.Path)
+	} else {
+		_ = os.Unsetenv(foundEnv) // who may change it was decided here, and PHP knows no owners
+	}
 	return project{file}, nil
 }
 
-// openOwn opens name when this user or root owns it: a link must be theirs
+// openOwn opens name when this user or root owns it, or one of owners: a link must be theirs
 // too, and the owner is read from the file that was opened, whose bytes are
 // the ones parsed, so nothing can take its place between the check and the
 // read. It does not wait on a FIFO.
-func openOwn(name string) (*os.File, error) {
+func openOwn(name string, owners ...int) (*os.File, error) {
+	trusted := func(info fs.FileInfo) bool { return ours(info) || slices.Contains(owners, ownerOf(info)) }
 	link, err := os.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !ours(link) {
+	if !trusted(link) {
 		return nil, fmt.Errorf("%s here belongs to another user: name it with CAIRO_CONFIG to use it", name)
 	}
 	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -108,7 +135,7 @@ func openOwn(name string) (*os.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err == nil && (!info.Mode().IsRegular() || !ours(info)) {
+	if err == nil && (!info.Mode().IsRegular() || !trusted(info)) {
 		err = fmt.Errorf("%s here is not a file of this user's: name it with CAIRO_CONFIG to use it", name)
 	}
 	if err != nil {
@@ -120,8 +147,16 @@ func openOwn(name string) (*os.File, error) {
 
 // ours says whether this user or root owns what info describes.
 func ours(info fs.FileInfo) bool {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && (int(st.Uid) == os.Getuid() || st.Uid == 0)
+	uid := ownerOf(info)
+	return uid == os.Getuid() || uid == 0
+}
+
+// ownerOf is the uid that owns what info describes, -1 when nothing tells.
+func ownerOf(info fs.FileInfo) int {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
 }
 
 // namedProject is the file of the binary run as PHP (the name php, or

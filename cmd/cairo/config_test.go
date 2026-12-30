@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,52 @@ func TestOwnProjectReadsOnlyAFileOfThisUsers(t *testing.T) {
 			t.Fatalf("got %v, %v; want the file", p.file, err)
 		}
 	})
+}
+
+// `cairo run FILE` is typed in any directory too: a cairo.yml there that
+// another user could have put does not choose the php.ini and the code that
+// runs before the script. The owner of the script may, who chose the code.
+func TestRunReadsNoFileOfAnotherUser(t *testing.T) {
+	t.Setenv("CAIRO_CONFIG", "")
+	t.Setenv(foundEnv, "")
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("job.php", []byte("<?php\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/proc/self/fd/0", "cairo.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runProject("", "job.php"); err == nil || !strings.Contains(err.Error(), "not a file of this user's") {
+		t.Errorf("got %v, want a refusal", err)
+	}
+	if os.Getuid() != 0 {
+		t.Skip("only root can give a file to another user")
+	}
+	os.Remove("cairo.yml")
+	if err := os.WriteFile("cairo.yml", []byte("cairo: \"0.19\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const other, third = 65534, 65533
+	for _, c := range []struct {
+		yml, script int
+		named, file string
+		read        bool
+	}{
+		{yml: other, file: "job.php"},
+		{yml: other, script: third, file: "job.php"},
+		{yml: other, script: other, file: "job.php", read: true},
+		{yml: other, file: "job.php", named: "cairo.yml", read: true},
+		{yml: other, read: true},
+		{script: other, file: "job.php", read: true},
+	} {
+		t.Setenv("CAIRO_CONFIG", "")
+		if err := errors.Join(os.Chown("cairo.yml", c.yml, -1), os.Chown("job.php", c.script, -1)); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := runProject(c.named, c.file); (err == nil && p.file != nil) != c.read {
+			t.Errorf("%+v: got %v, %v", c, p.file, err)
+		}
+	}
 }
 
 func inBackground(f func() error) <-chan error {

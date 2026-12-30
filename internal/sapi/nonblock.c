@@ -263,7 +263,7 @@ static int listed_under(int *entry)
 	}
 	const nb_fn *f = ex->func->internal_function.reserved[nb_slot];
 	int e;
-	if (f == NULL || (e = entry_of(ex, f)) < 0 || cairo_hook_collecting()) {
+	if (f == NULL || (e = entry_of(ex, f)) < 0 || cairo_hook_held()) {
 		return 0;
 	}
 	// A call that came in past the gate (a copy of the function made before
@@ -466,7 +466,7 @@ static ZEND_NAMED_FUNCTION(nb_turn)
 	int e;
 	// Not at a gate in a destructor that the collector runs, which can wait
 	// for no turn: the call is made past it, as the collector frees an object.
-	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || cairo_hook_collecting()) {
+	if (!nb_any || (e = entry_of(execute_data, f)) < 0 || cairo_hook_held()) {
 		f->orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 		return;
 	}

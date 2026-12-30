@@ -10,7 +10,9 @@
 #include <zend_llist.h>
 #include <zend_smart_str.h>
 #include "last_errors.h"
+#include "call_places.h"
 #include "copied_layouts.h"
+#include "own_handlers.h"
 #include "own.h"
 
 // A copy of libxml2's own last error of a thread, in libc's memory.
@@ -42,6 +44,8 @@ struct cairo_last_errors {
 	int sockets_errno;       // socket_last_error()
 	int posix_errno;         // posix_get_last_error()
 	timelib_error_container *date;   // DateTime::getLastErrors() (request memory)
+	cairo_call_places places;        // no error: what functions keep for their next call
+	cairo_own_handlers handlers;     // the error handlers that the request set
 };
 
 // The globals of the extension name on this thread, at least size bytes,
@@ -411,6 +415,7 @@ static void forget(void)
 	PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
 	forget_xml();
 	forget_ssl();
+	cairo_call_places_forget();
 }
 
 cairo_last_errors *cairo_last_errors_take(void)
@@ -447,6 +452,8 @@ cairo_last_errors *cairo_last_errors_take(void)
 	take_mysqli(into);
 	take_errnos(into);
 	take_date(into);
+	cairo_call_places_take(&into->places);
+	cairo_own_handlers_take(&into->handlers);
 	return into;
 }
 
@@ -470,6 +477,8 @@ static void give(cairo_last_errors *from)
 	give_mysqli(from);
 	give_errnos(from);
 	give_date(from);
+	cairo_call_places_give(&from->places);
+	cairo_own_handlers_give(&from->handlers);
 }
 
 // Lets go of what a state holds. After a fatal error the request's memory
@@ -486,6 +495,7 @@ static void drop(cairo_last_errors *e, bool request_memory)
 		free_intl(&e->intl);
 		mem_drop(e->mysqli_message);
 		free_date(&e->date);
+		cairo_own_handlers_drop(&e->handlers);
 	} else if (e->xml && e->xml_errors.dtor != NULL) {
 		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
 			e->xml_errors.dtor(el->data);   // libxml's own strings
@@ -494,6 +504,7 @@ static void drop(cairo_last_errors *e, bool request_memory)
 	mem_drop_persistent(e->ssl);
 	mem_drop_persistent(e->ssl_mark);
 	drop_xml2(&e->xml_last);
+	cairo_call_places_drop(&e->places, request_memory);
 }
 
 void cairo_last_errors_end(cairo_last_errors *own, bool back)
@@ -513,12 +524,15 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back)
 	}
 }
 
-// Whether the thread holds no last error: what a switch between two
+// Whether the thread holds no last error, and no place of a function's: what a switch between two
 // requests asks first (fiber_local.c), and the answer is nearly always yes.
 // The extensions' globals are looked up once a PHP request (globals()), and
 // libxml2's own error is a read of its code, not a call.
 static bool empty(void)
 {
+	if (!cairo_call_places_empty() || !cairo_own_handlers_empty()) {
+		return false;
+	}
 	if (PG(last_error_message) != NULL || PG(last_error_type) != 0 || PCRE_G(error_code) != PHP_PCRE_NO_ERROR) {
 		return false;
 	}
@@ -568,6 +582,9 @@ static void *keep_take(void)
 	cairo_last_errors *taken = cairo_last_errors_take();
 	if (taken == NULL) {
 		forget();
+		cairo_own_handlers lost = {0};
+		cairo_own_handlers_take(&lost);
+		cairo_own_handlers_drop(&lost);
 	}
 	return taken;
 }
@@ -592,11 +609,12 @@ PHP_FUNCTION(cairo_last_errors_forget)
 }
 
 const cairo_request_keeps cairo_last_errors_state = {
-	.empty = empty, .take = keep_take, .give = keep_give, .drop = keep_drop,
+	.empty = empty, .take = keep_take, .give = keep_give, .drop = keep_drop, .stays = cairo_own_handlers_stay,
 };
 
 void cairo_last_errors_shutdown(void)
 {
+	cairo_own_handlers_shutdown();
 	seen.looked = false;   // looked up again for the thread's next PHP request
 	while (libc_in(first) != NULL) {
 		OWN_LIBC_ONE(kept, out);

@@ -28,8 +28,9 @@ func TestPHPBuildHasOpcacheAndExtensions(t *testing.T) {
 	if !out.Extensions["mbstring"] {
 		t.Skip("PHP was built before the wider extension set; run make php again")
 	}
-	if out.SAPI != "cli" {
-		t.Fatalf("PHP_SAPI of a program = %q, want cli", out.SAPI)
+	// A handler of a program: the program's own code has cli (run_mode_test.go).
+	if out.SAPI != "cairo" {
+		t.Fatalf("PHP_SAPI in a handler = %q, want cairo", out.SAPI)
 	}
 	if !slices.Contains(out.Pcntl, "pcntl_signal") || slices.Contains(out.Pcntl, "pcntl_fork") {
 		t.Errorf("pcntl functions of a program: %v", out.Pcntl)

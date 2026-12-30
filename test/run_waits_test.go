@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -71,17 +72,26 @@ func TestRunReadsStandardInput(t *testing.T) {
 				t.Parallel()
 				typed, input := open(t)
 				cmd := exec.Command(cairoBin, "run", "testdata/run/waits/input.php", way)
-				var out, logs strings.Builder
-				cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &out, &logs
-				if err := cmd.Start(); err != nil {
+				var logs strings.Builder
+				cmd.Stdin, cmd.Stderr = input, &logs
+				stdout, err := cmd.StdoutPipe()
+				if err == nil {
+					err = cmd.Start()
+				}
+				if err != nil {
 					t.Fatal(err)
 				}
 				_ = input.Close()
-				time.Sleep(400 * time.Millisecond) // the wait that the task ticks through
+				// A read that holds every task leaves none to speak: the program is killed.
+				giveUp := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
+				defer giveUp.Stop()
+				out := bufio.NewReader(stdout)
+				spoke, _ := out.ReadString('\n')
 				_, _ = io.WriteString(typed, "one, two\n")
 				_ = typed.Close()
-				if err := cmd.Wait(); err != nil || out.String() != way+": "+want+"\n" {
-					t.Fatalf("%v, %q, want %q\n%s", err, out.String(), want, logs.String())
+				rest, _ := io.ReadAll(out)
+				if err := cmd.Wait(); err != nil || spoke != "the others run\n" || string(rest) != want+"\n" {
+					t.Fatalf("%v, %q then %q, want %q\n%s", err, spoke, rest, want, logs.String())
 				}
 			})
 		}

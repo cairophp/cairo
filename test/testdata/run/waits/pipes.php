@@ -8,8 +8,6 @@ declare(strict_types=1);
 use Cairo\Context;
 use Cairo\Sync\WaitGroup;
 
-use function Cairo\sleep;
-
 require __DIR__ . '/ticker.php';
 
 $dir = sys_get_temp_dir() . '/cairo-pipes-' . bin2hex(random_bytes(6));
@@ -25,34 +23,33 @@ function pipe(string $name): string
 
 beside('read, the writer comes later', function (): string|false {
     $pipe = pipe('a');
-    child("sleep 0.3; echo hi > $pipe");
+    child(later() . "echo hi > $pipe");
 
     return file_get_contents($pipe);
 });
 beside('read, the writer waits already', function (): string|false {
     $pipe = pipe('b');
     child("echo hi > $pipe");
-    sleep(0.2);
+    ticked();
 
     return stream_get_contents(fopen($pipe, 'r'));
 });
 beside('the open is over before a byte came', function (): array {
     $pipe = pipe('c');
-    child("exec 3> $pipe; sleep 0.5; echo late >&3");
-    $start = hrtime(true);
+    child("exec 3> $pipe; " . later(40) . 'echo late >&3');
     $stream = fopen($pipe, 'r');
 
-    return [hrtime(true) - $start < 3e8, stream_get_contents($stream)];
+    return [$GLOBALS['ticks'] < 40, stream_get_contents($stream)];
 });
 beside('write, the reader comes later', function (): array {
     $pipe = pipe('d');
-    child("sleep 0.3; cat $pipe", [1 => ['pipe', 'w']], $out);
+    child(later() . "cat $pipe", [1 => ['pipe', 'w']], $out);
 
     return [file_put_contents($pipe, 'hello'), stream_get_contents($out[1])];
 });
 beside('SplFileObject', function (): string {
     $pipe = pipe('e');
-    child("sleep 0.3; echo line > $pipe");
+    child(later() . "echo line > $pipe");
 
     return (new SplFileObject($pipe, 'r'))->fgets();
 });
@@ -64,7 +61,7 @@ beside('two tasks, a side each', function (): ?string {
         $read = file_get_contents($pipe);
     });
     $group->go(function () use ($pipe): void {
-        sleep(0.2);
+        ticked();
         file_put_contents($pipe, 'from a task');
     });
     $group->wait();
@@ -72,7 +69,7 @@ beside('two tasks, a side each', function (): ?string {
     return $read;
 });
 foreach (['r', 'w'] as $mode) {
-    beside("a timeout, $mode", fn () => Context::current()->withTimeout(0.2)->run(fn () => fopen(pipe("t$mode"), $mode)));
+    beside("a timeout, $mode", fn () => Context::current()->withTimeout(0.2)->run(fn () => fopen(pipe("t$mode"), $mode)), 1);
 }
 $on = false;
 

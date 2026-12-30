@@ -8,7 +8,6 @@ declare(strict_types=1);
 use function Cairo\async;
 use function Cairo\await;
 use function Cairo\go;
-use function Cairo\sleep;
 
 require __DIR__ . '/ticker.php';
 
@@ -23,8 +22,8 @@ go(function () use ($server): void { // one byte in three pieces, slowly
             while (trim((string) fgets($client)) !== '') {
             }
             fwrite($client, "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\n");
-            foreach (['a', 'b', 'c'] as $piece) {
-                sleep(0.1);
+            foreach (['a', 'b', 'c'] as $i => $piece) {
+                ticked(5 * ($i + 1));
                 fwrite($client, $piece);
             }
             fclose($client);
@@ -47,12 +46,12 @@ beside('a socket to a file', function () use ($address, $file): array {
     return [stream_copy_to_stream($socket, fopen($file, 'w')) > 3, str_ends_with(file_get_contents($file), 'abc')];
 });
 beside('a child to a file', function () use ($file): array {
-    child('sleep 0.2; echo a; sleep 0.2; echo b', [1 => ['pipe', 'w']], $pipes);
+    child(later(5) . 'echo a; ' . later(10) . 'echo b', [1 => ['pipe', 'w']], $pipes);
 
     return [stream_copy_to_stream($pipes[1], fopen($file, 'w')), file_get_contents($file)];
 });
 beside('a file to a slow child', function () use ($file): array {
-    child('sleep 0.3; wc -c', [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+    child(later() . 'wc -c', [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
     $copied = stream_copy_to_stream(big($file), $pipes[0]);
     fclose($pipes[0]);
 
@@ -62,7 +61,7 @@ beside('a file to a slow socket', function () use ($file): array {
     [$here, $there] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
     $read = 0;
     $reader = async(function () use ($there, &$read): void {
-        sleep(0.3);
+        ticked();
         while (($part = fread($there, 65536)) !== '' && $part !== false) {
             $read += strlen($part);
         }
@@ -75,7 +74,7 @@ beside('a file to a slow socket', function () use ($file): array {
 });
 beside('a child to a slow child', function (): array {
     child('head -c ' . BIG . ' /dev/zero', [1 => ['pipe', 'w']], $from);
-    child('sleep 0.3; wc -c', [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $to);
+    child(later() . 'wc -c', [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $to);
     $copied = stream_copy_to_stream($from[1], $to[0]);
     fclose($to[0]);
 

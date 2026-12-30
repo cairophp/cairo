@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
-// Reads standard input in the way that the argument names, beside a task
-// that ticks.
+// Reads standard input in the way that the argument names. The input is typed
+// once another task has said that it runs.
 
-require __DIR__ . '/ticker.php';
+use function Cairo\go;
+use function Cairo\sleep;
 
 $ways = [
     'fgets' => fn () => fgets(STDIN),
@@ -21,5 +22,8 @@ $ways = [
     'current' => fn () => (new SplFileObject('php://stdin'))->current(),
     'hash_file' => fn () => hash_file('crc32b', 'php://stdin'),
 ];
-beside($argv[1], $ways[$argv[1]]);
-exit(0);
+go(function (): void {
+    sleep(0.05);
+    echo "the others run\n";
+});
+echo json_encode($ways[$argv[1]]()), "\n";

@@ -24,7 +24,7 @@ a child that stops and goes on: [true,6]
 a timeout leaves the child: ["timeout",true,7]
 ten tasks: 10
 [0,true]
-[-1,"No child processes"]
+[-1,true]
 `
 	p := runProgram(t, "", []string{"testdata/run/waits/children.php"})
 	status := p.end()

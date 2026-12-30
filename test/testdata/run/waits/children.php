@@ -63,7 +63,7 @@ $pid = child('read end', [0 => ['pipe', 'r']], $input);
 $first = pcntl_waitpid($pid, $status, WNOHANG);
 fclose($input[0]);
 echo json_encode([$first, pcntl_waitpid($pid, $status) === $pid]), "\n";
-echo json_encode([pcntl_wait($status), pcntl_strerror(pcntl_get_last_error())]), "\n";
+echo json_encode([pcntl_wait($status), pcntl_get_last_error() === PCNTL_ECHILD]), "\n";
 
 if (function_exists('pcntl_waitid')) { // PHP 8.4
     $pid = child('read end; exit 8', [0 => ['pipe', 'r']], $input);

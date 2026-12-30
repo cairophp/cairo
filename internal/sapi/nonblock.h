@@ -15,6 +15,7 @@
 // nonblock_sysv.c libc's calls, nonblock_libc.c the ones that wait inside
 // libc, nonblock_free.c the waits of an object that goes.
 extern const cairo_extension cairo_nonblock;
+extern const cairo_extension cairo_fifo_open;   // fifo_open.c
 
 // What an entry of the list says (NonBlocking in nonblocking.php).
 #define NB_CONCURRENT 1   // fibers of a thread are inside the extension at the same time

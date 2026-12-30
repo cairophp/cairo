@@ -73,7 +73,7 @@ static inline int listed_on(int fd)
 }
 
 // What the thread has seen descriptor fd to be.
-enum { K_UNKNOWN, K_FILE, K_PIPE, K_SOCKET, K_OTHER };
+enum { K_UNKNOWN, K_FILE, K_PIPE, K_SOCKET, K_TERMINAL, K_OTHER };
 int nb_kind_of(int fd);
 
 // A socket's own timeout (SO_RCVTIMEO, SO_SNDTIMEO) in milliseconds; -1:

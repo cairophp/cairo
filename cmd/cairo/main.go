@@ -72,6 +72,11 @@ func usage() {
                            it starts itself. The options of cairo serve and PHP's -d, -r, -l, -i,
                            -m, -v stand before the file, what follows it is the file's own ($argv).
                            "-" reads the script from standard input; a folder is served as a site
+  cairo run --mode fiber|isolated|classic [options] <file.php | dir>
+                           how its servers run requests: many at once on a PHP thread (the
+                           default), one at a time, or each in a fresh PHP as PHP-FPM does (the
+                           default of a folder). With classic, a file that makes no servers is
+                           served too: each request runs it
   cairo serve [server.php] [--config cairo.yml] [--threads N] [--offload-threads N] [--grace 30s] [--drain 0s]
                            [--php-ini FILE] [--time-slice 5ms] [--race] [--watch] [--watch-path PATH]...
                            with no file, the app.entry of cairo.yml in the current directory,
@@ -219,6 +224,7 @@ func serve(args []string, program bool) error {
 	drain := fs.Duration("drain", 0, "how long to keep serving after a stop signal while the readiness endpoint answers 503")
 	phpIni := fs.String("php-ini", os.Getenv("CAIRO_PHP_INI"), "php.ini file or directory (default: $PHPRC, then PHP's own search; also CAIRO_PHP_INI)")
 	watching := fs.Bool("watch", false, "reload the PHP code when a file changes (development)")
+	mode := addModeFlag(fs)
 	listen := fs.String("listen", "", "the address to serve a folder or a plain script on (default :8080; a declaration names its own)")
 	timeout := fs.Duration("timeout", 0, "a request deadline for a folder or a plain script: past it the script stops and the client gets 504 (default: none)")
 	compress := fs.Bool("compress", false, "compress the answers of a folder or a plain script (zstd, gzip), as $http->compress() does for a declaration")
@@ -241,8 +247,16 @@ func serve(args []string, program bool) error {
 		return err
 	}
 	file = cmp.Or(file, proj.entry(), "server.php")
-	if program, err = isProgram(program, file); err != nil {
+	if program, err = isProgram(program && !mode.servesFile(), file); err != nil {
 		return err
+	}
+	if err := mode.fits(file); err != nil {
+		return err
+	}
+	if !program && len(script) > 0 {
+		if err := noArguments(file, script); err != nil {
+			return err
+		}
 	}
 	if program && noScheduler() {
 		run := core.CLI{Args: append([]string{file}, script...), NoScheduler: true}
@@ -319,7 +333,7 @@ func serve(args []string, program bool) error {
 	}
 	engine, err := core.Start(core.Options{
 		ServerFile: file, Threads: *threads, OffloadThreads: *offloadThreads, Logger: log, Validate: validate,
-		PHPIni: iniPath, NoINI: noINI, INI: iniLines + string(defines) + races.start(), Config: proj.declaration(),
+		PHPIni: iniPath, NoINI: noINI, INI: iniLines + string(defines) + races.start(), Config: mode.in(proj.declaration()),
 		Entry: entry, EntryArgs: map[string]any{"path": path, "listen": entryListen, "timeout": timeout.Seconds(), "compress": *compress},
 		Program: program, Args: append([]string{file}, script...),
 	})

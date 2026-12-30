@@ -107,9 +107,11 @@ namespace Cairo {
          */
         public function concurrency(string $mode): static
         {
-            $this->own(__FUNCTION__);
             if ($mode !== 'fibers' && $mode !== 'isolated' && $mode !== 'classic') {
                 throw new \InvalidArgumentException("concurrency must be 'fibers', 'isolated' or 'classic'");
+            }
+            if ($mode !== $this->concurrency) {   // an app that says which mode it needs can be started in that mode
+                $this->own(__FUNCTION__);
             }
             $this->concurrency = $mode;
             return $this;

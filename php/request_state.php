@@ -91,7 +91,7 @@ namespace Cairo\Internal {
     });
 
     // Before the app's first file is compiled (internal/sapi/sapi_name.c).
-    \cairo_sapi_name_of_program();
+    \cairo_sapi_name_of_program(Runtime::$mode === 'serve');
 
     Scheduler::onStart(static function (Scheduler $scheduler): void {
         if ($scheduler->classic || Runtime::$commandLine) {
@@ -125,10 +125,13 @@ namespace Cairo\Internal {
     // With one PHP thread a program's own thread answers its requests. A
     // session of the program's own is saved as the program ends.
     Main::onAlone(static function (Scheduler $scheduler): void {
+        \cairo_sapi_name_beside();
         if (!$scheduler->isolated && !$scheduler->classic) {
             Session::share();
             Session::began();
         }
+    }, static function (): void {
+        \cairo_sapi_name_of_program(false);
     });
 
     // An offload thread runs the jobs of every request: each job begins

@@ -11,6 +11,7 @@
 #include "fiber_data.h"
 #include "fiber_output.h"
 #include "fibers.h"
+#include "request_memory.h"
 #include "own.h"
 
 // The buffers of a fiber that does not run: PHP's stack of output handlers
@@ -116,6 +117,9 @@ PHP_FUNCTION(cairo_fiber_buffers)
 	}
 	apart = true;
 	owner = EG(current_fiber_context);
+	if (!cairo_command_line()) {
+		cairo_request_memory_begin();
+	}
 }
 
 // Frees the handlers of a stack that nobody will close, without calling

@@ -35,6 +35,7 @@
 #include "switch_guard.h"
 #include "worlds.h"
 
+#include "request_memory.h"
 #include "own.h"
 
 // The ini settings a thread can have registered: each costs every switch
@@ -96,6 +97,7 @@ struct cairo_request_entry {
 	bool ended;
 	bool held;         // its states wait for it to run again
 	void *states[CAIRO_REQUEST_STATES_MAX];
+	cairo_request_memory memory;
 	cairo_entry_slot next;
 };
 static __thread cairo_entry_slot cairo_entries[CAIRO_REQUEST_BUCKETS];
@@ -176,6 +178,7 @@ static void cairo_entry_put(cairo_request_entry *e, int i, void *state)
 static zend_never_inline void cairo_entry_remove(cairo_request_entry *e)
 {
 	cairo_entry_drop_states(e, true);
+	cairo_request_memory_end(&e->memory);
 	cairo_entry_slot *at = cairo_bucket(e->request);
 	while (libc_in(*at) != NULL && libc_in(*at) != e) {
 		at = &libc_in(*at)->next;
@@ -412,6 +415,8 @@ static void cairo_ini_set(zend_ini_entry *e, zend_string *want)
 	cairo_switch_guarded(cairo_ini_change_to, &change);
 }
 
+static __thread bool cairo_ini_moves;   // a setting gets the value of the request that runs next
+
 // A fiber of the request of in runs next: PHP gets its ini settings, and
 // the request that ran before keeps what PHP had. Out of line, and the last
 // thing a move does: a thread with no such setting, which is most, pays
@@ -421,13 +426,20 @@ static zend_never_inline void cairo_ini_enter(cairo_local_store *in)
 	if (in == cairo_ini_live) {
 		return;
 	}
+	cairo_ini_moves = true;
 	for (uint32_t i = 0; i < cairo_ini_count; i++) {
 		if (cairo_ini_live != NULL) {
 			cairo_ini_keep(&cairo_ini_live->ini[i], cairo_inis[i]);
 		}
 		cairo_ini_set(cairo_inis[i], in->ini[i]);
 	}
+	cairo_ini_moves = false;
 	cairo_ini_live = in;
+}
+
+bool cairo_local_ini_moves(void)
+{
+	return cairo_ini_moves;
 }
 
 static void cairo_ini_free(cairo_local_store *s)
@@ -586,9 +598,20 @@ static void cairo_local_move(cairo_local_store *next)
 	}
 }
 
-static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
+// The memory of the code that runs from now on is billed to request.
+static void cairo_memory_enter(zend_long request, const cairo_fiber_data *d)
 {
-	(void)from;
+	cairo_request_entry *e = request != 0 ? cairo_entry(request) : NULL;
+	if (e == NULL) {
+		cairo_request_memory_enter(NULL, d != NULL && d->context != NULL);
+		return;
+	}
+	e->memory.owner = request == cairo_program ? CAIRO_MEMORY_OF_PROGRAM : CAIRO_MEMORY_OF_REQUEST;
+	cairo_request_memory_enter(&e->memory, d->state.guards > 0);
+}
+
+static void cairo_values_switch(zend_fiber_context *to)
+{
 	if (cairo_main_errors_test_seen != NULL && cairo_state_count > 0) {
 		cairo_main_errors_check(to);
 	}
@@ -612,6 +635,22 @@ static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
 		return;
 	}
 	cairo_local_move(next);  // a setting that gets another value does so under the guard
+}
+
+static void cairo_local_switch(zend_fiber_context *from, zend_fiber_context *to)
+{
+	(void)from;
+	cairo_values_switch(to);
+	// Last, because memory_limit is a setting of the request's. A fiber that
+	// the app made is the request's whose code resumed it.
+	if (cairo_request_memory_on()) {
+		const cairo_fiber_data *d = cairo_fiber_data_of(to);
+		if (to == EG(main_fiber_context)) {
+			cairo_request_memory_enter(NULL, false);
+		} else if (d != NULL && d->context != NULL) {
+			cairo_memory_enter(d->request, d);
+		}
+	}
 }
 
 void cairo_local_fiber_destroyed(cairo_fiber_data *d)
@@ -657,6 +696,23 @@ static void cairo_requests_table(void)
 	}
 }
 
+bool cairo_local_ini_own(zend_ini_entry *e)
+{
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		if (cairo_inis[i] == e) {
+			return true;
+		}
+	}
+	if (cairo_ini_count == CAIRO_LOCAL_INI_MAX || !cairo_local_open()) {
+		return false;
+	}
+	cairo_inis[cairo_ini_count] = e;
+	cairo_ini_keep(&cairo_boot->ini[cairo_ini_count], e);
+	cairo_ini_count++;
+	cairo_requests_table();
+	return true;
+}
+
 // cairo_local_ini(string $name): bool. The ini setting is each request's
 // own from now on: a request starts with what the setting is now, and what
 // it sets ends with it. False for a setting that PHP does not have (its
@@ -675,19 +731,10 @@ PHP_FUNCTION(cairo_local_ini)
 	if (e == NULL || (e->modifiable & ZEND_INI_USER) == 0) {
 		RETURN_FALSE;
 	}
-	for (uint32_t i = 0; i < cairo_ini_count; i++) {
-		if (cairo_inis[i] == e) {
-			RETURN_TRUE;
-		}
-	}
-	if (cairo_ini_count == CAIRO_LOCAL_INI_MAX) {
+	if (!cairo_local_ini_own(e)) {
 		zend_throw_error(NULL, "a thread has at most %d request-local ini settings", CAIRO_LOCAL_INI_MAX);
 		RETURN_THROWS();
 	}
-	cairo_inis[cairo_ini_count] = e;
-	cairo_ini_keep(&cairo_boot->ini[cairo_ini_count], e);
-	cairo_ini_count++;
-	cairo_requests_table();
 	RETURN_TRUE;
 }
 
@@ -756,7 +803,7 @@ void cairo_local_program(zend_long request)
 	cairo_program = request;
 }
 
-void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
+static void cairo_values_bind(zend_fiber_context *ctx, zend_long request)
 {
 	if (cairo_state_count > 0) {
 		cairo_fiber_data *d = cairo_fiber_data_for(ctx);
@@ -797,14 +844,17 @@ void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 	cairo_release(old);
 }
 
-// cairo_local_end(int $request): void. The request is over: its values
-// are freed once none of its fibers can run any more.
-PHP_FUNCTION(cairo_local_end)
+void cairo_local_bind_fiber(zend_fiber_context *ctx, zend_long request)
 {
-	zend_long request;
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_LONG(request)
-	ZEND_PARSE_PARAMETERS_END();
+	cairo_values_bind(ctx, request);
+	if (cairo_request_memory_on() && ctx == EG(current_fiber_context)) {
+		cairo_memory_enter(request, cairo_fiber_data_of(ctx));
+	}
+}
+
+// What the thread has for the request goes, or stays for its fibers that run on.
+static void cairo_request_over_here(zend_long request)
+{
 	cairo_request_entry *e = cairo_entry_count > 0 ? cairo_entry(request) : NULL;
 	cairo_request_entry *tasks = e != NULL && e->fibers > 1 ? e : NULL;  // besides the fiber that ends it
 	if (e != NULL) {
@@ -834,6 +884,20 @@ PHP_FUNCTION(cairo_local_end)
 	cairo_free_dead();
 }
 
+// cairo_local_end(int $request): bool. The request is over: its values
+// are freed once none of its fibers can run any more. True when what the
+// thread keeps for itself, beside its requests, has come to memory_limit: a
+// new thread starts without it. A program's own thread has no other.
+PHP_FUNCTION(cairo_local_end)
+{
+	zend_long request;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(request)
+	ZEND_PARSE_PARAMETERS_END();
+	cairo_request_over_here(request);
+	RETURN_BOOL(cairo_program == 0 && cairo_request_memory_thread_full());
+}
+
 // An extension has freed the states it handed out, and what the tests'
 // binary held of them for the main context (its request_shutdown, as the
 // PHP request shuts down): no entry leads to one from then on. Code runs
@@ -848,10 +912,12 @@ void cairo_local_states_freed(void)
 		while (libc_in(cairo_entries[b]) != NULL) {
 			OWN_LIBC_ONE(cairo_request_entry, out);
 			libc_take(out, cairo_entries[b]);
+			cairo_request_memory_end(&libc_at(out).memory);
 			libc_move(cairo_entries[b], libc_at(out).next);
 		}
 	}
 	cairo_entry_count = cairo_held_count = 0;
+	cairo_request_memory_forget();
 }
 
 // The stores and the lists of slots are the request's memory, which PHP

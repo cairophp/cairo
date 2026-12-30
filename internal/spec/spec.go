@@ -27,6 +27,10 @@ type Spec struct {
 	// MaxQueueWait: a request that has waited this many seconds there is
 	// refused instead of run (0: it waits for as long as its context lasts).
 	MaxQueueWait float64 `json:"max_queue_wait"`
+	// MaxTotalMemory: fiber mode, requests wait once the PHP threads have
+	// this many bytes together (0: never; nil: a share of what the process
+	// may have).
+	MaxTotalMemory *int64 `json:"max_total_memory"`
 	// Isolated is App::concurrency('isolated'): each request thread runs one
 	// request at a time.
 	Isolated bool `json:"isolated"`
@@ -66,6 +70,9 @@ func Parse(b []byte) (*Spec, error) {
 func (s *Spec) Validate() error {
 	if s.Threads < 0 || s.OffloadThreads < 0 || s.MaxInFlight < 0 || s.MaxRunning < 0 {
 		return fmt.Errorf("threads must be 'auto' or a positive number")
+	}
+	if s.MaxTotalMemory != nil && *s.MaxTotalMemory < 0 {
+		return fmt.Errorf("max_total_memory must be 0 or more bytes")
 	}
 	for _, wait := range []float64{s.NewestFirstAfter, s.MaxQueueWait} {
 		if !(wait >= 0 && wait <= maxWait) { // not NaN either

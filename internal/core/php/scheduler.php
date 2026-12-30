@@ -545,10 +545,15 @@ namespace Cairo\Internal {
             return $this->app;
         }
 
-        /** After a request: ask Go for a fresh thread once a recycle limit is reached. */
-        private function checkRecycle(): void
+        /**
+         * After a request: ask Go for a fresh thread once a recycle limit is
+         * reached, or $full: what the thread keeps beside its requests has
+         * come to memory_limit.
+         */
+        private function checkRecycle(bool $full): void
         {
             $reason = match (true) {
+                $full => 'memory_limit',
                 $this->maxRequests > 0 && $this->served >= $this->maxRequests => 'max_requests',
                 $this->maxMemory > 0 && memory_get_usage() >= $this->maxMemory => 'max_memory',
                 default => null,
@@ -629,7 +634,7 @@ namespace Cairo\Internal {
                 if (\cairo_parked() !== 0) {
                     $this->waits->end($context);
                 }
-                \cairo_local_end($id);
+                $full = \cairo_local_end($id);
                 if ($this->afterRequest !== []) {
                     $route = ($this->routes[$event['type']])($event);
                     foreach ($this->afterRequest as $after) {
@@ -652,8 +657,8 @@ namespace Cairo\Internal {
                 }
                 $this->active--;
                 $this->served++;
-                if (!$this->retireAsked && ($this->maxRequests > 0 || $this->maxMemory > 0)) {
-                    $this->checkRecycle();
+                if (!$this->retireAsked && ($full || $this->maxRequests > 0 || $this->maxMemory > 0)) {
+                    $this->checkRecycle($full);
                 }
             }
         }

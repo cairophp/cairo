@@ -35,7 +35,7 @@ func configProgram(t *testing.T, code string, files map[string]string, args []st
 // Config has each setting that App has for the process, and sets the same.
 func TestConfigSetsWhatAppSets(t *testing.T) {
 	p := runProgram(t, "", []string{"testdata/run/config/same.php"})
-	p.ended(p.end(), 0, "compared 21\n")
+	p.ended(p.end(), 0, "compared 22\n")
 }
 
 // The example: its threads, and a report of a slow request.

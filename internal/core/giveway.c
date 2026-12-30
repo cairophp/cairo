@@ -105,7 +105,7 @@ static bool is_program(const zend_execute_data *ex)
 // made by C. What is left there of an older call that reads the same is
 // taken for one. A generator's own frame is not on that stack, so there it
 // is the frame of what resumed it.
-static bool stack_settled(const zend_execute_data *top)
+bool cairo_stack_settled(const zend_execute_data *top)
 {
 	const zend_execute_data *last = top;
 	while (last != NULL) {
@@ -146,7 +146,7 @@ static bool stack_settled(const zend_execute_data *top)
 // only: a generator, which PHP resumes for the code that reads it and which
 // fibers switch inside as inside a function; a function of only_calls(); and
 // the fiber's own beginning. An internal function at the top has returned,
-// which stack_settled() told from one that still runs.
+// which cairo_stack_settled() told from one that still runs.
 static bool called_by_php(zend_execute_data *top, const zend_execute_data *bottom)
 {
 	for (zend_execute_data *ex = top; ex != bottom; ex = ex->prev_execute_data) {
@@ -317,7 +317,7 @@ int cairo_fiber_may_give_way(zend_string **file)
 	}
 	// C code called the PHP code that runs, or goes on after it: the fiber
 	// can once it is back in code that PHP code called.
-	if (!stack_settled(top) || !called_by_php(top, fiber->stack_bottom)) {
+	if (!cairo_stack_settled(top) || !called_by_php(top, fiber->stack_bottom)) {
 		return CAIRO_GIVES_WAY_AFTER_RETURN;
 	}
 	// An internal function at the top has returned: PHP called the interrupt

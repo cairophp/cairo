@@ -9,6 +9,10 @@
 // starts anew.
 void cairo_giveway_turn(void);
 
+// Whether the VM's stack ends with the frame of top, or of the call that top
+// is preparing: false inside C code whose call of a PHP function returns.
+bool cairo_stack_settled(const zend_execute_data *top);
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_keep_turn, 0, 0, 0)
 ZEND_END_ARG_INFO()
 

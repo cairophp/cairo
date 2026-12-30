@@ -444,6 +444,10 @@ done
     make -j"$JOBS"
   fi
   make install
+  # PHP's zend_fcall_interrupt() (8.4 and newer) gives way to the binary's,
+  # which PHP's own file then calls too (internal/core/request_memory.c):
+  # --wrap below is for the calls from another file alone.
+  objcopy --weaken-symbol=zend_fcall_interrupt "$PREFIX/lib/libphp.a"
   # The directory of shared extensions, which make install leaves out where
   # PHP has none: the kit below packs it, and an app's build in the builder
   # runs as a user that cannot make it.
@@ -515,7 +519,7 @@ export CGO_ENABLED=1
 # PHP's headers are at the same path for every PHP version, and Go's build
 # cache does not see them change: the version in the flags keeps a build for
 # one PHP from linking the cgo code that was compiled against another's.
-export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_PHP_VERNUM=$($PHP_CONFIG --vernum) -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1 $PHP_CPU_PATHS $STATIC_MEMMOVE"
+export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_PHP_VERNUM=$($PHP_CONFIG --vernum) -DCAIRO_STATIC_CURL -DCAIRO_STATIC_LIBPQ -DCAIRO_STATIC_PHP -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1 $PHP_CPU_PATHS $STATIC_MEMMOVE"
 # libphp.a first, then what it needs. The group lets the linker go back and
 # forth between libraries that need each other. ext/intl is C++.
 # Cairo's curl hook takes over two libcurl functions by renaming calls to
@@ -525,6 +529,8 @@ export CGO_CFLAGS="$($PHP_CONFIG --includes) -I$DEPS/include -DCAIRO_PHP_VERNUM=
 LIBS="-lphp $($PHP_CONFIG --libs) $(pkg-config --libs libcurl libzip)"
 WRAP="-Wl,--wrap=curl_easy_perform -Wl,--wrap=curl_multi_wait -Wl,--wrap=curl_easy_cleanup -L$PREFIX/lib -L$DEPS/lib"
 WRAP="$WRAP -Wl,--wrap=PQexecParams -Wl,--wrap=PQfinish -Wl,--wrap=PQreset"
+# And two of PHP's own: internal/core/request_memory.c, executed_line.c.
+WRAP="$WRAP -Wl,--wrap=zend_handle_delayed_oom -Wl,--wrap=zend_get_executed_lineno"
 if [ -z "$GLIBC" ]; then
   # The calls that wait inside libc are taken over the same way where libc
   # is linked in (see internal/sapi/nonblock_libc.c).

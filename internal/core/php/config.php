@@ -138,6 +138,19 @@ namespace Cairo {
         }
 
         /**
+         * How much memory the PHP threads may have together before requests
+         * wait: bytes, or a string such as '1G' (0: they never wait). The
+         * default is three quarters of the container's memory, or of the
+         * machine's. Past it a thread that has requests under way begins the
+         * next one once one of them has ended. In fiber mode only: in the
+         * others a thread has one request at a time.
+         */
+        public static function maxTotalMemory(int|string $limit): void
+        {
+            self::app(__FUNCTION__)?->maxTotalMemory($limit);
+        }
+
+        /**
          * Fiber mode: a request or a task that has computed for $seconds
          * without waiting (0.005 by default, 0.001 at least) gives way to
          * the others of its thread and goes on after them. Code that must

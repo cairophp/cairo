@@ -139,8 +139,7 @@ echo "run ` + answer + `\n";
 $s = new Server(getenv('CAIRO_HTTP'));
 $s->get('/', fn () => Response::text('` + answer + `'));
 $s->get('/die', function () {
-    ini_set('memory_limit', '8M');
-    return Response::text(str_repeat('x', 100_000_000));
+    eval('function strlen() {}');   // a fatal error
 });
 $s->serve();
 `
@@ -184,7 +183,6 @@ func TestRunStartsAnewForNewCode(t *testing.T) {
 			}
 		}},
 		{"a thread that died", nil, func(t *testing.T, p *program) {
-			needsMemoryLimit(t)
 			if status, _ := getBody(t, "http://"+p.addr+"/die"); status != 500 {
 				t.Errorf("GET /die: status %d", status)
 			}

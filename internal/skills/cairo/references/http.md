@@ -196,8 +196,8 @@ $http->get('/events', fn (Request $req): Response => Response::events(function (
 
 - A client that leaves ends the handler (`Context\Canceled` at the next
   `write()`/wait). An error after the head cuts the connection.
-- Each open stream is a fiber (~22 KB PHP memory). Thousands per thread
-  need `memory_limit` room (128M ≈ 5,700 streams); `maxInFlight()` caps
+- Each open stream is a fiber (~22 KB PHP memory, ~52 KB of the process).
+  The server's memory bounds them, not `memory_limit`; `maxInFlight()` caps
   them. A server stopping refuses the next `write()`, so let quiet streams
   send a comment periodically.
 - `->streamBody()` gives the handler the body as it arrives

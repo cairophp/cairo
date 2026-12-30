@@ -48,11 +48,8 @@ $http->get('/where', fn (): Response => Response::text(basename(__DIR__)));
 // A fatal error, which ends the thread: the thread that starts in its place
 // reads server.php from disk.
 $http->get('/crash', function (): Response {
-    ini_set('memory_limit', '16M');
-    $hog = [];
-    while (true) {
-        $hog[] = str_repeat('x', 1 << 20);
-    }
+    eval('function strlen() {}');
+    return Response::text('');
 });
 
 return $app;

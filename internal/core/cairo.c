@@ -5,7 +5,6 @@
 // (ts_resource) and runs the Cairo runtime script, which loops on
 // cairo_next_event() and runs every request in its own Fiber.
 
-#include <sched.h>
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -60,6 +59,7 @@
 #include "lend.h"
 #include "maincode.h"
 #include "mainthread.h"
+#include "interrupt_flag.h"
 #include "interrupt_throw.h"
 #include "parked.h"
 #include "record.h"
@@ -72,6 +72,8 @@
 #include "tsrm_cache.h"
 #include "under.h"
 #include "_cgo_export.h"
+#include "executed_line.h"
+#include "request_memory.h"
 #include "own.h"
 
 // unsafe: each returns C memory for its caller to free: goCairoInfo its
@@ -390,17 +392,6 @@ static void cairo_fiber_switch(zend_fiber_context *from, zend_fiber_context *to)
 // it would be (cairo_fiber_owner()): the unwind ends it and goes on in that
 // code, up to its guard.
 
-typedef struct {
-#if PHP_VERSION_ID >= 80200
-	_Atomic(zend_atomic_bool *) vm_interrupt;
-#else
-	_Atomic(volatile zend_bool *) vm_interrupt;
-#endif
-	atomic_bool poked;   // by cairo_interrupt(): a deadline has passed
-	atomic_bool busy;    // held by whoever writes through vm_interrupt, and by the thread while it takes the pointer away
-} cairo_thread_slot;
-
-static cairo_thread_slot cairo_slots[CAIRO_MAX_THREADS];
 static void (*cairo_prev_interrupt)(zend_execute_data *execute_data);
 static void (*cairo_prev_throw)(zend_object *exception);
 
@@ -419,74 +410,15 @@ static int64_t cairo_monotonic(void)
 	return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
-static void cairo_interrupt_register(void)
-{
-	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS) {
-		atomic_store(&cairo_slots[cairo_tid].poked, false);
-		atomic_store(&cairo_slots[cairo_tid].vm_interrupt, &EG(vm_interrupt));
-	}
-}
-
-// The flag is in the thread's own globals, which the thread frees when it
-// ends: another thread that has read the pointer must have written through
-// it before the thread goes on to that. Held for two instructions.
-static void cairo_slot_lock(cairo_thread_slot *slot)
-{
-	while (atomic_exchange(&slot->busy, true)) {
-		sched_yield();
-	}
-}
-
-static void cairo_interrupt_unregister(void)
-{
-	if (cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS) {
-		cairo_slot_lock(&cairo_slots[cairo_tid]);
-		atomic_store(&cairo_slots[cairo_tid].vm_interrupt, NULL);
-		atomic_store(&cairo_slots[cairo_tid].busy, false);
-	}
-}
-
 void cairo_thread_adopt(int tid)
 {
 	cairo_tid = tid;
-	cairo_interrupt_register();
+	cairo_interrupt_register(tid);
 }
 
 void cairo_thread_leave(void)
 {
-	cairo_interrupt_unregister();
-}
-
-// Has thread tid run cairo_on_interrupt at its next safe point. Called from
-// any thread.
-void cairo_vm_interrupt(int tid)
-{
-	if (tid < 0 || tid >= CAIRO_MAX_THREADS) {
-		return;
-	}
-	cairo_slot_lock(&cairo_slots[tid]);
-#if PHP_VERSION_ID >= 80200
-	zend_atomic_bool *flag = atomic_load(&cairo_slots[tid].vm_interrupt);
-	if (flag != NULL) {
-		zend_atomic_bool_store(flag, true);
-	}
-#else
-	volatile zend_bool *flag = atomic_load(&cairo_slots[tid].vm_interrupt);
-	if (flag != NULL) {
-		*flag = 1;
-	}
-#endif
-	atomic_store(&cairo_slots[tid].busy, false);
-}
-
-// Called from any goroutine.
-void cairo_interrupt(int tid)
-{
-	if (tid < 0 || tid >= CAIRO_MAX_THREADS) {
-		return;
-	}
-	atomic_store(&cairo_slots[tid].poked, true);
-	cairo_vm_interrupt(tid);
+	cairo_interrupt_unregister(cairo_tid);
 }
 
 // The running fiber's Cairo state, or that of the thread's own stack, where
@@ -504,7 +436,7 @@ static cairo_fiber_state *cairo_current_fiber_state(void)
 // (cairo_fiber_owner()): a handler's guards are counted there, also while a
 // fiber that the app made runs under it. That one has switched away, so it
 // has its state.
-static cairo_fiber_state *cairo_owner_state(void)
+cairo_fiber_state *cairo_owner_state(void)
 {
 	zend_fiber_context *owner = cairo_fiber_owner();
 	if (owner == NULL || owner == EG(current_fiber_context)) {
@@ -603,6 +535,9 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 bool cairo_unwinding(void)
 {
 	cairo_fiber_state *st = cairo_owner_state();
+	if (st != NULL && !Z_ISUNDEF(st->past_memory)) {
+		return true;
+	}
 	if (st == NULL || !st->unwound) {
 		return false;
 	}
@@ -621,8 +556,7 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	// it (a function registered for the shutdown), there is no frame: nothing
 	// is left to stop, and an unwind is thrown into a frame. The next code
 	// that runs is stopped, by this same poke.
-	if (execute_data != NULL && cairo_tid >= 0 && cairo_tid < CAIRO_MAX_THREADS && EG(exception) == NULL
-		&& atomic_exchange(&cairo_slots[cairo_tid].poked, false)) {
+	if (execute_data != NULL && EG(exception) == NULL && cairo_interrupt_asked(cairo_tid)) {
 		cairo_fiber_state *st = cairo_owner_state();
 		int64_t deadline = st != NULL ? cairo_should_stop() : 0;
 		if (deadline != 0) {
@@ -672,6 +606,9 @@ static PHP_MINIT_FUNCTION(cairo)
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
+	if (cairo_executed_line_startup() != SUCCESS || cairo_request_memory_startup() != SUCCESS) {
+		return FAILURE;
+	}
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();
@@ -1074,7 +1011,7 @@ int cairo_shutdown(void)
 	// A program's thread has a slot as a request thread has: whoever
 	// interrupts it must find nothing once its globals are freed below.
 	cairo_request_ended();
-	cairo_interrupt_unregister();
+	cairo_interrupt_unregister(cairo_tid);
 	php_module_shutdown();
 	sapi_shutdown();
 #ifdef ZTS
@@ -1128,13 +1065,13 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			cairo_cserve_done();
 			break;
 		}
-		cairo_interrupt_register();
+		cairo_interrupt_register(cairo_tid);
 		if (in_c) {
 			cairo_serve_in_c();
 		} else {
 			status = cairo_runtime_run(runtime_file);
 		}
-		cairo_interrupt_unregister();
+		cairo_interrupt_unregister(cairo_tid);
 		php_request_shutdown(NULL);
 		// Freed with the request's memory; PHP before 8.6 keeps the pointer,
 		// and a next request that reads no body would free it again.

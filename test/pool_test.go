@@ -182,6 +182,7 @@ func TestPoolKeepsNothingOfATurn(t *testing.T) {
 		Bytes int
 		Stats poolStats
 	}
+	fetch("/turns?n=1", &got) // PHP can need a new piece of its arena (64 KiB) for code that runs the first time
 	fetch("/turns?n=20000", &got)
 	if got.Bytes > 64<<10 || got.Stats.Open != 1 || got.Stats.Idle != 1 {
 		t.Fatalf("got %+v, want the connection back and under 64 KiB kept of 20000 turns", got)

@@ -66,6 +66,9 @@ func (f *File) appCalls() [][]any {
 	if l.MaxMemory != nil {
 		add("limits.max_memory", "maxMemory", int64(*l.MaxMemory))
 	}
+	if l.MaxTotalMemory != nil {
+		add("limits.max_total_memory", "maxTotalMemory", int64(*l.MaxTotalMemory))
+	}
 	if l.TimeSlice != nil {
 		add("limits.time_slice", "timeSlice", l.TimeSlice.Seconds())
 	}

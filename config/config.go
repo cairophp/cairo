@@ -71,6 +71,7 @@ type Limits struct {
 	NewestFirstAfter *Duration `yaml:"newest_first_after"`
 	MaxRequests      *int      `yaml:"max_requests"`
 	MaxMemory        *Size     `yaml:"max_memory"`
+	MaxTotalMemory   *Size     `yaml:"max_total_memory"` // of all PHP threads: requests wait past it
 	TimeSlice        *Duration `yaml:"time_slice"`
 	Grace            *Duration `yaml:"grace"` // for the requests in flight at a stop
 	Drain            *Duration `yaml:"drain"` // serving on after a stop signal, not ready

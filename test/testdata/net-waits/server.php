@@ -130,8 +130,8 @@ $http->get('/fatal', function (Request $req): Response {
     $kept = [$listener, $conn, $stream];
     $conn->write($listener->address . "\n");
     $conn->readLine();
-    ini_set('memory_limit', '32M');
-    return Response::text(str_repeat('x', 64 << 20));
+    eval('function strlen() {}');   // PHP ends the thread
+    return Response::text('');
 });
 
 return $app;

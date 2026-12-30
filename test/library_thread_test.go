@@ -176,6 +176,9 @@ func definedFunctions(t *testing.T) []string {
 	return defined
 }
 
+// What PHP itself calls and no library does: the thread it runs on is PHP's.
+var calledByPHPAlone = map[string]bool{"zend_handle_delayed_oom": true, "zend_fcall_interrupt": true, "zend_get_executed_lineno": true}
+
 // Every library function that the binary defines is one that libthread.c
 // calls on a thread of its own: a function that joins them without a group
 // there fails here.
@@ -192,7 +195,7 @@ func TestEveryFunctionTheBinaryDefinesIsCalledOnALibrarysThread(t *testing.T) {
 		t.Fatal("the binary defines no library function among its dynamic symbols: the test reads the wrong ones")
 	}
 	for _, name := range defined {
-		if !called[name] {
+		if !called[name] && !calledByPHPAlone[name] {
 			t.Errorf("the binary defines %s(), which no group of testdata/libthread-ext/libthread.c calls", name)
 		}
 	}

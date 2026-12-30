@@ -85,18 +85,22 @@ static void drop_wrappers(void)
 
 // Calls a function that PHP keeps an argument of until its next call, so what
 // it keeps from then on is no text of a script's.
-static void call_with(const char *name, const char *with)
+static void call_with(const char *name, const char *first, const char *second)
 {
 	zend_function *f = zend_hash_str_find_ptr(EG(function_table), name, strlen(name));
 	if (f == NULL || f->type != ZEND_INTERNAL_FUNCTION || EG(exception) != NULL) {
 		return;   // PHP has no such extension, or php.ini disables the function
 	}
-	OWN_ARGS(args, 1);
+	OWN_ARGS(args, 2);
 	OWN_STR(text);
-	str_set(&text, with, strlen(with));
+	str_set(&text, first, strlen(first));
 	val_set_str(arg(args, 0), &text);
+	if (second != NULL) {
+		str_set(&text, second, strlen(second));
+		val_set_str(arg(args, 1), &text);
+	}
 	OWN_VAL(result);
-	zend_call_known_function(f, NULL, NULL, val_of(&result), 1, arg(args, 0), NULL);
+	zend_call_known_function(f, NULL, NULL, val_of(&result), second != NULL ? 2 : 1, arg(args, 0), NULL);
 }
 
 // spl_autoload_extensions() answers with the very text it was given, to
@@ -133,7 +137,7 @@ void cairo_code_registered_end(void)
 	BG(strtok_len) = 0;
 	zend_llist_destroy(&PG(tick_functions));
 	if (extensions_set) {
-		call_with("spl_autoload_extensions", ".inc,.php");
+		call_with("spl_autoload_extensions", ".inc,.php", NULL);
 		extensions_set = false;
 	}
 }
@@ -167,6 +171,10 @@ void cairo_code_registered_forget_strings(void)
 #if PHP_VERSION_ID < 80400
 	own_patterns();
 #endif
+	// Twice: it keeps the name it has when that is the one it gets.
+	call_with("mb_strlen", "", "8bit");
+	call_with("mb_strlen", "", "UTF-8");
+	call_with("mb_ereg_search_init", "", NULL);
 }
 
 void cairo_code_registered_startup(void)

@@ -21,9 +21,7 @@ typedef struct {
 	zval stream_context;
 	smart_str error_buffer;
 	zend_llist *error_list;
-	zend_fcall_info_cache entity_loader_callback;
-	bool entity_loader_disabled;
-} cairo_libxml_globals;
+} cairo_libxml_errors;
 
 // ext/openssl/php_openssl.h: zend_openssl_globals.
 typedef struct {
@@ -62,8 +60,7 @@ typedef struct {
 } cairo_intl_errors;
 
 // ext/mysqli/php_mysqli_structs.h: zend_mysqli_globals, up to the error of
-// the last mysqli_connect() (error_no, and error_msg in request memory) and
-// what mysqli_report() set.
+// the last mysqli_connect() (error_no, and error_msg in request memory).
 typedef struct {
 #if PHP_VERSION_ID >= 80600
 	unsigned short default_port;
@@ -81,7 +78,6 @@ typedef struct {
 	zend_long num_inactive_persistent;
 	zend_long max_persistent;
 	zend_long error_no;
-	zend_long report_mode;
 #else
 	zend_long num_links;
 	zend_long max_links;
@@ -98,20 +94,8 @@ typedef struct {
 	char *local_infile_directory;
 	zend_long error_no;
 	char *error_msg;
-	zend_long report_mode;
 #endif
-} cairo_mysqli_globals;
-
-// ext/zlib/php_zlib.h: zend_zlib_globals.
-typedef struct {
-	zend_long output_compression;
-	zend_long output_compression_level;
-	char *output_handler;
-	void *ob_gzhandler;   // php_zlib_context
-	zend_long output_compression_default;
-	bool handler_registered;
-	int compression_coding;
-} cairo_zlib_globals;
+} cairo_mysqli_errors;
 
 // ext/sockets/php_sockets.h and ext/posix/php_posix.h: the last error of
 // the thread's calls, an errno, first in both.

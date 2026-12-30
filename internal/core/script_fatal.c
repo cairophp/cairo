@@ -152,6 +152,33 @@ bool cairo_script_runs(void)
 	return fiber != NULL && fiber->script == SCRIPT_RUNS;
 }
 
+// The globals of a script that a fatal error ended go home to their table.
+// PHP keeps a global in the frame of the top-level code that runs (the
+// script's, a file's that it includes) and has the table point there. Code
+// that returns writes them back (zend_detach_symbol_table()); a fatal error
+// jumps past that. The frames are on the stack of the script's fiber, which
+// is freed with the fiber and used again by the next call, and the shutdown
+// functions, the destructors and the script's own end read the globals after
+// that: so what the table points to moves into it while the frames are
+// there, and a variable that was never set leaves it.
+static int global_home(zval *global)
+{
+	if (Z_TYPE_P(global) != IS_INDIRECT) {
+		return ZEND_HASH_APPLY_KEEP;
+	}
+	zval *place = Z_INDIRECT_P(global);
+	if (Z_TYPE_P(place) == IS_UNDEF) {
+		return ZEND_HASH_APPLY_REMOVE;
+	}
+	val_move(global, place);
+	return ZEND_HASH_APPLY_KEEP;
+}
+
+void cairo_globals_home(void)
+{
+	zend_hash_apply(&EG(symbol_table), global_home);
+}
+
 bool cairo_script_ended(cairo_script_thread was)
 {
 	bool fatal = CG(unclean_shutdown);
@@ -167,6 +194,7 @@ bool cairo_script_ended(cairo_script_thread was)
 		forget();
 		return fatal;   // classic mode: the PHP request is the script's
 	}
+	cairo_globals_home();   // before any call takes the place of the frames they are in
 	CG(unclean_shutdown) = 0;
 	cairo_hardlimit_reported();
 	take_back();

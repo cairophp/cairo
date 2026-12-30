@@ -178,6 +178,36 @@ func TestAScriptEndsAlone(t *testing.T) {
 	}
 }
 
+// A program's own thread has nobody to take its place, so it goes on after
+// every script that a fatal error ended, and what such a script had in its
+// variables goes with it: they were read from frames that other calls had by
+// then, which kept their memory (2 MB for each of these) and in the end took
+// the server down.
+func TestAThreadOutlivesTheScriptsThatDieOnIt(t *testing.T) {
+	p := serveProgram(t, "", []string{"--threads", "1", fiberScripts})
+	usage := func() int {
+		_, body, err := p.answer("/usage")
+		bytes, bad := strconv.Atoi(body)
+		if err != nil || bad != nil {
+			t.Fatalf("/usage: %q %v", body, err)
+		}
+		return bytes
+	}
+	before := usage()
+	for i := range 60 {
+		if status, body, err := p.answer("/ends.php?how=compile"); err != nil || status != 500 || body != "begun shutdown" {
+			t.Fatalf("script %d: %d %q %v", i, status, body, err)
+		}
+	}
+	if grown := usage() - before; grown > 20<<20 {
+		t.Errorf("60 scripts that died left %d MB", grown>>20)
+	}
+	p.atOnce(4, func(i int) (string, string) {
+		return fmt.Sprintf("/a.php?n=%d", i), fmt.Sprintf("a a2 a 2 %d %d 2 2 a  site", i, i)
+	})
+	p.ends(false)
+}
+
 // A script gives back all it had: its classes (enums, closures and anonymous
 // ones too), functions, constants, and objects in cycles.
 func TestScriptsLeaveNoMemory(t *testing.T) {

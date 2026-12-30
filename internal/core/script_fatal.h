@@ -25,6 +25,10 @@ bool cairo_script_runs(void);
 // back what PHP then did to the whole thread.
 bool cairo_script_ended(cairo_script_thread was);
 
+// The global variables of code that a fatal error ended move from its frames
+// into their table. While the frames are there.
+void cairo_globals_home(void);
+
 // A script of this PHP request was ended by a fatal error, and what its stack
 // held is still there.
 bool cairo_script_left_memory(void);

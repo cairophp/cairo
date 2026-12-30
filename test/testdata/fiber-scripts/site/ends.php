@@ -46,6 +46,11 @@ function spin(): void
     }
 }
 
+// Variables that only the script has: they go with it, once, however it ends.
+$text = str_repeat('text', 500_000);
+$list = range(1, 50);
+$rows = array_fill(0, 20, ['name' => 'row ' . PHP_VERSION, 'list' => $list]);
+$date = new DateTimeImmutable('2026-01-01');
 $cycle = new ArrayObject();
 $cycle['self'] = $cycle;
 echo 'begun';

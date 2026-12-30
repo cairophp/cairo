@@ -69,11 +69,7 @@ set_time_limit(60);
 
 $s = new Server((string) getenv('CAIRO_HTTP'));
 $s->get('/', function (): Response {
-    try {
-        session_start();
-    } catch (Error $e) {
-        return Response::text('refused: ' . strtok($e->getMessage(), ':'));
-    }
+    session_start();
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
     $answer = session_id() . ' ' . $_SESSION['visits'];
     session_write_close();   // Kept has no lock, and the visitor's next request may be on another thread

@@ -15,8 +15,9 @@
 // for the next, as the session extension ends and begins a PHP request,
 // and unseeds the random generators, as PHP does. A save handler stays the
 // thread's: the code that sets it runs once there. A thread whose requests
-// run side by side has no moment for any of that: there session_start()
-// throws.
+// run side by side has no moment for any of that: there each request has a
+// session of its own (fiber_session.c), with the save handler that the
+// thread set before its first request, or the request itself.
 //
 // Ini settings and the time zone are not taken back. On such a thread a
 // file that is included once sets them once, for every request, as it

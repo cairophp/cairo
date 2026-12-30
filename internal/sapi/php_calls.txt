@@ -108,11 +108,12 @@ cairo_run_script	Cairo\Internal\Scripts
 cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_server_vars	Cairo\Internal\Superglobals
+cairo_session_auto_start	Cairo\Internal\Session
 cairo_session_begin	Cairo\Internal\HttpOutput
 cairo_session_handler	php/request_state.php
 cairo_session_open	Cairo\Internal\Session, php/request_state.php
-cairo_session_refuse	php/request_state.php
 cairo_session_save	Cairo\Internal\Session
+cairo_session_share	Cairo\Internal\Session
 cairo_shared	Cairo\Sync\Map, Cairo\Sync\Once, internal/core/php/shared.php
 cairo_signals_raise	Cairo\Internal\Signals
 cairo_signals_watch	Cairo\Internal\Signals

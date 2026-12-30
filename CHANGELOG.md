@@ -20,9 +20,20 @@ change the PHP API; patch versions do not.
   answer sends that, with the headers it set beside it. An answer is sent
   whole up to 1 MiB, and is a stream from there or from `flush()` on.
   Before, the superglobals were empty in fiber mode, `echo` went to the
-  server's output and the client got `null`. `session_start()`, global
-  variables of your own and shutdown functions are still the thread's.
+  server's output and the client got `null`. Global variables of your own
+  and shutdown functions are still the thread's.
   `examples/plain-php` has each of them.
+- **`session_start()` works in fiber mode.** Many requests run at once on a
+  PHP thread, and each has PHP's session of its own: `$_SESSION`, the
+  cookie, `session_name()` and the other settings, with every save handler
+  (files, Redis, Memcached, one of the app's). Two requests of one visitor
+  run one after the other, as under PHP-FPM, and the one that waits for the
+  session holds no thread. The session is written before the answer goes. A
+  save handler and session settings that are set before `serve()` are for
+  every request, and what a handler sets is for its own. One task of a
+  request may use the session at a time: a second one's call throws a
+  `RuntimeException`. Before, `session_start()` threw an `Error` in fiber
+  mode. The Memcached save handler's own waits still hold the thread.
 - **`go()`, `Sync\WaitGroup` and `Sync\Group`: tasks as Go has goroutines.**
   `Cairo\go($fn, ...$args)` starts a task of the request and returns
   nothing. What the task found goes on a `Channel`, and code waits for
@@ -480,6 +491,9 @@ change the PHP API; patch versions do not.
   that the handler returns were lost in isolated and classic mode.** They go
   out with it now, a session's cookie among them. What a `Response` names
   itself, its status and its headers, counts.
+- **A `server.php` that sets the session's settings or its save handler
+  logged "headers have already been sent" at each start.** PHP refused them
+  on the thread that boots the server, and took them on the others.
 - **`php://input` of a request with a form was empty in isolated and classic
   mode.** It is the request's body, as under PHP-FPM.
 - **A request that waits for an SQLite lock no longer stops the thread.**

@@ -12,7 +12,7 @@ fiber that waits, and `Cairo\go()`, `async()`, `await()`, channels,
 | App boots | once, handlers copied to each thread | once, handlers copied to each thread | every request | every request | once |
 | Globals and statics | shared by the thread's requests | kept between requests (you reset) | fresh per request | fresh per request | the script's |
 | `$_GET`, `$_POST`, `$_SERVER`, `echo`, `header()`, `exit()` | yes, each request its own (from {{version}}) | yes | yes | yes | CLI's |
-| `session_start()` | throws `Error` | yes, closed after each request | yes | yes | yes |
+| `session_start()` | yes, each request its own (from {{version}}) | yes, closed after each request | yes | yes | yes |
 | Fit for | APIs, gRPC, streams, many waits | frameworks, legacy with globals | WordPress, script apps | a folder as under PHP-FPM | commands, workers |
 
 ## Fiber mode
@@ -20,8 +20,13 @@ fiber that waits, and `Cairo\go()`, `async()`, `await()`, channels,
 Each request starts in a fiber; a wait suspends it and the thread runs the
 next one. What PHP keeps once per thread follows from that:
 
-- `session_start()` throws: PHP has one session per thread. Use isolated
-  mode, or the Symfony runtime's bundle, for PHP sessions.
+- `session_start()` and `$_SESSION` are each request's own (from
+  {{version}}; before, `session_start()` threw). Two requests of one visitor
+  run one after the other, as under PHP-FPM: the second waits in
+  `session_start()` and holds no thread. `session_write_close()` early lets
+  it go on. Set a save handler and session settings before `serve()`: what a
+  handler sets is for its own request only. Only one task of a request may
+  use the session at a time.
 - `set_time_limit()` returns false and changes nothing. Deadlines come from
   `Middleware::timeout()`.
 - `ini_set()`, `date_default_timezone_set()`, `setlocale()` change the

@@ -82,7 +82,7 @@ minors. Check before you write.
 | The code | Mode | How |
 |---|---|---|
 | New code, state only in locals, `Request`, `Context` | **fibers** (default) | nothing to set |
-| Keeps the current request in globals/statics/singletons, calls `session_start()` | **isolated** | `Config::concurrency('isolated')` |
+| Keeps the current request in globals/statics/singletons | **isolated** | `Config::concurrency('isolated')` |
 | A set of scripts (WordPress, phpMyAdmin, legacy) | **classic** | `cairo run public/`, or `Config::concurrency('classic')` + `$http->scripts($dir)` |
 | Laravel | runtime or Octane | `cairophp/laravel` (fibers, worlds) or `cairophp/laravel-octane`: the `cairo-laravel` skill |
 | Symfony | runtime | `cairophp/symfony-runtime`, `cairo serve public/index.php`: the `cairo-symfony` skill |
@@ -158,11 +158,12 @@ defaults alone. `cairo init` of the CLI writes one, with a production
    locals, `Request`, `Context::set()/get()`, or
    `RequestLocal::register(Class::class, 'prop')` for code you cannot
    change. Turn on `Config::detectLeaks()` while testing.
-2. **`$_GET`, `echo`, `header()` and `exit()` are each request's own**, in
-   every mode (before {{version}} fiber mode filled no superglobals, sent no
-   `echo`, and `exit()` ended the thread). In new code prefer
+2. **`$_GET`, `echo`, `header()`, `session_start()` and `exit()` are each
+   request's own**, in every mode (before {{version}} fiber mode filled no
+   superglobals, sent no `echo`, refused sessions, and `exit()` ended the
+   thread). In new code prefer
    `$req->query()`, `form()`, `json()`, `header()`, `file()` and a returned
-   `Response`. In fiber mode `session_start()` throws.
+   `Response`.
 3. **One connection per fiber.** Never share a PDO, Redis client or socket
    across requests in fiber mode: use `Cairo\Pool` (or one per request).
 4. **Never hold the thread.** Waits through hooked I/O suspend the fiber.

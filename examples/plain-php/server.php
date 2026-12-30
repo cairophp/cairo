@@ -2,9 +2,10 @@
 
 // PHP's own way to read a request and to answer it, in any route and in
 // every mode: $_GET, $_POST, $_COOKIE, $_SERVER, $_FILES, php://input,
-// filter_input(), echo, header(), setcookie(), http_response_code(), flush()
-// and exit(). In fiber mode many requests run at once on one PHP thread, and
-// each has its own of all of these, also after a wait.
+// filter_input(), session_start(), echo, header(), setcookie(),
+// http_response_code(), flush() and exit(). In fiber mode many requests run
+// at once on one PHP thread, and each has its own of all of these, also after
+// a wait.
 //
 //   cairo run examples/plain-php/server.php
 //   curl -i 'localhost:8080/hello?name=Mona'
@@ -36,6 +37,14 @@ $http->get('/hello', function (): void {
     setcookie('seen', '1');
     header('X-Page: hello');
     echo '<h1>', greeting(), '</h1>';
+});
+
+// The visitor's own session. Another request of the same visitor waits in
+// session_start() until this one has written it, and holds no thread.
+$http->get('/visits', function (): void {
+    session_start();
+    $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
+    echo 'Visit ', $_SESSION['visits'];
 });
 
 // The usual "redirect and stop".

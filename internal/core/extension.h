@@ -43,12 +43,18 @@ typedef struct cairo_cserver {
 // with none. The extension owns each state it hands out until it gets it
 // back (give, drop) or frees it as the PHP request shuts down: in its
 // request_shutdown, after which the requests are left with none.
+//
+// with_fibers is for a state that a function of PHP's is in the middle of
+// while its fiber waits (session_start(), for the lock of the session): it
+// does not end with its request, but with the last fiber of it, and is in
+// place whenever one of them runs.
 typedef struct cairo_request_keeps {
 	bool (*empty)(void);          // the thread holds nothing of it
 	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
 	void (*give)(void *state);    // back to the thread, in place of what it holds
 	void (*drop)(void *state);    // one that no request takes back
 	void (*sweep)(void);          // a request has ended, and no switch is under way: frees what drop() could not. May be NULL
+	bool with_fibers;             // a state ends with the last fiber of its request
 } cairo_request_keeps;
 
 // The C side of an extension: what the SAPI module (cairo.c) does on its

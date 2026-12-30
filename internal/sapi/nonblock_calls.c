@@ -28,6 +28,7 @@
 #include <php.h>
 
 #include "_cgo_export.h"
+#include "fiber_session.h"
 #include "hooks.h"
 #include "nonblock_fd.h"
 #include "own.h"
@@ -735,7 +736,7 @@ static int lock_pause(int *ms)
 // one for each waiting fiber. The fiber asks again instead (lock_pause()).
 int flock(int fd, int op)
 {
-	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed();
+	int fl = (op & LOCK_NB) || (op & ~LOCK_NB) == LOCK_UN ? 0 : nb_listed_sleep();
 	if (fl == 0) {
 		return NB_WATCHED("flock", (int)syscall(SYS_flock, fd, op));
 	}
@@ -749,6 +750,7 @@ int flock(int fd, int op)
 			return (int)syscall(SYS_flock, fd, op);
 		}
 		if (w == NB_ENDED) {
+			cairo_fiber_session_unlocked(fd);
 			errno = ECANCELED;
 			return -1;
 		}

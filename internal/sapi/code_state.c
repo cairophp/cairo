@@ -484,6 +484,8 @@ static const cairo_request_keeps keeps = {
 
 // The thread's PHP request ends: it has its own back, and what the sets have
 // of the process's memory goes. The request's memory PHP drops as a whole.
+// The code of a script whose objects something of the thread still has (what
+// a Once keeps by its name) goes with it: a debug build of PHP reports it.
 static void request_shutdown(void)
 {
 	if (here != NULL) {

@@ -30,7 +30,9 @@
 #include <ext/standard/basic_functions.h>
 
 #include "code_closures.h"
+#include "code_extensions.h"
 #include "code_loaders.h"
+#include "code_mbstring.h"
 #include "code_registered.h"
 #include "code_settings.h"
 #include "code_state.h"
@@ -68,6 +70,8 @@ struct code_state {
 	zval on_error, on_exception;
 	int on_error_level;
 	cairo_code_settings settings;
+	cairo_code_mbstring mbstring;
+	cairo_code_extensions extensions;
 	zend_stack error_levels, error_handlers, exception_handlers;
 	uint32_t next_key;          // the number in the name of the next class or function that a file declares in an if
 	bool finished;              // what it held has gone once
@@ -98,6 +102,7 @@ static void exchange(code_state *k)
 	cairo_code_tables_exchange(&k->tables);
 	cairo_code_closures_exchange(&k->closures);
 	cairo_code_registered_exchange(&k->registered);
+	cairo_code_extensions_exchange(&k->extensions);
 	EXCHANGE(HashTable, EG(symbol_table), k->symbols);
 	EXCHANGE(HashTable, EG(included_files), k->included);
 #if PHP_VERSION_ID >= 80600
@@ -150,8 +155,10 @@ static bool empty(void)
 static void *take(void)
 {
 	code_state *k = here;
+	cairo_code_mbstring_out(&k->mbstring);
 	cairo_code_settings_take(&k->settings);
 	exchange(k);
+	cairo_code_mbstring_in(NULL);
 	here = NULL;
 	return k;
 }
@@ -159,8 +166,10 @@ static void *take(void)
 static void give(void *state)
 {
 	here = state;
+	cairo_code_mbstring_out(NULL);
 	exchange(here);
 	cairo_code_settings_give(&here->settings);
+	cairo_code_mbstring_in(&here->mbstring);
 }
 
 static void drop(void *state)
@@ -229,6 +238,7 @@ static bool begin(code_state *k)
 	}
 	cairo_code_closures_begin(&k->closures);
 	cairo_code_registered_begin(&k->registered);
+	cairo_code_extensions_begin(&k->extensions);
 	first_globals(&k->symbols);
 	same_files(&k->included);
 	same_directory(&k->directory);
@@ -250,6 +260,7 @@ static bool begin(code_state *k)
 	zend_stack_init(&k->error_levels, sizeof(int));
 	zend_stack_init(&k->error_handlers, sizeof(zval));
 	zend_stack_init(&k->exception_handlers, sizeof(zval));
+	cairo_code_mbstring_begin(&k->mbstring);
 	k->next_key = CG(rtd_key_counter);   // PHP keeps each name for the thread's life: the same ones for every script
 	return true;
 }
@@ -372,6 +383,7 @@ static void drop_values(code_state *k)
 	tell_thrown();
 	drop_handlers();
 	cairo_code_registered_drop_values();
+	cairo_code_extensions_drop_values();
 	zval none;
 	ZVAL_UNDEF(&none);
 	cairo_code_loaders_exchange(&none);
@@ -430,6 +442,8 @@ static void end(code_state *k)
 	let_go(k);
 	cairo_code_closures_end(&k->closures);
 	cairo_code_registered_end();
+	cairo_code_extensions_end();
+	cairo_code_mbstring_end();
 	bool gone;
 	k->kept = !cairo_code_tables_cut(&k->tables, &gone);
 	table_end(&EG(included_files));
@@ -498,10 +512,12 @@ static void request_shutdown(void)
 			OWN_LIBC_ONE(code_state, out);
 			libc_take(out, *lists[i]);
 			libc_move(*lists[i], libc_at(out).next);
+			cairo_code_mbstring_cut(&libc_at(out).mbstring);
 			cairo_code_tables_end(&libc_at(out).tables);
 		}
 	}
 	idle_count = under_way = uncollected = 0;
+	cairo_code_mbstring_shutdown();
 	cairo_code_tables_shutdown();
 }
 
@@ -515,6 +531,8 @@ static void startup(void)
 {
 	cairo_code_loaders_startup();
 	cairo_code_registered_startup();
+	cairo_code_extensions_startup();
+	cairo_code_mbstring_startup();
 }
 
 const cairo_extension cairo_code_state = {

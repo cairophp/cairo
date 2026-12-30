@@ -15,7 +15,7 @@ FROM ${PHP_IMAGE} AS build
 # libicu-dev in this stage alone: the layout check compares intl's globals,
 # which an app's image adds later (docker-php-ext-install intl).
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev \
-        libxml2-dev libssl-dev libpq-dev libicu-dev \
+        libxml2-dev libssl-dev libpq-dev libicu-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH

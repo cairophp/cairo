@@ -6,7 +6,7 @@ declare(strict_types=1);
 // same PHP threads.
 
 use Cairo\Config;
-use Cairo\Http\{Response, Server};
+use Cairo\Http\{Request, Response, Server};
 use Cairo\Middleware;
 
 Config::concurrency(getenv('CAIRO_CONCURRENCY') ?: 'fibers');
@@ -24,6 +24,7 @@ final class Witness
 $http = new Server(getenv('CAIRO_HTTP') ?: ':8080');
 $http->use(Middleware::timeout((float) (getenv('CAIRO_TIMEOUT') ?: 10)));
 $http->get('/usage', fn () => Response::text((string) memory_get_usage()));
+$http->get('/echoed', fn (Request $r) => new Response(200, ['X-Echoed' => $r->query('n')], 'echoed ' . $r->query('n')));
 // A request that is under way while scripts begin and end beside it.
 $http->get('/beside', function () {
     $witness = new Witness();

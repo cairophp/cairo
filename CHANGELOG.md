@@ -32,7 +32,10 @@ change the PHP API; patch versions do not.
   functions, classes, static properties, constants, included files, class
   loaders, error handlers, shutdown functions, `ini_set()` settings, time
   zone, working directory and session, and starts from what `server.php` had
-  set up. An `exit()` ends its own script alone. So does a fatal error: its
+  set up. What PHP's extensions keep for a thread is each script's own too:
+  `mb_*` encodings, libxml's errors and switches, `mysqli_report()`, the
+  client that `ob_gzhandler()` compresses for, and the sequence of
+  `mt_srand()`. An `exit()` ends its own script alone. So does a fatal error: its
   client gets a 500, and its thread is replaced once the other requests on it
   have ended. Before, `scripts()` was refused outside classic mode. A folder
   (`cairo run public/`) is still served in classic mode. What is a process's

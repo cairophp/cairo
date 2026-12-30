@@ -21,7 +21,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # where it installed them, which comes first below.
 private=(ext/openssl/php_openssl.h ext/pdo_pgsql/php_pdo_pgsql_int.h ext/libxml/php_libxml.h
 	ext/intl/php_intl.h ext/intl/intl_error.h ext/intl/collator/collator_sort.h ext/posix/php_posix.h
-	ext/sockets/php_sockets.h ext/mysqli/php_mysqli_structs.h ext/mysqli/mysqli_mysqlnd.h)
+	ext/sockets/php_sockets.h ext/mysqli/php_mysqli_structs.h ext/mysqli/mysqli_mysqlnd.h ext/zlib/php_zlib.h)
 # And a directory of them: mysqli's header needs mysqlnd's, which a PHP
 # installs only where it was built with mysqlnd.
 private_dirs=(ext/mysqlnd)

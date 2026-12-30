@@ -1,6 +1,8 @@
 package test
 
 import (
+	"compress/gzip"
+	"compress/zlib"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,6 +94,10 @@ func TestScriptsShareAThreadAndNothingElse(t *testing.T) {
 			return fmt.Sprintf("/named.php?n=%d", n), fmt.Sprintf(`[{"of":"named-value","n":"%d"},true,"%d","named-of",true,"named-job","named-later"]`, n, n)
 		},
 		func(int) (string, string) { return "/grows.php", "140" },
+		func(n int) (string, string) {
+			return fmt.Sprintf("/extensions.php?n=%d", n), fmt.Sprintf(`[[["UTF-8",["ASCII","UTF-8"],63,"UTF-8","neutral","UTF-8","pr",0,false,0,true,""],null],true,true,true,true,true]`+
+				`<form><input type="hidden" name="added%d" value="%d" /></form>`, n, n)
+		},
 	}
 	for name, flags := range map[string][]string{"opcache": nil, "no opcache": {"-d", "opcache.enable=0"}} {
 		t.Run(name, func(t *testing.T) {
@@ -102,6 +108,50 @@ func TestScriptsShareAThreadAndNothingElse(t *testing.T) {
 			p.ends(true)
 		})
 	}
+}
+
+// ob_start('ob_gzhandler') compresses for the clients that accept it, and only
+// for them, among scripts that run at the same time on one PHP thread.
+func TestScriptsZipForTheirOwnClient(t *testing.T) {
+	p := serveProgram(t, "", []string{"--threads", "1", fiberScripts})
+	client := http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true}}
+	var wg sync.WaitGroup
+	for i := range 60 {
+		wg.Go(func() {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://%s/zipped.php?n=%d", p.addr, i), nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			accept := []string{"", "gzip", "deflate"}[i%3]
+			if accept != "" {
+				req.Header.Set("Accept-Encoding", accept)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			var body io.Reader = resp.Body
+			switch accept {
+			case "gzip":
+				body, err = gzip.NewReader(resp.Body)
+			case "deflate":
+				body, err = zlib.NewReader(resp.Body)
+			}
+			var text []byte
+			if err == nil {
+				text, err = io.ReadAll(body)
+			}
+			want := fmt.Sprintf("zipped %d %s", i, strings.Repeat(".", 100+i))
+			if got := resp.Header.Get("Content-Encoding"); err != nil || got != accept || string(text) != want {
+				t.Errorf("accepting %q: Content-Encoding %q, %q %v, want %q", accept, got, text, err, want)
+			}
+		})
+	}
+	wg.Wait()
+	p.ends(true)
 }
 
 // A script that waits leaves its thread to the others.

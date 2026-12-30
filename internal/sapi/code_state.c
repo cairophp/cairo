@@ -31,6 +31,7 @@
 
 #include "code_closures.h"
 #include "code_loaders.h"
+#include "code_registered.h"
 #include "code_settings.h"
 #include "code_state.h"
 #include "code_tables.h"
@@ -49,6 +50,7 @@ struct code_state {
 	code_slot next;
 	cairo_code_tables tables;
 	cairo_code_closures closures;
+	cairo_code_registered registered;
 	HashTable symbols;
 	HashTable included;
 	HashTable *autoloading;     // names whose loaders run right now
@@ -89,6 +91,7 @@ static void exchange(code_state *k)
 {
 	cairo_code_tables_exchange(&k->tables);
 	cairo_code_closures_exchange(&k->closures);
+	cairo_code_registered_exchange(&k->registered);
 	EXCHANGE(HashTable, EG(symbol_table), k->symbols);
 	EXCHANGE(HashTable, EG(included_files), k->included);
 #if PHP_VERSION_ID < 80600   // its own file's from then on: a class that two requests load at once is each one's
@@ -217,6 +220,7 @@ static bool begin(code_state *k)
 		return false;
 	}
 	cairo_code_closures_begin(&k->closures);
+	cairo_code_registered_begin(&k->registered);
 	first_globals(&k->symbols);
 	same_files(&k->included);
 	same_directory(&k->directory);
@@ -355,6 +359,7 @@ static void drop_values(code_state *k)
 	drop_globals();
 	tell_thrown();
 	drop_handlers();
+	cairo_code_registered_drop_values();
 	zval none;
 	ZVAL_UNDEF(&none);
 	cairo_code_loaders_exchange(&none);
@@ -412,6 +417,7 @@ static void end(code_state *k)
 	zend_fiber_switch_block();
 	let_go(k);
 	cairo_code_closures_end(&k->closures);
+	cairo_code_registered_end();
 	bool gone;
 	k->kept = !cairo_code_tables_cut(&k->tables, &gone);
 	table_end(&EG(included_files));
@@ -489,8 +495,14 @@ static const zend_function_entry functions[] = {
 	PHP_FE_END
 };
 
+static void startup(void)
+{
+	cairo_code_loaders_startup();
+	cairo_code_registered_startup();
+}
+
 const cairo_extension cairo_code_state = {
-	.startup = cairo_code_loaders_startup,
+	.startup = startup,
 	.request_shutdown = request_shutdown,
 	.functions = functions,
 	.request_keeps = &keeps,

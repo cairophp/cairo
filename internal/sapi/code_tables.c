@@ -29,6 +29,7 @@
 #include <zend_fibers.h>
 #include <zend_map_ptr.h>
 
+#include "code_registered.h"
 #include "code_tables.h"
 #include "extension.h"
 #include "own.h"
@@ -267,6 +268,9 @@ static void new_strings(cairo_code_tables *t)
 
 void cairo_code_tables_forget_strings(cairo_code_tables *t)
 {
+	if (zend_hash_num_elements(&t->strings) > 0) {
+		cairo_code_registered_forget_strings();
+	}
 	table_end(&t->strings);
 }
 

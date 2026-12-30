@@ -253,11 +253,11 @@
 #define RETVAL_INTERNED_STR(...) OWN_FORBID_("RETVAL_INTERNED_STR", "a pointer put into a value with no count is two owners: val_share(), val_set_str_shared()")
 
 #undef zend_list_close
-#define zend_list_close(...) OWN_FORBID_("zend_list_close", "a resource has no owner in own.h yet: it gets one with the first file that needs it")
+#define zend_list_close(...) OWN_FORBID_("zend_list_close", "a resource is dropped by its place: res_drop()")
 #undef zend_list_delete
-#define zend_list_delete(...) OWN_FORBID_("zend_list_delete", "a resource has no owner in own.h yet: it gets one with the first file that needs it")
+#define zend_list_delete(...) OWN_FORBID_("zend_list_delete", "a resource is dropped by its place: res_drop()")
 #undef zend_list_free
-#define zend_list_free(...) OWN_FORBID_("zend_list_free", "a resource has no owner in own.h yet: it gets one with the first file that needs it")
+#define zend_list_free(...) OWN_FORBID_("zend_list_free", "a resource is dropped by its place: res_drop()")
 
 // A new string in an empty place owns what it made: these stay PHP's, and
 // RETURN_STRING() and its kin with them.

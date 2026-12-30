@@ -380,6 +380,7 @@ namespace Cairo\Internal {
         /** @return array<string, list<string>> the headers set with header() */
         private static function headers(): array
         {
+            \cairo_call_header_callback();   // it can set one more
             $out = [];
             foreach (headers_list() as $line) {
                 [$name, $value] = array_pad(explode(':', $line, 2), 2, '');

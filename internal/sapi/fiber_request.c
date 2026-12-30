@@ -10,6 +10,7 @@
 #include "fiber_request.h"
 #include "fibers.h"
 #include "filter_input.h"
+#include "header_callback.h"
 #include "http_input.h"
 #include "http_stream.h"
 #include "switch_guard.h"
@@ -31,6 +32,7 @@ struct request_state {
 	zval globals[SUPERGLOBALS];
 	sapi_headers_struct headers;
 	unsigned char headers_sent;
+	cairo_header_callback on_headers;
 	bool takes_output;
 	const zend_fiber_context *handler;  // whose echo is the page; compared, never followed
 	zval body;                 // for php://input
@@ -103,6 +105,7 @@ static void exchange(request_state *k)
 	unsigned char sent = SG(headers_sent);
 	SG(headers_sent) = k->headers_sent;
 	k->headers_sent = sent;
+	cairo_header_callback_exchange(&k->on_headers);
 	cairo_http_body_exchange(&k->body);
 	cairo_filter_input_exchange(k->input);
 }
@@ -136,6 +139,7 @@ static void let_go(request_state *k)
 	for (int i = 0; i < CAIRO_INPUT_KINDS; i++) {
 		val_drop(&k->input[i]);
 	}
+	cairo_header_callback_drop(&k->on_headers);
 	zend_llist_destroy(&k->headers.headers);
 	mem_drop(k->headers.mimetype);
 	mem_drop(k->headers.http_status_line);
@@ -269,7 +273,8 @@ enum { WROTE = 1, SET_HEAD = 2, EXITED = 4 };
 bool cairo_request_set_head(void)
 {
 	const sapi_headers_struct *h = &SG(sapi_headers);
-	return h->headers.count > 0 || (h->http_response_code != 0 && h->http_response_code != 200);
+	return h->headers.count > 0 || (h->http_response_code != 0 && h->http_response_code != 200)
+		|| cairo_header_callback_is_set();
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_request_used, 0, 0, 0)

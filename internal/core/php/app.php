@@ -16,7 +16,7 @@ namespace Cairo {
         use Configured;
 
         /** What cairo.yml may set of an App (config.File.Declaration in Go). */
-        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'timeSlice', 'sharedLimits', 'hooks', 'nonBlocking', 'blocking', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'detectRaces', 'tracing'];
+        private const CONFIGURABLE = ['threads', 'offloadThreads', 'concurrency', 'maxInFlight', 'maxRunning', 'newestFirstAfter', 'maxQueueWait', 'maxRequests', 'maxMemory', 'maxTotalMemory', 'timeSlice', 'sharedLimits', 'hooks', 'nonBlocking', 'blocking', 'slowRequests', 'heavyRoutes', 'detectBlocking', 'detectLeaks', 'detectRaces', 'tracing'];
 
         private int $threads = 0;
         private int $offloadThreads = 0;
@@ -561,7 +561,7 @@ namespace Cairo {
         {
             // Go's core reads the settings; what an extension declared goes
             // under its name, for the extension's Go half to read.
-            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'max_running' => $this->isolated() && !$this->classic() ? $this->maxRunning : 0, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'shared' => $this->sharedLimits, 'extensions' => []];
+            $spec = ['threads' => $this->threads, 'offload_threads' => $this->offloadThreads, 'max_in_flight' => $this->maxInFlight, 'max_running' => $this->isolated() && !$this->classic() ? $this->maxRunning : 0, 'max_total_memory' => $this->maxTotalMemory, 'newest_first_after' => $this->newestFirstAfter, 'max_queue_wait' => $this->maxQueueWait, 'isolated' => $this->isolated(), 'classic' => $this->classic(), 'scripts_only' => $this->classic() && $this->scriptsOnly(), 'entry' => $this->entry, 'shared' => $this->sharedLimits, 'extensions' => []];
             foreach ($this->servers as $extension => $servers) {
                 $spec['extensions'][$extension] = array_map(static fn (Http\Server|Grpc\Server $server): array => $server->spec(), $servers);
             }

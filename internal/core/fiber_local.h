@@ -16,7 +16,7 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_local_register, 0, 0, 2)
 	ZEND_ARG_INFO(0, property)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_local_end, 0, 0, 1)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cairo_local_end, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_INFO(0, request)
 ZEND_END_ARG_INFO()
 
@@ -26,6 +26,14 @@ ZEND_END_ARG_INFO()
 
 PHP_FUNCTION(cairo_local_register);
 PHP_FUNCTION(cairo_local_ini);
+// The setting is each request's own from now on (cairo_local_ini()). False
+// when there is no room for one more, or a request has started.
+bool cairo_local_ini_own(zend_ini_entry *e);
+
+// Whether a setting gets the value of the request that runs next, right now:
+// for a setting's own handler, which no code of the app asked then.
+bool cairo_local_ini_moves(void);
+
 PHP_FUNCTION(cairo_local_end);
 
 // The fiber of ctx runs for request from now on (0: for none), with that

@@ -104,6 +104,17 @@ namespace Cairo {
         }
 
         /**
+         * Fiber mode: how much memory the PHP threads may have together
+         * before requests wait: bytes, or a string such as '1G' (0: they
+         * never wait). The default is three quarters of the container's
+         * memory, or of the machine's. Past it a thread that has requests
+         * under way begins the next one once one of them has ended.
+         */
+        public function maxTotalMemory(int|string $limit): static
+        {
+        }
+
+        /**
          * Time slices, in fiber mode: a request whose code has computed for
          * $seconds without waiting (0.005 by default, 0.001 at least; a
          * thread that waits for its CPU or sits in one call does not count
@@ -700,6 +711,18 @@ namespace Cairo {
          * threads(1).
          */
         public static function maxMemory(int|string $limit): void
+        {
+        }
+
+        /**
+         * How much memory the PHP threads may have together before requests
+         * wait: bytes, or a string such as '1G' (0: they never wait). The
+         * default is three quarters of the container's memory, or of the
+         * machine's. Past it a thread that has requests under way begins the
+         * next one once one of them has ended. In fiber mode only: in the
+         * others a thread has one request at a time.
+         */
+        public static function maxTotalMemory(int|string $limit): void
         {
         }
 

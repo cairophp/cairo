@@ -17,6 +17,7 @@ namespace Cairo {
         private int $maxRunning = 0;
         private int $maxRequests = 0;
         private int $maxMemory = 0;
+        private ?int $maxTotalMemory = null;
         private float $newestFirstAfter = 0.1;
         private float $maxQueueWait = 0.0;
         private float $timeSlice = 0.005;
@@ -135,6 +136,24 @@ namespace Cairo {
                 throw new \InvalidArgumentException('maxMemory must be 0 or more');
             }
             $this->maxMemory = $bytes;
+            return $this;
+        }
+
+        /**
+         * Fiber mode: how much memory the PHP threads may have together
+         * before requests wait: bytes, or a string such as '1G' (0: they
+         * never wait). The default is three quarters of the container's
+         * memory, or of the machine's. Past it a thread that has requests
+         * under way begins the next one once one of them has ended.
+         */
+        public function maxTotalMemory(int|string $limit): static
+        {
+            $this->own(__FUNCTION__);
+            $bytes = is_int($limit) ? $limit : self::bytes($limit);
+            if ($bytes < 0) {
+                throw new \InvalidArgumentException('maxTotalMemory must be 0 or more');
+            }
+            $this->maxTotalMemory = $bytes;
             return $this;
         }
 

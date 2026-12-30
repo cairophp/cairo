@@ -12,6 +12,7 @@
 
 #include "record.h"
 #include "wire.h"
+#include "request_memory.h"
 #include "own.h"
 
 #define WIRE_MAX_DEPTH 64
@@ -232,10 +233,14 @@ int cairo_wire_decode_held(const char *buf, size_t len, zval *out)
 	return ok;
 }
 
-// Puts the thread's memory_limit back in force. False when the thread has
-// more than that.
-static bool within_limit(void)
+// Puts memory_limit back in force after an event was decoded, which the
+// thread had `before` bytes without. False when that is more than the limit
+// allows: for the thread, or for one request where each has it for itself.
+static bool within_limit(size_t before)
 {
+	if (cairo_request_memory_on()) {
+		return cairo_request_memory_took_event(before);
+	}
 	if (zend_set_memory_limit((size_t)PG(memory_limit)) == SUCCESS) {
 		return true;
 	}
@@ -245,13 +250,14 @@ static bool within_limit(void)
 
 int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out)
 {
+	size_t before = zend_memory_usage(false);
 	zend_set_memory_limit((size_t)-1);
 	int ok = decode_all((wire_reader){(const unsigned char *)buf, (const unsigned char *)buf + len, tail, tn}, out);
-	if (within_limit()) {
+	if (within_limit(before)) {
 		return ok;
 	}
 	drop(out);
-	within_limit();
+	within_limit(zend_memory_usage(false));
 	return CAIRO_WIRE_NO_ROOM;
 }
 

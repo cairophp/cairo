@@ -337,6 +337,9 @@ func Start(opts Options) (_ *Engine, failed error) {
 		e.slots = newGate(e.spec.MaxInFlight*nw, e.policy)
 	}
 	e.isolated = e.spec.Isolated
+	if !e.isolated {
+		limitTotalMemory(e.spec)
+	}
 	isolatedSlots, running := 0, 0
 	if e.isolated {
 		isolatedSlots = nw

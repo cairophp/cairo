@@ -34,8 +34,8 @@ $http->get('/take', function (Request $req, Context $ctx) use ($jobs): Response 
     return Response::text((string) $ctx->withTimeout(3)->run(static fn (): mixed => $jobs->recv()));
 });
 $http->get('/fatal', function (): Response {
-    ini_set('memory_limit', '8M');
-    return Response::text((string) strlen(str_repeat('x', 50 << 20)));
+    eval('function strlen() {}');   // PHP ends the thread
+    return Response::text('');
 });
 
 return $app;

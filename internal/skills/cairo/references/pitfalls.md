@@ -28,7 +28,9 @@
 | `Cannot redeclare function Native\...` | Native stubs were `require`d | Only point tools at stubs, never include them; same for `cairophp/stubs` |
 | `offload()` fails with a closure | Jobs are serialized to another thread | `OffloadTask` object, function name or `[Class::class, 'static']`, loaded by `server.php` |
 | Streams/WebSockets cut after N seconds | `Middleware::timeout()` applies | `->noTimeout()` on the route |
-| Thread dies, in-flight requests get 500 | Fatal error (memory) ends the thread | Raise `memory_limit`, cap with `maxInFlight()`, recycle with `maxMemory()` |
+| One request gets 500, log says `Allowed memory size of ... exhausted` | It passed `memory_limit`, which each request has for itself in fiber mode; its `catch` and `finally` did not run, destructors did | Use less (stream, chunk, generators), or `ini_set('memory_limit', ...)` in that handler |
+| Thread dies, in-flight requests get 500 | A fatal error ends the thread: a function declared twice, one allocation past the hard limit (twice `memory_limit`); in isolated and classic mode also `memory_limit` | Fix the code; read a large file in pieces |
+| `requests wait for memory` in the log | The PHP threads have `max_total_memory` (default 3/4 of the container's memory) | More memory, fewer threads, or requests that hold less |
 | `two servers listen on :8080` at start | `new Http\Server(':8080')` twice | One object per address, kept in a variable |
 | Published port answers nothing in Docker | Listening on `127.0.0.1` | `new Http\Server(':8080')` |
 | Extension missing (`redis`, `imagick`) in the image | Static binary cannot load extensions | Compile it in (`cairo-build --extensions`), or the native image `-trixie` or glibc binary |

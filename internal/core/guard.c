@@ -6,6 +6,7 @@
 #include "extension.h"
 #include "fiber_data.h"
 #include "guard.h"
+#include "request_memory.h"
 #include "own.h"
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_guard, 0, 0, 1)
@@ -22,10 +23,24 @@ static bool ends_here(void)
 	return !CG(unclean_shutdown) && !cairo_command_line() && !cairo_program_runs();
 }
 
+// The code that ran here passed memory_limit and was unwound: its error comes
+// in the place of the unwind.
+static void throw_past_memory(cairo_fiber_state *st, zval *return_value)
+{
+	zend_clear_exception();
+	val_drop(return_value);
+	ZVAL_NULL(return_value);
+	zval thrown;   // PHP takes the error with its count
+	ZVAL_UNDEF(&thrown);
+	val_move(&thrown, &st->past_memory);
+	zend_throw_exception_object(&thrown);
+}
+
 // cairo_guard(callable $fn, bool $must_return = false): mixed calls $fn. An
 // unwind that was started at the deadline ends here and becomes
 // Context\DeadlineExceeded, and one of exit() ends the code that called it
-// and nothing else: $fn has returned null. Where that would pass for an
+// and nothing else: $fn has returned null. One of a request that passed
+// memory_limit becomes the \Error of that (request_memory.c). Where that would pass for an
 // answer ($must_return: a gRPC method, a handler that Go called) it is an
 // Error.
 PHP_FUNCTION(cairo_guard)
@@ -43,17 +58,23 @@ PHP_FUNCTION(cairo_guard)
 	if (st != NULL) {
 		st->guards++;
 		st->exited = false;
+		cairo_request_memory_guarded(true);
 	}
 	fci.retval = return_value;
 	zend_call_function(&fci, &fcc);
 	if (st == NULL || --st->guards != 0) {
 		return;
 	}
+	cairo_request_memory_guarded(false);
 	bool late = st->unwound;
 	// The guarded handler is over; the runtime may run the next request in
 	// this same fiber, which starts unstopped.
 	st->stopped = 0;
 	st->unwound = false;
+	if (UNEXPECTED(!Z_ISUNDEF(st->past_memory))) {
+		throw_past_memory(st, return_value);
+		return;
+	}
 	if (EG(exception) == NULL || !zend_is_unwind_exit(EG(exception)) || (!late && !ends_here())) {
 		return;
 	}

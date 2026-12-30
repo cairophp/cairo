@@ -88,7 +88,7 @@ displayed.
 
 ```ini
 ; php.ini for production
-memory_limit = 256M              ; per PHP thread, not per request
+memory_limit = 256M              ; for each request, as under PHP-FPM
 post_max_size = 25M
 upload_max_filesize = 20M
 display_errors = Off
@@ -132,9 +132,12 @@ undefined function".
   p99.
 - `Config::offloadThreads(n)`: CPU jobs, as many as the request threads by default. Named, they boot the
   app at the start; unnamed, each boots it at its first job.
-- Worst-case memory ≈ threads × `memory_limit`. A fatal error (out of
-  memory) ends the whole thread: its in-flight requests get 500, the thread
-  is replaced.
+- Memory: in fiber mode each request has `memory_limit` for itself, and one
+  that passes it gets a 500 alone. Give the container a memory limit:
+  requests wait once the PHP threads have 3/4 of it together
+  (`limits.max_total_memory`, `Config::maxTotalMemory('1G')`; 0: never). In
+  isolated and classic mode worst case ≈ threads × `memory_limit`, and
+  passing it ends the thread, which is replaced.
 - `Config::maxInFlight(requests: 500)`: cap requests per thread; extra
   requests wait in Go.
 - `Config::maxRunning(threads: 4)` (isolated mode, off by default): with many
@@ -285,7 +288,7 @@ process ends when it fails.
 - [ ] `Middleware::timeout()` on every server; `->noTimeout()` only on streams/sockets.
 - [ ] `timeouts()` and `maxBodies()` fit the app; `php.ini` body limits fit the forms.
 - [ ] `metrics()`/`health()` on a private address; gRPC `reflection()` off on public ports.
-- [ ] Threads sized for the mode; `memory_limit` × threads fits the machine.
+- [ ] Threads sized for the mode; the container has a memory limit (fiber mode), or `memory_limit` × threads fits the machine (isolated, classic).
 - [ ] `maxRequests()`/`maxMemory()` if anything leaks.
 - [ ] `detectBlocking()`, `detectLeaks()`, `heavyRoutes()` used in staging, off in production; `cairo run --race` in CI only.
 - [ ] Secrets from the environment; `display_errors` off.

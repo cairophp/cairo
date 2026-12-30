@@ -26,6 +26,7 @@
 #include "sockets.h"
 #include "wire.h"
 #include "_cgo_export.h"
+#include "request_memory.h"
 #include "own.h"
 
 static _Alignas(64) cairo_mailbox boxes[CAIRO_MAX_THREADS];
@@ -265,7 +266,7 @@ bool cairo_request_is_php(void)
 // The thread's next event, or NULL.
 static cairo_msg *take(cairo_mailbox *box)
 {
-	if (holding) {
+	if (holding || cairo_request_memory_full()) {
 		return take_held(box);
 	}
 	cairo_msg *m = box->next;
@@ -309,12 +310,19 @@ static int64_t look(cairo_mailbox *box, int64_t wait)
 	return spent;
 }
 
+#define MEMORY_LOOK (20 * 1000 * 1000LL)   // ns between two looks for memory
+
 // nap is the thread asleep until an event is queued for it or a socket that
 // one of its fibers waits on is ready, for wait nanoseconds at most (below
 // 0: as long as it takes). Returns the event, or NULL: then the time is up
 // or cairo_sockets_take() has the socket.
 static cairo_msg *nap(cairo_mailbox *box, int64_t wait)
 {
+	// Calls that wait for memory (cairo_request_memory_full()) are not in the
+	// inbox any more, and what another thread gives back wakes nobody.
+	if (!holding && box->next != NULL && (wait < 0 || wait > MEMORY_LOOK)) {
+		wait = MEMORY_LOOK;
+	}
 	__atomic_store_n(&box->since, 0, __ATOMIC_RELAXED);   // asleep in the eyes of dispatch
 	int64_t until = wait > 0 ? mono_ns() + wait : 0;
 	// With a socket to wait on the thread sleeps in its epoll, where a sender

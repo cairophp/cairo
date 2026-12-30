@@ -61,6 +61,7 @@ limits:
   newest_first_after: 100ms
   max_requests: 10000          # recycle a thread after it served this many
   max_memory: 256M             # recycle a thread past this
+  max_total_memory: 1G         # fiber mode: requests wait once the PHP threads have this much together; default: 3/4 of the container's memory; 0: never
   time_slice: 5ms              # 0: a request computes until it waits
   grace: 30s                   # for the requests in flight at a stop
   drain: 5s                    # /readyz answers 503 for this long before

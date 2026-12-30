@@ -19,6 +19,7 @@ $settings = [
     'maxQueueWait' => [3.0],
     'maxRequests' => [1000],
     'maxMemory' => ['256M'],
+    'maxTotalMemory' => ['2G'],
     'timeSlice' => [0.004],
     'sharedLimits' => [100, '2M', '32M'],
     'slowRequests' => [2.0],

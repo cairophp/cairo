@@ -1,8 +1,8 @@
 <?php
 
-// Thread supervision: a PHP thread that dies (here, a fatal error from
-// memory_limit) is replaced, and the requests it held get 500 instead of
-// hanging. An offload thread that dies is replaced too, and the fiber that
+// Thread supervision: a PHP thread that dies (here, a fatal error: a file
+// that declares a function is included twice) is replaced, and the requests
+// it held get 500 instead of hanging. An offload thread that dies is replaced too, and the fiber that
 // waits for the job it ran gets an OffloadException. Config::maxRequests()
 // and Config::maxMemory() replace a thread with a fresh one before leaks
 // pile up, without failing any request, and the old one serves until the

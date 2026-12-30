@@ -21,6 +21,7 @@ typedef struct {
 	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
 	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
 	bool exited;      // exit() ended what cairo_guard() ran here last
+	zval past_memory; // the error of its request, which passed memory_limit: cairo_guard() throws it (request_memory.c)
 } cairo_fiber_state;
 
 typedef struct cairo_fiber_data {
@@ -32,6 +33,10 @@ typedef struct cairo_fiber_data {
 	cairo_fiber_state state;  // cairo.c
 	struct cairo_fiber_data *orphan;  // fibers.c: the next whose fiber was destroyed while bound
 } cairo_fiber_data;
+
+// What Cairo keeps for the fiber whose request the running code belongs to
+// (cairo_fiber_owner()), or NULL (cairo.c).
+cairo_fiber_state *cairo_owner_state(void);
 
 // The index Cairo has among PHP's reserved pointers, set at module startup.
 // Hidden, so that a read is one load and not one through the linker's

@@ -72,6 +72,8 @@
 #include "tsrm_cache.h"
 #include "under.h"
 #include "_cgo_export.h"
+#include "executed_line.h"
+#include "request_memory.h"
 #include "own.h"
 
 // unsafe: each returns C memory for its caller to free: goCairoInfo its
@@ -504,7 +506,7 @@ static cairo_fiber_state *cairo_current_fiber_state(void)
 // (cairo_fiber_owner()): a handler's guards are counted there, also while a
 // fiber that the app made runs under it. That one has switched away, so it
 // has its state.
-static cairo_fiber_state *cairo_owner_state(void)
+cairo_fiber_state *cairo_owner_state(void)
 {
 	zend_fiber_context *owner = cairo_fiber_owner();
 	if (owner == NULL || owner == EG(current_fiber_context)) {
@@ -603,6 +605,9 @@ static void cairo_stop(cairo_fiber_state *st, int64_t deadline)
 bool cairo_unwinding(void)
 {
 	cairo_fiber_state *st = cairo_owner_state();
+	if (st != NULL && !Z_ISUNDEF(st->past_memory)) {
+		return true;
+	}
 	if (st == NULL || !st->unwound) {
 		return false;
 	}
@@ -672,6 +677,9 @@ static PHP_MINIT_FUNCTION(cairo)
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
+	if (cairo_executed_line_startup() != SUCCESS || cairo_request_memory_startup() != SUCCESS) {
+		return FAILURE;
+	}
 	cairo_worlds_startup();
 	cairo_fiber_output_startup();
 	cairo_fibers_startup();

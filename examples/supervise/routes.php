@@ -66,13 +66,11 @@ function boot_id(): string
 }
 
 /** A fatal error: PHP ends the whole thread that runs it. */
-function exhaust_memory(): never
+function fatal_error(): never
 {
-    ini_set('memory_limit', '16M');
-    $hog = [];
-    while (true) {
-        $hog[] = str_repeat('x', 1 << 20);
-    }
+    require __DIR__ . '/twice.php';
+    require __DIR__ . '/twice.php';   // it declares a function, and PHP does not take that twice
+    exit;
 }
 
 $http->get('/boot', fn (): Response => Response::text(Boot::id()));
@@ -110,7 +108,7 @@ $http->get('/slow-async', function (): Response {
 });
 
 // A fatal error: PHP ends the whole thread, not only this request.
-$http->get('/crash', fn (): Response => exhaust_memory());
+$http->get('/crash', fn (): Response => fatal_error());
 
 // One allocation past PHP's hard memory limit (twice memory_limit), where
 // PHP 8.6 ends its process: here it is the same fatal error of the thread.
@@ -146,7 +144,7 @@ $http->get('/exit', function (): never {
 // The same two ends after the answer: the client has its 200, and the thread
 // still ends.
 $http->get('/crash/after', function (): Response {
-    Context::defer(static fn () => exhaust_memory());
+    Context::defer(static fn () => fatal_error());
     return Response::text(Boot::id());
 });
 $http->get('/exit/after', function (): Response {
@@ -208,7 +206,7 @@ $http->get('/offload/boot', fn (): Response => Response::text(offload('boot_id')
 // this request, on its own thread, is told.
 $http->get('/offload/crash', function (): Response {
     try {
-        return Response::text((string) offload('exhaust_memory'));
+        return Response::text((string) offload('fatal_error'));
     } catch (Cairo\OffloadException $e) {
         return Response::text($e::class . ': ' . $e->getMessage());
     }

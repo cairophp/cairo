@@ -134,7 +134,7 @@ Config::slowRequests(1.0);
 ```
 
 The others: `offloadThreads()`, `maxInFlight()`, `maxRunning()`,
-`maxQueueWait()`, `newestFirstAfter()`, `maxRequests()`, `timeSlice()`,
+`maxQueueWait()`, `newestFirstAfter()`, `maxRequests()`, `maxTotalMemory()`, `timeSlice()`,
 `sharedLimits()`, `heavyRoutes()`, `detectBlocking()`, `detectLeaks()`,
 `detectRaces()`, `tracing()`, `resetAfterRequest()`, `hooks()`,
 `nonBlocking()`, `blocking()`. A call after the servers have started, or in a request, is

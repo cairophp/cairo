@@ -23,6 +23,28 @@ change the PHP API; patch versions do not.
   server's output and the client got `null`. Global variables of your own
   and shutdown functions are still the thread's.
   `examples/plain-php` has each of them.
+- **`memory_limit` is each request's own in fiber mode.** Many requests run
+  at once on a PHP thread, and each may have `memory_limit` for itself, as
+  under PHP-FPM. One that passes it ends alone: its client gets a 500 (gRPC
+  `INTERNAL`), the log has the error with its file and line, its objects run
+  their destructors, so a pool has its connection back, and the thread goes
+  on with the others. `ini_set('memory_limit')` in a request is that
+  request's own. Before, the limit was the thread's: a heavy page ended the
+  thread with every request on it, and pages that were all within the limit
+  failed because they waited at the same time (200 requests of 14 MB at once
+  on 4 threads: 200 times a 500 before, 200 answers now). What code keeps in
+  static properties counts for the thread, which is replaced between two
+  requests once that alone has come to `memory_limit`. A single allocation
+  past PHP's hard limit (twice `memory_limit`) still ends the thread. Needs
+  PHP 8.6, or a release of PHP 8.3 to 8.5 with the hard limit.
+- **Requests wait when the server's memory is almost full** (fiber mode).
+  Once the PHP threads together have three quarters of the memory that the
+  container (or the machine) allows, a thread that has requests under way
+  takes the next one when one of them has ended, instead of filling the
+  memory until the system ends the server. `limits.max_total_memory` in
+  `cairo.yml` and `Config::maxTotalMemory()` name another limit, 0 for none,
+  and the log says when requests wait. Those 200 requests: 1,197 MB at the
+  highest with no limit, 368 MB with one of 200 MB, and all answered.
 - **`session_start()` works in fiber mode.** Many requests run at once on a
   PHP thread, and each has PHP's session of its own: `$_SESSION`, the
   cookie, `session_name()` and the other settings, with every save handler
@@ -481,6 +503,12 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **Code that calls itself without end could crash the server when it ran
+  out of memory.** PHP reads the line that runs for its error, and in the
+  middle of some opcodes that place holds what the memory had before: the
+  process could end with a segmentation fault. A folder's script with
+  endless recursion did that on its fifth request. It is that request's
+  error now.
 - **`exit()` in a handler no longer ends its PHP thread.** It ends the
   request, in every mode, with what the handler wrote until then as the
   answer. Before, the client got a 500, the thread's other requests too, and

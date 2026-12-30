@@ -2,8 +2,9 @@
 
 `cairo gen` turns `.proto` files into PHP: a class per message (typed
 properties, a named-argument constructor, `fromArray()` / `toArray()`), a class
-of constants per enum, and per service an interface to implement and a typed
-client. It needs no `protoc` and no `google/protobuf` runtime.
+of constants per enum, and per service an interface to implement, a typed
+client and the compiled `.proto` file that both use. It needs no `protoc` and
+no `google/protobuf` runtime.
 
 ```sh
 cairo gen --out gen proto/helloworld.proto     # -I DIR for imports
@@ -22,7 +23,38 @@ final class Greeter implements Helloworld\GreeterInterface
         return new HelloReply(message: "Hello {$request->name}");
     }
 }
+
+$grpc = new Grpc\Server(':9000');
+$grpc->service(Greeter::class);
 ```
+
+### Register a service
+
+A [program](programs.md) (`cairo run`) makes the server itself, with
+`new Cairo\Grpc\Server(':9000')`, which has the same methods.
+
+The class is all that `service()` needs (from 0.21): the interface it
+implements names the service, and the generated code has the compiled `.proto`
+file. The server needs no `.proto` file at run time.
+
+| You write | When |
+|---|---|
+| `->service(Greeter::class)` | The class has no constructor arguments. Each PHP thread makes one object of it. |
+| `->service(new Orders($pool))` | You make the object yourself. |
+| `->service(OrdersInterface::class, Shop::class)` | `Shop` implements the interfaces of two services: register it once for each. |
+| `->proto('orders.proto')->service('orders.Orders', Orders::class)` | The handler has no generated interface and works with arrays. The only form up to 0.20.0. |
+
+A mistake stops the server at its start, with an error that says what to
+write: a class that does not exist or implements no generated interface, a
+constructor with arguments, or a service that is registered twice. When you
+come from 0.20.0 or older, run `cairo gen` again first: the interfaces that
+it wrote do not name their service yet. Until then the last form goes on
+working with them.
+
+A change of the `.proto` file changes what the server declares, so after
+`cairo gen` start the server again ([`--watch`](reload.md) does it for you).
+
+### How a message crosses
 
 Go reads each call with the method's descriptor and passes it to PHP as an
 array in protojson's shape; when a handler's first parameter is a generated
@@ -65,6 +97,56 @@ and its property has the field's own name (`$user_id`). `cairo gen` refuses
 an `option php_namespace` that is no PHP namespace, in the file and in the
 files it imports: the namespace is written into the classes and is their
 directory under `--out`.
+
+From 0.21:
+
+- An enum with `allow_alias` takes every name of a number, and `name()`
+  gives the first.
+- A `double` or `float` that is `NAN` or `INF` crosses both ways, in arrays
+  and in the generated classes.
+- A field named `this` is the property `$PBthis`: PHP has no `$this` there.
+- PHP does not tell the case of a class's or a method's name. `cairo gen`
+  refuses two messages that would be one class to PHP (`URL` and `Url`), and
+  two methods of a service that would be one, with both names in the error.
+  When a message has the name of a service's client or interface
+  (`OrderClient` beside the service `Order`), the message keeps it and the
+  service's class is `PBOrderClient`.
+
+### Methods with `google.protobuf` messages
+
+The request or the reply of a method may be a `google.protobuf` type itself.
+It is then what protojson has for that type, in a handler, in a stream and in
+the client (from 0.21; the generated methods said `array` for all of them
+before):
+
+| Type | In PHP |
+|---|---|
+| `Struct`, `ListValue`, `Any`, `Empty` | an array |
+| `Timestamp`, `Duration`, `FieldMask` | a string (`"2026-12-28T10:00:00Z"`, `"90s"`, `"a,b"`) |
+| `StringValue`, `BoolValue`, `DoubleValue` and the other wrappers | the value itself (a string for the 64-bit integers, base64 for `BytesValue`) |
+| `Value` | any value |
+
+```php
+// rpc Rename (google.protobuf.StringValue) returns (google.protobuf.Timestamp);
+public function Rename(mixed $request, Context $ctx): mixed
+{
+    return gmdate('Y-m-d\TH:i:s\Z');   // $request is the string
+}
+```
+
+`null` and `[]` as a reply are the message with nothing set. In a stream of
+`Value`, `recv()` returns `null` at the end and for a null that was sent, so
+send such values in a message of your own.
+
+### Several `.proto` files
+
+Services of several `.proto` files are registered one after another on one
+server. Without generated classes, `$grpc->proto()` can be called for each
+file, and `protos` of a client is a list. Each file is read from its own
+directory, so two of them may have one name (`eu/shop.proto` and
+`us/shop.proto`; from 0.21), and the same file may come twice, also as another
+one's import. A type that two files define in two ways stops the server at its
+start, and fails the client's calls, with the type's name.
 
 Streaming methods get a `Cairo\Grpc\ServerStream`. Server streaming handlers
 take `(request, stream, ctx)` and `send()` their replies; client-streaming
@@ -127,7 +209,8 @@ tools such as grpcurl and Postman ask a server what it serves, is yours to
 turn on:
 
 ```php
-$app->grpc(':9000')->proto(__DIR__ . '/proto/app.proto')->reflection();
+$grpc = new Grpc\Server(':9000');
+$grpc->proto(__DIR__ . '/proto/app.proto')->reflection();
 ```
 
 `grpcurl -plaintext localhost:9000 list` works then. Reflection describes
@@ -144,8 +227,8 @@ Two limits hold for every server:
   with the next one until one ends, which its gRPC library does by itself.
 
 To serve gRPC over TLS, give the server a certificate:
-`$app->grpc(':9000')->tls($certFile, $keyFile)`. The two PEM files are read
-again when they change; see [HTTPS and HTTP/2](https.md).
+`$grpc->tls($certFile, $keyFile)`. The two PEM files are read again when they
+change; see [HTTPS and HTTP/2](https.md).
 
 Calling gRPC services: the generated client carries its `.proto` descriptors,
 and `Cairo\Grpc\Client` takes arrays with `.proto` files. Calls run through
@@ -160,6 +243,22 @@ $client = new Cairo\Grpc\Client('greeter:9000', ['protos' => [__DIR__ . '/proto/
 $reply = $client->call('/helloworld.Greeter/SayHello', ['name' => 'Cairo']);       // a protojson array
 $full = $client->invoke('/helloworld.Greeter/SayHello', ['name' => 'Cairo']);      // ->message, ->headers, ->trailers
 ```
+
+The files that a client names are read as PHP code reads a file (from
+0.21): a relative name from the directory that the code is in when it
+makes the client, and the files of `protos`, `cert` and `key` from inside
+`open_basedir` alone (a `cafile` is not held to it, and what a `.proto` file
+imports is read from that file's directory). For a file outside it each call
+of the client throws, with INTERNAL for a `.proto` file and UNAVAILABLE for a
+certificate or a key.
+
+A client's connection is kept for the life of the server, and it connects
+again whenever the other side ended the connection. The files of `cafile`,
+`cert` and `key` are read for each of those handshakes (from 0.21), so a
+certificate that was renewed needs no restart. A server keeps at most 1,024
+such connections, one for each target and its TLS options: at that number a
+new target takes the place of the connections that have had no call for half
+an hour, and its calls throw with UNAVAILABLE when there is none.
 
 A status other than OK throws `Cairo\Grpc\ClientException` with the status
 code, and so does a call that could not be made. It is a

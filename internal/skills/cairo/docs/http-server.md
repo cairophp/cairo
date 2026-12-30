@@ -2,10 +2,11 @@
 
 Go's HTTP server serves every connection, so its limits are what stand
 between a client and the PHP threads. They are set on the server you
-declare:
+declare, or on the `new Cairo\Http\Server(':8080')` of a
+[program](programs.md), which has the same methods:
 
 ```php
-$http = $app->http(':8080');
+$http = new Http\Server(':8080');
 $http->timeouts(read: 30, write: 30, header: 10, idle: 120);
 ```
 
@@ -90,7 +91,7 @@ so within the limits your `php.ini` sets, as PHP-FPM does:
 |-------------------|---------------|----------------|
 | `post_max_size` | 8M | A request's body. More gets 413, before any of it is read when `Content-Length` says so. 0 is no limit |
 | `upload_max_filesize` | 2M | One uploaded file. A larger one arrives with `UPLOAD_ERR_INI_SIZE` and no content |
-| `max_file_uploads` | 20 | Files in one request; those past it are left out |
+| `max_file_uploads` | 20 | Files in one request; those past it are left out. A field that no file was chosen for is not counted |
 | `file_uploads` | On | Off leaves every file out |
 | `max_input_vars` | 1000 | Fields of a form; those past it are left out |
 | `max_multipart_body_parts` | -1 | Parts of a multipart body (-1 is `max_input_vars` + `max_file_uploads`); more gets 400 |
@@ -99,7 +100,9 @@ so within the limits your `php.ini` sets, as PHP-FPM does:
 The settings are read once, when the server starts. To accept larger
 uploads, raise `post_max_size` and `upload_max_filesize`, as for any PHP
 server. [`Middleware::maxBody()`](middleware.md) lowers the limit of a body
-for one server.
+for one server. A form's own `MAX_FILE_SIZE` field works as in PHP: a file
+after it that is larger arrives with `UPLOAD_ERR_FORM_SIZE`. It is the
+client's, so check a file's size yourself.
 
 Three more limits are Cairo's own:
 
@@ -117,11 +120,15 @@ $http->maxBodies(512 << 20);   // bytes of request bodies in memory at once
 - **Time for a body.** Once its head has arrived, a request has 60 seconds
   to send its body (or the `read` timeout, when that is set and shorter). A
   route with [`streamBody()`](streaming.md) has no such limit.
-- **Uploaded files.** Uploads are written to a directory of the server's
-  own inside `upload_tmp_dir`, which only the server's user can read, and
-  removed when their request is answered. `is_uploaded_file()` and
-  `move_uploaded_file()` accept a file only during the request that
-  uploaded it.
+- **Uploaded files.** Uploads are written to a directory of the server's own
+  inside `upload_tmp_dir`, which only the server's user can read, and removed
+  when their request is answered. `is_uploaded_file()` and
+  `move_uploaded_file()` accept a file only during the request that uploaded
+  it. Under an `open_basedir`, `move_uploaded_file()` and `$file->moveTo()`
+  check the place the file goes to and not the upload, as PHP's own function
+  does, so the setting need not list `upload_tmp_dir` (from 0.21).
+  `$file->contents()` reads the upload under the setting: move it first, or
+  keep the uploads in a folder that the setting lists.
 
 Field names follow PHP's rules: `a[b][]` builds arrays in `$_POST`,
 `$_FILES`, `$req->form()` and the PSR-7 request exactly as `parse_str()`
@@ -144,7 +151,7 @@ nginx and Apache do the same before PHP-FPM. Two more never reach PHP:
   in HTTP/1's `Host` or HTTP/2's `:authority`: `HTTP_HOST` and
   `SERVER_NAME` have it (isolated and classic mode, and the Symfony,
   Laravel and PSR-7 requests). `$req->header('Host')` is `null`, and up to
-  0.19 `Cairo\Http\Request` has no method that gives the host.
+  0.20 `Cairo\Http\Request` has no method that gives the host.
 
 A client or a proxy of your own that sends a header with `_` in its name has
 to send it with `-`.

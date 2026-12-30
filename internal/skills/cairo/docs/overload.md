@@ -11,17 +11,53 @@ page are for. They need Cairo 0.16 or newer.
 |---|---|---|
 | [Isolated](isolated-mode.md) and [classic](classic.md) | a free PHP thread | one queue for all threads |
 | Fiber mode with `maxInFlight()` | a place among the requests in flight ([supervision](supervision.md)) | in Go |
-| Fiber mode with no cap | nothing: its thread takes it as it comes | the thread's inbox, behind the PHP that runs |
+| Fiber mode with no cap | nothing: its thread takes it as it comes, until [memory is almost full](#when-memory-is-almost-full) | the thread's inbox, behind the PHP that runs |
 
 A request that waits costs no PHP memory. In fiber mode with no cap a thread
 holds every request it was given, so cap an app whose requests compute or
 hold memory with `maxInFlight()`: the settings below apply to the first two
 rows.
 
+## When memory is almost full
+
+In fiber mode each request can have `memory_limit`
+([Memory](supervision.md#memory)), and a thread runs many of them. A hundred
+heavy pages at once can so want more memory than there is, and then the
+system ends the whole server. From Cairo 0.21 on the requests wait before it
+comes to that: once the PHP threads together have three quarters of the
+container's memory (the machine's, where there is no container), a thread
+that has requests under way takes the next one when one of them has ended.
+
+```yaml
+# cairo.yml
+limits:
+  max_total_memory: 1G   # 0: requests never wait for memory
+```
+
+A program sets it with `Config::maxTotalMemory('1G')`.
+
+- A thread with no request always takes one, so the server never stands
+  still.
+- Nobody waits when the memory is something else's, such as a booted app or
+  a cache in static properties: the requests have to have a quarter of the
+  limit themselves.
+- A request that waits is as any other: its
+  [timeout](middleware.md) runs, and one whose client left is never run.
+- The log says `requests wait for memory` at most once a minute. When you see
+  it often, the server needs more memory, fewer PHP threads, or pages that
+  use less.
+- The limit counts the memory of the PHP threads. Go, opcache and PHP's code
+  come on top, which is what the last quarter is for.
+
+Measured with 200 requests at once that each hold 14 MB, 4 PHP threads on 4
+CPUs: with no limit the process had 1,197 MB at its highest, with
+`max_total_memory: 500M` 671 MB, and with `200M` 368 MB. All 200 were
+answered each time, after 1.4, 1.8 and 2.7 s.
+
 ## The newest first, once the oldest is old
 
 ```php
-$app->newestFirstAfter(0.1);   // the default; 0 keeps the order of arrival
+Config::newestFirstAfter(0.1);   // the default; 0 keeps the order of arrival
 ```
 
 Requests are served in the order they came. That is fair, and under overload
@@ -34,6 +70,14 @@ So once the request that has waited longest has waited 0.1 s, the newest one
 goes first, until the oldest is younger than that again. The clients that
 just came get their answer in milliseconds, and the ones that already waited
 too long, wait on: they were not going to be answered in time either way.
+
+Not every client gives up, though. A service that calls yours, or a load
+test, often waits for its answer however long it takes. So every fourth turn
+stays the oldest request's, and such a client gets its answer too. Where
+clients do give up while they wait, that turn would go to the one that is
+about to, so each request that leaves the queue takes one turn from the
+oldest: while many leave, the newest has nearly every turn.
+
 A server that is not overloaded never has a request that waits 0.1 s, so
 nothing changes there.
 
@@ -51,7 +95,7 @@ that give up after 5 s:
 ## A longest wait, and a 503
 
 ```php
-$app->maxQueueWait(2.0);   // seconds; 0, the default, is no limit
+Config::maxQueueWait(2.0);   // seconds; 0, the default, is no limit
 ```
 
 A request that has waited this long is not run. Its client gets a `503` with
@@ -67,11 +111,11 @@ out after five.
 ### Which value, and why set one
 
 Newest first keeps the answers of the many quick. The few requests that
-lose their place wait on, and a client that never gives up waits for as
-long as the overload lasts: that is a long tail in a latency graph (a p99
-of many seconds), beside a median that is as good as on a quiet server.
-`maxQueueWait()` is what ends that tail. Set it on every server that can be
-overloaded:
+lose their place wait for one of the oldest's turns, or, where many clients
+give up, for as long as the overload lasts: that is a long tail in a
+latency graph (a p99 of seconds), beside a median that is as good as on a
+quiet server. `maxQueueWait()` is what ends that tail. Set it on every
+server that can be overloaded:
 
 - **1 to 3 s** for pages and APIs. Nobody is helped by an answer that
   comes later, and a `503` in time can be retried or sent elsewhere.
@@ -89,9 +133,9 @@ of CPU and a wait of 0.2 s:
 
 | | Good answers a second | Median | 99th percentile |
 |---|---|---|---|
-| Newest first after 0.1 s (the default) | 78.9 | 0.22 s | 31.0 s |
-| Order of arrival (`newestFirstAfter(0)`) | 78.9 | 1.29 s | 1.42 s |
-| The default with `maxQueueWait(2.0)` | 77.0, and 41 refused a second | 0.22 s | 0.51 s |
+| Newest first after 0.1 s (the default) | 78 | 0.22 s | 4.6 s |
+| Order of arrival (`newestFirstAfter(0)`) | 78 | 1.30 s | 1.38 s |
+| The default with `maxQueueWait(2.0)` | 77, and 40 refused a second | 0.22 s | 1.57 s |
 
 The server answers as many either way. With such clients the order of
 arrival looks fine, because a client that waits sends nothing new and the

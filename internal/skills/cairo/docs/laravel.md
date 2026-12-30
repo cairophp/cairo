@@ -26,7 +26,7 @@ Octane starts the server with the `cairo` binary it finds on your `PATH`
 ## 2. Serve it
 
 ```sh
-cairo php artisan octane:start --server=cairo
+cairo run artisan octane:start --server=cairo
 ```
 
 ```
@@ -50,7 +50,7 @@ What runs:
   before its thread is replaced by a fresh one.
 
 `php artisan` commands run the same way with the binary:
-`cairo php artisan migrate`, `cairo php artisan tinker`.
+`cairo run artisan migrate`, `cairo run artisan tinker`.
 
 ## 3. Two calls at once
 
@@ -80,7 +80,7 @@ Route::get('/dashboard', function () {
 ```
 
 ```sh
-cairo php artisan octane:start --server=cairo --workers=4
+cairo run artisan octane:start --server=cairo --workers=4
 curl 127.0.0.1:8000/dashboard        # "took_ms": about 300, not 600
 ```
 
@@ -88,7 +88,13 @@ On RoadRunner `concurrently()` runs the closures one after
 another; on Swoole each is serialized and sent to a task worker. On Cairo
 they run inside the request, as fibers of it, with the request's own app
 and container, so a closure may use anything the request can.
-`Cairo\async()` and `await()` work inside a request as well.
+`Cairo\go()`, `Cairo\async()` and `await()` work inside a request as well.
+
+Each task has a database connection of its own, and its transactions to
+itself: it is not inside a transaction that the request has open.
+(cairophp/laravel up to 0.5.1 counted the transactions of `go()` and
+`async()` tasks together, and rows written by several tasks at once could be
+lost: update the package if your tasks write in transactions.)
 
 ## 4. Fiber mode
 
@@ -102,7 +108,7 @@ two requests. Octane's `octane:start` has no option for it, so the driver's
 own command starts the server:
 
 ```sh
-cairo php artisan octane:cairo --mode=fibers --workers=4 --concurrency=16
+cairo run artisan octane:cairo --mode=fibers --workers=4 --concurrency=16
 ```
 
 With one thread (`--workers=1`), 16 requests to `/slow` at once take half
@@ -129,10 +135,10 @@ What differs from isolated mode:
   without that memory: guard such a file with `require_once` or
   `function_exists()`.
 - Output a request `echo`es instead of returning a response goes to the
-  server's output, not to its client.
-- `$_SERVER`, `$_GET` and the other superglobals are not a request's own:
-  read the request through `request()` ([the modes side by
-  side](choose-a-mode.md#the-modes-side-by-side)).
+  server's output, not to its client. `dd()` shows its page in the browser
+  (from 0.21).
+- `$_SERVER`, `$_GET` and the other superglobals are the request's own (from
+  0.21). With 0.20.0 and older, read the request through `request()`.
 - Laravel's `file` session driver cleans old sessions inside a request now
   and then (`lottery` in `config/session.php`, 2 requests in 100): it walks
   the whole sessions folder. With a very large folder that is one long
@@ -155,8 +161,8 @@ An app that uses nothing of Octane's own API can leave Octane out.
 
 ```sh
 composer require cairophp/laravel
-cairo php artisan cairo:install     # writes server.php and config/cairo.php
-cairo php artisan cairo:serve
+cairo run artisan cairo:install     # writes server.php and config/cairo.php
+cairo run artisan cairo:serve
 ```
 
 ```
@@ -165,7 +171,7 @@ cairo php artisan cairo:serve
 
 `cairo:serve` takes `--threads`, `--in-flight` (the requests a thread runs
 at once), `--timeout`, `--watch` and more; `cairo:reload`, `cairo:stop` and
-`cairo:status` go with it. A container can run `cairo serve server.php`
+`cairo:status` go with it. A container can run `cairo run server.php`
 itself, with no artisan in between. Packages that follow requests by
 Octane's events (Laravel Telescope, for one) keep working: the runtime fires
 them. Its [README](https://github.com/cairophp/laravel) has the settings,
@@ -178,8 +184,8 @@ of every query, in each of the ways above:
 ## 6. Reload, queues and the scheduler
 
 ```sh
-cairo php artisan octane:start --server=cairo --watch     # development: reload on change
-cairo php artisan octane:reload --server=cairo            # after a deploy
+cairo run artisan octane:start --server=cairo --watch     # development: reload on change
+cairo run artisan octane:reload --server=cairo            # after a deploy
 ```
 
 Cairo watches the files itself (no Node, no chokidar), and replaces each
@@ -190,8 +196,8 @@ changes `.env`, restart it.
 Queue workers and the scheduler are commands:
 
 ```sh
-cairo php artisan queue:work
-cairo php artisan schedule:work
+cairo run artisan queue:work
+cairo run artisan schedule:work
 ```
 
 They stop cleanly on `SIGTERM`, finishing the job in hand. In Docker, the

@@ -1,29 +1,56 @@
 # Reloading the code
 
-A PHP thread of Cairo runs `server.php` once and keeps what it has loaded:
-that is what makes a request fast, and it is why a file you change is not
-what the next request runs. New code needs new threads. Cairo gives a running
-server new threads in two ways:
+A running server keeps the code it has loaded: that is what makes a request
+fast, and it is why a file you change is not what the next request runs. You
+tell Cairo to take the new code in one of two ways:
 
 ```sh
-cairo serve server.php --watch    # development: whenever a file changes
+cairo run --watch server.php      # development: whenever a file changes
 kill -USR1 <pid>                  # a deploy: once, when you say so
 ```
 
-## What a reload does
+What happens then depends on what runs:
 
-- Cairo starts one new PHP thread, which runs `server.php` with the code
-  that is on disk now. **When that fails, nothing changes**: a syntax error,
-  or an exception while the app boots, is in the log, and the server runs on
-  with the code it has.
+| What runs | New code |
+|---|---|
+| A [program](programs.md): `cairo run server.php` | The program [starts anew in place](#a-program-starts-anew) |
+| A folder: `cairo run public/` | New threads take over, [one after another](#a-folder-gets-new-threads) |
+| A `server.php` that returns a `Cairo\App` | As a folder, while it declares the same servers |
 
-  ```
-  level=ERROR msg="PHP Parse error:  syntax error, unexpected token \"}\" in /app/src/Home.php on line 12" source=php
-  level=ERROR msg="php code not reloaded" because=/app/src/Home.php err="cairo: the new code did not start (see the PHP errors above); the server keeps running the code it has"
-  ```
+## A program starts anew
 
+A program runs once, from its first line, so new code of it needs a new
+start:
+
+1. It stops as on SIGTERM: the requests in flight get their answers, with the
+   code they began with ([Stopping the
+   server](supervision.md#stopping-the-server)).
+2. It starts again under the same process id, with the same options.
+
+Between the two nothing listens, so new connections are refused for as long
+as the requests in flight and your app's start take.
+
+```
+level=INFO msg="restarting in place" because=/app/src/Home.php why="a program runs once, and goes on with the code it began with"
+```
+
+**When the new code does not start**, `--watch` prints PHP's error, waits for
+the next change and tries again. After the signal the process ends with
+status 255, and whoever runs it (Docker, systemd) starts it again. Check a
+deploy before you send the signal, with `cairo run -l server.php` for the
+syntax and with your tests for the rest.
+
+**A deploy with no refused connection** needs a second server: behind a load
+balancer or in Kubernetes, start the new one, wait until it is
+[ready](observability.md), then stop the old one.
+
+## A folder gets new threads
+
+- Cairo starts one new PHP thread with the code that is on disk now. **When
+  that fails, nothing changes**: the error is in the log, and the server runs
+  on with the code it has.
 - Then each request thread is replaced, as a thread is
-  [recycled](supervision.md): its replacement boots, takes over the new
+  [recycled](supervision.md): its replacement starts, takes over the new
   requests, and the old thread finishes the requests it holds, with the code
   they began with. **No request is refused, and none fails.** A quarter of
   the threads is replaced at a time, so a reload does not double PHP's
@@ -32,7 +59,7 @@ kill -USR1 <pid>                  # a deploy: once, when you say so
   anew. Jobs that come meanwhile wait for them.
 
 ```
-level=INFO msg="php code reloaded" because=/app/src/Home.php took=6ms
+level=INFO msg="php code reloaded" because=/app/public/index.php took=8ms
 ```
 
 A request that is in flight for long (a stream, a WebSocket) keeps its old
@@ -44,14 +71,14 @@ thread, and its old code, until it ends.
 
 ```sh
 # development: whenever a file changes
-cairo serve server.php --watch
+cairo run --watch public/
 
 # a deploy: once, when you say so
 kill -USR1 "$(pidof cairo)"
 ```
 
 1. Two request threads serve with the code they loaded when they started.
-2. A file changes, or the process gets `SIGUSR1`. Cairo starts one new thread as a trial, which runs `server.php` with the code on disk now.
+2. A file changes, or the process gets `SIGUSR1`. Cairo starts one new thread as a trial, with the code on disk now.
 3. A parse error or an exception at boot would end here: nothing is replaced, and the server runs on with the code it has.
 4. It booted, so it takes thread 1's place and the new requests. The old thread finishes the request it holds, with the code it began with.
 5. Then the next thread. A quarter of the threads is replaced at a time, so a reload never doubles PHP's memory.
@@ -60,16 +87,16 @@ kill -USR1 "$(pidof cairo)"
 ## `--watch`
 
 ```sh
-cairo serve server.php --watch
-cairo serve server.php --watch-path src --watch-path config --watch-path .env
+cairo run --watch server.php
+cairo run --watch-path src --watch-path config --watch-path .env server.php
 ```
 
-`--watch` looks at the directory of the server file and everything under it,
-or at the directory above it when that one has the `composer.json` and the
-server file's does not: a front controller such as Symfony's `public/index.php`
-is served from a directory below the app's code.
-`--watch-path` names the directories and files to look at instead, and can be
-repeated; the server file itself is always watched.
+`--watch` looks at the directory of the file and everything under it, or at
+the directory above it when that one has the `composer.json` and the file's
+does not: a front controller such as Symfony's `public/index.php` is served
+from a directory below the app's code. `--watch-path` names the directories
+and files to look at instead, and can be repeated; the file itself is always
+watched.
 
 Under a directory, Cairo watches the files a PHP app is made of: `*.php`,
 `*.twig`, `*.yaml`, `*.yml`, `.env`, `.env.*` and `composer.lock`. It leaves
@@ -80,7 +107,7 @@ directory whose name begins with a dot. A file that you name with
 name, even one of those.
 
 Cairo finds changes by looking: it reads the times and sizes of the files
-every 250 ms, and reloads once they have stood still for 100 ms, so a
+every 250 ms, and takes the new code once they have stood still for 100 ms, so a
 checkout or an editor that writes several files is one reload. It does not
 use the kernel's file events. Those do not arrive for a directory that is
 shared with a container or mounted over a network, which is where a
@@ -100,64 +127,52 @@ production should get its code when you decide, with the signal.
 kill -USR1 "$(pidof cairo)"
 ```
 
-SIGUSR1 reloads once. A deploy puts the new code in place and sends it. A
-deploy that points a link at a new release directory works too, when the
-server was started through the link (`cairo serve /app/current/server.php`):
-the new threads follow the link again.
+SIGUSR1 takes the new code once, and so does `cairo admin reload` (or `cairo
+reload` of the [CLI](cairo-cli.md)). A deploy puts the new code in place and
+sends it. A deploy that points a link at a new release directory works too,
+when the server was started through the link (`cairo run
+/app/current/server.php`): the new start, or the new threads, follow the link
+again.
 
 With the [Laravel Octane driver](https://github.com/cairophp/octane),
 `php artisan octane:reload --server=cairo` sends this signal, and
 `octane:start --server=cairo --watch` starts Cairo with `--watch` on the
 directories of `config('octane.watch')`.
 
-## What needs a new process
+## What a thread cannot take
 
 Some things are made once, when the process starts, and a new thread cannot
-change them:
+change them: the options of `cairo run`, `php.ini`, a file that
+`opcache.preload` loaded, and the environment. A library that reads a `.env`
+file (vlucas/phpdotenv, as Laravel uses it) puts the values in the process's
+environment and leaves alone what is set there already.
 
-- **What `server.php` declares**: the servers and their addresses, the
-  routes, the middleware and the settings of the app. Go built the servers
-  from that.
-- **The environment.** A library that reads a `.env` file (vlucas/phpdotenv,
-  as Laravel uses it) puts the values in the process's environment and
-  leaves alone what is set there already. A thread that starts later would
-  keep the old values.
-- **`php.ini`**, and files loaded with `opcache.preload`.
+A program that starts anew reads all of them again, but for the options and
+the environment it was started with. A folder does not: with `--watch` a
+changed `.env` starts the process anew, and after a deploy that changes one
+of these, restart the server.
 
-With `--watch`, Cairo sees the first two and starts the process anew in
-place: it stops as on SIGTERM, with the requests in flight finished, and
-starts again under the same process id. Until the new process listens,
-which takes as long as your app takes to start, connections are refused.
-
-```
-level=INFO msg="restarting in place" because=/app/server.php why="server.php declares other servers, routes or settings"
-```
-
-The signal never restarts. A reload that finds another declaration is
-refused, and the server runs on with the code it has:
+A `server.php` that returns a `Cairo\App` has one thing more: what it
+declares (servers, routes, middleware, settings) is made once too. With
+`--watch` another declaration starts the process anew. The signal refuses it,
+and the server runs on with the code it has:
 
 ```
 level=ERROR msg="php code not reloaded" because=signal err="cairo: server.php declares other servers, routes or settings than the running server has: restart it"
 ```
 
-After a deploy that changes one of these, restart the server instead of
-reloading it. Do not leave it at a refused reload for long. A thread that is
-[recycled](supervision.md) later reads the new code as well and cannot start
-either: the old thread then stays in its place, serves on with the code it
-has, and Cairo tries again after 1 s, 2 s, 4 s and so on, a minute at most,
-with an error in the log each time:
-
-```
-level=ERROR msg="php thread not replaced" thread=0 reason=max_requests err="cairo: server.php declares other servers, routes or settings than the running server has: restart it" again_in=1s
-```
-
-A thread that dies has no old thread to fall back on: it can only start with
-the code on disk, and after five tries the server stops.
+Do not leave it at a refused reload for long: a thread that is
+[recycled](supervision.md) later cannot start with the new code either. The
+old thread then serves on, and Cairo tries again after 1 s, 2 s, 4 s and so
+on, a minute at most, with an error in the log each time.
 
 ## opcache
 
 You do not have to reset opcache, and should not: `opcache_reset()` makes
-Cairo [restart in place](supervision.md#when-opcache-has-to-restart).
+Cairo [restart in place](supervision.md#when-opcache-has-to-restart). A
+program that starts anew starts with an empty opcache. The rest of this
+section is about the threads that a folder, or a `Cairo\App`, gets.
+
 Threads that start after the first reload have opcache compare each file it
 has with the file on disk, whatever `opcache.validate_timestamps` says in
 `php.ini`. Files are read once per thread, so this costs nothing per
@@ -194,13 +209,13 @@ second can keep its first version; leave that setting at its default of 2.
 
 ## Limits
 
-- A reload gives new code to new requests. It does not change what a
-  request in flight runs.
-- Under `--watch`, a restart in place closes the connections that are open,
-  streams and WebSockets included.
-- The scripts of `cairo php` are not servers: neither `--watch` nor the
-  signal applies to them.
+- New code is for new requests. It does not change what a request in flight
+  runs.
+- A start in place closes the connections that are open, streams and
+  WebSockets included.
+- A script that starts no server ends by itself: with `--watch` it runs again
+  at each change.
 - The watcher compares the time and the size of each file: a change that
   keeps both is not seen.
 
-`examples/reload` in the Cairo repository is a server to try this on.
+`examples/reload` in the Cairo repository is a program to try this on.

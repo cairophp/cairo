@@ -92,6 +92,10 @@ $db = new Cairo\Pool($factory, max: 10, maxLifetime: 1800, maxIdleTime: 300);
 `maxLifetime` and `maxIdleTime` are in seconds (0: no limit). Set them below
 the server's own idle timeout (`wait_timeout` on MySQL) and any firewall's,
 so a request never gets a connection the other side has already closed.
+A connection's age is counted by the time of day and by the clock that
+nobody sets, and the older of the two counts: a system clock that is set
+back keeps no connection past its limit, and the time a machine was
+suspended counts too.
 
 `examples/pool` has a runnable server with each of these (`stopped.php` for
 requests that are stopped at their deadline).

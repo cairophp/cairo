@@ -127,7 +127,7 @@ fiber and isolated mode, from Cairo 0.19: `error_get_last()`,
 libxml2's own), `openssl_error_string()`, `intl_get_error_code()` and
 `intl_get_error_message()`, `mysqli_connect_errno()` and
 `mysqli_connect_error()`, `socket_last_error()` with no socket,
-`posix_get_last_error()` and, from the release after 0.19,
+`posix_get_last_error()` and, from 0.20,
 `DateTime::getLastErrors()`. A request starts with
 none, and after a wait of any kind (a sleep, a query, an `await()`, a call
 into Go, a [time slice](time-slices.md) that made it give way) it reads what
@@ -148,7 +148,7 @@ it silently: nothing crashes, and one user sees another's data. In
 development, turn on the detector:
 
 ```php
-$app->detectLeaks();
+Config::detectLeaks();
 ```
 
 When a request ends, Cairo reads every static property of the app's classes,
@@ -173,6 +173,9 @@ Laravel app), so keep it off in production. It only sees code that ran, so
 exercise the app (its test suite, or a load test) with it on.
 `examples/leaks` has a static that leaks, a growing list, a cache and a
 registered static.
+
+Where two requests really used one static at the same time, [`cairo run
+--race`](races.md) names the lines of code that did.
 
 ## Worlds: several booted apps on one thread
 

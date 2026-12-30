@@ -38,12 +38,12 @@ echo 'Subscribed: ', htmlspecialchars($email), "\n";
 ```
 
 ```sh
-cairo serve site/
+cairo run site/
 ```
 
 Open `http://localhost:8080/`: the counter goes up with each visit (the
 session works), and the form posts to `contact.php`. Nothing in these files
-knows about Cairo. What `cairo serve` does with a folder:
+knows about Cairo. What `cairo run` does with a folder:
 
 - `/` runs `index.php`, `/contact.php` runs that script, and a path with no
   file runs `index.php` (pretty URLs, as WordPress and Laravel want them).
@@ -56,13 +56,13 @@ knows about Cairo. What `cairo serve` does with a folder:
 The command line has the settings that a PHP-FPM pool would:
 
 ```sh
-cairo serve site/ --listen :80 --threads 16 --timeout 30s --php-ini php.ini
+cairo run --listen :80 --threads 16 --timeout 30s --php-ini php.ini site/
 ```
 
 `--threads` is how many requests run at once, like `pm.max_children`, and
 `--timeout` is a deadline after which a script stops and the client gets a
-504. A single front controller works the same way:
-`cairo serve public/index.php`.
+504. For an app with a single front controller, give it the folder that the
+controller is in: `cairo run public/`.
 
 ## 2. WordPress
 
@@ -87,27 +87,28 @@ opcache.enable = 1
 opcache.memory_consumption = 128
 ```
 
-`cairo serve wordpress/ --php-ini php.ini` already serves it. A
+`cairo run --php-ini php.ini wordpress/` already serves it. A
 `server.php` adds what the command line cannot say:
 
 ```php
 <?php // server.php
-use Cairo\{App, Middleware};
+use Cairo\Config;
+use Cairo\Http\Server;
+use Cairo\Middleware;
 
-$app = (new App())
-    ->concurrency('classic')
-    ->threads(16);
+Config::concurrency('classic');
+Config::threads(16);
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::timeout(30))          // a deadline for every request
      ->use(Middleware::accessLog());
 $http->scripts(__DIR__ . '/wordpress');      // the folder, served as above
 
-return $app;
+$http->serve();
 ```
 
 ```sh
-cairo serve server.php --php-ini php.ini
+cairo run --php-ini php.ini server.php
 ```
 
 Open `http://localhost:8080/` and the installer starts. Everything a site
@@ -139,7 +140,7 @@ there in every script, with nothing to install. A plugin or a page that
 calls three APIs can call them at once:
 
 ```php
-use function Cairo\{async, await, all};
+use function Cairo\{all, async, await};
 
 [$weather, $news] = await(all([
     async(fn () => wp_remote_get('https://api.example.com/weather')),

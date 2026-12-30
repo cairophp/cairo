@@ -9,38 +9,38 @@ newest of them.
 
 | Tag | What it follows |
 |---|---|
-| `0.19.0` | That release with the newest PHP, never moved |
-| `0.19` | The newest `0.19.x` with the newest PHP |
+| `0.21.0` | That release with the newest PHP, never moved |
+| `0.21` | The newest `0.21.x` with the newest PHP |
 | `latest` | The newest release with the newest PHP |
-| `0.19.0-php8.4` | That release with PHP 8.4, never moved |
-| `0.19-php8.4` | The newest `0.19.x` with PHP 8.4 |
+| `0.21.0-php8.4` | That release with PHP 8.4, never moved |
+| `0.21-php8.4` | The newest `0.21.x` with PHP 8.4 |
 | `php8.4` | The newest release with PHP 8.4 |
 
 The same goes for `php8.3`, `php8.5` and `php8.6`. Releases up to 0.6.0 have
 one image, with PHP 8.5, under the plain tags only.
 
 Before 1.0 a minor version may change the PHP API ([Stability](stability.md)),
-so build on `0.19`, not on `latest`. The plain tags move to a new PHP when
-Cairo adds one: to keep your PHP too, build on `0.19-php8.6`.
+so build on `0.21`, not on `latest`. The plain tags move to a new PHP when
+Cairo adds one: to keep your PHP too, build on `0.21-php8.6`.
 
 ## Checking an image
 
-A tag such as `latest`, `0.19` or `php8.4` moves to each new release, and
-even `0.19.0` names whatever was pushed under it last. The digest is the
-image's fixed name: `docker buildx imagetools inspect
-ghcr.io/cairophp/cairo:0.19.0-php8.4` shows it, and
-`FROM ghcr.io/cairophp/cairo:0.19.0-php8.4@sha256:…` builds on that image
-and no other. A lock of the [cairo CLI](cairo-cli.md) names the images by
-their digests.
+A tag such as `latest`, `0.21` or `php8.4` moves to each new release, and even
+`0.21.0` names whatever was pushed under it last. The digest is the image's
+fixed name:
+`docker buildx imagetools inspect ghcr.io/cairophp/cairo:0.21.0-php8.4` shows
+it, and `FROM ghcr.io/cairophp/cairo:0.21.0-php8.4@sha256:…` builds on that
+image and no other. A lock of the [cairo CLI](cairo-cli.md) names the images
+by their digests.
 
 From 0.19.0 on, each image has GitHub's build provenance
 beside it in the registry: the image workflow made it at the commit of the
 release's tag. Check it with GitHub's CLI, `gh`, as the cairo CLI does:
 
 ```sh
-gh attestation verify oci://ghcr.io/cairophp/cairo:0.19.0-php8.4 --repo cairophp/cairo \
+gh attestation verify oci://ghcr.io/cairophp/cairo:0.21.0-php8.4 --repo cairophp/cairo \
     --signer-workflow cairophp/cairo/.github/workflows/image.yml \
-    --source-ref refs/tags/v0.19.0
+    --source-ref refs/tags/v0.21.0
 ```
 
 The images of 0.18.0 and before have no attestation (the command answers
@@ -68,7 +68,7 @@ calls, puts a binary of its own into this image, made by the builder image
 ## An image for your app
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -77,15 +77,15 @@ docker build -t my-app .
 docker run -p 8080:8080 my-app
 ```
 
-The image's working directory is `/app` and it runs `cairo serve` there:
+The image's working directory is `/app`, and it starts the app's server there:
 the `app.entry` of the app's [cairo.yml](configuration.md), or else
-`server.php` (before 0.18 it ran `cairo serve server.php`). Make the server
-listen on all interfaces (`$app->http(':8080')`, or in cairo.yml
-`listen: ${CAIRO_LISTEN:-127.0.0.1:8000}` with `ENV CAIRO_LISTEN=:8080` in
-the image), not on `127.0.0.1`, or the published port reaches nothing. To serve another file
-or pass flags, give the command: `docker run my-app serve app/server.php
---threads 4`. `docker run ghcr.io/cairophp/cairo:0.19 version` prints the
-version.
+`server.php` (before 0.18 always `server.php`). Make the server listen on all
+interfaces (`new Http\Server(':8080')`, or in cairo.yml
+`listen: ${CAIRO_LISTEN:-127.0.0.1:8000}` with `ENV CAIRO_LISTEN=:8080` in the
+image), not on `127.0.0.1`, or the published port reaches nothing. To run
+another file or pass flags, give the command:
+`docker run my-app run --threads 4 app/server.php`.
+`docker run ghcr.io/cairophp/cairo:0.21 version` prints the version.
 
 From 0.18 the binary is also `/usr/local/bin/cairo-runtime`, the name the
 [cairo CLI](cairo-cli.md) gives it. `cairo docker` of the CLI writes a
@@ -97,25 +97,26 @@ with `--chown=cairo:cairo` when the app writes to its own directory (logs, a
 cache, uploads), and mount volumes that uid 1000 may write to. A port below
 1024 needs `USER root` in your Dockerfile; publishing `-p 80:8080` does not.
 
-The image is also PHP's command line ([PHP command line](cli.md)): the
-binary runs scripts as `cairo php`, and `/usr/local/bin/php` is a link to it.
-So the commands of your app run in the same image as the app:
+The image is also PHP's command line ([PHP command line](cli.md)): the binary
+runs scripts with `cairo run`, and `/usr/local/bin/php`, a link to it, is
+PHP's own command line. So the commands of your app run in the same image as
+the app:
 
 ```sh
-docker run --rm my-app php artisan migrate --force      # runs: cairo php artisan migrate --force
-docker run --rm my-app php bin/console cache:warmup
+docker run --rm my-app run artisan migrate --force
+docker run --rm my-app run bin/console cache:warmup
 ```
 
 In Kubernetes that is an init container or a Job with
-`args: ["php", "artisan", "migrate", "--force"]`, and a queue worker is a
-Deployment of the same image with `args: ["php", "artisan", "queue:work"]`.
+`args: ["run", "artisan", "migrate", "--force"]`, and a queue worker is a
+Deployment of the same image with `args: ["run", "artisan", "queue:work"]`.
 
 Install Composer packages when you build the image. Composer is a PHP
 script, so it runs on the image as well, with the extensions the app will
 have:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 COPY --chown=cairo:cairo . /app
 RUN php /usr/local/bin/composer install --no-dev --prefer-dist
@@ -132,7 +133,7 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --prefer-dist
 
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 ```
@@ -160,9 +161,11 @@ Three things the limit does not tell Cairo:
 
 - A CPU *request* in Kubernetes with no limit, and CPU shares
   (`--cpu-shares`): the container may use every CPU, so that is what is
-  counted. Name the number (`$app->threads(4)`, `--threads 4`).
-- Memory. Each thread boots the app and has its own `memory_limit`: where
-  memory is what is short, name fewer threads than CPUs.
+  counted. Name the number (`Config::threads(4)`, `--threads 4`).
+- Memory. Each thread boots the app: where memory is what is short, name
+  fewer threads than CPUs. In fiber mode [requests
+  wait](overload.md#when-memory-is-almost-full) once the PHP threads have
+  three quarters of the memory that the container may have (`--memory`).
 - [Isolated and classic mode](modes.md), where a thread runs one request at
   a time and an app that waits on its database wants more threads than
   CPUs: name the number there in any case.
@@ -172,7 +175,7 @@ you set them and counts the machine's CPUs for the threads, as before.
 
 ## Huge pages
 
-`cairo serve` asks the kernel for pages of 2 MiB for the part of opcache's
+`cairo run` asks the kernel for pages of 2 MiB for the part of opcache's
 memory that is in use: the compiled scripts and the JIT's code, which every
 request walks through. The CPU finds memory through a small cache that
 covers 512 times more with such pages, and a framework's request runs
@@ -192,14 +195,13 @@ PHP page the same as before.
   for a Laravel, a Symfony or a plain PHP page. PHP's own switch for them,
   `USE_ZEND_ALLOC_HUGE_PAGES=1` in the server's environment, still works.
 
-`cairo serve` runs its code from huge pages too: Go's, Cairo's and PHP's,
-in the binary or, in the `-trixie` images, in `libphp.so`. The CPU keeps the
+`cairo run` runs its code from huge pages too: Go's, Cairo's and PHP's, in the
+binary or, in the `-trixie` images, in `libphp.so`. The CPU keeps the
 addresses of a few hundred pages of code at hand, and a request runs through
 more code than that on pages of 4 KiB, so as the server starts, before
 anything else runs, it copies its code into memory on huge pages and runs it
-from there.
-Measured with two static binaries side by side: 2.4 to 3.6% less CPU on a
-Laravel and a Symfony page, 1.3 to 2.3% on a plain PHP page.
+from there. Measured with two static binaries side by side: 2.4 to 3.6% less
+CPU on a Laravel and a Symfony page, 1.3 to 2.3% on a plain PHP page.
 
 - The copy is the server's own memory: 28 MiB for the static binary, once
   more for each server on the machine. A server's RSS grew by 9 to 12 MB,
@@ -237,17 +239,16 @@ Laravel and a Symfony page, 1.3 to 2.3% on a plain PHP page.
 
 ## The batch policy
 
-`cairo serve` runs its threads under Linux's batch policy (`SCHED_BATCH`).
-Under the normal policy a thread that wakes takes the CPU from the thread
-that runs there. Go's threads, which take the requests in and write the
-answers out, wake about three times a request, and on a server whose CPUs
-all run PHP each of those wakes pushed PHP off its CPU for a few
-microseconds of Go's work. A batch thread that wakes waits for a CPU that
-is free, or for the turn of the thread that runs to end, and Go then takes
-all that arrived meanwhile in one turn. While a CPU is free nothing
-changes: the thread that wakes runs there at once.
-Measured on a laptop with 2 PHP threads on 2 CPUs and 16 connections, the
-switch on against off in one binary:
+`cairo run` runs its threads under Linux's batch policy (`SCHED_BATCH`). Under
+the normal policy a thread that wakes takes the CPU from the thread that runs
+there. Go's threads, which take the requests in and write the answers out,
+wake about three times a request, and on a server whose CPUs all run PHP each
+of those wakes pushed PHP off its CPU for a few microseconds of Go's work. A
+batch thread that wakes waits for a CPU that is free, or for the turn of the
+thread that runs to end, and Go then takes all that arrived meanwhile in one
+turn. While a CPU is free nothing changes: the thread that wakes runs there at
+once. Measured on a laptop with 2 PHP threads on 2 CPUs and 16 connections,
+the switch on against off in one binary:
 
 | Page | Requests a second | CPU for a request | 99th percentile |
 |---|---|---|---|
@@ -315,7 +316,7 @@ the server file that the command would start, with its settings in the
 environment:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 ENV LARAVEL_OCTANE=1 \
     APP_BASE_PATH=/app \
@@ -332,21 +333,21 @@ so `docker stop` reaches it without a command in between. Migrations, queue
 workers and the scheduler run from the same image:
 
 ```sh
-docker run --rm my-app php artisan migrate --force
-docker run -d my-app php artisan queue:work
-docker run -d my-app php artisan schedule:work
+docker run --rm my-app run artisan migrate --force
+docker run -d my-app run artisan queue:work
+docker run -d my-app run artisan schedule:work
 ```
 
 ## macOS and Windows
 
-Cairo runs on Linux only ([supported platforms](install.md#supported-platforms)).
-On macOS and Windows the [cairo CLI](cairo-cli.md) runs it in Docker for
-you: `cairo serve` there starts the app's image with the app mounted and
-its ports published. Without the CLI, develop in Docker with your project
-mounted:
+Cairo runs on Linux only ([supported
+platforms](install.md#supported-platforms)). On macOS and Windows the [cairo
+CLI](cairo-cli.md) runs it in Docker for you: `cairo run` there starts the
+app's image with the app mounted and its ports published. Without the CLI,
+develop in Docker with your project mounted:
 
 ```sh
-docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.19
+docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.21
 ```
 
 Docker Desktop runs the arm64 image on Apple silicon and the amd64 image on

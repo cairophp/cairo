@@ -112,7 +112,7 @@ restart the program in place.
 |---|---|
 | A script, or a file with `new Http\Server(...)` | `cairo run file.php` |
 | A site as a folder (WordPress, a set of scripts) | `cairo run public/` |
-| Symfony's `public/index.php` | `cairo serve public/index.php`; `cairo run` would print one page |
+| Symfony's `public/index.php` | `cairo run public/index.php` with cairophp/symfony-runtime 0.3.2 or later (an older one needs `cairo serve public/index.php`: `cairo run` would print one page) |
 | `cairo.yml` with an `app.entry`, or `server.php` here | `cairo run` |
 
 `cairo serve` and `cairo php` are the older commands. They work as before,

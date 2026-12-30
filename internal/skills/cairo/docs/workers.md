@@ -1,10 +1,9 @@
 # Commands and queue workers
 
-The Cairo binary is also PHP's command line: `cairo php` runs scripts,
-migrations, `artisan`, `bin/console` and Composer with the PHP inside it.
-You will run a few commands, then write a queue worker on PostgreSQL that
-works on four jobs at once in one process and stops cleanly when it is
-told to.
+`cairo run` runs more than servers: scripts, migrations, `artisan`,
+`bin/console` and Composer run with the PHP inside the binary. You will run a
+few commands, then write a queue worker on PostgreSQL that works on four jobs
+at once in one process and stops cleanly when it is told to.
 
 **You need:** Cairo ([Your first app](first-app.md) installs it) and the
 PostgreSQL database of [A REST API on PostgreSQL](rest-api.md), with the
@@ -13,12 +12,12 @@ same `DB_DSN`, `DB_USER` and `DB_PASSWORD` in the environment.
 ## 1. The binary as `php`
 
 ```sh
-cairo php -v
-cairo php -r 'echo PHP_VERSION, "\n";'
-cairo php -d memory_limit=512M script.php
-cairo php artisan migrate --force          # a Laravel app
-cairo php bin/console cache:clear          # a Symfony app
-cairo php composer.phar install --no-dev   # Composer, from its phar
+cairo run -v
+cairo run -r 'echo PHP_VERSION, "\n";'
+cairo run -d memory_limit=512M script.php
+cairo run artisan migrate --force          # a Laravel app
+cairo run bin/console cache:clear          # a Symfony app
+cairo run composer.phar install --no-dev   # Composer, from its phar
 ```
 
 A script runs as it does under `php`: `PHP_SAPI` is `cli`, `$argv` is
@@ -56,20 +55,20 @@ echo "queued $count jobs\n";
 ```
 
 ```sh
-cairo php queue.php 20
+cairo run queue.php 20
 ```
 
 ## 3. A worker that runs four jobs at once
 
 Each job here "sends an email", which is half a second of waiting on
-another server. One job at a time, twenty take ten seconds. With
-`Cairo\async()`, one process runs four loops that each take a job, and
-their waits overlap:
+another server. One job at a time, twenty take ten seconds. With four tasks
+that each take a job, one process works on four at once, and their waits
+overlap:
 
 ```php
 <?php // worker.php
-use Cairo\Channel;
-use function Cairo\{all, async, await};
+use Cairo\{Channel, Signal};
+use Cairo\Sync\WaitGroup;
 
 const LOOPS = 4;
 
@@ -91,15 +90,13 @@ function sendEmail(array $payload): void
 }
 
 // SIGTERM (docker stop, systemd, Kubernetes) and Ctrl-C ask the worker to stop.
-pcntl_async_signals(true);           // handle signals as they come, as PHP needs to be told
 $stop = new Channel(1);
-pcntl_signal(SIGTERM, static fn () => $stop->trySend(true));
-pcntl_signal(SIGINT, static fn () => $stop->trySend(true));
+Signal::notify($stop, Signal::TERM, Signal::INT);
 
 $running = true;
-$loops = [];
+$loops = new WaitGroup();
 for ($n = 1; $n <= LOOPS; $n++) {
-    $loops[] = async(function () use (&$running, $n): void {
+    $loops->go(function () use (&$running, $n): void {
         $pdo = new PDO(getenv('DB_DSN'), getenv('DB_USER'), getenv('DB_PASSWORD'));   // a connection per loop
         while ($running) {
             $job = claim($pdo);
@@ -118,13 +115,13 @@ for ($n = 1; $n <= LOOPS; $n++) {
 $stop->recv();                       // waits here until a signal arrives
 echo "stopping after the jobs in hand\n";
 $running = false;
-await(all($loops));
+$loops->wait();
 echo "stopped\n";
 ```
 
 ```sh
-cairo php queue.php 20
-time cairo php worker.php            # press Ctrl-C once the queue is empty
+cairo run queue.php 20
+time cairo run worker.php            # press Ctrl-C once the queue is empty
 ```
 
 ```
@@ -147,10 +144,10 @@ four. What makes it work:
   suspend the fiber that calls them; the others run meanwhile. The same
   holds for curl, sockets and PHP's streams, so a real `sendEmail()` with
   an SMTP or HTTP client behaves the same way.
-- **The signal handler only sends on a channel.** A handler may not wait
-  in a script with several fibers, so it hands the signal over with
-  `trySend()`, which never waits, and the main script does the stopping:
-  the loops finish the job in hand and end.
+- **The signal arrives on a channel.** `Signal::notify()` sends it there, as
+  in Go, and the main script, which waits for it, does the stopping: the loops
+  finish the job in hand and end ([Stop it
+  yourself](programs.md#stop-it-yourself)).
 - **`FOR UPDATE SKIP LOCKED`** lets the loops, and several worker
   processes, take jobs from one table without taking the same one twice.
 
@@ -165,22 +162,21 @@ it, and stop it with `SIGTERM`:
 ```ini
 # /etc/systemd/system/mail-worker.service
 [Service]
-ExecStart=/usr/local/bin/cairo php /srv/app/worker.php
+ExecStart=/usr/local/bin/cairo run /srv/app/worker.php
 EnvironmentFile=/srv/app/worker.env
 Restart=always
 KillSignal=SIGTERM
 TimeoutStopSec=30
 ```
 
-In Docker, the official image runs `php` as `cairo php`, so a worker is the
-same image as the server with another command:
+In Docker, a worker is the same image as the server with another command:
 
 ```sh
-docker run -d --env-file worker.env my-app php worker.php
+docker run -d --env-file worker.env my-app run worker.php
 ```
 
-Framework workers need nothing of this guide: `cairo php artisan
-queue:work` and `cairo php bin/console messenger:consume` run, finish the
+Framework workers need nothing of this guide: `cairo run artisan
+queue:work` and `cairo run bin/console messenger:consume` run, finish the
 job in hand on `SIGTERM`, and end, as they do under PHP.
 
 ## Where to go next

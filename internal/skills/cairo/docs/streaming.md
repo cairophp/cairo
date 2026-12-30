@@ -61,6 +61,8 @@ A server that stops does not wait for its streams, which have no end of
 their own. Each is refused its next `write()` or `send()` with
 `Context\Canceled`, as when its client has left: the handler ends, what it
 had sent is delivered, and the client connects again, to the new server.
+A stream that a request begins while the server is already stopping has
+5 seconds first, so a short answer is sent whole.
 A handler that neither writes nor ends holds the stop for the grace time
 (`--grace`, 30 seconds), so let a quiet stream send a comment now and then.
 
@@ -96,15 +98,19 @@ front).
 
 A stream that waits costs its PHP thread no time, but it holds memory for as
 long as it is open: a fiber, about 22 KB of PHP memory, and about 52 KB of
-the process in all (measured with the handler above, idle). PHP's
-`memory_limit` counts per PHP thread, so the default of 128M is reached at
-about 5,700 open streams on one thread. Reaching it is a fatal error: it
-ends the thread, and with it every stream the thread holds
-([Thread supervision](supervision.md)).
+the process in all (measured with the handler above, idle). Each stream has
+`memory_limit` for itself, so how many there can be is the server's memory
+to say: 10,000 of them have about 520 MB. Once the PHP threads have [as much
+as they may](overload.md#when-memory-is-almost-full), new requests wait, and
+streams that stay open give nothing back: leave them room.
 
-For thousands of streams, give the threads the memory in `php.ini`
-(`memory_limit = 1G` is room for about 45,000 streams a thread), or cap
-what a thread takes with `$app->maxInFlight()`: requests over the cap wait
+Up to Cairo 0.20, `memory_limit` counts for all requests of a thread
+together: the default of 128M is reached at about 5,700 open streams, and
+the thread then ends with every stream it holds. Give the threads the
+memory in `php.ini` there (`memory_limit = 1G` is room for about 45,000
+streams a thread).
+
+`Config::maxInFlight()` caps what a thread takes: requests over the cap wait
 in Go and none of them fails, but the cap counts every request, so a thread
 full of streams lets nothing else in. The process also needs a file
 descriptor for each connection (`ulimit -n`), and Linux gives a process
@@ -132,9 +138,9 @@ hint's alone: the answer names its own headers.
 
 ## Classic PHP: echo, flush() and friends
 
-In [isolated mode](isolated-mode.md), what a handler echoes is its answer,
-and the functions that PHP code already uses for streaming work as under
-any PHP server:
+What a handler echoes is its answer when it returns nothing (in [isolated
+mode](isolated-mode.md) and, from 0.21, in every mode), and the functions that
+PHP code already uses for streaming work as under any PHP server:
 
 ```php
 $http->get('/report', function (): void {
@@ -152,11 +158,14 @@ $http->get('/report', function (): void {
 | `headers_send(103)` | Sends the headers set with `header()` as Early Hints. Symfony's `Response::sendHeaders(103)` uses it |
 | `fastcgi_finish_request()` | Sends the answer written so far as the whole answer; the code after it runs on, with the database and everything else that waits |
 
-An answer that is never flushed is sent whole, with its length, as before.
-Output grows no larger than 8 KiB before it is sent once a stream has begun.
+An answer that is never flushed is sent whole, with its length, up to 1 MiB. A
+longer one is streamed from there on. Once something was sent, a `Response`
+that the handler returns has no place left: it is dropped, and the log says so
+(from 0.21). Output grows no larger than 8 KiB before it is sent once a stream
+has begun.
 
-In fiber mode, work after the answer goes in `Context::defer()`, and it may
-wait as a handler may.
+Work after the answer goes in `Context::defer()`, and it may wait as a
+handler may.
 
 ## Files that Go sends
 

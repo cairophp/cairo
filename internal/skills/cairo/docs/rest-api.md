@@ -25,8 +25,8 @@ MySQL and MariaDB work the same way with a `mysql:` DSN; see
 
 ## 1. The table
 
-A migration is a PHP script, and the Cairo binary is PHP's command line too,
-so it runs with `cairo php`:
+A migration is a PHP script, and `cairo run` runs scripts as well as
+servers:
 
 ```php
 <?php // migrate.php
@@ -43,7 +43,7 @@ echo "links is ready\n";
 ```
 
 ```sh
-cairo php migrate.php
+cairo run migrate.php
 ```
 
 ## 2. The queries, in a class of their own
@@ -118,15 +118,12 @@ use, the next fiber waits for one without holding the thread.
 <?php // server.php
 declare(strict_types=1);
 
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 use Cairo\Middleware;
 use Cairo\Pool;
 use Cairo\PoolTimeout;
 
 require __DIR__ . '/src/Links.php';
-
-$app = new App();
 
 // server.php runs on every PHP thread, so each thread builds its own pool.
 $db = new Pool(
@@ -139,7 +136,7 @@ $db = new Pool(
 );
 $links = new Links($db);
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::requestId())
      ->use(Middleware::timeout(5));
 
@@ -177,11 +174,11 @@ $http->post('/links', function (Request $req) use ($links): Response {
 $http->delete('/links/{id}', fn (Request $req): Response =>
     $links->delete((int) $req->param('id')) ? new Response(204) : Response::json(['error' => 'no such link'], 404));
 
-return $app;
+$http->serve();
 ```
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 ```sh
@@ -282,7 +279,7 @@ $http->get('/sleep', fn (): Response => Response::json($db->with(
 ```
 
 ```sh
-cairo serve server.php --threads 1
+cairo run --threads 1 server.php
 time (seq 10 | xargs -P 10 -I{} curl -s -o /dev/null localhost:8080/sleep)     # about 1 s
 time (seq 20 | xargs -P 20 -I{} curl -s -o /dev/null localhost:8080/sleep)     # about 2 s
 ```

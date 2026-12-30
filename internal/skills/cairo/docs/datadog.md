@@ -7,9 +7,10 @@ in its thread-safe (ZTS) build. This page says what such an extension needs
 from Cairo, and how to set up Datadog's tracer in each
 [mode](modes.md).
 
-Cairo has traces of its own too: [`$app->tracing()`](observability.md#tracing)
-sends a span for every request with OTLP, with no extension, and a Datadog
-Agent [takes OTLP](https://docs.datadoghq.com/opentelemetry/otlp_ingest_in_the_agent/).
+Cairo has traces of its own too:
+[`Config::tracing()`](observability.md#tracing) sends a span for every request
+with OTLP, with no extension, and a Datadog Agent [takes
+OTLP](https://docs.datadoghq.com/opentelemetry/otlp_ingest_in_the_agent/).
 That is the lighter way when a span for each request is all you need. The
 extension adds the spans inside PHP: each query, each HTTP call, the
 framework's steps.
@@ -58,7 +59,7 @@ What arrives for a request:
 - the spans the tracer makes inside PHP below it: queries, Redis commands,
   HTTP calls, a framework's steps;
 - the spans of the tasks the request starts with
-  [`async()`](concurrency.md), in the same trace;
+  [`go()` or `async()`](concurrency.md), in the same trace;
 - a trace that the caller began, continued: Cairo hands the request's
   headers to the tracer (below).
 
@@ -66,7 +67,7 @@ A gRPC call has the same, with `grpc.server` as its root span, the service
 and the method as its resource (`helloworld.Greeter/SayHello`) and the
 call's status code (`rpc.grpc.status_code`). A call that fails is marked as
 an error, with its code and the message its caller got. A handler of
-[`$app->handle()`](native-functions.md) that Go calls with `cairo.Call()`
+[`Cairo\handle()`](native-functions.md) that Go calls with `cairo.Call()`
 has `cairo.handler` as its root span and the handler's name as its
 resource; one that throws is marked as an error, with the kind and the
 message that Go gets.
@@ -160,7 +161,7 @@ reverse_proxy 127.0.0.1:8080 {
 }
 ```
 
-Cairo's own tracing ([`$app->tracing()`](observability.md)) does not let a
+Cairo's own tracing ([`Config::tracing()`](observability.md)) does not let a
 caller decide whether a trace is recorded, and takes no baggage in.
 
 ## Other extensions

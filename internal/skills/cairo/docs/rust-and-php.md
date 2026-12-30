@@ -77,7 +77,7 @@ echo "the tables are ready\n";
 ```
 
 ```sh
-cairo php migrate.php
+cairo run migrate.php
 ```
 
 ## 2. The Rust code
@@ -390,28 +390,27 @@ The routes, and the two handlers that Rust calls:
 <?php // server.php
 declare(strict_types=1);
 
-use Cairo\App;
-use Cairo\Http\Request;
+use Cairo\Http\{Request, Server};
 use Cairo\Http\Response;
 use Cairo\Pool;
 
+use function Cairo\handle;
 use function Native\Uptime\check;
 
 require __DIR__ . '/src/Sites.php';
 
-$app = new App();
 $sites = new Sites(new Pool(fn () => new PDO(getenv('DB_DSN'), getenv('DB_USER'), getenv('DB_PASSWORD'), [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
 ]), max: 10));
 
 // Rust calls PHP: the watcher in rust/src/lib.rs asks for the sites, then hands
 // back what it found.
-$app->handle('sites.all', fn (): array => $sites->all());
-$app->handle('sites.save', function (array $args) use ($sites): void {
+handle('sites.all', fn (): array => $sites->all());
+handle('sites.save', function (array $args) use ($sites): void {
     $sites->save($args['results']);
 });
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 
 $http->post('/sites', function (Request $req) use ($sites): Response {
     $url = json_decode($req->body(), true)['url'] ?? null;
@@ -438,10 +437,10 @@ $http->get('/health', fn (): Response => file_exists(__DIR__ . '/down')
     ? Response::text("down\n", 503)
     : Response::text("ok\n"));
 
-return $app;
+$http->serve();
 ```
 
-- **`$app->handle('sites.all', ...)`** and **`$app->handle('sites.save', ...)`**
+- **`Cairo\handle('sites.all', ...)`** and **`Cairo\handle('sites.save', ...)`**
   declare what Rust's `cairo::call()` can run. Rust reaches these two
   names and nothing else of the app.
 - **`check($site['id'], $site['url'])`** calls the Rust function, by the
@@ -455,7 +454,7 @@ return $app;
 ## 5. Run it
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 In another terminal, add two sites: the app's own `/health`, and an address
@@ -563,8 +562,8 @@ machine). That is why `check_all` makes two calls a round, one for the list
 and one for all the results, and not one per site.
 
 The PHP thread is free while Rust waits: on a server with one PHP thread
-(`cairo serve --threads 1`), 20 checks at once of a site that answers
-after a second took 1.07 seconds together.
+(`--threads 1`), 20 checks at once of a site that answers after a second took
+1.07 seconds together.
 
 [Native functions in Rust](native-functions-rust.md) has the rest:
 `quick` functions, which never wait and are called straight from the PHP

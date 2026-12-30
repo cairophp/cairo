@@ -21,7 +21,7 @@ runs its other requests. If it is not, the call blocks as it always did.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);
+Config::nonBlocking(['memcached']);
 
 $http->get('/item', function () use ($cache) {
     $item = $cache->get('item:42');
@@ -49,10 +49,14 @@ These functions of PHP's own are on Cairo's list from the start:
 |---|---|
 | `stream_select()` | the wait for any of its streams |
 | `shell_exec()`, `exec()`, `system()`, `passthru()` | the command's output and its exit |
-| `proc_open()` pipes: `fread()`, `fgets()`, `fwrite()`, `stream_get_contents()`, `file_put_contents()` | a pipe that is empty, or full |
+| `proc_open()` pipes and sockets, and the streams of `stream_socket_pair()` (the sockets from 0.21): `fread()`, `fgets()`, `fwrite()`, `stream_get_contents()`, `file_put_contents()` | a pipe or a socket that is empty, or full |
+| standard input, a terminal and a named pipe (from 0.21): `fgets()`, `fread()`, `file_get_contents()`, `file()`, `readfile()`, `copy()`, `hash_file()`, the methods of `SplFileObject` | input that is not there yet, or a pipe that is full |
+| `fopen()` and the others that open a file, on a named pipe (from 0.21) | the other side of the pipe, which nobody has opened yet |
 | `proc_close()` | the child's exit |
+| `pcntl_wait()`, `pcntl_waitpid()`, `pcntl_waitid()` (from 0.21) | a child that ends, stops or goes on |
 | `stream_socket_accept()` | the next connection |
 | `flock()` | a lock that someone else holds |
+| `session_start()` (from 0.21) | the session's file, while another request of the same visitor has it |
 | `fsync()`, `fdatasync()` | the sync |
 | `dns_get_record()`, `checkdnsrr()`, `getmxrr()`, `gethostbyaddr()` | the resolver's answer |
 | `mail()`, `mb_send_mail()`, `pclose()` | the sendmail program, or the command of a `popen()`, until it has ended |
@@ -65,6 +69,10 @@ again from the fiber, after 1 ms at first and every 16 ms at most, so a
 waiter gets a lock up to 16 ms after it was released. Nothing waits for the
 lock in the fiber's place: a request that gave up at its deadline leaves no
 thread and no open file behind.
+
+A wait for one child ends as the child does. A wait for any child, or for one
+that stops, asks again as a lock does, up to 16 ms late. One that its deadline
+ends has taken no child: the next wait gets it.
 
 The lookups wait inside the C library, in code of its own.
 A thread of Go's makes the C library's call meanwhile, so the resolver is
@@ -139,6 +147,7 @@ share:
 |---|---|
 | [A gate for each connection](#a-gate-for-each-connection) | sockets, ftp, ldap, gearman, pecl_http, memcached, mongodb, redis (phpredis), ssh2, sqlsrv, odbc, amqp, and PDO's dblib, odbc, sqlsrv and firebird drivers |
 | [Taking turns](#taking-turns) | imap, oci8, PDO's oci driver, snmp, grpc, smbclient, gnupg |
+| Its waits for a lock only | SQLite, through PDO or sqlite3 (from 0.21) |
 
 So a request that waits inside memcached, or in a query through
 `pdo_sqlsrv`, does not hold up the other requests of its thread, with
@@ -155,10 +164,13 @@ own for instance, blocks the thread as before until
   streams and never held the thread. Listed, a client that the tasks of a
   request share gives each task its own reply
   ([measured](extension-levels.md#phpredis-on-a-client-that-tasks-share)).
-- **SQLite and dba are not on it.** Their waits are for a file: the disk,
-  and a lock that another connection holds. No level made them faster. List
-  them [yourself](extension-levels.md#extensions-with-waits-of-their-own)
-  where a lock is held for long.
+- **SQLite is on it for its waits for a lock alone**, from 0.21. A request
+  that waits until another connection has given its lock back suspends only
+  its fiber. Reading, writing and syncing the file is disk work, and stays on
+  the thread ([how it
+  behaves](extension-levels.md#extensions-with-waits-of-their-own)).
+- **dba is not on it.** Its waits are for a file as well, and no level made
+  it faster.
 - **[`blocking()`](#turning-it-off) takes an extension off**, and its waits
   hold the thread again.
 
@@ -181,7 +193,7 @@ requests share, such as a client that a framework keeps in a static:
 ## Listing an extension
 
 ```php
-$app->nonBlocking(['memcached', 'sockets']);
+Config::nonBlocking(['memcached', 'sockets']);
 ```
 
 A line of your own lists an extension that Cairo does not list, or gives
@@ -211,6 +223,24 @@ A class of yours that extends a class of a listed extension
 (`class Cache extends Memcached`) is listed with it: the methods it inherits
 wait on the fiber too.
 
+### In cairo.yml
+
+From Cairo 0.21, [cairo.yml](configuration.md) has the same lists, with no
+line in the app's code. An entry is a name alone, which takes turns, or a
+name with its level:
+
+```yaml
+non_blocking:
+  - my_ext                                        # takes turns
+  - {name: my_client, per_connection: true}
+  - {name: my_db, concurrent: true, max: 16}
+
+blocking: [mongodb]                               # their waits hold the thread
+```
+
+A list has one place, the file or the code: one that is in both is an error
+at start that names the two.
+
 ### Taking turns
 
 This is the level of an entry that says nothing else. The fibers of a
@@ -232,7 +262,7 @@ request that does not use the extension is answered at once.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);   // takes turns
+Config::nonBlocking(['memcached']);   // takes turns
 
 $http->get('/item', function () use ($cache) {
     return Response::json($cache->get('item'));
@@ -257,7 +287,7 @@ the request's deadline.
 ### A gate for each connection
 
 ```php
-$app->nonBlocking(['ftp'], perConnection: true);
+Config::nonBlocking(['ftp'], perConnection: true);
 ```
 
 The fibers of a thread take turns on each connection instead of in the
@@ -302,7 +332,7 @@ thread, or a lock across its wait on connections of their own.
 ### Concurrent
 
 ```php
-$app->nonBlocking(['sockets'], concurrent: true);
+Config::nonBlocking(['sockets'], concurrent: true);
 ```
 
 The fibers are inside the extension at the same time, so 50 requests that
@@ -324,7 +354,7 @@ responsibility:
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached'], concurrent: true);
+Config::nonBlocking(['memcached'], concurrent: true);
 
 $http->get('/item', function () {
     $cache = new Memcached();           // its own
@@ -342,7 +372,7 @@ $http->get('/item', function () {
 ### Concurrent, with a limit
 
 ```php
-$app->nonBlocking(['sockets'], concurrent: true, max: 16);
+Config::nonBlocking(['sockets'], concurrent: true, max: 16);
 ```
 
 At most 16 fibers of a thread are inside the extension at the same time.
@@ -373,13 +403,13 @@ time.
 `server.php, taking turns`:
 
 ```php
-$app->nonBlocking(['memcached']);
+Config::nonBlocking(['memcached']);
 ```
 
 `server.php, concurrent`:
 
 ```php
-$app->nonBlocking(['memcached'], concurrent: true);
+Config::nonBlocking(['memcached'], concurrent: true);
 ```
 
 `the handler, the same for both`:
@@ -437,7 +467,7 @@ it.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);   // takes turns
+Config::nonBlocking(['memcached']);   // takes turns
 
 $http->get('/user', function () use ($cache) {
     return Response::json($cache->get('user')); // 1 ms
@@ -490,7 +520,7 @@ request's deadline ends B's call.
 `server.php`:
 
 ```php
-$app->nonBlocking(['pdo:sqlite']);   // takes turns
+Config::nonBlocking(['pdo:sqlite']);   // takes turns
 ```
 
 `request A`:
@@ -514,11 +544,12 @@ $db->exec($update);        // needs the write lock
 4. Nothing moves until B's timeout ends its call. B fails with `database is locked` after 2 s, and only then can A commit.
 5. Taking turns orders calls, and this lock outlives a call. Keep other waits out of a transaction, or make the driver `concurrent: true` with a connection for each request: there B simply waits its 300 ms.
 
-Measured with SQLite and a busy timeout of 2 s: B failed with `database is
-locked` after 2,005 ms, and A committed after that. With `concurrent: true`
-and a connection for each request, B wrote after 335 ms. With no entry at
-all the outcome is the same as with taking turns, and the whole thread
-stands still as well.
+Measured with SQLite listed to take turns and a busy timeout of 2 s: B failed
+with `database is locked` after 2,005 ms, and A committed after that. With
+`concurrent: true` and a connection for each request, B wrote after 335 ms.
+With no line of yours SQLite behaves like that too, from 0.21: B waits on its
+own connection and A can commit. Up to 0.20.0, SQLite with no entry had the
+same outcome as with taking turns, and the whole thread stood still as well.
 
 It takes two requests on the same thread, and a wait of another kind inside
 a transaction. Three ways out:
@@ -534,8 +565,8 @@ can name that function, and it then follows its own entry while the rest of
 the extension follows the extension's:
 
 ```php
-$app->nonBlocking(['sockets']);                               // takes turns
-$app->nonBlocking(['sockets:socket_read'], concurrent: true); // does not
+Config::nonBlocking(['sockets']);                               // takes turns
+Config::nonBlocking(['sockets:socket_read'], concurrent: true); // does not
 ```
 
 The entry that names a function always counts for that function, whichever
@@ -547,8 +578,8 @@ extension that is concurrent, with one function that takes turns.
 `server.php`:
 
 ```php
-$app->nonBlocking(['sockets']);       // takes turns
-$app->nonBlocking(['sockets:socket_read'],
+Config::nonBlocking(['sockets']);    // takes turns
+Config::nonBlocking(['sockets:socket_read'],
     concurrent: true);                // this one does not
 
 socket_write($socket, $question);
@@ -633,8 +664,8 @@ up only where [`blocking()`](#turning-it-off) took it off.
 `server.php`:
 
 ```php
-$app->detectBlocking(0.1);
-$app->blocking(['sockets']);         // taken out in step 5
+Config::detectBlocking(0.1);
+Config::blocking(['sockets']);      // taken out in step 5
 
 $http->get('/feed', function () use ($sock) {
     socket_write($sock, "next\n");
@@ -653,7 +684,7 @@ $http->get('/feed', function () use ($sock) {
 One extension, or one entry:
 
 ```php
-$app->blocking(['memcached', 'pdo:odbc']);
+Config::blocking(['memcached', 'pdo:odbc']);
 ```
 
 Its waits hold the thread as PHP's own do, whoever listed it: Cairo, or a
@@ -663,14 +694,14 @@ Every extension that Cairo lists by itself, so that only your own
 `nonBlocking()` lines count, as up to Cairo 0.12:
 
 ```php
-$app->hooks(Hook::ALL & ~Hook::LOADED);
+Config::hooks(Hook::ALL & ~Hook::LOADED);
 ```
 
 The whole mechanism, PHP's own functions from
 [the first table](#what-needs-no-line-in-your-app) included:
 
 ```php
-$app->hooks(Hook::ALL & ~Hook::EXTENSIONS);
+Config::hooks(Hook::ALL & ~Hook::EXTENSIONS);
 ```
 
 ## Limits
@@ -695,8 +726,8 @@ $app->hooks(Hook::ALL & ~Hook::EXTENSIONS);
   library takes turns.
 - A stream that a listed extension hands to PHP (an ssh2 channel) is read
   and written with PHP's stream functions. `fread()`, `fgets()`,
-  `fwrite()`, `stream_get_contents()` and `file_put_contents()` wait on
-  the fiber where the extension is `concurrent: true`, and with the thread
+  `fwrite()`, `stream_get_contents()`, `file_put_contents()` and the others
+  that read and write a stream wait on the fiber where the extension is `concurrent: true`, and with the thread
   where it takes turns or has a gate for each connection.
 - With `opcache.protect_memory` on (a debugging setting), a class of yours
   that extends a class of a listed extension keeps the blocking calls for

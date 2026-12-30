@@ -52,7 +52,7 @@ Add them behind `array_filter()`, as here, and not inside it: in many
 versions of that file it drops every value that is `false`, and the second
 line would be gone without a word. `Mysql` is `Pdo\Mysql`, which the file of
 a current Laravel app imports; in one that does not, write
-`PDO::MYSQL_ATTR_MULTI_STATEMENTS`. Then run `cairo php artisan config:cache`
+`PDO::MYSQL_ATTR_MULTI_STATEMENTS`. Then run `cairo run artisan config:cache`
 again if you cache the configuration, and reload or restart the server.
 
 **What it gives.** Measured on Cairo 0.19.0 with PHP 8.6 and Laravel 13 in
@@ -99,8 +99,9 @@ default.
 
 ## mysqlnd's statistics are off
 
-`cairo serve` starts with `mysqlnd.collect_statistics` off, so an app has
-nothing to set. `cairo php` keeps PHP's default, which is on.
+A server and a script of `cairo run` start with `mysqlnd.collect_statistics`
+off, so an app has nothing to set. PHP's own command line (`cairo run -r`,
+the name `php`) keeps PHP's default, which is on.
 
 **What that turns off.** While it works, mysqlnd counts what it does in about 160
 counters: bytes sent, packets received, rows fetched and so on. Only
@@ -130,7 +131,7 @@ sleep on the lock and be woken; with them off, fewer than one.
 errors, transactions and the MySQL server's own statistics (`SHOW STATUS`,
 the slow query log, `performance_schema`) are not affected. If a monitoring
 tool of yours reads the client statistics, turn them on again in the php.ini
-that Cairo loads (`cairo serve --php-ini FILE`, see [Building](building.md)
+that Cairo loads (`cairo run --php-ini FILE`, see [Building](building.md)
 for how Cairo finds its php.ini):
 
 ```ini

@@ -12,11 +12,9 @@ browser.
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response, Topic, WebSocket};
+use Cairo\Http\{Request, Response, Server, Topic, WebSocket};
 
-$app = new App();
-$http = $app->http(':8080');
+$http = new Server(':8080');
 
 $http->get('/', fn (): Response => Response::html(file_get_contents(__DIR__ . '/chat.html')));
 
@@ -44,7 +42,7 @@ $http->get('/rooms/{room}', function (Request $req): Response {
     }, maxMessage: 4096);
 })->noTimeout();
 
-return $app;
+$http->serve();
 ```
 
 What each part does:
@@ -107,7 +105,7 @@ Note `textContent`: a message is shown as text, never as HTML, so nobody
 can put a script into the others' pages.
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 Open `http://localhost:8080/` in two windows, join the same room with two
@@ -134,10 +132,9 @@ again (a real page would reconnect by itself, with a short delay).
 ## 4. How far one server goes
 
 A socket holds its fiber while it waits in `receive()`: about 24 KB of PHP
-memory (60 KB of the process in all) and no CPU. PHP's `memory_limit`
-counts per PHP thread, so with the default of 128M a thread holds about
-5,300 sockets; raise it in `php.ini` for more. The process needs a file descriptor per connection
-(`ulimit -n`). Topics are the process's: two servers behind a load balancer
+memory (60 KB of the process in all) and no CPU, so 10,000 of them have
+about 600 MB ([What a socket costs](websockets.md#what-a-socket-costs)).
+The process needs a file descriptor per connection (`ulimit -n`). Topics are the process's: two servers behind a load balancer
 do not share their rooms. Rooms that span servers need a message bus
 between them (Redis pub/sub, NATS), which Cairo does not provide; or route
 all members of a room to the same server.

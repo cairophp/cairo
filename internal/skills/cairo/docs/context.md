@@ -11,16 +11,26 @@ the deadline passes, Go interrupts the request's PHP thread, and at the next
 loop iteration or function call the request's fiber gets
 `Context\DeadlineExceeded`, so it can clean up. If the code catches it and
 carries on, 50 ms later the fiber is unwound the way `exit()` does it: catch
-and `finally` blocks are skipped and destructors run. Only that request
-stops; other fibers on the thread carry on. The same applies to its
-`async()` tasks. Cairo's own runtime code is never interrupted. A single
-long call into C (one huge `preg_match()` or `sort()`) runs to its end
-before the check.
+and `finally` blocks are skipped, destructors and what the functions passed
+to [`defer()`](concurrency.md#defer) run. Only that request stops; other
+fibers on the thread carry on. The same applies to its `async()` tasks.
+Cairo's own runtime code is never interrupted. A single long call into C
+(one huge `preg_match()` or `sort()`) runs to its end before the check.
 
 The deadline holds whoever is still waiting for the answer. A client that
 leaves ends the request at once for everything that waits (those calls throw
 `Context\Canceled`), and code that never waits is stopped at the deadline
 as before.
+
+A deadline is counted on the clock that nobody sets (`CLOCK_MONOTONIC`,
+which is PHP's `hrtime()`), in Go and in PHP: a request has the time it was
+given, whatever happens to the time of day. Setting the system's clock while
+a server runs ends no request and gives none more time: a virtual machine
+that was paused and has its clock put right (Colima, Docker Desktop and WSL
+do so after the host slept), a snapshot that is resumed, a time daemon or an
+admin that steps the clock. `deadline()` answers a time of day, the one that
+the clock has for the context's end when it is asked, and `withDeadline()`
+takes one and counts what is left of it by the clock as it is then.
 
 A fiber that the app or a library makes itself (`new Fiber`) belongs to the
 request whose code resumed it, as a function that code called would. It is
@@ -29,6 +39,15 @@ goes on through the code that resumed it. Such a fiber is not one that
 Cairo's scheduler runs, so PHP's own waits in it (`sleep()`, a read from a
 stream, a query of PDO MySQL) wait with the thread, as they do under PHP.
 They end at the deadline too, with `Context\DeadlineExceeded`.
+
+A context also ends when a [task of `go()`](concurrency.md#when-a-task-fails)
+lets an exception out: the waits under the request's context then throw
+`Context\TaskFailed`, whose `getPrevious()` is the task's exception.
+`$ctx->err()` returns it, as it returns the other two.
+
+And it ends when every task of the request waits for another one and nothing
+can wake them any more: each wait then throws `Context\Deadlock`. See
+[when tasks wait for one another](concurrency.md#when-tasks-wait-for-one-another).
 
 A part of a request can get its own, shorter budget, as with Go's
 `context.WithTimeout`:
@@ -85,6 +104,29 @@ needs. It is for a short step on the way out, not a way around the
 deadline: the rest of the request's code is stopped as described above.
 `PDO::rollBack()` needs none: Cairo runs it this way by itself (see
 [A PDO transaction ends with its request](runtime-hooks.md#a-pdo-transaction-ends-with-its-request)).
+
+### A task that goes on after its request
+
+`withoutCancel()` is also how a task goes on once its request was answered:
+
+```php
+$http->post('/orders', function (Request $r, Context $ctx) use ($mailer): Response {
+    $order = Order::from($r);
+    go(fn () => $ctx->withoutCancel(30)->run(fn () => $mailer->confirm($order)));
+
+    return Response::json($order, 201);   // does not wait for the mail
+});
+```
+
+The PHP thread that the task runs on does not end before the task has:
+[a stop](supervision.md#stopping-the-server) waits for it (for `--grace` at
+most), and so do [a recycled thread](supervision.md) and a
+[reload](reload.md). (Up to 0.20.0 a task that slept, or read a pipe, was cut
+there.) That is no promise that the work is done: a process that is killed
+takes it along, so what must not be lost belongs in a queue. In
+[classic mode](classic.md) the thread takes its next request once the task is
+over, and a script of a folder ends its tasks with the request. A task of
+`Context::background()` belongs to no request, and nothing waits for it.
 
 **Illustration: A shorter deadline for part of a request.** On the site this is animated; these are its code and its steps.
 

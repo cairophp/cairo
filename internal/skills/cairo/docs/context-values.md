@@ -20,5 +20,5 @@ That holds under `$ctx->withTimeout(...)->run(...)` too: the fiber is what
 ends, not the context that `run()` made current.
 
 Rules that keep fibers safe: per-request data lives on `Request` and
-`Context`, not in superglobals (Cairo does not fill `$_GET`/`$_SERVER`), and
+`Context`, not in global variables or static properties, and
 blocking calls that are not hooked yet stall every fiber on their thread. Use `Cairo\offload()` for CPU-heavy work.

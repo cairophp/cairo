@@ -4,7 +4,7 @@
 that accept it:
 
 ```php
-$http = $app->http(':8080');
+$http = new Http\Server(':8080');
 $http->compress();
 ```
 
@@ -37,8 +37,8 @@ It covers everything the server answers:
   names for [`sendfile()`](streaming.md#files-that-go-sends).
 - **Streams.** A [streamed answer](streaming.md) is compressed piece by
   piece: the client can read every `write()` when it is made.
-- **Classic mode.** What a script echoes, with or without a declaration
-  (`cairo serve <folder> --compress`).
+- **Classic mode.** What a script echoes, in a program or in a folder
+  (`cairo run --compress public/`).
 
 A cached route is compressed once for each encoding its clients ask for,
 and the compressed bodies are kept with the entry and count against the

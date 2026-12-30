@@ -17,7 +17,7 @@ cairo version
 
 The script downloads the release for your machine, checks it against the
 release's checksums and puts `cairo` in `/usr/local/bin`. The binary holds
-PHP 8.6 with opcache and the common extensions (`cairo php -m` lists them).
+PHP 8.6 with opcache and the common extensions (`cairo run -m` lists them).
 For another PHP, run the script with `CAIRO_PHP=8.4`; see
 [Install](install.md) for every option.
 
@@ -25,7 +25,7 @@ On macOS or Windows, run each `cairo` command of this guide in the official
 image instead, from the directory of your app:
 
 ```sh
-docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.19 serve server.php
+docker run --rm -it -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.21 run server.php
 ```
 
 ## 2. A server in one file
@@ -34,24 +34,21 @@ Make a directory for the app and write `server.php` in it:
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 
-$app = new App();
-
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/', fn (): Response => Response::text("Hello from Cairo\n"));
 $http->get('/hello/{name}', fn (Request $req): Response => Response::json([
     'hello' => $req->param('name'),
 ]));
 
-return $app;
+$http->serve();
 ```
 
 Start it:
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 ```
@@ -66,12 +63,13 @@ curl localhost:8080/
 curl localhost:8080/hello/Ada       # {"hello":"Ada"}
 ```
 
-What happened: `cairo serve` ran `server.php` once to learn what you
-declared. `http()` and `get()` did not serve anything themselves; they
-described a server, and Go built it: the listener on port 8080 and a router
-with two routes. Then Go started the PHP threads (one per CPU core), each
-of which ran `server.php` again to have its own copy of your handlers.
-Each request goes to one of them and runs your closure there.
+What happened: `cairo run` ran `server.php` once, from top to bottom.
+`new Server()` and `get()` served nothing yet; they described a server. At
+`serve()` Go built it, the listener on port 8080 and a router with two
+routes, and started the PHP threads (one per CPU core), each with its own
+copy of your handlers. Each request goes to one of them and runs your
+closure there, while `serve()` waits until the server stops
+([Programs](programs.md)).
 
 A path no route has gets a 404 from Go, and PHP never sees it.
 
@@ -84,12 +82,9 @@ never to the client.
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 
-$app = new App();
-
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/', fn (): Response => Response::text("Hello from Cairo\n"));
 $http->get('/hello/{name}', fn (Request $req): Response => Response::json([
     'hello' => $req->param('name'),
@@ -108,7 +103,7 @@ $http->post('/greetings', function (Request $req): Response {
     return Response::json(['greeting' => "Hello, $name!"], 201);
 });
 
-return $app;
+$http->serve();
 ```
 
 Stop the server with Ctrl+C and start it again, then:
@@ -132,13 +127,12 @@ thread so that you can see what happens:
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Config;
+use Cairo\Http\{Request, Response, Server};
 
-$app = new App();
-$app->threads(1);                        // one PHP thread, to see the effect
+Config::threads(1);                        // one PHP thread, to see the effect
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/', fn (): Response => Response::text("Hello from Cairo\n"));
 $http->get('/hello/{name}', fn (Request $req): Response => Response::json([
     'hello' => $req->param('name'),
@@ -162,7 +156,7 @@ $http->get('/slow', function (): Response {
     return Response::json(['waited' => 1]);
 });
 
-return $app;
+$http->serve();
 ```
 
 Restart, and send fifty requests at once:
@@ -197,16 +191,15 @@ PHP thread per CPU core.
 Restarting by hand gets old. Start the server with `--watch`:
 
 ```sh
-cairo serve server.php --watch
+cairo run --watch server.php
 ```
 
 Change the text of the `/` route, save, and ask again: the answer is the new
-one, and nothing was restarted. Cairo looks at the PHP files under the
-server file's directory every 250 ms and replaces its PHP threads with
-fresh ones when one changes; a request that is running finishes with the
-old code. A change of the declaration itself (a new route) makes it
-restart in place. [Reloading the code](reload.md) has the details,
-including the signal for production deploys.
+one. Cairo looks at the PHP files under the server file's directory every
+250 ms and, when one changes, answers the requests in flight and runs the
+program again in the same process. Save a file with a syntax error, and it
+shows the error and waits for your fix. [Reloading the code](reload.md)
+has the details, including the signal for production deploys.
 
 ## 6. A deadline for every request
 
@@ -215,13 +208,10 @@ A request that hangs should end. Middleware runs in Go before PHP, and
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 use Cairo\Middleware;
 
-$app = new App();
-
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::timeout(2));     // seconds; past it the client gets 504
 
 $http->get('/', fn (): Response => Response::text("Hello from Cairo\n"));
@@ -252,7 +242,7 @@ $http->get('/stuck', function (): Response {
     }
 });
 
-return $app;
+$http->serve();
 ```
 
 ```sh

@@ -12,9 +12,9 @@ Composer. The binary runs Composer too, so no other PHP is needed.
 ## 1. A new app
 
 ```sh
-cairo php /usr/local/bin/composer create-project symfony/skeleton:"7.4.*" shop
+cairo run /usr/local/bin/composer create-project symfony/skeleton:"7.4.*" shop
 cd shop
-cairo php /usr/local/bin/composer require cairophp/symfony-runtime
+cairo run /usr/local/bin/composer require cairophp/symfony-runtime
 ```
 
 (Or `composer` as usual, if a PHP is installed. The path is where Composer
@@ -33,13 +33,13 @@ and regenerate the autoloader, which is where Symfony reads the setting
 from:
 
 ```sh
-cairo php /usr/local/bin/composer dump-autoload
+cairo run /usr/local/bin/composer dump-autoload
 ```
 
 ## 2. Serve it
 
 ```sh
-cairo serve public/index.php
+cairo run public/index.php
 ```
 
 ```
@@ -47,18 +47,16 @@ level=INFO msg="http server listening" addr=0.0.0.0:8080 routes=1 tls=false
 ```
 
 `http://localhost:8080/` shows Symfony's welcome page. What happened:
-`cairo serve` saw that `public/index.php` hands the app to Symfony's
-runtime, and Cairo's runtime declared an HTTP server for the kernel, with
-`public/` as the document root: files there are sent by Go, every other
-path goes to the kernel. A PHP thread boots the kernel once and keeps it,
-and Symfony resets the services that
-hold a request's state (`kernel.reset`) before each request. The runtime
-serves in **fiber mode**: a thread runs several requests at once, each with
-a kernel of its own, and while one waits on the database or an HTTP call
-the others run (step 4).
+`public/index.php` hands the app to Symfony's runtime, and Cairo's runtime
+started an HTTP server for the kernel, with `public/` as the document root:
+files there are sent by Go, every other path goes to the kernel. A PHP thread
+boots the kernel once and keeps it, and Symfony resets the services that hold
+a request's state (`kernel.reset`) before each request. The runtime serves in
+**fiber mode**: a thread runs several requests at once, each with a kernel of
+its own, and while one waits on the database or an HTTP call the others run
+(step 4).
 
-Outside `cairo serve` nothing changes: `bin/console`, your tests and
-PHP-FPM use Symfony's own runtime with the same front controller.
+Nothing else changes: `bin/console`, your tests and PHP-FPM use Symfony's own runtime with the same front controller.
 
 Add a controller to see it answer:
 
@@ -93,7 +91,7 @@ The runtime takes its options from `extra.runtime` in `composer.json`, or
 `APP_RUNTIME_OPTIONS` as JSON:
 
 ```sh
-APP_RUNTIME_OPTIONS='{"listen":":8000","threads":16,"max_requests":10000}' cairo serve public/index.php
+APP_RUNTIME_OPTIONS='{"listen":":8000","threads":16,"max_requests":10000}' cairo run public/index.php
 ```
 
 | Option | Default | |
@@ -137,7 +135,7 @@ final class SlowController
 and serve it on one thread:
 
 ```sh
-APP_RUNTIME_OPTIONS='{"threads":1}' cairo serve public/index.php
+APP_RUNTIME_OPTIONS='{"threads":1}' cairo run public/index.php
 ```
 
 Eight requests at once take 0.53 s on that one thread: each waits its half
@@ -154,13 +152,12 @@ static property or a global is the thread's, though:
 
 ### Sessions
 
-PHP has one session for a thread, which requests side by side cannot
-share. The package brings a bundle, `Cairo\Symfony\CairoSymfonyBundle`,
-that gives each request a session of its own: Symfony's session service as
-it is, with the cookie, the lifetime and the save handler of
-`framework.session`. Symfony Flex registered it in `config/bundles.php`
-when you installed the package, so the skeleton's sessions work as they
-are:
+The package brings a bundle, `Cairo\Symfony\CairoSymfonyBundle`, that gives
+each request a session of its own, also where requests run side by side:
+Symfony's session service as it is, with the cookie, the lifetime and the save
+handler of `framework.session`. Symfony Flex registered it in
+`config/bundles.php` when you installed the package, so the skeleton's
+sessions work as they are:
 
 ```php
 <?php // src/Controller/VisitsController.php
@@ -200,7 +197,7 @@ that has sessions is served in isolated mode, and the log says so.
 ### Isolated mode
 
 ```sh
-APP_RUNTIME_OPTIONS='{"concurrency":"isolated","threads":16}' cairo serve public/index.php
+APP_RUNTIME_OPTIONS='{"concurrency":"isolated","threads":16}' cairo run public/index.php
 ```
 
 A thread then serves one request at a time, as a worker of
@@ -217,28 +214,33 @@ write a `server.php` that serves the kernel itself:
 ```php
 <?php // server.php
 use App\Kernel;
-use Cairo\{App, Middleware};
+use Cairo\Config;
+use Cairo\Http\Server;
+use Cairo\Middleware;
 use Symfony\Component\Dotenv\Dotenv;
+use function Cairo\go;
 
 require __DIR__ . '/vendor/autoload.php';
 (new Dotenv())->bootEnv(__DIR__ . '/.env');
 
 $kernel = new Kernel($_SERVER['APP_ENV'], (bool) $_SERVER['APP_DEBUG']);
 
-$app = (new App())->concurrency('isolated');
+Config::concurrency('isolated');
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::requestId())->use(Middleware::timeout(30));
 $http->publicDir(__DIR__ . '/public');
 $http->fallback($kernel);                   // every other path goes to Symfony
 
-$app->http('127.0.0.1:9100')->metrics()->health();   // for the monitoring only
+$ops = new Server('127.0.0.1:9100');
+$ops->metrics()->health();   // for the monitoring only
 
-return $app;
+go(fn () => $ops->serve());
+$http->serve();
 ```
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 `fallback()` takes the kernel as it is: Cairo builds the HttpFoundation

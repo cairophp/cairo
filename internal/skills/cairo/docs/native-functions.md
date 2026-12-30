@@ -89,9 +89,8 @@ A `QuickFunc` has no context because there is nothing in it to end: it
 must not wait. One that does holds its PHP thread, with every request on
 it, as blocking PHP code does.
 
-Where PHP code is not in a fiber of a request (the declare phase of
-`server.php`, an `offload()` job, a script of `cairo php` with one fiber),
-a `Func` is called on the thread, which waits for it.
+Where no other fiber could run meanwhile (an `offload()` job, a script with
+one fiber), a `Func` is called on the thread, which waits for it.
 
 ## Calling a function
 
@@ -316,7 +315,7 @@ declares a handler by name, and your Go code calls it:
 ```php
 use Cairo\Context;
 
-$app->handle('orders.paid', function (array $order, Context $ctx) use ($orders): array {
+handle('orders.paid', function (array $order, Context $ctx) use ($orders): array {
     return ['ok' => $orders->markPaid((int) $order['id'])];
 });
 ```
@@ -391,7 +390,7 @@ if errors.As(err, &failed) && failed.Kind == "not_found" {
 | `result` | What the handler returned does not fit `out`, or cannot cross (a resource) |
 | `arguments` | `in` has no form in PHP (a channel, a function) |
 | `reentrant` | The call could only wait for itself (below) |
-| `not_running` | No server runs in this process: a test of your Go code, `cairo php` |
+| `not_running` | No server runs in this process: a test of your Go code, or a script that starts no server |
 | `internal` | The PHP thread ended under the call |
 
 A call whose `ctx` ended returns `ctx.Err()`, so
@@ -452,7 +451,7 @@ and Cairo's source of a release, which adds your Go modules and writes the
 same static binary the release has, with them inside.
 
 ```sh
-docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.19-php8.6 \
+docker run --rm -v "$PWD:/app" ghcr.io/cairophp/cairo-builder:0.21-php8.6 \
   --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /app/bin/cairo
 ```
 
@@ -470,11 +469,11 @@ trust as `builder`. A build that needs no network to fetch can also run with
 Or as a stage of your app's image:
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo-builder:0.19-php8.6 AS build
+FROM ghcr.io/cairophp/cairo-builder:0.21-php8.6 AS build
 COPY go/ /app/go/
 RUN cairo-build --with github.com/acme/geo@v1.4.0 --with /app/go/billing -o /out/cairo
 
-FROM ghcr.io/cairophp/cairo:0.19-php8.6
+FROM ghcr.io/cairophp/cairo:0.21-php8.6
 COPY --from=build /out/cairo /usr/local/bin/cairo
 COPY --chown=cairo:cairo . /app
 ```
@@ -490,7 +489,7 @@ COPY --chown=cairo:cairo . /app
 The package at the root of each module is what the binary imports: its
 `init()` registers the functions, and it imports the module's other
 packages itself. There is an image for each PHP that a release ships, on
-musl (`0.19-php8.6`: a fully static binary) and on glibc (`0.19-php8.6-gnu`:
+musl (`0.21-php8.6`: a fully static binary) and on glibc (`0.21-php8.6-gnu`:
 the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
 - **The builder's Cairo is the one you get.** Cairo is the main module of
@@ -513,7 +512,7 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
   ```console
   $ cairo version
-  cairo v0.19.0
+  cairo v0.21.0
     github.com/acme/geo v1.4.0 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=
     example.com/billing => /app/go/billing
   ```
@@ -529,7 +528,7 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
 What you compile in is part of the server: it runs with the server's
 rights, in its process, and a module's `init()` runs at every start of the
-binary, `cairo php` and `cairo version` included. Add a module as you
+binary, for a script and for `cairo version` too. Add a module as you
 would add a Composer package: one you trust, at a version you pinned.
 
 Without Docker, in a checkout of Cairo's source, `GO_MODULES` does the
@@ -564,7 +563,7 @@ module.
   the `NativeException`'s message. Do not put into it what PHP code might
   echo and a client must not read, and answer clients with your own text.
 - **Go reaches the handlers you declared, and nothing else of PHP.**
-  `cairo.Call()` runs a name that `server.php` gave to `$app->handle()`.
+  `cairo.Call()` runs a name that `server.php` gave to `Cairo\handle()`.
   There is no way to name a PHP function, a class or a file from Go. What
   a handler gets is data, as a request's body is: check it as you would.
 - **A handler's exception text reaches your Go code.** The `Message` of a

@@ -14,11 +14,10 @@ browser, or `curl -N`, which prints a stream as it arrives.
 
 ```php
 <?php // server.php
-use Cairo\{App, Middleware};
-use Cairo\Http\{Events, Request, Response, Stream, Topic};
+use Cairo\Http\{Events, Request, Response, Server, Stream, Topic};
+use Cairo\Middleware;
 
-$app = new App();
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::timeout(30));
 
 /** Stands in for a query that yields rows one at a time. */
@@ -52,11 +51,11 @@ $http->get('/export/orders.csv', fn (): Response => Response::stream(
     ],
 ));
 
-return $app;
+$http->serve();
 ```
 
 ```sh
-cairo serve server.php
+cairo run server.php
 curl -s localhost:8080/export/orders.csv | head -3
 curl -s localhost:8080/export/orders.csv | wc -l      # 1000001
 ```
@@ -82,7 +81,7 @@ What to know about a stream:
 Server-Sent Events are a stream the browser understands: `new
 EventSource(url)` connects, gets events, and connects again by itself when
 the connection drops. Add a page and a route that sends the server's clock
-every second, before `return $app;` (the page's news list fills in step 3):
+every second, before `$http->serve();` (the page's news list fills in step 3):
 
 ```php
 $http->get('/', fn (): Response => Response::html(<<<'HTML'
@@ -160,7 +159,7 @@ $http->post('/news', function (Request $req): Response {
 ```
 
 ```sh
-NEWS_TOKEN='Bearer change-me' cairo serve server.php
+NEWS_TOKEN='Bearer change-me' cairo run server.php
 ```
 
 Open the page in two browser windows, then publish:

@@ -19,6 +19,11 @@ $http->get('/products', $listProducts)
   `Set-Cookie` or `Cache-Control: private`, `no-store` or `no-cache` are
   stored. A request with `Authorization` or `Cookie` skips the cache unless
   `vary` names that header.
+- A response whose own `Vary` names a request header that `vary` does not list
+  is not stored, and the log says once for the route which header to add (from
+  0.21): stored, the first client's version would go to everybody. A framework
+  that sets `Vary: Accept-Language` needs that name in the route's `vary`.
+  `Accept-Encoding` needs no entry unless PHP encodes the body itself.
 - Each server keeps at most 64 MiB of responses (least recently used go
   first), and a response over 1 MiB is not stored.
 - With [`$http->compress()`](compression.md), a stored response is

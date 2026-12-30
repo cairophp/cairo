@@ -1,6 +1,6 @@
 ---
 name: cairo-symfony
-description: Serve and write Symfony apps on Cairo through cairophp/symfony-runtime (cairo serve public/index.php, APP_RUNTIME_OPTIONS, fiber or isolated mode, sessions with CairoSymfonyBundle). Use for any Symfony work in an app that Cairo serves or will serve.
+description: Serve and write Symfony apps on Cairo through cairophp/symfony-runtime (cairo run public/index.php, APP_RUNTIME_OPTIONS, fiber or isolated mode, sessions with CairoSymfonyBundle). Use for any Symfony work in an app that Cairo serves or will serve.
 ---
 
 # Symfony on Cairo
@@ -32,13 +32,13 @@ Name the runtime in `composer.json`, then `composer dump-autoload`:
 the front controller as it is:
 
 ```sh
-cairo serve public/index.php
-cairo serve public/index.php --watch          # development
-APP_RUNTIME_OPTIONS='{"listen":":8000","in_flight":16}' cairo serve public/index.php
+cairo run public/index.php
+cairo run --watch public/index.php            # development
+APP_RUNTIME_OPTIONS='{"listen":":8000","in_flight":16}' cairo run public/index.php
 ```
 
 No `server.php`, no change to `public/index.php`. Files under `public/` are
-served by Go; every other path goes to the kernel. Outside `cairo serve`
+served by Go; every other path goes to the kernel. Outside its server
 (`bin/console`, PHP-FPM, PHPUnit) the runtime is Symfony's own, so the same
 code runs everywhere.
 
@@ -155,11 +155,11 @@ CMD ["serve", "public/index.php"]
 
 - In the build: `composer install --no-dev --optimize-autoloader
   --classmap-authoritative`, `composer dump-env prod`,
-  `cairo php bin/console cache:warmup`.
+  `cairo run bin/console cache:warmup`.
 - `--watch` takes the directory above `public/` as the app.
 - Messenger consumers, the scheduler and migrations are commands:
-  `cairo php bin/console messenger:consume async`,
-  `cairo php bin/console doctrine:migrations:migrate -n`.
+  `cairo run bin/console messenger:consume async`,
+  `cairo run bin/console doctrine:migrations:migrate -n`.
 - New code: send `SIGUSR1` (reload, no request fails); a changed `.env`
   needs a restart.
 
@@ -172,5 +172,5 @@ CMD ["serve", "public/index.php"]
 4. Sessions: the bundle is registered for fiber mode.
 5. Connections: `threads × in_flight` fits the database.
 6. Run the tests, then the app under real concurrent traffic with
-   `cairo serve public/index.php` and check that each user sees only their
+   `cairo run public/index.php` and check that each user sees only their
    own data.

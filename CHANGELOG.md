@@ -9,6 +9,20 @@ change the PHP API; patch versions do not.
 
 ### Added
 
+- **`$_GET`, `echo`, `header()` and `exit()` work in fiber mode.** A handler
+  can read its request and answer it the way PHP always has:
+  `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_REQUEST`, `$_SERVER`,
+  `php://input` and `filter_input()` to read, `echo`, `header()`,
+  `setcookie()`, `http_response_code()`, `flush()` and
+  `fastcgi_finish_request()` to answer. Many requests run at once on a PHP
+  thread, and each has its own of all of these, also after a wait. A handler
+  that returns nothing answers with what it echoed; one that returns an
+  answer sends that, with the headers it set beside it. An answer is sent
+  whole up to 1 MiB, and is a stream from there or from `flush()` on.
+  Before, the superglobals were empty in fiber mode, `echo` went to the
+  server's output and the client got `null`. `session_start()`, global
+  variables of your own and shutdown functions are still the thread's.
+  `examples/plain-php` has each of them.
 - **`go()`, `Sync\WaitGroup` and `Sync\Group`: tasks as Go has goroutines.**
   `Cairo\go($fn, ...$args)` starts a task of the request and returns
   nothing. What the task found goes on a `Channel`, and code waits for
@@ -456,6 +470,18 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **`exit()` in a handler no longer ends its PHP thread.** It ends the
+  request, in every mode, with what the handler wrote until then as the
+  answer. Before, the client got a 500, the thread's other requests too, and
+  a new thread had to boot the app. `dd()` in a Laravel app shows its page
+  now. `exit()` in a task ends the task. With `--threads 1` it no longer
+  ends the program.
+- **`header()`, `setcookie()` and `http_response_code()` beside an answer
+  that the handler returns were lost in isolated and classic mode.** They go
+  out with it now, a session's cookie among them. What a `Response` names
+  itself, its status and its headers, counts.
+- **`php://input` of a request with a form was empty in isolated and classic
+  mode.** It is the request's body, as under PHP-FPM.
 - **A request that waits for an SQLite lock no longer stops the thread.**
   SQLite waits for another connection's lock by sleeping and looking again,
   and that sleep held the PHP thread. When the request that had the lock ran

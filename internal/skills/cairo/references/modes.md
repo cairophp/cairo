@@ -11,7 +11,7 @@ fiber that waits, and `Cairo\go()`, `async()`, `await()`, channels,
 | Requests on a thread at once | many, a fiber each | one | one, in a new PHP request | one, PHP's own SAPI request | the script |
 | App boots | once, handlers copied to each thread | once, handlers copied to each thread | every request | every request | once |
 | Globals and statics | shared by the thread's requests | kept between requests (you reset) | fresh per request | fresh per request | the script's |
-| `$_GET`, `$_POST`, `$_SERVER`, `echo`, `header()` | no: use `Request`, return `Response` | yes | yes | yes | CLI's |
+| `$_GET`, `$_POST`, `$_SERVER`, `echo`, `header()`, `exit()` | yes, each request its own (from {{version}}) | yes | yes | yes | CLI's |
 | `session_start()` | throws `Error` | yes, closed after each request | yes | yes | yes |
 | Fit for | APIs, gRPC, streams, many waits | frameworks, legacy with globals | WordPress, script apps | a folder as under PHP-FPM | commands, workers |
 
@@ -26,10 +26,20 @@ next one. What PHP keeps once per thread follows from that:
   `Middleware::timeout()`.
 - `ini_set()`, `date_default_timezone_set()`, `setlocale()` change the
   thread for every request: set them in `server.php`.
-- Superglobals are not filled and `filter_input()` finds nothing.
+- PHP's own way to read a request and to answer it works, each request with
+  its own, also after a wait (from {{version}}): the superglobals,
+  `php://input`, `filter_input()`, `echo`, `header()`, `setcookie()`,
+  `http_response_code()`, `flush()`, `exit()`. A handler that returns
+  nothing answers with what it echoed; one that returns an answer sends
+  that, with the headers it set beside it, and its `echo` goes to the
+  server's output. An answer of 1 MiB or more, or one that was flushed, is
+  streamed.
+- A task (`go()`, `async()`) reads its request's superglobals while the
+  request runs; its `echo` goes to the server's output, and `exit()` ends
+  the task alone.
 - An output buffer belongs to the request (or `async()` task) that opened
-  it; one left open is dropped when the request ends. `echo` in a handler
-  is not the answer: return a `Response`.
+  it; one that a handler leaves open is part of its answer when it returns
+  nothing.
 - `putenv()` and PHP's default locale (`Locale::setDefault()`, from 0.13.2)
   are each request's own.
 - A plain static or global is one value for all requests of the thread.
@@ -87,7 +97,8 @@ $http->get('/legacy', function (): void {
 - Filled per request: `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SERVER`,
   `$_REQUEST`, `filter_input()`. A handler that returns nothing answers with
   what it echoed, its `header()` calls and `http_response_code()`.
-  `flush()`, `headers_send(103)`, `fastcgi_finish_request()` work.
+  `flush()`, `headers_send(103)`, `fastcgi_finish_request()` work, and
+  `exit()` ends the request alone (from {{version}}).
 - After each request: superglobals cleared, the session written and closed,
   `mt_srand()` seed forgotten, `putenv()` undone, an open output buffer
   flushed into the answer, and `reset()` called on everything given to

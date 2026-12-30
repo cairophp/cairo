@@ -119,11 +119,14 @@ $http->get('/hard', function (): Response {
     return Response::text((string) strlen(sprintf('%0100000000d', 1)));
 });
 
-// exit() ends the whole thread too. The task is waiting when it does: PHP
-// unwinds it, its cleanup throws, and it catches that, as a framework's
-// error handler would.
+// exit() in a handler ends the handler: what it wrote is the answer, as in
+// any PHP script, and the thread goes on. In the work that a request leaves
+// for afterwards nobody is there to end it for, and it ends the whole thread.
+// A task that outlives the request is waiting when it does: PHP unwinds it,
+// its cleanup throws, and it catches that, as a framework's error handler
+// would.
 $http->get('/exit', function (): never {
-    async(function (): void {
+    Context::current()->withoutCancel(10)->run(fn () => async(function (): void {
         try {
             try {
                 sleep(5);
@@ -132,12 +135,16 @@ $http->get('/exit', function (): never {
             }
         } catch (Throwable) {
         }
+    }));
+    Context::defer(static function (): never {
+        exit(1);
     });
+    echo 'bye';
     exit(1);
 });
 
-// The same two ends after the answer, in the work a request leaves for
-// afterwards: the client has its 200, and the thread still ends.
+// The same two ends after the answer: the client has its 200, and the thread
+// still ends.
 $http->get('/crash/after', function (): Response {
     Context::defer(static fn () => exhaust_memory());
     return Response::text(Boot::id());

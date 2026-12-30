@@ -60,7 +60,7 @@ namespace Cairo\Internal {
                 if (!is_array($args)) {
                     throw new NativeException('arguments', 'a handler takes an array, and its caller passed ' . get_debug_type($args));
                 }
-                $result = \cairo_guard(static fn (): mixed => $handler($args, Context::current()));
+                $result = \cairo_guard(static fn (): mixed => $handler($args, Context::current()), true);
                 $ok = true;
             } catch (\Throwable $e) {
                 [$ok, $result] = [false, self::failure($e)];

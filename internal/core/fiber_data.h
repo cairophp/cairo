@@ -20,6 +20,7 @@ typedef struct {
 	int64_t told;     // when Context\DeadlineExceeded was last thrown here, on hrtime()'s clock
 	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
 	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
+	bool exited;      // exit() ended what cairo_guard() ran here last
 } cairo_fiber_state;
 
 typedef struct cairo_fiber_data {

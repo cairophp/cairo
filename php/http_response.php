@@ -46,7 +46,7 @@ namespace Cairo\Http {
         public static function stream(callable $writer, int $status = 200, array $headers = []): self
         {
             $response = new self($status, $headers);
-            $response->writer = static fn () => $writer(Stream::open($status, $headers));
+            $response->writer = static fn (array $headers) => $writer(Stream::open($status, $headers));
             return $response;
         }
 
@@ -113,7 +113,7 @@ namespace Cairo\Http {
                 'X-Accel-Buffering' => 'no',
             ];
             $response = new self(200, $headers);
-            $response->writer = static fn () => Topic::listen(array_values((array) $topics), $headers, $keepAlive);
+            $response->writer = static fn (array $headers) => Topic::listen(array_values((array) $topics), $headers, $keepAlive);
             return $response;
         }
 
@@ -164,10 +164,22 @@ namespace Cairo\Http {
             return $response;
         }
 
-        /** @internal what answers in place of a body */
+        /** @internal what answers in place of a body, given the headers to answer with */
         public function writer(): ?\Closure
         {
             return $this->writer;
+        }
+
+        /**
+         * @internal this answer with other headers
+         *
+         * @param array<string, string|list<string>> $headers
+         */
+        public function withHeaders(array $headers): self
+        {
+            $response = new self($this->status, $headers, $this->body);
+            $response->writer = $this->writer;
+            return $response;
         }
 
         public static function text(string $body, int $status = 200): self

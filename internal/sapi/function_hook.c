@@ -58,17 +58,14 @@ static int cairo_hooked_sleep(double seconds)
 	return zend_is_true(val_of(&retval));
 }
 
-// The original function reads its arguments again. One that PHP converted (a
-// float, a numeric string, a bool, null) is the integer from here on, so a
-// notice that PHP gave with the conversion is given once.
-static void read_as(zval *arg, zend_long value)
+void cairo_read_as(zend_execute_data *call, uint32_t n, zend_long value)
 {
-	if (Z_TYPE_P(arg) == IS_LONG) {
+	if (n > ZEND_CALL_NUM_ARGS(call) || Z_TYPE_P(ZEND_CALL_ARG(call, n)) == IS_LONG) {
 		return;
 	}
 	OWN_VAL(was);
-	val_move(&was, arg);
-	ZVAL_LONG(arg, value);
+	val_move(&was, ZEND_CALL_ARG(call, n));
+	ZVAL_LONG(ZEND_CALL_ARG(call, n), value);
 }
 
 // Each hook reads its arguments as PHP's function does (the same macros), so
@@ -86,7 +83,7 @@ static ZEND_NAMED_FUNCTION(cairo_hook_sleep)
 		}
 		return;
 	}
-	read_as(ZEND_CALL_ARG(execute_data, 1), seconds);
+	cairo_read_as(execute_data, 1, seconds);
 	hook_originals[HOOK_SLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
@@ -99,7 +96,7 @@ static ZEND_NAMED_FUNCTION(cairo_hook_usleep)
 	if (us >= 0 && cairo_hooked_sleep((double)us / 1e6)) {
 		return;
 	}
-	read_as(ZEND_CALL_ARG(execute_data, 1), us);
+	cairo_read_as(execute_data, 1, us);
 	hook_originals[HOOK_USLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
@@ -116,8 +113,8 @@ static ZEND_NAMED_FUNCTION(cairo_hook_nanosleep)
 		}
 		return;
 	}
-	read_as(ZEND_CALL_ARG(execute_data, 1), s);
-	read_as(ZEND_CALL_ARG(execute_data, 2), ns);
+	cairo_read_as(execute_data, 1, s);
+	cairo_read_as(execute_data, 2, ns);
 	hook_originals[HOOK_NANOSLEEP](INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 

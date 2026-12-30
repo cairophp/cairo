@@ -35,7 +35,7 @@ $http->get('/seen', static function (Request $req): Response {
     ]);
 });
 
-// filter_input() reads the request's input in isolated and classic mode.
+// filter_input() reads the request's input in every mode.
 $http->route('*', '/filter', static function (): void {
     require __DIR__ . '/../classic/site/filter.php';
 });

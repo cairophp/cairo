@@ -55,6 +55,7 @@
 #include "fiber_output.h"
 #include "fibers.h"
 #include "giveway.h"
+#include "guard.h"
 #include "hardlimit.h"
 #include "lend.h"
 #include "maincode.h"
@@ -258,7 +259,6 @@ PHP_FUNCTION(cairo_request_over)
 	cairo_request_over((int64_t)id);
 }
 
-PHP_FUNCTION(cairo_guard);
 PHP_FUNCTION(cairo_next_event);
 PHP_FUNCTION(cairo_stuck);
 PHP_FUNCTION(cairo_hold_calls);
@@ -274,10 +274,6 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_next_event, 0, 0, 1)
 	ZEND_ARG_INFO(0, idle)
 	ZEND_ARG_INFO(0, turn)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_guard, 0, 0, 1)
-	ZEND_ARG_INFO(0, fn)
 ZEND_END_ARG_INFO()
 
 static const zend_function_entry cairo_functions[] = {
@@ -308,7 +304,6 @@ static const zend_function_entry cairo_functions[] = {
 	PHP_FE(cairo_fiber_call, arginfo_cairo_fiber_call)
 	PHP_FE(cairo_op_cancel, arginfo_cairo_op_cancel)
 	PHP_FE(cairo_go_call, arginfo_cairo_go_call)
-	PHP_FE(cairo_guard, arginfo_cairo_guard)
 	PHP_FE(cairo_local_register, arginfo_cairo_local_register)
 	PHP_FE(cairo_local_ini, arginfo_cairo_local_ini)
 	PHP_FE(cairo_fiber_context, arginfo_cairo_fiber_context)
@@ -642,39 +637,6 @@ static void cairo_on_interrupt(zend_execute_data *execute_data)
 	}
 }
 
-// cairo_guard(callable $fn): mixed calls $fn; an unwind started at the
-// deadline ends here and becomes Context\DeadlineExceeded.
-PHP_FUNCTION(cairo_guard)
-{
-	zend_fcall_info fci;
-	zend_fcall_info_cache fcc;
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_FUNC(fci, fcc)
-	ZEND_PARSE_PARAMETERS_END();
-	cairo_fiber_state *st = cairo_current_fiber_state();
-	if (st != NULL) {
-		st->guards++;
-	}
-	fci.retval = return_value;
-	zend_call_function(&fci, &fcc);
-	if (st != NULL) {
-		st->guards--;
-		if (st->guards == 0 && st->unwound && EG(exception) != NULL && zend_is_unwind_exit(EG(exception))) {
-			st->unwound = false;
-			zend_clear_exception();
-			val_drop(return_value);
-			ZVAL_NULL(return_value);
-			cairo_throw_deadline();
-		}
-		if (st->guards == 0) {
-			// The guarded handler is over; the runtime may run the next
-			// request in this same fiber, which starts unstopped.
-			st->stopped = 0;
-			st->unwound = false;
-		}
-	}
-}
-
 // Serves the thread's call in C, guarded as cairo_guard() guards a handler:
 // at the deadline the request is stopped, then unwound (cserve.h).
 static void cairo_serve_in_c(void)
@@ -706,7 +668,7 @@ static PHP_MINIT_FUNCTION(cairo)
 		zend_error(E_CORE_WARNING, "cairo: the %d reserved pointers of PHP are all taken by extensions that started before", ZEND_MAX_RESERVED_RESOURCES);
 		return FAILURE;
 	}
-	if (cairo_extensions_startup() == FAILURE || cairo_main_startup() == FAILURE) {
+	if (cairo_extensions_startup() == FAILURE || cairo_main_startup() == FAILURE || cairo_guard_startup() == FAILURE) {
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
@@ -876,7 +838,7 @@ static int cairo_deactivate(void)
 // A program's header() is accepted and does nothing, as a script's.
 static int cairo_header_handler(sapi_header_struct *header, sapi_header_op_enum op, sapi_headers_struct *headers)
 {
-	return cairo_main_runs() ? 0 : SAPI_HEADER_ADD;
+	return cairo_program_runs() ? 0 : SAPI_HEADER_ADD;
 }
 
 static int cairo_send_headers(sapi_headers_struct *headers)

@@ -10,6 +10,7 @@
 #include <ext/session/php_session.h>
 
 #include "filter_input.h"
+#include "http_input.h"
 #include "plain_request.h"
 #include "request_state.h"
 #include "own.h"
@@ -197,6 +198,7 @@ static PHP_FUNCTION(cairo_request_state_end)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
 	cairo_filter_input_end();
+	cairo_http_body_end();
 	if (rng != NULL && rng->request_startup_func != NULL) {
 		rng->request_startup_func(rng->type, rng->module_number);
 	}

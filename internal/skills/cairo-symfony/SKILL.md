@@ -82,8 +82,8 @@ What that means for code:
   (`config/packages`, `php.ini`). The default locale of intl is each
   request's own (Cairo 0.13.2 and later), so `Request::setLocale()` and the
   formatters work per request.
-- **No superglobals and no `echo` as the answer**: read the `Request`,
-  return a `Response`.
+- **Read the `Request`, return a `Response`**: a controller's `echo` goes to
+  the server's output, not to the client.
 - **Connections**: each kernel holds its own Doctrine connection, so a
   server opens up to `threads × in_flight`; keep that under the database's
   limit. Raise `in_flight` for apps that mostly wait, keep it for apps that

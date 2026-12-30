@@ -259,6 +259,14 @@ bool cairo_terminal(void);
 // offload(), PHP between the fibers.
 uint64_t cairo_running_task(int64_t *request);
 
+// Runs change() with every state of the running request (cairo_request_keeps)
+// taken out of PHP's globals, and puts them back after: for the state that
+// holds the code, which goes in under the others.
+void cairo_local_states_around(void (*change)(void *arg), void *arg);
+
+// Whether the running request has other tasks than the one that runs.
+bool cairo_request_has_tasks(void);
+
 // Whether every request of the calling thread has the one value of the
 // static property in slot: not one that is each request's own
 // (Cairo\RequestLocal).

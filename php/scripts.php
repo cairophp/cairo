@@ -21,16 +21,28 @@ namespace Cairo\Internal {
          */
         public static function run(Request $req): void
         {
-            self::runScript($req->event()['script'], $req->body());
+            if (Scheduler::instance()->isolated) {
+                \cairo_http_input($req->body());
+                self::runScript($req->event()['script']);
+                return;
+            }
+            // Beside other scripts on this thread: with functions, classes
+            // and globals of its own.
+            \cairo_code_begin();
+            try {
+                self::runScript($req->event()['script']);
+            } finally {
+                \cairo_code_finish();
+            }
         }
 
         /**
-         * Runs the script Go named for a request, with $body as its
-         * php://input, after the superglobals were filled.
+         * Runs the script Go named for a request, after the superglobals
+         * were filled.
          *
          * @param array{file: string, name: string, path_info: string, root: string, port: string} $script
          */
-        public static function runScript(array $script, string $body): void
+        public static function runScript(array $script): void
         {
             $_SERVER['SCRIPT_FILENAME'] = $script['file'];
             $_SERVER['SCRIPT_NAME'] = $script['name'];
@@ -45,7 +57,6 @@ namespace Cairo\Internal {
             } else {
                 unset($_SERVER['PATH_INFO']);
             }
-            \cairo_http_input($body);
             // getenv() and $_ENV have these as under PHP-FPM, whatever the
             // script then does to $_SERVER.
             \cairo_cgi_env($_SERVER);

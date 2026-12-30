@@ -219,6 +219,23 @@ cairo_request_fibers cairo_local_fibers(zend_long request)
 	return e != NULL ? (cairo_request_fibers){e->fibers, e->ended} : (cairo_request_fibers){.over = true};
 }
 
+// The states that request left go back in place.
+static void cairo_states_give(zend_long request)
+{
+	cairo_request_entry *in = cairo_held_count > 0 ? cairo_entry(request) : NULL;
+	if (in == NULL || !in->held) {
+		return;
+	}
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (in->states[i] != NULL) {
+			cairo_states[i]->give(in->states[i]);
+			in->states[i] = NULL;
+		}
+	}
+	in->held = false;
+	cairo_held_count--;
+}
+
 // A fiber of request runs: the state of the request that ran before goes to
 // its entry, and the one request left comes back. A switch inside one
 // request compares two numbers. A state that an extension could not take
@@ -246,17 +263,22 @@ static void cairo_state_enter(zend_long request)
 		}
 		cairo_entry_put(out, i, state);
 	}
-	cairo_request_entry *in = cairo_held_count > 0 ? cairo_entry(request) : NULL;
-	if (in != NULL && in->held) {
-		for (int i = 0; i < cairo_state_count; i++) {
-			if (in->states[i] != NULL) {
-				cairo_states[i]->give(in->states[i]);
-				in->states[i] = NULL;
-			}
-		}
-		in->held = false;
-		cairo_held_count--;
-	}
+	cairo_states_give(request);
+	cairo_state_request = request;
+}
+
+bool cairo_request_has_tasks(void)
+{
+	const cairo_request_entry *e = cairo_state_request != 0 ? cairo_entry(cairo_state_request) : NULL;
+	return e != NULL && e->fibers > 1;
+}
+
+void cairo_local_states_around(void (*change)(void *arg), void *arg)
+{
+	zend_long request = cairo_state_request;
+	cairo_state_enter(0);
+	change(arg);
+	cairo_states_give(request);
 	cairo_state_request = request;
 }
 

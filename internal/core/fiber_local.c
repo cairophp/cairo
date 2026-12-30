@@ -32,6 +32,7 @@
 #include "extension.h"
 #include "fiber_data.h"
 #include "fiber_local.h"
+#include "script_fatal.h"
 #include "switch_guard.h"
 #include "worlds.h"
 
@@ -921,10 +922,11 @@ static void cairo_request_over_here(zend_long request)
 	cairo_free_dead();
 }
 
-// cairo_local_end(int $request): bool. The request is over: its values
-// are freed once none of its fibers can run any more. True when what the
-// thread keeps for itself, beside its requests, has come to memory_limit: a
-// new thread starts without it. A program's own thread has no other.
+// cairo_local_end(int $request): ?string. The request is over: its values
+// are freed once none of its fibers can run any more. Returns why a new
+// thread should take this one's place: what the thread keeps for itself,
+// beside its requests, has come to memory_limit, or a fatal error ended a
+// script and left what its stack held. A program's own thread has no other.
 PHP_FUNCTION(cairo_local_end)
 {
 	zend_long request;
@@ -932,7 +934,15 @@ PHP_FUNCTION(cairo_local_end)
 		Z_PARAM_LONG(request)
 	ZEND_PARSE_PARAMETERS_END();
 	cairo_request_over_here(request);
-	RETURN_BOOL(cairo_program == 0 && cairo_request_memory_thread_full());
+	if (cairo_program != 0) {
+		RETURN_NULL();
+	}
+	if (cairo_script_left_memory()) {
+		RETURN_STRING("fatal_error");
+	}
+	if (cairo_request_memory_thread_full()) {
+		RETURN_STRING("memory_limit");
+	}
 }
 
 // An extension has freed the states it handed out, and what the tests'

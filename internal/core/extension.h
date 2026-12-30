@@ -253,6 +253,13 @@ bool cairo_program_runs(void);
 // Either of a script or a program (`cairo run`), whose PHP goes by "cli".
 bool cairo_terminal(void);
 
+// From here on no object of the thread is told that it goes: a fatal error
+// ended the code that an extension now drops the variables of, and PHP runs
+// no destructor after one. Until cairo_objects_speak(), with no code of
+// another request run in between.
+void cairo_objects_silence(void);
+void cairo_objects_speak(void);
+
 // The task whose code runs on the calling PHP thread, a request's own or one
 // that it started, by a number that the thread gives no other task, and the
 // request it runs for (0: none). 0 for code of no task: server.php, a job of

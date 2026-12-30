@@ -68,6 +68,7 @@
 #include "runtime_log.h"
 #include "sighandlers.h"
 #include "startgate.h"
+#include "script_fatal.h"
 #include "switch_guard.h"
 #include "tsrm_cache.h"
 #include "under.h"
@@ -602,7 +603,7 @@ static PHP_MINIT_FUNCTION(cairo)
 		zend_error(E_CORE_WARNING, "cairo: the %d reserved pointers of PHP are all taken by extensions that started before", ZEND_MAX_RESERVED_RESOURCES);
 		return FAILURE;
 	}
-	if (cairo_extensions_startup() == FAILURE || cairo_main_startup() == FAILURE || cairo_guard_startup() == FAILURE) {
+	if (cairo_extensions_startup() == FAILURE || cairo_main_startup() == FAILURE || cairo_guard_startup() == FAILURE || cairo_script_fatal_startup() == FAILURE) {
 		return FAILURE;
 	}
 	cairo_fiber_local_startup();
@@ -1072,6 +1073,7 @@ int cairo_thread_run(int tid, const char *runtime_file)
 			status = cairo_runtime_run(runtime_file);
 		}
 		cairo_interrupt_unregister(cairo_tid);
+		cairo_script_fatal_shutdown();
 		php_request_shutdown(NULL);
 		// Freed with the request's memory; PHP before 8.6 keeps the pointer,
 		// and a next request that reads no body would free it again.

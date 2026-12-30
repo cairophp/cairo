@@ -63,6 +63,7 @@ struct code_state {
 	zend_stack error_levels, error_handlers, exception_handlers;
 	uint32_t next_key;          // the number in the name of the next class or function that a file declares in an if
 	bool finished;              // what it held has gone once
+	bool died;                  // of a fatal error
 	bool kept;                  // its classes still have objects: it is for nobody else
 };
 
@@ -222,6 +223,7 @@ static bool begin(code_state *k)
 	k->autoloading = NULL;
 	k->shutdown = NULL;
 	k->finished = false;
+	k->died = false;
 	k->arena = zend_arena_create(ARENA);
 	array_init(&k->loaders);
 	ZVAL_UNDEF(&k->environment);
@@ -242,6 +244,9 @@ static void install(void *state)
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_none, 0, 0, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(arginfo_finish, 0, 0, 1)
+	ZEND_ARG_TYPE_INFO(0, clean, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
 // cairo_code_begin(): void. From here on the running request has functions,
@@ -356,20 +361,45 @@ static void drop_values(code_state *k)
 	val_drop(&none);
 	cairo_code_tables_drop_values(&k->tables);
 	tell_thrown();
-	if (!k->finished) {   // the first time: a destructor can have left more for the second
-		k->finished = true;
+	if (k->finished) {
+		return;
+	}
+	k->finished = true;   // the first time: a destructor can have left more for the second
+	if (k->died) {
+		under_way--;   // its cycles are the next one's to collect: others' destructors run there
+	} else {
 		collect();
 	}
 }
 
-// cairo_code_finish(): void. The script has run and its shutdown functions
-// too: what its variables, statics and handlers hold goes, whose destructors
-// can still write to the page.
+// As drop_values(), with no destructor where a fatal error ended the script.
+static void let_go(code_state *k)
+{
+	if (k->died) {
+		cairo_objects_silence();
+	}
+	drop_values(k);
+	if (k->died) {
+		cairo_objects_speak();
+	}
+}
+
+// cairo_code_finish(bool $clean): void. The script has run and its shutdown
+// functions too: what its variables, statics and handlers hold goes, whose
+// destructors can still write to the page. Not $clean: a fatal error ended
+// it.
 static PHP_FUNCTION(cairo_code_finish)
 {
-	ZEND_PARSE_PARAMETERS_NONE();
-	if (here != NULL && !cairo_request_has_tasks()) {   // a task that runs on has it all
-		drop_values(here);
+	bool clean;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_BOOL(clean)
+	ZEND_PARSE_PARAMETERS_END();
+	if (here == NULL) {
+		return;
+	}
+	here->died = !clean;
+	if (!cairo_request_has_tasks()) {   // a task that runs on has it all
+		let_go(here);
 	}
 }
 
@@ -380,7 +410,7 @@ static void end(code_state *k)
 	give(k);
 	ending = true;
 	zend_fiber_switch_block();
-	drop_values(k);
+	let_go(k);
 	cairo_code_closures_end(&k->closures);
 	bool forgot;
 	k->kept = !cairo_code_tables_cut(&k->tables, &forgot);
@@ -454,7 +484,7 @@ static void request_shutdown(void)
 
 static const zend_function_entry functions[] = {
 	PHP_FE(cairo_code_begin, arginfo_none)
-	PHP_FE(cairo_code_finish, arginfo_none)
+	PHP_FE(cairo_code_finish, arginfo_finish)
 	PHP_FE_END
 };
 

@@ -47,7 +47,7 @@ struct cairo_last_errors {
 // The globals of the extension name on this thread, at least size bytes,
 // or NULL where PHP was built without it. libxml's are static to its file:
 // the module registry names them for every extension.
-static void *globals_of(const char *name, size_t size)
+void *cairo_globals_of(const char *name, size_t size)
 {
 	zend_module_entry *m = zend_hash_str_find_ptr(&module_registry, name, strlen(name));
 	if (m == NULL || m->globals_size < size || m->globals_id_ptr == NULL) {
@@ -102,10 +102,10 @@ static void find_xml2(void)
 // has no dl() in a server.
 typedef struct {
 	bool looked;
-	cairo_libxml_errors *xml;
+	cairo_libxml_globals *xml;
 	cairo_openssl_errors *ssl;
 	cairo_intl_errors *intl;
-	cairo_mysqli_errors *mysqli;
+	cairo_mysqli_globals *mysqli;
 	cairo_errno_global *sockets, *posix;
 	zend_date_globals *date;
 } extension_globals;
@@ -114,13 +114,13 @@ static __thread extension_globals seen;
 static extension_globals *globals(void)
 {
 	if (!seen.looked) {
-		seen.xml = globals_of("libxml", sizeof(cairo_libxml_errors));
-		seen.ssl = globals_of("openssl", sizeof(cairo_openssl_errors));
-		seen.intl = globals_of("intl", sizeof(cairo_intl_errors));
-		seen.mysqli = globals_of("mysqli", sizeof(cairo_mysqli_errors));
-		seen.sockets = globals_of("sockets", sizeof(cairo_errno_global));
-		seen.posix = globals_of("posix", sizeof(cairo_errno_global));
-		seen.date = globals_of("date", sizeof(zend_date_globals));
+		seen.xml = cairo_globals_of("libxml", sizeof(cairo_libxml_globals));
+		seen.ssl = cairo_globals_of("openssl", sizeof(cairo_openssl_errors));
+		seen.intl = cairo_globals_of("intl", sizeof(cairo_intl_errors));
+		seen.mysqli = cairo_globals_of("mysqli", sizeof(cairo_mysqli_globals));
+		seen.sockets = cairo_globals_of("sockets", sizeof(cairo_errno_global));
+		seen.posix = cairo_globals_of("posix", sizeof(cairo_errno_global));
+		seen.date = cairo_globals_of("date", sizeof(zend_date_globals));
 		pthread_once(&xml2_once, find_xml2);
 		if (xml2.own != NULL) {
 			xml2_own = xml2.own();
@@ -132,7 +132,7 @@ static extension_globals *globals(void)
 
 static void take_xml(cairo_last_errors *into)
 {
-	cairo_libxml_errors *g = globals()->xml;
+	cairo_libxml_globals *g = globals()->xml;
 	into->xml = g != NULL && g->error_list != NULL;
 	if (g == NULL) {
 		return;
@@ -146,7 +146,7 @@ static void take_xml(cairo_last_errors *into)
 
 static void give_xml(cairo_last_errors *from)
 {
-	cairo_libxml_errors *g = globals()->xml;
+	cairo_libxml_globals *g = globals()->xml;
 	if (g == NULL) {
 		return;
 	}
@@ -284,7 +284,7 @@ static void give_intl(cairo_last_errors *from)
 // mysqli's error of the last connect, its message in request memory.
 static void take_mysqli(cairo_last_errors *into)
 {
-	cairo_mysqli_errors *g = globals()->mysqli;
+	cairo_mysqli_globals *g = globals()->mysqli;
 	if (g != NULL) {
 		into->mysqli_errno = g->error_no;
 		g->error_no = 0;
@@ -294,7 +294,7 @@ static void take_mysqli(cairo_last_errors *into)
 
 static void give_mysqli(cairo_last_errors *from)
 {
-	cairo_mysqli_errors *g = globals()->mysqli;
+	cairo_mysqli_globals *g = globals()->mysqli;
 	if (g == NULL) {
 		mem_drop(from->mysqli_message);
 		return;
@@ -373,7 +373,7 @@ static void give_date(cairo_last_errors *from)
 // that runs next reads none of it, and the one it was left by loses it.
 static void forget_xml(void)
 {
-	cairo_libxml_errors *xml = globals()->xml;
+	cairo_libxml_globals *xml = globals()->xml;
 	if (xml != NULL) {
 		text_drop_at(&xml->error_buffer);
 		if (xml->error_list != NULL) {
@@ -532,10 +532,10 @@ static bool empty(void)
 	}
 #endif
 	extension_globals *g = globals();
-	cairo_libxml_errors *xml = g->xml;
+	cairo_libxml_globals *xml = g->xml;
 	cairo_openssl_errors *ssl = g->ssl;
 	cairo_intl_errors *intl = g->intl;
-	cairo_mysqli_errors *mysqli = g->mysqli;
+	cairo_mysqli_globals *mysqli = g->mysqli;
 	cairo_errno_global *sockets = g->sockets, *posix = g->posix;
 	if (xml != NULL && ((xml->error_list != NULL && zend_llist_count(xml->error_list) > 0) || xml->error_buffer.s != NULL)) {
 		return false;

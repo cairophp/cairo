@@ -214,6 +214,9 @@ PHP_FUNCTION(cairo_cgi_env)
 		Z_PARAM_ARRAY(server)
 	ZEND_PARSE_PARAMETERS_END();
 	val_share(cgi, server);
+	// Where PHP's own C code looks for a header of the request: what the
+	// client accepts (ob_gzhandler()), its browser (get_browser()).
+	val_share(&PG(http_globals)[TRACK_VARS_SERVER], server);
 	// $_ENV that this request already made has them too: the script reads
 	// the one in the global symbol table, which shares its array with
 	// PG(http_globals) until a write separates them.

@@ -18,6 +18,7 @@ typedef struct {
 // as a set that can be exchanged for another (code_state.c).
 typedef struct {
 	HashTable *functions, *classes, *constants;
+	HashTable strings;         // the literals of code that opcache does not have
 	void *map_real, *map_base;
 	size_t map_size, map_last;
 	LIBC_MEM(char) caches;     // of the app's functions that the thread has
@@ -43,6 +44,10 @@ void cairo_code_tables_drop_values(const cairo_code_tables *t);
 // the set is not for another request. *forgot: Cairo's own functions have empty
 // caches now.
 bool cairo_code_tables_cut(const cairo_code_tables *t, bool *forgot);
+
+// With the thread's own set in place again, once nothing leads to the script's
+// code any more: its literals go.
+void cairo_code_tables_forget_strings(cairo_code_tables *t);
 
 // The set is for nobody any more: its memory goes.
 void cairo_code_tables_end(cairo_code_tables *t);

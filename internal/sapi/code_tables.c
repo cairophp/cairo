@@ -58,6 +58,7 @@ void cairo_code_tables_exchange(cairo_code_tables *t)
 	EXCHANGE(HashTable *, EG(function_table), t->functions);
 	EXCHANGE(HashTable *, EG(class_table), t->classes);
 	EXCHANGE(HashTable *, EG(zend_constants), t->constants);
+	EXCHANGE(HashTable, CG(interned_strings), t->strings);
 	CG(function_table) = EG(function_table);
 	CG(class_table) = EG(class_table);
 	exchange_map(t);
@@ -120,6 +121,31 @@ static void prepare_function(zend_op_array *code)
 	}
 }
 
+// Calls a function for each function that is written in the class: its
+// methods, and the hooks of its properties.
+static void each_function(zend_class_entry *ce, void (*with)(zend_op_array *))
+{
+	zend_op_array *code;
+	EACH_PTR(&ce->function_table, code) {
+		if (code->type == ZEND_USER_FUNCTION && code->scope == ce) {
+			with(code);
+		}
+	}
+#if PHP_VERSION_ID >= 80400
+	zend_property_info *property;
+	if (ce->num_hooked_props == 0) {
+		return;
+	}
+	EACH_PTR(&ce->properties_info, property) {
+		for (uint32_t i = 0; property->ce == ce && property->hooks != NULL && i < ZEND_PROPERTY_HOOK_COUNT; i++) {
+			if (property->hooks[i] != NULL) {
+				with(&property->hooks[i]->op_array);
+			}
+		}
+	}
+#endif
+}
+
 static void prepare(void)
 {
 	list_cut(&cairos, 0);
@@ -138,9 +164,7 @@ static void prepare(void)
 		if (ce->default_static_members_count > 0 && ZEND_MAP_PTR_GET(ce->static_members_table) == NULL) {
 			zend_class_init_statics(ce);
 		}
-		EACH_PTR(&ce->function_table, code) {
-			prepare_function(code);
-		}
+		each_function(ce, prepare_function);   // an inherited one is its class's, with its statics
 	}
 }
 
@@ -207,6 +231,21 @@ static bool new_caches(cairo_code_tables *t)
 	return true;
 }
 
+// PHP finds a literal it has again, and gives the name of a type in it a place
+// in the map: the number is one of the map of whoever compiled it first. So
+// each set has its literals, as it has its map.
+static void new_strings(cairo_code_tables *t)
+{
+	EXCHANGE(HashTable, CG(interned_strings), t->strings);
+	zend_interned_strings_activate();
+	EXCHANGE(HashTable, CG(interned_strings), t->strings);
+}
+
+void cairo_code_tables_forget_strings(cairo_code_tables *t)
+{
+	table_end(&t->strings);
+}
+
 bool cairo_code_tables_begin(cairo_code_tables *t)
 {
 	if (t->functions == NULL || t->from_functions != EG(function_table)->nNumUsed || t->from_classes != EG(class_table)->nNumUsed
@@ -214,6 +253,7 @@ bool cairo_code_tables_begin(cairo_code_tables *t)
 		copy_tables(t);
 	}
 	copy_map(t);
+	new_strings(t);
 	return new_caches(t);
 }
 
@@ -251,12 +291,7 @@ void cairo_code_tables_drop_values(const cairo_code_tables *t)
 			zend_cleanup_internal_class_data(ce);
 		}
 		if ((ce->ce_flags & ZEND_HAS_STATIC_IN_METHODS) != 0) {
-			zend_op_array *code;
-			EACH_PTR(&ce->function_table, code) {
-				if (code->type == ZEND_USER_FUNCTION && code->scope == ce) {
-					drop_statics(code);
-				}
-			}
+			each_function(ce, drop_statics);
 		}
 	}
 }
@@ -273,31 +308,67 @@ static void cut(HashTable *table, uint32_t keep)
 	}
 }
 
-// Whether a class that opcache does not have, and which so goes with the
-// script, still has objects. What only the collector could free is no reason.
-// *any: there are such classes.
+// Whether the class is one that opcache does not have, and which so goes with
+// the script.
+static bool goes(const zend_class_entry *ce)
+{
+	return ce != NULL && ce->type == ZEND_USER_CLASS && (ce->ce_flags & ZEND_ACC_IMMUTABLE) == 0;
+}
+
+// The objects in a class's constants and defaults, an enum's cases among them:
+// what opcache has of the class is not touched, only what was made of it here.
+static void drop_constants(zend_class_entry *ce)
+{
+	if (ZEND_MAP_PTR(ce->mutable_data)) {
+		if (ZEND_MAP_PTR_GET_IMM(ce->mutable_data)) {
+			zend_cleanup_mutable_class_data(ce);
+		}
+		return;
+	}
+	if (!goes(ce)) {
+		return;
+	}
+	zend_class_constant *constant;
+	EACH_PTR(&ce->constants_table, constant) {
+		if (constant->ce == ce || (Z_CONSTANT_FLAGS(constant->value) & CONST_OWNED) != 0) {
+			val_drop(&constant->value);
+		}
+	}
+	for (int i = 0; ce->default_properties_table != NULL && i < ce->default_properties_count; i++) {
+		val_drop(&ce->default_properties_table[i]);
+	}
+}
+
+// Whether a class that goes with the script still has objects. What only the
+// collector could free is no reason, and neither is what the classes hold
+// themselves. *any: there are such classes.
 static bool classes_live(uint32_t own, bool *any)
 {
-	uint32_t going = 0;
 	HashTable gone;
 	zend_hash_init(&gone, 8, NULL, NULL, 0);
 	for (uint32_t i = own; i < EG(class_table)->nNumUsed; i++) {
 		const zend_class_entry *ce = at(EG(class_table), i);
-		if (ce != NULL && ce->type == ZEND_USER_CLASS && (ce->ce_flags & ZEND_ACC_IMMUTABLE) == 0) {
+		if (goes(ce)) {
 			zend_hash_index_add_empty_element(&gone, (zend_ulong)(uintptr_t)ce);
-			going++;
+		}
+	}
+	*any = zend_hash_num_elements(&gone) > 0;
+	if (*any) {
+		zend_gc_collect_cycles();   // its destructors read constants
+	}
+	for (uint32_t i = own; i < EG(class_table)->nNumUsed; i++) {
+		zend_class_entry *ce = at(EG(class_table), i);
+		if (ce != NULL && ce->type == ZEND_USER_CLASS) {
+			drop_constants(ce);
 		}
 	}
 	bool found = false;
-	if (going > 0) {
-		zend_gc_collect_cycles();
-		for (uint32_t i = 1; i < EG(objects_store).top && !found; i++) {
-			const zend_object *object = EG(objects_store).object_buckets[i];
-			found = IS_OBJ_VALID(object) && zend_hash_index_exists(&gone, (zend_ulong)(uintptr_t)object->ce);
-		}
+	for (uint32_t i = 1; *any && i < EG(objects_store).top && !found; i++) {
+		const zend_object *object = EG(objects_store).object_buckets[i];
+		found = IS_OBJ_VALID(object) && zend_hash_index_exists(&gone, (zend_ulong)(uintptr_t)object->ce);
+		if (found) fprintf(stderr, "DBG live %s #%u count %u of %u going\n", ZSTR_VAL(object->ce->name), i, GC_REFCOUNT(object), zend_hash_num_elements(&gone));
 	}
 	table_end(&gone);
-	*any = going > 0;
 	return found;
 }
 
@@ -318,12 +389,6 @@ bool cairo_code_tables_cut(const cairo_code_tables *t, bool *forgot)
 	cut(EG(zend_constants), t->own_constants);
 	if (classes_live(t->own_classes, &own)) {
 		return false;
-	}
-	for (uint32_t i = EG(class_table)->nNumUsed; i-- > t->own_classes;) {
-		zend_class_entry *ce = at(EG(class_table), i);
-		if (ce != NULL && ce->type == ZEND_USER_CLASS && ZEND_MAP_PTR(ce->mutable_data) && ZEND_MAP_PTR_GET_IMM(ce->mutable_data)) {
-			zend_cleanup_mutable_class_data(ce);
-		}
 	}
 	cut(EG(function_table), t->own_functions);
 	cut(EG(class_table), t->own_classes);

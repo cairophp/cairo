@@ -393,6 +393,9 @@ static void end(code_state *k)
 	mem_drop(k->directory.cwd);
 	val_drop(&k->loaders);
 	val_drop(&k->environment);
+	if (!k->kept) {
+		cairo_code_tables_forget_strings(&k->tables);
+	}
 }
 
 // Requests have ended, and no switch is under way.

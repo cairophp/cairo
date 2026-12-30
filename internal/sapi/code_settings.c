@@ -186,6 +186,7 @@ void cairo_code_settings_begin(cairo_code_settings *s)
 // changed it has it put back as PHP does when a request ends.
 void cairo_code_settings_end(cairo_code_settings *s)
 {
+	cairo_local_ini_settle();   // the settings that move by themselves are not in the lists here
 	clear(&s->own);
 	clear(&s->thread);
 	list_drop(&s->own);

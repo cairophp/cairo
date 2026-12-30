@@ -32,6 +32,10 @@ bool cairo_local_ini_own(zend_ini_entry *e);
 // Whether it is: it moves by itself at a switch.
 bool cairo_local_ini_is(const zend_ini_entry *e);
 
+// Those settings hold no literal of the code that set them from here on: for
+// code that is about to go, its literals with it.
+void cairo_local_ini_settle(void);
+
 // Whether a setting gets the value of the request that runs next, right now:
 // for a setting's own handler, which no code of the app asked then.
 bool cairo_local_ini_moves(void);

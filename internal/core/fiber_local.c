@@ -384,13 +384,30 @@ void cairo_leave_property(zval *value, const zend_property_info *info)
 	} ZEND_REF_FOREACH_TYPE_SOURCES_END();
 }
 
+// Whether the setting's value is a literal of the code that set it, which
+// nobody counts a reference to: with opcache off a script's literals go with
+// the script, and its request's settings are read after it.
+static bool cairo_ini_literal(const zend_ini_entry *e)
+{
+	return e->modified && e->value != NULL && (GC_FLAGS(e->value) & (IS_STR_INTERNED | IS_STR_PERMANENT)) == IS_STR_INTERNED;
+}
+
+static void cairo_ini_copy(void *entry)
+{
+	zend_ini_entry *e = entry;
+	str_set(&e->value, ZSTR_VAL(e->value), ZSTR_LEN(e->value));
+}
+
 // What the setting is now, for a store to keep in place of what it kept: a
 // value that was set while the thread ran is a string of this thread's. One
 // that was never set is PHP's own, which every thread shares: nobody counts
 // a reference to it, and the place is empty for it.
-static void cairo_ini_keep(zend_string **place, const zend_ini_entry *e)
+static void cairo_ini_keep(zend_string **place, zend_ini_entry *e)
 {
-	if (e->modified && e->value != NULL) {
+	if (UNEXPECTED(cairo_ini_literal(e))) {
+		cairo_switch_guarded(cairo_ini_copy, e);
+	}
+	if (e->modified && e->value != NULL && !cairo_ini_literal(e)) {
 		str_share(place, e->value);
 	} else {
 		str_drop(place);
@@ -734,6 +751,15 @@ bool cairo_local_ini_is(const zend_ini_entry *e)
 		}
 	}
 	return false;
+}
+
+void cairo_local_ini_settle(void)
+{
+	for (uint32_t i = 0; i < cairo_ini_count; i++) {
+		if (cairo_ini_literal(cairo_inis[i])) {
+			cairo_ini_copy(cairo_inis[i]);
+		}
+	}
 }
 
 bool cairo_local_ini_own(zend_ini_entry *e)

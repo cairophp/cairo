@@ -34,8 +34,10 @@
 
 #include "fiber_data.h"
 #include "fiber_local.h"
+#include "interrupt_flag.h"
 #include "interrupt_throw.h"
 #include "giveway.h"
+#include "extension.h"
 #include "request_memory.h"
 #include "runtime_files.h"
 #include "total_memory.h"
@@ -370,21 +372,19 @@ static void unwind(void)
 // Ends the request that runs: its code is unwound up to cairo_guard(), which
 // throws the error that waits there; code of it that runs outside a guard
 // gets the error where it is.
-static void end_request(cairo_fiber_state *st)
+static void end_request(cairo_fiber_state *st, cairo_raised raised)
 {
 	zend_execute_data *ex = EG(current_execute_data);
 	const zend_op *next = ex->func != NULL && ZEND_USER_CODE(ex->func->type) ? ex->opline : NULL;
-	// The VM clears its flag before it comes here with an opcode that has not
-	// begun; C code that is about to call PHP comes with the flag still set,
-	// and C code whose call has just returned with that call's frame.
-	bool before = next != NULL && !called && !zend_atomic_bool_load(&EG(vm_interrupt)) && cairo_stack_settled(ex);
+	// C code whose call has just returned comes as the VM does, but with that
+	// call's frame.
+	bool before = next != NULL && !called && raised == CAIRO_RAISED_BEFORE && cairo_stack_settled(ex);
 	called = false;   // what goes now can run code of its own
 
 	OWN_STR(message);
 	OWN_STR(file);
 	str_move(&message, &EG(delayed_oom).message);
 	str_move(&file, &EG(delayed_oom).filename);
-	EG(delayed_oom).state = ZEND_OOM_STATE_NONE;
 	running->room = ROOM;
 	settle();
 	set_limit();
@@ -409,6 +409,9 @@ static void end_request(cairo_fiber_state *st)
 		cairo_unwind_before(ex, next);
 	} else if (next != NULL) {
 		cairo_thrown_at_interrupt();
+		if (raised == CAIRO_RAISED_UNKNOWN) {
+			cairo_forget_result(ex, next);
+		}
 	}
 }
 
@@ -431,13 +434,15 @@ ZEND_API void ZEND_FASTCALL CAIRO_HOOK(zend_handle_delayed_oom)(void)
 		handle_as_php();
 		return;
 	}
+	cairo_raised raised = cairo_error_taken(cairo_thread_id());
 	if (running->owner == CAIRO_MEMORY_OF_REQUEST && EG(current_execute_data) != NULL) {
 		cairo_fiber_state *st = cairo_owner_state();
 		if ((st != NULL && st->guards > 0) || !cairo_runtime_runs()) {
-			end_request(st);
+			end_request(st, raised);
 			return;
 		}
 	}
+	EG(delayed_oom).state = ZEND_OOM_STATE_PENDING;   // to PHP, as it came
 	OWN_STR(was);
 	str_move(&was, &EG(delayed_oom).message);
 	NAME_THE_LIMIT(&EG(delayed_oom).message, str_of(&was));

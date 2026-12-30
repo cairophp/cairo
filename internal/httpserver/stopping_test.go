@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -47,6 +48,22 @@ func serveUntilStopped(t *testing.T, client func(addr string), begin func(ctx co
 		t.Error(err)
 	}
 	return took
+}
+
+// The stop says that it has begun and then goes through the streams: one that
+// begins in between has its time as any that begins later.
+func TestAStreamThatBeginsAsTheStopDoes(t *testing.T) {
+	s := &stopping{}
+	s.begun.Store(true)
+	ev := &event{Context: context.Background(), w: httptest.NewRecorder(), stops: s}
+	id, err := OpenStream(ev, 200, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopStreams()
+	if err := Send(ev, id, []byte("a")); err != nil {
+		t.Errorf("the first piece: %v", err)
+	}
 }
 
 func readAnswer(answer *string) func(addr string) {

@@ -509,6 +509,10 @@ change the PHP API; patch versions do not.
   process could end with a segmentation fault. A folder's script with
   endless recursion did that on its fifth request. It is that request's
   error now.
+- **A stream that begins in the moment the server stops is not cut at once.**
+  A request in flight whose streamed answer begins after the stop has 5 s to
+  send it. One that began just as the stop did could be refused its first
+  piece, so its client got an empty answer.
 - **`exit()` in a handler no longer ends its PHP thread.** It ends the
   request, in every mode, with what the handler wrote until then as the
   answer. Before, the client got a 500, the thread's other requests too, and

@@ -60,6 +60,16 @@ void cairo_thrown_at_interrupt(void)
 	}
 }
 
+// Where nobody knows whether the opcode has begun: what it was to write may
+// be there or be a value of another function's, and is not freed.
+void cairo_forget_result(zend_execute_data *ex, const zend_op *op)
+{
+	if ((op->result_type & (IS_TMP_VAR | IS_VAR)) != 0 && op->opcode != ZEND_ADD_ARRAY_ELEMENT && op->opcode != ZEND_ADD_ARRAY_UNPACK
+		&& op->opcode != ZEND_ROPE_INIT && op->opcode != ZEND_ROPE_ADD) {
+		ZVAL_UNDEF(ZEND_CALL_VAR(ex, op->result.var));
+	}
+}
+
 // What the opcode that was next would have taken: PHP's own cleanup leaves it
 // to the opcode, which it takes for one that has begun.
 static void drop_operand(zend_execute_data *ex, const zend_op *next, const zend_live_range *range)

@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 use Cairo\Config;
 use Cairo\Context;
+use Cairo\Native;
 use Cairo\Pool;
 use Cairo\Sync\Mutex;
 use Cairo\Http\{Request, Response, Server};
@@ -63,6 +64,17 @@ function rows(Grown $kept): iterable
     }
 }
 
+/**
+ * No types: they would be its first opcodes.
+ *
+ * @param string $name
+ * @param int $i
+ */
+function touched($name, $i): string
+{
+    return $name . $i . 'x';
+}
+
 function deep(int $n, string $name): string
 {
     return deep($n + 1, $name . 'x') . $n;
@@ -76,6 +88,17 @@ function ways(): array
             $kept = new Grown();
             while (true) {
                 $kept->more();
+            }
+        },
+        // Noticed as a function begins, whose first opcode writes where the
+        // call before had the string that it returned (/last).
+        'call' => function (): void {
+            $kept = new Grown();
+            $chunk = str_repeat('c', 50_000);
+            $list = [];
+            for ($i = 0; ; $i++) {
+                $list[] = $chunk . $i;
+                Grown::$last = [touched('name', $i)];
             }
         },
         // A loop over a temporary array: PHP holds it for the loop alone.
@@ -232,6 +255,16 @@ $server->get('/light/{parts}', function (Request $request): Response {
         sleep(0.01);
     }
     return Response::text((string) array_sum(array_map(strlen(...), $kept)));
+});
+
+// From here on another thread's interrupt comes just as a request ends, on
+// this thread (test/probe/late_ask.go).
+$server->get('/late', fn (): Response => Response::json(Native::call('probe.late_ask', ['on' => true])));
+
+// What touched() returned last: a string that was freed by then is another's.
+$server->get('/last', function (): Response {
+    $others = array_map(static fn (): string => str_repeat('z', strlen(Grown::$last[0])), range(1, 100));
+    return Response::text(Grown::$last[0]);
 });
 
 $server->get('/heavy/{way}', function (Request $request): Response {

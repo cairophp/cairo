@@ -125,9 +125,14 @@ static void to_list(code_slot *list, code_state *k, code_slot *from)
 
 // ---- the state of a request (cairo_request_keeps) ----------------------------
 
+// Code is in place that goes. PHP's collector runs destructors in a fiber of
+// its own, and the switch back from it must not take the code for what a
+// request that is over left behind (cairo_state_enter()).
+REQUEST_FLAG(ending);
+
 static bool empty(void)
 {
-	return here == NULL;
+	return here == NULL || ending;
 }
 
 static void *take(void)
@@ -373,6 +378,7 @@ static PHP_FUNCTION(cairo_code_finish)
 static void end(code_state *k)
 {
 	give(k);
+	ending = true;
 	zend_fiber_switch_block();
 	drop_values(k);
 	cairo_code_closures_end(&k->closures);
@@ -387,6 +393,7 @@ static void end(code_state *k)
 	}
 	CG(arena) = NULL;
 	zend_fiber_switch_unblock();
+	ending = false;
 	take();
 	if (forgot) {
 		cairo_code_closures_forget();

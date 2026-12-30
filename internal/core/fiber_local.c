@@ -299,10 +299,12 @@ static void cairo_states_leave(cairo_request_entry *e)
 	}
 }
 
-// What drop() kept back, because it can run in a switch, is freed.
+// What drop() kept back, because it can run in a switch, is freed: the last
+// one first, because a request's values name its code's strings and classes
+// (a key that a script gave $_SERVER), and its code is the first.
 static void cairo_states_sweep(void)
 {
-	for (int i = 0; i < cairo_state_count; i++) {
+	for (int i = cairo_state_count - 1; i >= 0; i--) {
 		if (cairo_states[i]->sweep != NULL) {
 			cairo_states[i]->sweep();
 		}

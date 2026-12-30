@@ -53,7 +53,13 @@ struct code_state {
 	cairo_code_registered registered;
 	HashTable symbols;
 	HashTable included;
-	HashTable *autoloading;     // names whose loaders run right now
+	// Names of classes whose loaders run right now. PHP answers a second look
+	// for one with "not there", which is for the code of the loader itself.
+#if PHP_VERSION_ID >= 80600
+	HashTable autoloading;
+#else
+	HashTable *autoloading;
+#endif
 	zend_arena *arena;
 	HashTable *shutdown;        // register_shutdown_function()
 	zval loaders;               // spl_autoload_register(), see code_loaders.c
@@ -94,7 +100,9 @@ static void exchange(code_state *k)
 	cairo_code_registered_exchange(&k->registered);
 	EXCHANGE(HashTable, EG(symbol_table), k->symbols);
 	EXCHANGE(HashTable, EG(included_files), k->included);
-#if PHP_VERSION_ID < 80600   // its own file's from then on: a class that two requests load at once is each one's
+#if PHP_VERSION_ID >= 80600
+	EXCHANGE(HashTable, EG(autoload_current_classnames), k->autoloading);
+#else
 	EXCHANGE(HashTable *, EG(in_autoload), k->autoloading);
 #endif
 	EXCHANGE(zend_arena *, CG(arena), k->arena);
@@ -224,7 +232,11 @@ static bool begin(code_state *k)
 	first_globals(&k->symbols);
 	same_files(&k->included);
 	same_directory(&k->directory);
+#if PHP_VERSION_ID >= 80600
+	zend_hash_init(&k->autoloading, 8, NULL, NULL, 0);
+#else
 	k->autoloading = NULL;
+#endif
 	k->shutdown = NULL;
 	k->finished = false;
 	k->died = false;
@@ -421,7 +433,9 @@ static void end(code_state *k)
 	bool gone;
 	k->kept = !cairo_code_tables_cut(&k->tables, &gone);
 	table_end(&EG(included_files));
-#if PHP_VERSION_ID < 80600
+#if PHP_VERSION_ID >= 80600
+	table_end(&EG(autoload_current_classnames));
+#else
 	table_drop(&EG(in_autoload));
 #endif
 	if (!k->kept) {

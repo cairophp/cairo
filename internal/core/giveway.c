@@ -23,6 +23,7 @@
 #include "extension.h"
 #include "giveway.h"
 #include "mainthread.h"
+#include "script_fatal.h"
 #include "own.h"
 
 // The turn of the fiber that runs, a number, and the one that
@@ -84,12 +85,12 @@ static bool included_once(const zend_execute_data *ex)
 	return by->opline->extended_value == ZEND_INCLUDE_ONCE || by->opline->extended_value == ZEND_REQUIRE_ONCE;
 }
 
-// Whether ex runs a program's file (cairo_main_script()), which is the bottom
-// of its fiber's stack as a script's is: nothing called it, and all that is
-// below is Cairo's own.
-static bool is_program(const zend_execute_data *ex)
+// Whether ex runs the file of a program (cairo_main_script()) or of a script
+// (cairo_run_script()), which is the bottom of its fiber's stack: nothing
+// called it, and all that is below is Cairo's own.
+static bool is_whole_file(const zend_execute_data *ex)
 {
-	return ex->prev_execute_data == NULL && cairo_main_runs();
+	return ex->prev_execute_data == NULL && (cairo_main_runs() || cairo_script_runs());
 }
 
 // Whether the VM's stack ends with the frame of top, or of the call that top
@@ -163,7 +164,7 @@ static bool called_by_php(zend_execute_data *top, const zend_execute_data *botto
 			continue;
 		}
 		if (ex->func->op_array.function_name == NULL) {
-			if (is_program(ex)) {
+			if (is_whole_file(ex)) {
 				return true;
 			}
 			if (included_once(ex)) {

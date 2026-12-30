@@ -7,7 +7,7 @@
 #include "fiber_local.h"
 #include "own.h"
 
-#define CAIRO_MAX_EXTENSIONS 32
+#define CAIRO_MAX_EXTENSIONS 48
 
 static const cairo_extension *extensions[CAIRO_MAX_EXTENSIONS];
 static int extension_count;

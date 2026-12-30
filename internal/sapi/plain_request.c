@@ -18,6 +18,7 @@
 #include "env_hook.h"
 #include "extension.h"
 #include "plain_answer.h"
+#include "sapi_name.h"
 #include "plain_request.h"
 #include "server_vars.h"
 #include "wire.h"
@@ -196,6 +197,7 @@ static void serve(void)
 	}
 	cairo_cgi_env_from(server_vars);   // getenv() and $_ENV have them, as under PHP-FPM
 	run_runtime_file("plain_request.php");   // Cairo's functions
+	cairo_sapi_name_of_script();
 	zend_file_handle fh;
 	zend_stream_init_filename(&fh, file);
 	fh.primary_script = 1;

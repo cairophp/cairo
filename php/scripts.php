@@ -1,7 +1,8 @@
 <?php
 /**
- * The script of a request to Http\Server::scripts(), in classic mode: Go
- * named it, and it runs as PHP runs a request's script.
+ * The script of a request to Http\Server::scripts(): Go named it, and it
+ * runs as PHP runs a request's script, in fiber mode beside others on its
+ * thread.
  */
 
 declare(strict_types=1);
@@ -60,6 +61,8 @@ namespace Cairo\Internal {
             // getenv() and $_ENV have these as under PHP-FPM, whatever the
             // script then does to $_SERVER.
             \cairo_cgi_env($_SERVER);
+            // A web page's script, whatever the program that serves it is.
+            \cairo_sapi_name_of_script();
             // In the script's directory, where its relative includes and
             // file names start (cairo_run_script() goes there).
             \cairo_run_script($script['file']);

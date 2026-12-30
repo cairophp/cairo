@@ -32,9 +32,9 @@ change the PHP API; patch versions do not.
   functions, classes, static properties, constants, included files, class
   loaders, error handlers, shutdown functions, `ini_set()` settings, time
   zone, working directory and session, and starts from what `server.php` had
-  set up. A fatal error or an `exit()` in one ends that one alone: its client
-  gets a 500, and its thread is replaced once the other requests on it have
-  ended. Before, `scripts()` was refused outside classic mode. A folder
+  set up. An `exit()` ends its own script alone. So does a fatal error: its
+  client gets a 500, and its thread is replaced once the other requests on it
+  have ended. Before, `scripts()` was refused outside classic mode. A folder
   (`cairo run public/`) is still served in classic mode. What is a process's
   stays shared (`setlocale()`, `umask()`), and so are, for now, mbstring's
   encodings, `bcscale()` and libxml's switches. A WordPress page took 42 ms

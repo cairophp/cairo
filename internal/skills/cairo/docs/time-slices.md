@@ -15,12 +15,12 @@ They are on, with nothing to set. To change the length, or to turn them
 off:
 
 ```php
-$app->timeSlice(0.01);   // seconds: 10 ms. 0 turns them off
+Config::timeSlice(0.01);   // seconds: 10 ms. 0 turns them off
 ```
 
 ```sh
-cairo serve server.php --time-slice 10ms    # or CAIRO_TIME_SLICE=10ms
-cairo serve server.php --time-slice 0       # a request has its thread until it waits
+cairo run --time-slice 10ms server.php    # or CAIRO_TIME_SLICE=10ms
+cairo run --time-slice 0 server.php       # a request has its thread until it waits
 ```
 
 ## What they change
@@ -130,13 +130,13 @@ longer than the setting, and its later slices are exact.
   fewer such places, and a tight loop that only calls small methods can end
   up with one alone, where a function of PHP's own returns (`strlen()`, the
   clock, a string or an array function). A slice ends there too, from PHP
-  8.4 and from the release after 0.19: beside such a loop, a page that
+  8.4 and from 0.20: beside such a loop, a page that
   waits 2 ms was answered within 9 ms 99 times of 100, where it waited
   until the loop was done before (1.2 s). A loop that the JIT compiled so
   and that calls no function of PHP's own keeps its thread: `offload()` it.
 - **It is for fiber mode.** In [isolated](isolated-mode.md) and
   [classic](classic.md) mode a thread runs one request at a time, and a
-  script of [`cairo php`](cli.md) has its thread to itself.
+  script with one fiber has its thread to itself.
 
 ## Where a fiber is switched
 
@@ -160,6 +160,7 @@ It is not switched, and keeps its thread until it is out again:
 - while an error or exception handler is on that the code set since its
   last wait (`set_error_handler()` around a call that warns, and
   `restore_error_handler()` after it);
+- after it changed a setting of the thread's (see below), until it waits;
 - on a persistent connection (`pfsockopen()`), from a read or a write
   until the code waits elsewhere, so a question and an answer that comes in
   pieces are one request's: another request that uses the connection while
@@ -171,9 +172,48 @@ PHP keeps the last error of a call for the whole thread: `error_get_last()`,
 `mysqli_connect_errno()`, `socket_last_error()`, `posix_get_last_error()` and
 `DateTime::getLastErrors()`. A fiber that gives way takes its own along, so
 code that reads it after some work of its own, or after a branch, reads
-what its own call left. Settings stay the thread's, as they are across a
-wait: `libxml_use_internal_errors()`, `bcscale()`,
-`date_default_timezone_set()`, `mt_srand()`.
+what its own call left.
+
+The same is true, from 0.21, of what a function keeps for its next call: the
+text of `strtok()`, `http_get_last_response_headers()`, the fields of
+`output_add_rewrite_var()` and the seed of `mt_srand()`. They are each
+request's own across a wait too.
+
+Settings stay the thread's, as they are across a wait: `ini_set()`,
+`libxml_use_internal_errors()`, `mb_internal_encoding()`, `bcscale()`,
+`date_default_timezone_set()`, `setlocale()`, `mt_srand()`. Libraries set
+one for a few statements and put back what they found:
+
+```php
+$before = libxml_use_internal_errors(true);
+$document = simplexml_load_string($xml);    // no wait in here
+libxml_use_internal_errors($before);
+```
+
+Such a block counts on no other request running inside it, so code that
+changed a setting is not switched until it waits, and the block runs in one
+piece. That covers `ini_set()`, `ini_restore()`, `set_include_path()`,
+`bcscale()`, the `libxml_*` switches, mbstring's and iconv's encodings,
+`date_default_timezone_set()`, `setlocale()`, `mysqli_report()`,
+`mt_srand()`, `srand()`, `gc_enable()` and `gc_disable()`. A call that only
+reads keeps nothing, and neither does an `ini_set()`, `set_include_path()`,
+`bcscale()` or `libxml_use_internal_errors()` that sets the value that is
+already there.
+
+The request pays for it itself: one that changes a setting and then
+computes for long without waiting keeps its thread for that time, as it
+would with slices off. Any wait ends it, a database query or an HTTP call included. Where
+there is none, `Cairo\sleep(0)` after the block lets the other requests in:
+
+```php
+date_default_timezone_set($user->timezone);
+Cairo\sleep(0);
+$report = build($rows);                      // switched again
+```
+
+A setting that a request changes and does not put back is still the next
+request's on that thread: set it at the start of each request, or put it
+back.
 
 A slice that is over while the code is inside such a place ends as soon as
 the code is out of it. That matters for the short ones that a loop enters
@@ -197,8 +237,8 @@ PHP code that Cairo does not know of; a slice that ended there would let
 another request run in the middle of that C code, which is memory
 corruption on the thread. Slices stay on for every PHP version, so on a
 PHP newer than 8.6, turn them off until a Cairo release says it has been
-checked: `CAIRO_TIME_SLICE=0`, `cairo serve --time-slice 0` or
-`App::timeSlice(0)`.
+checked: `CAIRO_TIME_SLICE=0`, `cairo run --time-slice 0` or
+`Config::timeSlice(0)`.
 
 ## Code that shares state between requests
 
@@ -226,6 +266,9 @@ if (!isset(self::$clients[$key])) {
     self::$clients[$key] = new Client($key);
 }
 ```
+
+[`cairo run --race`](races.md) finds such code in statics: it logs the
+lines when two requests really raced for one.
 
 Any wait ends it, so it protects a few statements, not a transaction. Code
 that goes on to compute for long after it holds its thread until then, as

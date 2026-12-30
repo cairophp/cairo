@@ -25,17 +25,17 @@ cairo version
 ```
 
 The script picks the binary for your machine and checks it against the
-release's `SHA256SUMS` before it installs anything, and against the
-release's attestation (below) where GitHub's CLI, `gh`, is installed and
-signed in. Where it cannot check that, it says so and installs;
-`CAIRO_REQUIRE_ATTESTATION=1` makes it refuse instead. A release after
-0.18.0 that shows no attestation is refused with or without `gh`, because
-each of them has one (`CAIRO_REQUIRE_ATTESTATION=0` installs it all the
-same). A release up to 0.18.0 has none: the script installs it only with
-the `SHA256SUMS` it was published with, whose SHA-256 it carries, whatever
-`CAIRO_REQUIRE_ATTESTATION` says. `CAIRO_PHP=8.4` picks
-the binary with PHP 8.4, `CAIRO_VERSION=v0.19.0` a release and
-`CAIRO_INSTALL_DIR` another directory:
+release's `SHA256SUMS` before it installs anything, and against the release's
+attestation (below) where GitHub's CLI, `gh`, is installed and signed in.
+Where it cannot check that, it says so and installs;
+`CAIRO_REQUIRE_ATTESTATION=1` makes it refuse instead. A release after 0.18.0
+that shows no attestation is refused with or without `gh`, because each of
+them has one (`CAIRO_REQUIRE_ATTESTATION=0` installs it all the same). A
+release up to 0.18.0 has none: the script installs it only with the
+`SHA256SUMS` it was published with, whose SHA-256 it carries, whatever
+`CAIRO_REQUIRE_ATTESTATION` says. `CAIRO_PHP=8.4` picks the binary with PHP
+8.4, `CAIRO_VERSION=v0.21.0` a release and `CAIRO_INSTALL_DIR` another
+directory:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cairophp/cairo/main/install.sh | CAIRO_PHP=8.4 bash
@@ -52,8 +52,8 @@ hand, download from the
 [releases page](https://github.com/cairophp/cairo/releases):
 
 ```sh
-curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.19.0/cairo-linux-amd64
-curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.19.0/SHA256SUMS
+curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.21.0/cairo-linux-amd64
+curl -fsSLO https://github.com/cairophp/cairo/releases/download/v0.21.0/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 install -m 755 cairo-linux-amd64 /usr/local/bin/cairo
 ```
@@ -67,7 +67,7 @@ image has its own beside it in the registry:
 ```sh
 gh attestation verify cairo-linux-amd64 --repo cairophp/cairo \
     --signer-workflow cairophp/cairo/.github/workflows/release.yml \
-    --source-digest "$(gh api repos/cairophp/cairo/commits/tags/v0.19.0 --jq .sha)"
+    --source-digest "$(gh api repos/cairophp/cairo/commits/tags/v0.21.0 --jq .sha)"
 ```
 
 The workflow vouches for every release it makes, so `--source-digest`, the
@@ -82,11 +82,11 @@ fixed in a new version.
 In a container, use the official image ([Docker](docker.md)):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 ```
 
-The binary is PHP's command line too: `cairo php artisan migrate` runs a
+The binary is PHP's command line too: `cairo run artisan migrate` runs a
 script with the PHP inside it ([PHP command line](cli.md)).
 
 To build it yourself, see [Building](building.md). For your IDE and PHPStan, add
@@ -108,23 +108,25 @@ the stubs package ([IDE and static analysis](ide.md)).
 ## Known limitations
 
 - **Fiber safety.** Requests on a thread share globals and static properties.
-  In the default fiber mode, keep request state on `Request` and `Context`;
-  Cairo does not fill `$_GET`, `$_POST` or `$_SERVER`. Run code that relies on
-  them, or on per-request singletons, with `->concurrency('isolated')`.
+  In the default fiber mode, keep request state on `Request` and `Context`.
+  The superglobals and PHP's session are each request's own (from 0.21;
+  before, fiber mode did not fill the superglobals and refused
+  `session_start()`). Run code that keeps the request in global variables or
+  singletons with `->concurrency('isolated')`.
 - **Blocking extensions.** The runtime hooks cover sleep, PHP streams and
   sockets, DNS, curl, `pgsql:`, `stream_select()`, child processes and file
-  locks, and the C extensions that Cairo
-  [lists once they are loaded](nonblocking.md#extensions-that-are-listed-once-they-are-loaded)
+  locks, and the C extensions that Cairo [lists once they are
+  loaded](nonblocking.md#extensions-that-are-listed-once-they-are-loaded)
   (memcached, amqp, the MongoDB driver, ext-sockets and more). Another C
-  extension that opens its own sockets blocks the whole thread until the
-  app lists it with [`nonBlocking()`](nonblocking.md);
-  `App::detectBlocking()` names the ones that do.
+  extension that opens its own sockets blocks the whole thread until the app
+  lists it with [`nonBlocking()`](nonblocking.md); `Config::detectBlocking()`
+  names the ones that do.
 - **Extensions.** The default release binary has a fixed set of extensions
   ([Building](building.md)) and cannot load others (`dl()` is off). For
   phpredis, imagick, mongodb and other PECL extensions, use the glibc binary
   or the native image, which load them, or build a static binary with them
   ([Adding PHP extensions](extensions.md)); they must be thread-safe. `pcntl`
-  is there for the scripts of `cairo php` only, without `pcntl_fork()`
+  is there for scripts and programs, without `pcntl_fork()`
   ([signals](cli.md#signals)).
 - **One process.** Cairo runs one process with many PHP threads; it does not
   fork. A fatal error in PHP kills only its thread, which is replaced, but a

@@ -3,12 +3,14 @@ package test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -16,31 +18,46 @@ import (
 	"time"
 )
 
+// installFrameworks has Composer install the packages of dir, unless they are
+// there. An install that failed can leave an autoload.php beside packages that
+// are not there (a download that was cut off), so only Composer's word counts:
+// what a failed one left goes, and the next test that needs the packages asks
+// again.
+func installFrameworks(t *testing.T, dir string) error {
+	t.Helper()
+	vendor := filepath.Join(dir, "vendor")
+	if _, err := os.Stat(filepath.Join(vendor, "autoload.php")); err == nil {
+		return nil
+	}
+	if _, err := exec.LookPath("composer"); err != nil {
+		return errors.New("composer is not installed")
+	}
+	for _, args := range [][]string{
+		{"install", "--no-interaction", "--no-progress"},
+		{"install", "--no-interaction", "--no-progress", "--prefer-source"}, // no dist downloads
+	} {
+		cmd := exec.Command("composer", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		t.Logf("composer %v: %v\n%s", args, err, out)
+		if err := os.RemoveAll(vendor); err != nil {
+			return err
+		}
+	}
+	return errors.New("composer install failed (see above)")
+}
+
 // startFrameworks runs examples/frameworks, installing its Composer packages
 // first, in fiber mode or with CAIRO_CONCURRENCY=isolated, with env added. It
 // skips when Composer is not available.
 func startFrameworks(t *testing.T, mode string, env ...string) string {
 	t.Helper()
 	dir := "../examples/frameworks"
-	if _, err := os.Stat(dir + "/vendor/autoload.php"); err != nil {
-		if _, err := exec.LookPath("composer"); err != nil {
-			t.Skip("composer is not installed")
-		}
-		for _, args := range [][]string{
-			{"install", "--no-interaction", "--no-progress"},
-			{"install", "--no-interaction", "--no-progress", "--prefer-source"}, // no dist downloads
-		} {
-			cmd := exec.Command("composer", args...)
-			cmd.Dir = dir
-			if out, err := cmd.CombinedOutput(); err == nil {
-				break
-			} else {
-				t.Logf("composer %v: %v\n%s", args, err, out)
-			}
-		}
-		if _, err := os.Stat(dir + "/vendor/autoload.php"); err != nil {
-			t.Skip("composer install failed (see above)")
-		}
+	if err := installFrameworks(t, dir); err != nil {
+		t.Skip(err)
 	}
 	addr := freeAddr()
 	cmd := exec.Command(cairoBin, commandLine(dir+"/server.php", "--threads", "1", "--offload-threads", "1")...)

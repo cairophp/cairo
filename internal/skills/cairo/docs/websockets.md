@@ -88,7 +88,7 @@ A server needs no other routes than its sockets, and `fallback()` answers
 with a socket on every path:
 
 ```php
-$ws = $app->http(':9000');
+$ws = new Http\Server(':9000');
 
 $ws->fallback(function (Request $req): Response {
     $room = 'room.' . trim($req->path(), '/');   // ws://host:9000/42 is room.42
@@ -130,14 +130,14 @@ the stop for the grace time (`--grace`, 30 seconds).
 
 ### What a socket costs
 
-An open socket whose handler waits in `receive()` holds a fiber: about
-24 KB of PHP memory, and about 60 KB of the process in all (measured with
-5,000 idle sockets). PHP's `memory_limit` counts per PHP thread, as for
-[streams](streaming.md#how-many-streams-a-thread-holds): the default of
-128M is room for about 5,300 sockets on one thread, and what is said there
-about `memory_limit`, `$app->maxInFlight()`, file descriptors and
-`vm.max_map_count` holds for sockets too. Clients that only listen need no
-fiber at all: see [Topics](#topics).
+An open socket whose handler waits in `receive()` holds a fiber: about 24 KB
+of PHP memory, and about 60 KB of the process in all (measured with 5,000 idle
+sockets). What is said of
+[streams](streaming.md#how-many-streams-a-thread-holds) about memory,
+`Config::maxInFlight()`, file descriptors and `vm.max_map_count` holds for
+sockets too. Up to Cairo 0.20 `memory_limit` counts for all sockets of a
+thread together: the default of 128M is room for about 5,300 of them. Clients
+that only listen need no fiber at all: see [Topics](#topics).
 
 Measured with an echo handler on one PHP thread, the server on two CPUs
 and the clients on two others, with messages of 100 bytes: one client that

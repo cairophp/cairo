@@ -14,13 +14,12 @@ is needed.
 
 ```php
 <?php // server.php
-use Cairo\{App, Context};
-use Cairo\Http\{Request, Response};
+use Cairo\Context;
+use Cairo\Http\{Request, Response, Server};
 
 require __DIR__ . '/src/fetch.php';
 
-$app = new App();
-$http = $app->http(':8080');
+$http = new Server(':8080');
 
 // Stand-ins for other services: each waits as long as ?ms says.
 $http->get('/fake/{what}', function (Request $req): Response {
@@ -39,7 +38,7 @@ $http->get('/dashboard', function (): Response {
     ]);
 });
 
-return $app;
+$http->serve();
 ```
 
 The HTTP calls are plain curl, in a function of their own:
@@ -64,7 +63,7 @@ function fetchJson(string $url, float $timeout = 5.0): array
 ```
 
 ```sh
-cairo serve server.php
+cairo run server.php
 curl localhost:8080/dashboard        # "took_ms": 900 or a little more
 ```
 
@@ -80,14 +79,13 @@ returns a `Task` at once. `await($task)` waits for its result, and
 
 ```php
 <?php // server.php
-use Cairo\{App, Context};
-use Cairo\Http\{Request, Response};
-use function Cairo\{async, await, all};
+use Cairo\Context;
+use Cairo\Http\{Request, Response, Server};
+use function Cairo\{all, async, await};
 
 require __DIR__ . '/src/fetch.php';
 
-$app = new App();
-$http = $app->http(':8080');
+$http = new Server(':8080');
 
 $http->get('/fake/{what}', function (Request $req): Response {
     usleep(1000 * (int) ($req->query('ms') ?? 100));
@@ -104,7 +102,7 @@ $http->get('/dashboard', function (): Response {
     return Response::json($results + ['took_ms' => (int) ((microtime(true) - $start) * 1000)]);
 });
 
-return $app;
+$http->serve();
 ```
 
 ```sh

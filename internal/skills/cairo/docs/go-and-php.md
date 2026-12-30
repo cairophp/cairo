@@ -71,7 +71,7 @@ echo "the tables are ready\n";
 ```
 
 ```sh
-cairo php migrate.php
+cairo run migrate.php
 ```
 
 ## 2. The Go code
@@ -337,28 +337,27 @@ The routes, and the two handlers that Go calls:
 <?php // server.php
 declare(strict_types=1);
 
-use Cairo\App;
-use Cairo\Http\Request;
+use Cairo\Http\{Request, Server};
 use Cairo\Http\Response;
 use Cairo\Pool;
 
+use function Cairo\handle;
 use function Native\Uptime\check;
 
 require __DIR__ . '/src/Sites.php';
 
-$app = new App();
 $sites = new Sites(new Pool(fn () => new PDO(getenv('DB_DSN'), getenv('DB_USER'), getenv('DB_PASSWORD'), [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
 ]), max: 10));
 
 // Go calls PHP: the watcher in go/uptime asks for the sites, then hands
 // back what it found.
-$app->handle('sites.all', fn (): array => $sites->all());
-$app->handle('sites.save', function (array $args) use ($sites): void {
+handle('sites.all', fn (): array => $sites->all());
+handle('sites.save', function (array $args) use ($sites): void {
     $sites->save($args['results']);
 });
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 
 $http->post('/sites', function (Request $req) use ($sites): Response {
     $url = json_decode($req->body(), true)['url'] ?? null;
@@ -385,10 +384,10 @@ $http->get('/health', fn (): Response => file_exists(__DIR__ . '/down')
     ? Response::text("down\n", 503)
     : Response::text("ok\n"));
 
-return $app;
+$http->serve();
 ```
 
-- **`$app->handle('sites.all', ...)`** and **`$app->handle('sites.save', ...)`**
+- **`Cairo\handle('sites.all', ...)`** and **`Cairo\handle('sites.save', ...)`**
   declare what Go's `cairo.Call()` can run. Go reaches these two names and
   nothing else of the app.
 - **`check($site['id'], $site['url'])`** calls the Go function, by the
@@ -402,7 +401,7 @@ return $app;
 ## 5. Run it
 
 ```sh
-cairo serve server.php
+cairo run server.php
 ```
 
 In another terminal, add two sites: the app's own `/health`, and an address

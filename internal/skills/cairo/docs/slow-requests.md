@@ -5,7 +5,7 @@ sleeps, channel waits and offload jobs. So Cairo can log where a slow request
 spent its time, with no code in the app:
 
 ```php
-$app->slowRequests(0.5);   // log requests that take longer than 0.5 s
+Config::slowRequests(0.5);   // log requests that take longer than 0.5 s
 ```
 
 ```
@@ -24,10 +24,12 @@ level=WARN msg="slow request" route="GET /orders/{id}" ms=1240 php_ms=40 longest
   high value means CPU work that belongs in `offload()`, or a blocking call.
 - Each kind of wait that happened is listed with its count and total time:
   - `http`: curl.
-  - `socket`: hooked sockets, such as PDO pgsql, PDO MySQL, Redis and streams.
+  - `socket`: hooked sockets, such as PDO pgsql, PDO MySQL, Redis and
+    streams, and `Cairo\Net`.
   - `connect`: DNS, connect and TLS handshakes.
   - `sleep`.
-  - `wait`: channels, `select()`, and `Cairo\Pool` with `acquireTimeout`.
+  - `wait`: channels and locks, also those that the threads share by a
+    name, `select()`, and `Cairo\Pool` with `acquireTimeout`.
   - `offload`.
   - `grpc`: the gRPC client.
 - Waits of `async()` tasks run side by side, so the kinds can add up to

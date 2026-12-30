@@ -9,7 +9,7 @@ every 5 ms. [Blocking, in pictures](blocking-in-pictures.md) shows each case.
 In development, turn on the detector:
 
 ```php
-$app->detectBlocking(0.1);   // seconds a request may hold its thread without yielding
+Config::detectBlocking(0.1);   // seconds a request may hold its thread without yielding
 ```
 
 Go watches each request thread. When a fiber keeps its thread past the
@@ -54,7 +54,7 @@ and a loop that gives way.
 `server.php`:
 
 ```php
-$app->detectBlocking(0.1);       // seconds
+Config::detectBlocking(0.1);     // seconds
 
 $http->get('/report', function () {
     $sum = 0;

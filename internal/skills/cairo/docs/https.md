@@ -10,7 +10,7 @@ There are two ways to give a server its certificate.
 ## Certificate files
 
 ```php
-$http = $app->http(':443');
+$http = new Http\Server(':443');
 $http->tls('/etc/letsencrypt/live/example.com/fullchain.pem',
            '/etc/letsencrypt/live/example.com/privkey.pem');
 ```
@@ -29,7 +29,7 @@ and the log says so.
 ## Automatic certificates
 
 ```php
-$http = $app->http(':443');
+$http = new Http\Server(':443');
 $http->autoTls(['example.com', 'www.example.com'], '/var/lib/cairo/certs', email: 'ops@example.com')
      ->redirectHttp(':80');
 ```
@@ -104,7 +104,8 @@ Behind a load balancer or a proxy that speaks HTTP/2 to its backends without
 TLS:
 
 ```php
-$app->http(':8080')->h2c();
+$http = new Http\Server(':8080');
+$http->h2c();
 ```
 
 The server then accepts HTTP/2 from clients that start with it ("prior
@@ -127,7 +128,8 @@ proxy sets, as your framework's trusted-proxy setting does.
 ## gRPC
 
 ```php
-$app->grpc(':9000')->tls('/etc/certs/grpc.pem', '/etc/certs/grpc-key.pem');
+$grpc = new Grpc\Server(':9000');
+$grpc->tls('/etc/certs/grpc.pem', '/etc/certs/grpc-key.pem');
 ```
 
 serves gRPC over TLS with a certificate from two files, read again when they

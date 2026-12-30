@@ -46,16 +46,15 @@ final class Thumbnail implements Cairo\OffloadTask
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Config;
+use Cairo\Http\{Request, Response, Server};
 
 require __DIR__ . '/src/Thumbnail.php';
 
-$app = new App();
-$app->threads(1)                 // one request thread, to see the effect
-    ->heavyRoutes(0.05);         // warn about PHP that runs 50 ms without a pause
+Config::threads(1);   // one request thread, to see the effect
+Config::heavyRoutes(0.05);         // warn about PHP that runs 50 ms without a pause
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/ping', fn (): Response => Response::text("pong\n"));
 
 $http->post('/thumbnails', function (Request $req): Response {
@@ -72,11 +71,11 @@ $http->post('/thumbnails', function (Request $req): Response {
     return new Response(200, ['Content-Type' => 'image/jpeg'], $jpeg);
 });
 
-return $app;
+$http->serve();
 ```
 
 ```sh
-cairo serve server.php --php-ini php.ini
+cairo run --php-ini php.ini server.php
 curl -s -F photo=@photo.jpg 'localhost:8080/thumbnails?width=300' -o thumb.jpg
 ```
 
@@ -106,18 +105,18 @@ query, leaving the request thread free:
 
 ```php
 <?php // server.php
-use Cairo\{App, OffloadException};
-use Cairo\Http\{Request, Response};
+use Cairo\Config;
+use Cairo\Http\{Request, Response, Server};
+use Cairo\OffloadException;
 use function Cairo\offload;
 
 require __DIR__ . '/src/Thumbnail.php';
 
-$app = new App();
-$app->threads(1)
-    ->offloadThreads(2)          // threads for offload() jobs; the default is one per core
-    ->heavyRoutes(0.05);
+Config::threads(1);
+Config::offloadThreads(2);   // threads for offload() jobs; the default is one per core
+Config::heavyRoutes(0.05);
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/ping', fn (): Response => Response::text("pong\n"));
 
 $http->post('/thumbnails', function (Request $req): Response {
@@ -134,7 +133,7 @@ $http->post('/thumbnails', function (Request $req): Response {
     return new Response(200, ['Content-Type' => 'image/jpeg'], $jpeg);
 });
 
-return $app;
+$http->serve();
 ```
 
 Run the same test again: `/ping` answers in a millisecond while the
@@ -172,8 +171,8 @@ request what is quick, and what waits: a query or an HTTP call already
 leaves the thread free, and an offload thread that waits for one is a
 thread that computes nothing.
 
-`$app->heavyRoutes()` in development and staging tells you which routes to
-look at; `$app->detectBlocking()` names a call that holds the thread while
+`Config::heavyRoutes()` in development and staging tells you which routes to
+look at; `Config::detectBlocking()` names a call that holds the thread while
 waiting, which is a different problem ([Use a C extension without
 blocking](c-extensions.md)).
 

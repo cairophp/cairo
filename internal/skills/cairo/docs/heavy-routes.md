@@ -8,7 +8,7 @@ for its answer. Cairo can name the routes that do this, measured with no
 code in the app:
 
 ```php
-$app->heavyRoutes(0.05);   // warn about stretches of PHP longer than 50 ms
+Config::heavyRoutes(0.05);   // warn about stretches of PHP longer than 50 ms
 ```
 
 ```

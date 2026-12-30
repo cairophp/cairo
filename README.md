@@ -19,8 +19,8 @@ code stays ordinary PHP.
 
 - **Run what you have:** Laravel, Symfony, PSR-15 apps, and WordPress or
   plain scripts with a fresh PHP request each time, as under PHP-FPM.
-- **Do things at the same time:** `async()`, `await()`, channels and
-  deadlines, and `offload()` for heavy work on other threads.
+- **Do things at the same time:** `go()`, channels, wait groups and
+  deadlines, as in Go, and `offload()` for heavy work on other threads.
 - **Use Go and Rust from PHP:** write a function in either and call it like
   a PHP function. It can call your PHP back.
 - **Ship one file:** the web server, PHP, opcache and the extensions are in
@@ -32,23 +32,23 @@ Save this as `server.php`:
 
 ```php
 <?php
-use Cairo\Http\Response;
+use Cairo\Config;
+use Cairo\Http\{Response, Server};
 
-$app = new Cairo\App();
-$app->threads(1);   // one PHP thread
+Config::threads(1);   // one PHP thread
 
-$app->http(':8080')->get('/', function () {
-    sleep(1);       // as slow as a call to another API
+$server = new Server(':8080');
+$server->get('/', function () {
+    sleep(1);         // as slow as a call to another API
     return Response::text("hello\n");
 });
-
-return $app;
+$server->serve();
 ```
 
 Run it with Docker, on Linux, macOS or Windows:
 
 ```sh
-docker run --rm -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.19
+docker run --rm -p 8080:8080 -v "$PWD":/app ghcr.io/cairophp/cairo:0.21
 ```
 
 Then send it 50 requests at once from another terminal. They take about one
@@ -63,58 +63,61 @@ or bring your [Laravel](https://github.com/cairophp/docs/blob/main/guides/larave
 [Symfony](https://github.com/cairophp/docs/blob/main/guides/symfony.md) or
 [WordPress](https://github.com/cairophp/docs/blob/main/guides/wordpress.md) app.
 
-> Status: v0.19.0. The PHP API may still change before 1.0:
+> Status: v0.21.0. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
 > [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 ## A larger example
 
-Cairo is also a PHP application server: you declare HTTP and gRPC servers in
-PHP, and Go does the networking.
+A PHP file that you run with `cairo run` is a program: it runs once, from top
+to bottom, and it can start servers. Each server is an object of its own, and
+`serve()` blocks until it stops, as in Go.
 
 ```php
 <?php // server.php
-use Cairo\App;
+use Cairo\{Config, Grpc, Http};
 use Cairo\Http\{Request, Response};
-use function Cairo\{sleep, offload};
+use function Cairo\{go, offload, sleep};
 
-$app = new App();
-$app->threads('auto');          // request threads; each runs many fibers
-$app->offloadThreads('auto');   // CPU threads for Cairo\offload()
+Config::offloadThreads(2);      // CPU threads for Cairo\offload()
 
-$http = $app->http(':8080');
+$http = new Http\Server(':8080');
 $http->get('/hello/{name}', fn (Request $r) => Response::text("Hello {$r->param('name')}\n"));
 $http->get('/slow', function (): Response {
-    sleep(1);                    // only this fiber suspends
+    sleep(1);                    // only this request waits
     return Response::json(['ok' => true]);
 });
 $http->get('/report', fn () => Response::json(offload('buildReport', 2026)));  // CPU work, other threads
 
-$grpc = $app->grpc(':9000');
+$grpc = new Grpc\Server(':9000');
 $grpc->service(Greeter::class);  // it implements the interface that `cairo gen` wrote
 
-return $app;
+go(fn () => $grpc->serve());     // one server in a task,
+$http->serve();                  // the other blocks here
 ```
 
 ```sh
-cairo serve server.php
-cairo serve server.php --watch   # development: the new code is live when a file changes
+cairo run server.php
+cairo run --watch server.php     # development: the new code is live when a file changes
 ```
 
-The same binary is PHP's command line, so an image needs no second PHP for
-`artisan`, `bin/console` or Composer
-([PHP command line](https://github.com/cairophp/docs/blob/main/cli.md)):
+The same command runs scripts, so an image needs no second PHP for `artisan`,
+`bin/console` or Composer
+([Programs](https://github.com/cairophp/docs/blob/main/programs.md)):
 
 ```sh
-cairo php artisan migrate
+cairo run artisan migrate
 ```
+
+A folder is a site of scripts, with a fresh PHP request each time, as under
+PHP-FPM: `cairo run public/`.
 
 ## Install
 
 Cairo ships as one static binary for Linux on amd64 and arm64, with PHP 8.6,
 opcache and the extensions built in. Nothing else is needed at run time, not even
 libc. Each release also has a binary and an image for PHP 8.3, 8.4 and 8.5
-(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.19-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
+(`cairo-php8.4-linux-amd64`, `ghcr.io/cairophp/cairo:0.21-php8.4`). This installs the latest release into `/usr/local/bin`, after checking
 it against the release's `SHA256SUMS` and, where a current GitHub CLI (`gh`) is
 there, against the release's attestation (`CAIRO_REQUIRE_ATTESTATION=1` requires it;
 a release after 0.18.0 that shows no attestation is refused either way):
@@ -128,12 +131,12 @@ yourself. In a container, and on macOS and Windows through Docker, use the
 [official image](https://github.com/cairophp/docs/blob/main/docker.md):
 
 ```dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 ```
 
 ```sh
-docker build -t my-app . && docker run -p 8080:8080 my-app   # runs: cairo serve server.php
+docker build -t my-app . && docker run -p 8080:8080 my-app   # serves server.php
 ```
 
 It runs on Linux (amd64 and arm64); see
@@ -143,9 +146,9 @@ yourself, see [Building](https://github.com/cairophp/docs/blob/main/building.md)
 
 ## What runs on it
 
-- **An app written for Cairo:** a `server.php` like the one above, in fiber
-  mode: every request in its own fiber, with `async()`, channels, deadlines
-  and `offload()`.
+- **An app written for Cairo:** a program like the one above, in fiber mode:
+  every request in its own fiber, with tasks, channels, deadlines and
+  `offload()`.
 - **Laravel:** [cairophp/laravel](https://github.com/cairophp/laravel), a
   runtime with one booted app per thread and a world per request, or
   [cairophp/laravel-octane](https://github.com/cairophp/octane), a driver
@@ -155,7 +158,7 @@ yourself, see [Building](https://github.com/cairophp/docs/blob/main/building.md)
 - **PSR-15 apps, and code that is not fiber-safe:** [isolated mode](https://github.com/cairophp/docs/blob/main/isolated-mode.md)
   gives each request a thread of its own for its length.
 - **WordPress and other script apps:** [classic mode](https://github.com/cairophp/docs/blob/main/classic.md) runs
-  a PHP request for each HTTP request, as PHP-FPM does; `cairo serve` on a
+  a PHP request for each HTTP request, as PHP-FPM does; `cairo run` on a
   folder needs no `server.php`.
 
 PHP's own functions wait without holding their thread (streams, PDO MySQL
@@ -242,7 +245,7 @@ with its measured effect, are in
 ## Layout
 
 ```
-cmd/cairo/            the binary (serve, php, gen, admin, version)
+cmd/cairo/            the binary (run, gen, admin, version)
 config/               cairo.yml: read and checked, for the runtime and the CLI
 admin/                the admin API's types and client (the CLI's way to a running server)
 codegen/              cairo gen: PHP classes and clients from .proto files (the CLI's too)
@@ -259,7 +262,7 @@ internal/middleware/  Go middleware declared from PHP (HTTP and gRPC)
 internal/servertls/   certificates of a declared server: files, or ACME
 internal/cachetag/    tags of cached responses, for Cairo\Cache::purge()
 internal/telemetry/   metrics (Prometheus), traces (OpenTelemetry) and readiness, as server.php declared them
-internal/filewatch/   tells cairo serve --watch when the code of the app changes
+internal/filewatch/   tells cairo run --watch when the code of the app changes
 php/                  the PHP side of the extensions, one file per concern (embedded in the binary)
 examples/             a runnable app for each feature, which the end-to-end tests serve:
                       greeter (HTTP + gRPC), isolated, classic, frameworks, worlds, streaming,

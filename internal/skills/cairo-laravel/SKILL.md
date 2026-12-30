@@ -33,11 +33,11 @@ own: nothing would keep the requests apart.
 
 ```sh
 composer require cairophp/laravel
-cairo php artisan cairo:install     # server.php in the root + config/cairo.php (--force overwrites)
-cairo php artisan cairo:serve       # foreground; --watch reloads on change; -v reports what is shared
+cairo run artisan cairo:install     # server.php in the root + config/cairo.php (--force overwrites)
+cairo run artisan cairo:serve       # foreground; --watch reloads on change; -v reports what is shared
 ```
 
-`php artisan` works as well as `cairo php artisan` where a PHP CLI is
+`php artisan` works as well as `cairo run artisan` where a PHP CLI is
 installed. With the cairo CLI (Cairo 0.18), `cairo init --laravel` runs the
 two commands above and writes `cairo.yml` and a production `php.ini`
 (`--octane` adds Laravel Octane and its Cairo driver); `cairo serve` serves
@@ -287,10 +287,10 @@ to `octane.listeners` are.
 
 ```sh
 composer require laravel/octane cairophp/laravel-octane
-cairo php artisan octane:start --server=cairo            # or OCTANE_SERVER=cairo in .env
-cairo php artisan octane:cairo --mode=fibers --workers=4 --concurrency=16
-cairo php artisan octane:start --server=cairo --watch    # development
-cairo php artisan octane:reload --server=cairo           # after a deploy
+cairo run artisan octane:start --server=cairo            # or OCTANE_SERVER=cairo in .env
+cairo run artisan octane:cairo --mode=fibers --workers=4 --concurrency=16
+cairo run artisan octane:start --server=cairo --watch    # development
+cairo run artisan octane:reload --server=cairo           # after a deploy
 ```
 
 | Option | Default | Meaning |
@@ -366,8 +366,8 @@ Either way:
 - Run `composer install --no-dev --optimize-autoloader`,
   `php artisan config:cache`, `route:cache`, `view:cache` and
   `event:cache` in the build, not at start.
-- Migrations, queues and the scheduler are commands: `cairo php artisan
-  migrate --force`, `cairo php artisan queue:work`, `cairo php artisan
+- Migrations, queues and the scheduler are commands: `cairo run artisan
+  migrate --force`, `cairo run artisan queue:work`, `cairo run artisan
   schedule:work` (separate processes or containers).
 - After a deploy: `cairo:reload` / `octane:reload` (or `SIGUSR1`). A changed
   `.env` needs a restart, not a reload.

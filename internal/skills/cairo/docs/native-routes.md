@@ -33,9 +33,9 @@ func feed(w http.ResponseWriter, r *http.Request) {
 ```
 
 ```php
-use Cairo\Http\GoRoute;
+use Cairo\Http\{GoRoute, Request, Response, Server};
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/api/v1/chirps', new GoRoute('chirps.feed'));
 $http->get('/', fn (Request $req) => new Response(200, [], 'PHP answers this one'));
 ```

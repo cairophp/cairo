@@ -13,18 +13,18 @@ the traces, Docker.
 
 ```php
 <?php // server.php
-use Cairo\App;
+use Cairo\Config;
 use Cairo\Context;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 use Cairo\Middleware;
+use function Cairo\go;
 
-$app = new App();
-$app->slowRequests(0.25)              // log requests over 250 ms, with where the time went
-    ->heavyRoutes(0.05)               // name routes that run PHP for 50 ms without a pause
-    ->tracing(service: 'shop', sample: 1.0)
-    ->detectBlocking(0.1);            // development: a stack for a request that holds its thread
+Config::slowRequests(0.25);   // log requests over 250 ms, with where the time went
+Config::heavyRoutes(0.05);   // name routes that run PHP for 50 ms without a pause
+Config::tracing(service: 'shop', sample: 1.0);
+Config::detectBlocking(0.1);            // development: a stack for a request that holds its thread
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->use(Middleware::requestId())
      ->use(Middleware::accessLog())
      ->use(Middleware::timeout(5));
@@ -56,9 +56,11 @@ $http->get('/report', function (): Response {
     return Response::json(['sum' => $sum]);
 });
 
-$app->http('127.0.0.1:9100')->metrics()->health();   // for the monitoring only
+$ops = new Server('127.0.0.1:9100');
+$ops->metrics()->health();   // for the monitoring only
 
-return $app;
+go(fn () => $ops->serve());
+$http->serve();
 ```
 
 Three routes, three kinds of trouble: `/weather` waits on a slow service,
@@ -71,7 +73,7 @@ port, because the metrics name your routes and their traffic.
 Start it on one thread, so the trouble shows, and call each route:
 
 ```sh
-cairo serve server.php --threads 1
+cairo run --threads 1 server.php
 curl localhost:8080/weather
 curl localhost:8080/report & curl localhost:8080/
 ```
@@ -182,7 +184,7 @@ over OTLP. Jaeger takes them directly:
 
 ```sh
 docker run --rm -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 cairo serve server.php
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 cairo run server.php
 curl localhost:8080/weather
 ```
 

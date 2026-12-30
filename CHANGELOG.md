@@ -7,6 +7,26 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
+A PHP file is a program. `cairo run server.php` runs it once, from top to
+bottom, and it makes its servers itself, as in Go: `new Http\Server(':8080')`,
+`new Grpc\Server(':9000')`, several in one file, each with a `serve()` that
+blocks. The same command runs a script with its arguments and serves a folder,
+and `--mode classic` or `--mode isolated` says how requests are served.
+`Cairo\App`, `cairo serve` and `cairo php` work as before. Tasks are started
+with `go()`, with locks, groups, `defer()` and a race detector, and a name
+makes a channel, a map or a lock the same for every PHP thread. In fiber mode
+`$_GET`, `echo`, `exit()` and sessions are each request's own, and so is
+`memory_limit`.
+
+**Upgrade a server in fiber mode soon**: a request that waited while PHP
+serialized or sorted its objects could crash the server, and what `strtok()`,
+`readdir()` and a few other functions keep for their next call could reach
+another request (the first entries under Fixed). The Mercure hub is
+gone. [Upgrading](https://github.com/cairophp/docs/blob/main/upgrading.md) has
+what to look at.
+
 ### Added
 
 - **`$_GET`, `echo`, `header()` and `exit()` work in fiber mode.** A handler
@@ -4612,7 +4632,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/cairophp/cairo/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/cairophp/cairo/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/cairophp/cairo/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/cairophp/cairo/compare/v0.17.0...v0.18.0

@@ -6,12 +6,13 @@ OpenTelemetry traces. Each is one line in `server.php`, Go does the work, and
 none of it runs unless you declare it:
 
 ```php
-$app->tracing(service: 'orders');                              // traces, sent with OTLP
+Config::tracing(service: 'orders');                              // traces, sent with OTLP
 
-$http = $app->http(':8080');                                   // the app
+$http = new Http\Server(':8080');                                   // the app
 $http->get('/orders/{id}', [OrderController::class, 'show']);
 
-$app->http('127.0.0.1:9100')->metrics()->health();             // for the monitoring only
+$ops = new Http\Server('127.0.0.1:9100');
+$ops->metrics()->health();             // for the monitoring only
 ```
 
 The [slow request log](slow-requests.md), [heavy routes](heavy-routes.md)
@@ -47,6 +48,11 @@ cairo_php_threads_busy / ignoring(pool) cairo_php_threads{pool="request"}       
 path of the request. A request that matched no route has an empty `route`.
 An app served through `fallback()`, as a [framework](frameworks.md) is, has
 the one route `/`: Cairo does not know the framework's routes.
+
+`status` is the status the request was answered with. An answer that broke
+off (a stream whose handler failed) has the status it began with, a request
+whose client left before PHP answered has 499, and a WebSocket has 101. The
+access log and the spans have the same.
 
 Labels never come from what a client is free to choose. A method that is
 not one of HTTP's is counted as `other`, and a gRPC call to a method that no
@@ -88,7 +94,7 @@ balancer keeps sending requests to a process for a moment after it was told
 to stop. `--drain` covers that moment:
 
 ```sh
-cairo serve server.php --drain 5s
+cairo run --drain 5s server.php
 ```
 
 On SIGTERM or SIGINT the readiness probe answers 503 at once and Cairo keeps
@@ -119,14 +125,14 @@ own and have it check what you need.
 
 ## Tracing
 
-`$app->tracing()` makes every HTTP request and every gRPC call a span, and
+`Config::tracing()` makes every HTTP request and every gRPC call a span, and
 sends the spans in batches to a collector with OTLP over HTTP. It is the
-OpenTelemetry Go SDK, set up by Cairo. A tracer that is a PHP extension,
-such as Datadog's, is another thing:
-[Datadog and other tracing extensions](datadog.md).
+OpenTelemetry Go SDK, set up by Cairo. A tracer that is a PHP extension, such
+as Datadog's, is another thing: [Datadog and other tracing
+extensions](datadog.md).
 
 ```php
-$app->tracing(service: 'orders', endpoint: 'http://otel-collector:4318', sample: 0.1);
+Config::tracing(service: 'orders', endpoint: 'http://otel-collector:4318', sample: 0.1);
 ```
 
 Each argument can be left out, and then the standard variables of the

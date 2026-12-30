@@ -30,15 +30,16 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [cairo.yml: an app's settings in one file](configuration.md)
 - [Docker: the official image](docker.md)
 - [Adding PHP extensions: the native image and static builds](extensions.md)
+- [Programs: `cairo run`, for a script or a server that a PHP file starts itself](programs.md)
 - [How it works](how-it-works.md)
 - [How Cairo works, animated: a request through the whole process](https://cairophp.github.io/docs/how-cairo-works.html)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.19](upgrading.md)
+- [Upgrading to 0.21](upgrading.md)
 
 ## API
 
 - [PHP API: every class and function](api.md)
-- [Command line: `cairo serve`, `php`, `gen`, `funcs`, `skills`, `admin` and the environment](command-line.md)
+- [Command line: `cairo run`, `serve`, `php`, `gen`, `funcs`, `skills`, `admin` and the environment](command-line.md)
 
 ## Serving
 
@@ -65,6 +66,7 @@ them ([`cairo skills publish`](command-line.md#cairo-skills-publish)).
 - [Which level each extension can take](extension-levels.md)
 - [Time slices](time-slices.md)
 - [Finding blocking code](blocking.md)
+- [Finding races](races.md)
 - [Slow request log](slow-requests.md)
 - [Heavy routes](heavy-routes.md)
 

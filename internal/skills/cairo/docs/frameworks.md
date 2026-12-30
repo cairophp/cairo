@@ -70,15 +70,15 @@ in `APP_RUNTIME` in the environment:
 }
 ```
 
-and serve the app's own front controller:
+and run the app's own front controller:
 
 ```sh
-cairo serve public/index.php
+cairo run public/index.php
 ```
 
 Symfony's `public/index.php` hands the app to its Runtime component
 (`vendor/autoload_runtime.php`), which makes the runtime class it was given.
-Under `cairo serve`, `Cairo\Symfony\Runtime` builds the HTTP server for the
+Under `cairo run`, `Cairo\Symfony\Runtime` builds the HTTP server for the
 kernel, with `public/` as the [document root](#the-document-root), and serves
 it on every PHP thread; anywhere else (`bin/console`, PHP-FPM, tests) it is
 Symfony's own runtime, so nothing else changes. `.env` files are read as
@@ -99,7 +99,7 @@ The runtime takes options from `APP_RUNTIME_OPTIONS` (JSON) or from
 | `max_requests` | none | Recycle a thread after this many requests ([supervision](supervision.md)) |
 
 ```sh
-APP_RUNTIME_OPTIONS='{"listen":":80","threads":16}' cairo serve public/index.php
+APP_RUNTIME_OPTIONS='{"listen":":80","threads":16}' cairo run public/index.php
 ```
 
 ```json
@@ -126,8 +126,9 @@ until its `timeout`: a wait that ended with the client would cut the
 database connection it waited on. A streamed response stops with its
 client.
 
-**Sessions.** Symfony's sessions are PHP's own (`session_start()`), one for
-a thread, which requests side by side cannot share. The package's bundle,
+**Sessions.** Symfony's sessions are PHP's own (`session_start()`), which up
+to Cairo 0.20 is one for a thread, and requests side by side cannot share it.
+The package has its own way, which works with every Cairo. Its bundle,
 `Cairo\Symfony\CairoSymfonyBundle` (Symfony Flex registers it; without
 Flex, add it to `config/bundles.php`), gives a fiber-mode app sessions that
 are their requests' own: Symfony's session service on a storage that does
@@ -160,10 +161,9 @@ the app's directory is the one above `public/`.
 For more than these options (gRPC servers, metrics, middleware), write a
 `server.php` and give it the kernel: `$http->fallback($kernel)`, as above.
 
-A framework's runner of your own can do what the package does: build a
-`Cairo\\App` in the file that `cairo serve` runs and call `$app->serve()`,
-which serves until the thread is told to stop and then returns, instead of
-returning the App (`examples/serve`).
+A framework's runner of your own can do what the package does: make a
+`Cairo\Http\Server` for the kernel and call its `serve()`, which returns
+when the server has stopped (`examples/serve`).
 
 ## The document root
 

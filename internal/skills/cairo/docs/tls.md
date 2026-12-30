@@ -38,7 +38,7 @@ $stream = stream_socket_client('tls://db.internal:6380', $errno, $error, 5, STRE
 | `verify_peer`, `cafile`, `capath`, `allow_self_signed`, `verify_depth` | Verifies the server's certificates up to an authority: the system's, or those of `cafile` and `capath`, and where the context names neither, those of php.ini's `openssl.cafile` and `openssl.capath`, as ext/openssl takes them. On unless turned off. With `allow_self_signed` a certificate that signed itself passes, and still has to be valid. `verify_depth` is how many certificates may stand above the server's own |
 | `verify_peer_name`, `peer_name` | Verifies that the certificate is for the host, or for `peer_name`. A check of its own, on unless turned off: with only `verify_peer` off, the name is still verified, as under PHP |
 | `peer_fingerprint` | Compares the certificate's digest, whatever the two above say: a string of an md5 or sha1 digest in hex, or an array of digests by their algorithm (`md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`), all of which must match |
-| `local_cert`, `local_pk`, `passphrase` | The client's certificate |
+| `local_cert`, `local_pk`, `passphrase` | The client's certificate and its key (the key is in the certificate's file where `local_pk` is not set), read from inside `open_basedir` alone, as under PHP |
 | `SNI_enabled`, `SNI_server_name` | The name the server is told (SNI) is the host or `peer_name`; `SNI_server_name` gives another one, and `SNI_enabled` off sends none. The certificate is verified for the host or `peer_name` either way |
 | `crypto_method`, `min_proto_version`, `max_proto_version` | The TLS versions, together with the transport's name (`tlsv1.2://`). What allows TLS 1.2 or newer goes no lower: an older version takes its own transport (`tlsv1.0://`) or `min_proto_version` |
 | `alpn_protocols` | The protocols offered to the server |
@@ -58,6 +58,15 @@ Refused: `psk_client_cb`, a `security_level` above 1 (Go does not promise
 OpenSSL's higher levels), an option that is not on PHP's list, and the two
 `capture_` options on a PHP without ext/openssl. An option whose value is
 `null` counts as not set.
+
+A file name among the options (`cafile`, `capath`, `local_cert`, `local_pk`)
+is read as PHP code reads a file (from 0.21): a relative name from the working
+directory of the code, which is a classic script's own folder and wherever
+`chdir()` went, and `local_cert` and `local_pk` from inside `open_basedir`
+alone. A certificate or a key outside it fails the connection: a stream warns
+as under PHP, and `Cairo\Net\dial()` throws. `cafile` and `capath` are not
+held to `open_basedir`, as under PHP: a system's authorities are outside the
+app. The same holds for `stream_socket_enable_crypto()`.
 
 A certificate is matched against its subject alternative names. Go does not
 fall back to the common name, which ext/openssl still does for a certificate

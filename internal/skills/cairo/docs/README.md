@@ -1,4 +1,4 @@
-# Cairo v0.19.0 documentation
+# Cairo v0.21.0 documentation
 
 > Cairo is a PHP application server in one Go binary: HTTP and gRPC servers are declared in PHP, Go does the networking, and every request runs in its own PHP fiber, so a wait suspends only its fiber.
 
@@ -48,14 +48,15 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [cairo.yml: an app's settings in one file](configuration.md)
 - [Docker: the official image](docker.md)
 - [Adding PHP extensions: the native image and static builds](extensions.md)
+- [Programs: `cairo run`, for a script or a server that a PHP file starts itself](programs.md)
 - [How it works](how-it-works.md)
 - [Stability: what a release may change](stability.md)
-- [Upgrading to 0.19](upgrading.md)
+- [Upgrading to 0.21](upgrading.md)
 
 ## Reference: API
 
 - [PHP API: every class and function](api.md)
-- [Command line: `cairo serve`, `php`, `gen`, `funcs`, `skills`, `admin` and the environment](command-line.md)
+- [Command line: `cairo run`, `serve`, `php`, `gen`, `funcs`, `skills`, `admin` and the environment](command-line.md)
 
 ## Reference: Serving
 
@@ -82,6 +83,7 @@ Guides build a service from an empty folder, step by step; the Reference has eve
 - [Which level each extension can take](extension-levels.md)
 - [Time slices](time-slices.md)
 - [Finding blocking code](blocking.md)
+- [Finding races](races.md)
 - [Slow request log](slow-requests.md)
 - [Heavy routes](heavy-routes.md)
 

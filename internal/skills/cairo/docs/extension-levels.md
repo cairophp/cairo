@@ -65,7 +65,7 @@ them at the same time from the start.
 | mysqli, PDO MySQL | mysqlnd, on PHP's streams | yes, each fiber on a connection of its own | measured |
 | pgsql, PDO PostgreSQL | the libpq hook | yes, each fiber on a connection of its own | measured |
 | redis (phpredis) | PHP's streams, and a [gate for each connection](#phpredis-on-a-client-that-tasks-share) once it is loaded | yes, each fiber on a connection of its own; fibers that share a client take turns on it | measured |
-| `shell_exec()`, `exec()`, `system()`, `proc_open()` with its pipes | Cairo's own list | yes | measured |
+| `shell_exec()`, `exec()`, `system()`, `proc_open()` with its pipes and sockets, `stream_socket_pair()` | Cairo's own list | yes | measured |
 | `gethostbyname()`, `gethostbynamel()` | the DNS hook | yes | measured |
 | `dns_get_record()`, `checkdnsrr()`, `getmxrr()`, `gethostbyaddr()` | Cairo's own list | yes | measured |
 | `mail()`, `mb_send_mail()`, `popen()` with `pclose()` | Cairo's own list | yes | measured |
@@ -106,7 +106,7 @@ static property is such a connection. Listed, the driver takes turns, and
 the same five fibers on one connection each got their own answer:
 
 ```php
-$app->nonBlocking(['pdo:mysql']);   // or 'mysqli', 'pdo:pgsql', 'pgsql'
+Config::nonBlocking(['pdo:mysql']);   // or 'mysqli', 'pdo:pgsql', 'pgsql'
 ```
 
 Requests that share a connection share its transaction too. Taking turns
@@ -178,7 +178,7 @@ connection (a socket, a handle, an object) of its own.
 | sockets | `'sockets'` | a gate for each connection | yes | **yes** | **yes** | measured, and in Cairo's own tests |
 | ftp | `'ftp'` | a gate for each connection | yes | **yes** | **yes** | measured |
 | ldap | `'ldap'` | a gate for each connection | yes | **yes** | **yes** | measured |
-| sqlite3, PDO SQLite | `'sqlite3'`, `'pdo:sqlite'` | not listed | yes | PDO SQLite: yes, no faster. sqlite3: not measured since a result shares its connection's gate | **yes** | measured |
+| sqlite3, PDO SQLite | `'sqlite3'`, `'pdo:sqlite'` | its waits for a lock, with a gate for each connection (from 0.21) | yes | PDO SQLite: yes, no faster. sqlite3: not measured since a result shares its connection's gate | **yes** | measured |
 | dba | `'dba'` | not listed | yes | yes, no faster | **yes** | measured |
 | snmp | `'snmp'` | takes turns | yes | **no** | **no** | measured |
 | odbc | `'odbc'` | a gate for each connection | yes | **yes** | **yes** | measured |
@@ -286,15 +286,26 @@ What stands behind each row:
   LDAP library locks the handle across its wait, and the second fiber waits
   for that lock on the thread itself. Taking turns, a shared handle works.
 - **sqlite3 and PDO SQLite.** The one wait in SQLite is for a database that
-  another connection has locked, up to the busy timeout. With no entry that
-  wait holds the thread. Reading and writing the file is disk work, which
-  no entry changes. Taking turns suits SQLite: it lets one connection write
-  at a time anyway, and five writers that queue at the gate were done in
-  443 ms, against 839 ms for five that ask SQLite again and again. Choose
-  the concurrent level when requests keep a transaction open across other
-  waits ([a lock that outlives a call](nonblocking.md#a-lock-that-outlives-a-call)).
-  A connection that fibers share fails there with errors such as
-  `no such table`.
+  another connection has locked, up to the busy timeout (a minute with PDO's
+  default). From 0.21 it suspends only its fiber, with no line of yours: 50
+  requests on one thread that waited for a lock held for 1 s were done after
+  1.1 s, and a request's deadline ends the wait. Up to 0.20.0 that wait held
+  the thread, and a request of the same thread that had the lock could not
+  give it back: both stood still until the busy timeout. Reading, writing and
+  syncing the file is disk work and stays on the thread. A line of yours
+  changes that for the syncs, and each commit then costs more: 1.0 to 1.3 ms,
+  against 0.7 ms. Taking turns orders the writers: five that queue at the gate
+  were done in 443 ms, against 839 ms for five that ask SQLite again and
+  again. But a request that keeps a transaction open across another wait then
+  waits at the gate for the one that waits for its lock ([a lock that outlives
+  a call](nonblocking.md#a-lock-that-outlives-a-call)). At the concurrent
+  level a connection that fibers share fails with errors such as
+  `no such table`. **Connections that share a cache** (`cache=shared` in the
+  name, or an `ATTACH` with it) are the exception: once the process has opened
+  one, SQLite's waits hold the thread, at every level. Such connections have a
+  lock inside SQLite in common, which a second fiber would wait for on the
+  thread, for good; up to 0.20.0 a line of yours for SQLite could freeze the
+  thread that way.
 - **snmp.** The net-snmp library waits on the sockets of all its open
   sessions together. With five `SNMP` objects at the concurrent level, one
   request failed with `socket is already in use by another fiber` and the
@@ -386,8 +397,8 @@ What stands behind each row:
   threads share, so the second thread to end aborts the process. That is
   every stop of the server, and also a [reload](reload.md) and a thread
   that is [recycled](supervision.md). It needs no request and no use of an
-  `http\` class, only the two extensions loaded. A script under
-  [`cairo php`](cli.md) has one thread and is not affected. The waits
+  `http\` class, only the two extensions loaded. A [script](cli.md) that
+  starts no server has one thread and is not affected. The waits
   themselves were fine: listed, five fibers with a client each took the
   time of one at the concurrent level. PHP's streams and curl do the same
   work with no entry.
@@ -404,7 +415,7 @@ What stands behind each row:
 
 | Extension | Why | Instead |
 |---|---|---|
-| rdkafka | librdkafka talks to the brokers on threads of its own, and the PHP thread waits for them on a condition variable. That is not a call Cairo can move to a fiber. Measured: `consume(300)` held the thread for 300 ms at every level, and a `flush()` after producing for about 200 ms | Ask with a timeout of 0 and `Cairo\sleep()` in between, or run the consumer as a script with [`cairo php`](cli.md) |
+| rdkafka | librdkafka talks to the brokers on threads of its own, and the PHP thread waits for them on a condition variable. That is not a call Cairo can move to a fiber. Measured: `consume(300)` held the thread for 300 ms at every level, and a `flush()` after producing for about 200 ms | Ask with a timeout of 0 and `Cairo\sleep()` in between, or run the consumer as a script of its own with [`cairo run`](programs.md) |
 | event, ev, uv, swoole, openswoole, parallel | They bring an event loop or threads of their own | They are not made to run inside a request of another server |
 
 ## Extensions that do not wait
@@ -422,9 +433,10 @@ password) holds the thread: give it to [`offload()`](concurrency.md).
   do not compile with PHP 8.5.
 - **couchbase, cassandra, ibm_db2, PDO Informix.** They need a cluster or
   a server that was not at hand.
-- **Sessions** (`session_start()`) are a matter of the
-  [mode](frameworks.md), not of an entry: PHP has one session for a whole
-  thread.
+- **Sessions** (`session_start()`) need no entry of yours: each request has
+  its own [in every mode](modes.md#sessions-in-fiber-mode), and the wait for a
+  session's file is on the fiber (from 0.21; before, fiber mode refused
+  sessions).
 
 ## What no entry covers
 
@@ -472,8 +484,8 @@ ever stood still:
 ```php
 use function Cairo\{all, async, await};
 
-$app->threads(1);
-$app->nonBlocking(['memcached'], concurrent: true);
+Config::threads(1);
+Config::nonBlocking(['memcached'], concurrent: true);
 
 $http->get('/try', function () {
     $stall = 0.0;

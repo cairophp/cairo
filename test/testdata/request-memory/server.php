@@ -99,6 +99,7 @@ function ways(): array
             for ($i = 0; ; $i++) {
                 $list[] = $chunk . $i;
                 Grown::$last = [touched('name', $i)];
+                strrev('x' . $i); // see TestAHeavyRequestEndsAlone
             }
         },
         // A loop over a temporary array: PHP holds it for the loop alone.
@@ -151,6 +152,7 @@ function ways(): array
             };
             for ($i = 0; ; $i++) {
                 $add(str_repeat('a', 1000), str_repeat('b', 1000) . $i, ...[str_repeat('c', 1000)]);
+                strrev('x' . $i);
             }
         },
         // PHP calls implode() with no frame, and its result is the string itself.

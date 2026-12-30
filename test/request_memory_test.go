@@ -3,6 +3,7 @@ package test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,13 +38,26 @@ func (p *program) usage() memoryUsage {
 // A request that passes memory_limit gets a 500, wherever PHP noticed it, and
 // nobody else does: the request beside it is answered, the objects that went
 // have run their destructors, and the thread keeps nothing of it.
+//
+// What the JIT compiles first changes from start to start: it finds its
+// counters by address, and several places share one. A loop that calls a
+// function which was compiled before it becomes a ring of traces with no place
+// where PHP looks for an interrupt, unless it calls a function of PHP's own
+// (AGENTS.md, request_memory.c). So each way of the server's has such a call,
+// and the third run has the functions compiled first.
 func TestAHeavyRequestEndsAlone(t *testing.T) {
 	needsRequestMemory(t)
 	ways := []string{"loop", "call", "foreach", "iterator", "string", "to_string", "getter", "sort", "arguments", "fast_call", "one_call",
 		"recursion", "finally", "silence", "task", "fiber", "pool", "waits", "destructor"}
-	for _, jit := range []string{"tracing", "disable"} {
+	runs := map[string][]string{
+		"tracing": {"-d", "opcache.jit=tracing"},
+		"disable": {"-d", "opcache.jit=disable"},
+		"functions_first": {"-d", "opcache.jit=tracing", "-d", "opcache.jit_hot_func=2", "-d", "opcache.jit_hot_loop=250",
+			"-d", "opcache.jit_hot_return=2", "-d", "opcache.jit_hot_side_exit=2"},
+	}
+	for jit, settings := range runs {
 		t.Run("jit="+jit, func(t *testing.T) {
-			p := serveProgram(t, "", []string{"-d", "memory_limit=64M", "-d", "opcache.jit=" + jit, "testdata/request-memory/server.php"})
+			p := serveProgram(t, "", slices.Concat([]string{"-d", "memory_limit=64M"}, settings, []string{"testdata/request-memory/server.php"}))
 			p.get("/light/2")
 			for _, way := range ways {
 				t.Run(way, func(t *testing.T) {

@@ -1,11 +1,12 @@
 # Runtime hooks
 
 Cairo swaps the handlers of some blocking PHP functions so that, inside a
-request fiber, they suspend only the fiber, and existing code needs no
-changes. Sleeps and socket waits stay on the PHP thread, which keeps their
-timers and watches the sockets itself, PostgreSQL's included; DNS, connects
-and TLS run in Go. Outside request fibers (the declare phase, offload
-threads, fibers your own code creates) the original functions run.
+fiber of Cairo's (a request, a task, or the program itself), they suspend
+only the fiber, and existing code needs no changes. Sleeps and socket waits
+stay on the PHP thread, which keeps their timers and watches the sockets
+itself, PostgreSQL's included; DNS, connects and TLS run in Go. Elsewhere
+(offload threads, fibers your own code creates with `new Fiber`) the thread
+waits, as under any PHP.
 
 | Hook | Functions | Notes |
 |---|---|---|
@@ -15,7 +16,7 @@ threads, fibers your own code creates) the original functions run.
 | `Hook::DNS` | `gethostbyname()`, `gethostbynamel()` | Go's resolver |
 | `Hook::CURL` | `curl_exec()`, `curl_multi_select()` (Guzzle's multi handler) | libcurl still does the transfer; only its socket waits become waits of the fiber, so `curl_getinfo()`, `curl_error()` and callbacks are unchanged. Connections are kept alive per handle, and a new handle takes over those of a closed one on the same thread. `curl_multi_select()` sees descriptors above 1023 only with libcurl 8.8 or later (the static binary has it); with older libcurl it polls those every 100 ms |
 | `Hook::PGSQL` | PDO `pgsql:` queries | libpq's waits; see [PostgreSQL](postgresql.md) |
-| `Hook::EXTENSIONS` | `stream_select()`, child processes and their pipes, `flock()`, `fsync()`, the lookups of DNS records, `mail()`, System V semaphores and message queues, and the C extensions an app lists with `nonBlocking()` or Cairo lists itself | the C library's waiting calls, by the PHP function that runs; see [Extensions and other waits without a hook](nonblocking.md) |
+| `Hook::EXTENSIONS` | `stream_select()`, child processes and their pipes and sockets, socket pairs, `flock()`, `fsync()`, the lookups of DNS records, `mail()`, System V semaphores and message queues, and the C extensions an app lists with `nonBlocking()` or Cairo lists itself | the C library's waiting calls, by the PHP function that runs; see [Extensions and other waits without a hook](nonblocking.md) |
 
 | `Hook::LOADED` | the C extensions that Cairo lists once they are loaded: memcached, mongodb, amqp, ext-sockets and [the others](nonblocking.md#extensions-that-are-listed-once-they-are-loaded) | part of what `Hook::EXTENSIONS` does, so it needs that flag; without `Hook::LOADED` only the app's own `nonBlocking()` entries are listed |
 
@@ -24,7 +25,7 @@ threads, fibers your own code creates) the original functions run.
 `server.php`:
 
 ```php
-$app->threads(1)->hooks(Hook::ALL);  // the default
+Config::hooks(Hook::ALL);          // the default
 
 $http->get('/q', function () {
     $pdo = new PDO(DSN, USER, PASS);
@@ -41,7 +42,15 @@ $http->get('/q', function () {
 6. All three are answered after one second. With one thread, 50 such requests take about one second. The same goes for `sleep()`, curl, streams and PDO PostgreSQL.
 
 ```php
-$app->hooks(Hook::ALL);    // the default; Hook::NONE turns them off
+Config::hooks(Hook::ALL);    // the default; Hook::NONE turns them off
+```
+
+In [cairo.yml](configuration.md), from Cairo 0.21, a hook is off when the file
+names it, and every other stays on:
+
+```yaml
+hooks:
+  curl: false              # or `hooks: false` for none of them
 ```
 
 A hooked call honours the request's deadline like `Cairo\sleep()` does.
@@ -49,6 +58,21 @@ Socket waits go through the epoll of their PHP thread, so a thousand waiting
 queries hold no OS threads and no goroutines. With one PHP thread, 50 PDO queries running
 `SELECT SLEEP(1)` finish in about 1 second (20 take 20 seconds with
 `Hook::NONE`).
+
+## A destructor that the garbage collector runs
+
+An object in a cycle is freed by PHP's garbage collector, which runs its
+destructor wherever the collection happens, in the middle of any request's
+code. A wait in such a destructor (a `sleep()`, a read or a write of a stream,
+a connect, a query) holds the thread until it is over, and ends at the
+request's deadline: PHP gives the collector no way to let other fibers run
+meanwhile before PHP 8.4, and from then on it runs the destructor in a fiber
+of its own. A call there of an extension that [takes turns](nonblocking.md) is
+made without waiting for its turn. Cairo's own waits (`await()`, a channel,
+`Cairo\sleep()`) throw PHP's `FiberError` there before PHP 8.4, as
+`Fiber::suspend()` does. Release what waits (a connection, a statement) where
+the code is done with it, and leave nothing that waits to a destructor. From
+0.21.
 
 ## A wait that the deadline ends closes its connection
 

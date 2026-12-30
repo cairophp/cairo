@@ -49,18 +49,53 @@ CPU). A `php.ini` that sets `opcache.jit` to `tracing`, `on` or a number
 whose second digit is not `0` has the bug again, on Cairo as under PHP-FPM:
 leave the line out until a PHP release has the fix.
 
-PHP settings come from a php.ini: `cairo serve --php-ini FILE` (or
+PHP settings come from a php.ini: `cairo run --php-ini FILE` (or
 `CAIRO_PHP_INI`, or `PHPRC`), otherwise PHP's own search, never the current
 directory. Without one, errors are logged and not displayed. PHP's log lines
 (errors, warnings, `error_log()`) go to Cairo's logger with `source=php`,
 unless `error_log` names a file. `max_execution_time` and `max_input_time`
 stay off whatever the ini says, because each PHP thread runs one long request;
 request deadlines come from `Middleware::timeout()` and gRPC deadlines. So
-does `opcache.huge_code_pages`, in `cairo serve` and in `cairo php`: Cairo
-puts its own code on huge pages itself (`--huge-pages`). `dl()`
-is not available. A server starts with mysqlnd's statistics off, which a
-php.ini can turn on again:
-[mysqlnd's statistics are off](mysql.md#mysqlnds-statistics-are-off).
+does `opcache.huge_code_pages`, in `cairo run` and in `cairo php`: Cairo puts
+its own code on huge pages itself (`--huge-pages`). `dl()` is not available. A
+server starts with mysqlnd's statistics off, which a php.ini can turn on
+again: [mysqlnd's statistics are off](mysql.md#mysqlnds-statistics-are-off).
+
+An `open_basedir` can list the app's folders alone (from 0.21): the server
+needs no entry for its own PHP files, for the uploads it keeps ([Request
+bodies, forms and uploads](http-server.md#request-bodies-forms-and-uploads))
+or for the php.ini it reads. A TLS client's certificate and key are held to
+it, as under PHP ([the context's `ssl`
+options](tls.md#the-contexts-ssl-options)), and so are the certificate and the
+key of `Cairo\Net\listen()` and of a `Cairo\Grpc\Client`, and the `.proto`
+files that such a client names ([Cairo\Net](net.md), [gRPC](grpc.md)). The
+setting is a safety net, as it is under PHP, and no wall around code that you
+do not trust: PHP's own functions and the functions that these pages describe
+obey it. Cairo's internal functions (`Cairo\Internal\...`, `cairo_...()`),
+which an app has no reason to call, are not held to it, and neither are the
+folders and files that `server.php` declares for the server itself
+(`static()`, `scripts()`, `sendfile()`, the server's certificate).
+
+`disable_functions` can list what the guides for a hardened php.ini name (from
+0.21): the functions that run commands, and `chdir`, `chmod`, `umask`,
+`ini_set`, `ini_restore`, `ini_alter`, `error_log` and `parse_ini_file`. The
+server's own PHP code calls none of them, in a server and in a script.
+`$file->moveTo()` is `move_uploaded_file()`: keep that one enabled where the
+app moves uploads.
+
+For any other name on the list, read the server's log at its start (from
+0.21). PHP takes a disabled function away before any PHP code runs, the
+server's own included, and a request that reaches a line which calls it ends
+with "Call to undefined function". So a server writes a warning as it starts
+for each listed function that its own PHP code calls, with the classes that
+call it. For `move_uploaded_file`:
+
+```
+level=WARN msg="disable_functions names a function that Cairo's own PHP code calls: a call of it ends with \"Call to undefined function\"" function=move_uploaded_file "called by"=Cairo\Http\UploadedFile
+```
+
+The setting counts whether a php.ini or `cairo.yml` has it. `cairo php`
+writes no such line.
 
 Requirements: Go 1.27+, a C toolchain, the -dev packages listed in `scripts/build-php.sh`, and PHP 8.1 or newer (fibers).
 
@@ -68,7 +103,7 @@ Requirements: Go 1.27+, a C toolchain, the -dev packages listed in `scripts/buil
 
 ```sh
 make static         # docker build -f Dockerfile.static --output dist .
-./dist/cairo serve server.php
+./dist/cairo run server.php
 ```
 
 `dist/cairo` holds Cairo, PHP and every extension above, linked against musl

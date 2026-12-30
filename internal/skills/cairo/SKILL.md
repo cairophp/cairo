@@ -85,7 +85,7 @@ minors. Check before you write.
 | Keeps the current request in globals/statics/singletons | **isolated** | `Config::concurrency('isolated')`, or `cairo run --mode isolated` |
 | A set of scripts (WordPress, phpMyAdmin, legacy) | **classic** | `cairo run public/`, or `Config::concurrency('classic')` + `$http->scripts($dir)` |
 | Laravel | runtime or Octane | `cairophp/laravel` (fibers, worlds) or `cairophp/laravel-octane`: the `cairo-laravel` skill |
-| Symfony | runtime | `cairophp/symfony-runtime`, `cairo serve public/index.php`: the `cairo-symfony` skill |
+| Symfony | runtime | `cairophp/symfony-runtime`, `cairo run public/index.php`: the `cairo-symfony` skill |
 | A command, worker, cron, migration | none: a script | `cairo run script.php` |
 
 The mode is per app, for all its servers (`Cairo\Config`, before the first

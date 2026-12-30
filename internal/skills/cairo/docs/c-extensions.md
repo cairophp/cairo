@@ -48,8 +48,8 @@ python3 stockd.py &
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Config;
+use Cairo\Http\{Request, Response, Server};
 
 /** Asks the stock service for one SKU over its line protocol. */
 function stock(string $sku): string
@@ -65,15 +65,16 @@ function stock(string $sku): string
     return trim((string) $line);
 }
 
-$app = (new App())->threads(1)->detectBlocking(0.1)
-    ->blocking(['sockets']);   // off Cairo's list, as an extension it does not know
+Config::threads(1);
+Config::detectBlocking(0.1);
+Config::blocking(['sockets']);   // off Cairo's list, as an extension it does not know
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->get('/', fn (): Response => Response::text("ok\n"));
 $http->get('/stock/{sku}', fn (Request $req): Response =>
     Response::text(stock($req->param('sku')) . "\n"));
 
-return $app;
+$http->serve();
 ```
 
 ext-sockets is on Cairo's list, and `blocking()` takes it off: its waits
@@ -82,7 +83,7 @@ effect is plain. Send ten stock requests at once, and
 one to `/` while they run:
 
 ```sh
-cairo serve server.php
+cairo run server.php
 for i in $(seq 10); do curl -s localhost:8080/stock/A$i > /dev/null & done
 curl -w '%{time_total}s\n' localhost:8080/
 ```
@@ -91,7 +92,7 @@ The ten take 5 seconds, one after another, and `/`, which needs a
 millisecond, waits 4.9 seconds behind them. The detector says why:
 
 ```
-level=WARN msg="a blocking call held the PHP thread" function=socket_read extension=sockets call=recv ms=501 hint="list the extension with $app->nonBlocking() to have its waits suspend only the fiber"
+level=WARN msg="a blocking call held the PHP thread" function=socket_read extension=sockets call=recv ms=501 hint="list the extension with Config::nonBlocking() to have its waits suspend only the fiber"
 level=INFO msg="cairo: blocking: request 2 kept its PHP thread busy for 124ms; other requests on the thread waited. At:
   /app/server.php:14 in stock()
   /app/server.php:24 in {closure}()"
@@ -106,8 +107,7 @@ a load test with `detectBlocking()` on, and every such call shows up.
 In place of the `blocking()` line:
 
 ```php
-$app = (new App())->threads(1)->detectBlocking(0.1)
-    ->nonBlocking(['sockets']);
+Config::nonBlocking(['sockets']);
 ```
 
 The same requests: `/` now answers in under a millisecond, and the ten
@@ -126,8 +126,7 @@ Here every request opens a socket of its own, and ext-sockets keeps no
 state of the thread across a wait. So the calls can overlap:
 
 ```php
-$app = (new App())->threads(1)->detectBlocking(0.1)
-    ->nonBlocking(['sockets'], concurrent: true);
+Config::nonBlocking(['sockets'], concurrent: true);
 ```
 
 The ten requests now take 0.52 seconds together, on one thread.
@@ -149,8 +148,7 @@ The ten requests now take 0.52 seconds together, on one thread.
 ## 5. A gate for each connection: fast, and safe on a shared one
 
 ```php
-$app = (new App())->threads(1)->detectBlocking(0.1)
-    ->nonBlocking(['sockets'], perConnection: true);
+Config::nonBlocking(['sockets'], perConnection: true);
 ```
 
 The ten requests take about half a second here too. The fibers take turns

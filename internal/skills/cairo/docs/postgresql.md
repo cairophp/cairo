@@ -50,7 +50,7 @@ driver.
 One round trip is as few as a statement can have, but the server still
 parses and plans the same SQL again for every request. A connection that
 asks for it has the server keep the statements it runs again and again
-(from the release after 0.19):
+(from 0.20):
 
 ```php
 $pdo = new PDO($dsn, $user, $pass, ['cairo.keep_statements' => true]);

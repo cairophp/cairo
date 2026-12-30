@@ -13,7 +13,7 @@ IP and a domain name pointing at it.
 
 ```dockerfile
 # Dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 ```
 
@@ -22,10 +22,10 @@ docker build -t my-app .
 docker run --rm -p 8080:8080 my-app
 ```
 
-The image is the release's static binary on Alpine. It runs
-`cairo serve server.php` in `/app`, as the user `cairo` (uid 1000), not
-root. `server.php` must listen on all interfaces (`':8080'`, not
-`'127.0.0.1:8080'`), or the published port reaches nothing.
+The image is the release's static binary on Alpine. It runs your `server.php`
+in `/app`, as the user `cairo` (uid 1000), not root. `server.php` must listen
+on all interfaces (`':8080'`, not `'127.0.0.1:8080'`), or the published port
+reaches nothing.
 
 With Composer dependencies, install them in a build stage, so the image
 gets `vendor/` and no Composer:
@@ -36,12 +36,12 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --prefer-dist --optimize-autoloader
 
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 COPY --chown=cairo:cairo . /app
 COPY --from=vendor --chown=cairo:cairo /app/vendor /app/vendor
 ```
 
-Pin the minor version (`0.19`): before 1.0 a minor release may change the
+Pin the minor version (`0.21`): before 1.0 a minor release may change the
 PHP API ([Stability](stability.md)). An app that needs a PHP extension
 the binary lacks (phpredis, imagick, mongodb) builds on the native image
 instead: [Adding PHP extensions](extensions.md).
@@ -53,13 +53,11 @@ domains and a directory to keep them in:
 
 ```php
 <?php // server.php
-use Cairo\App;
-use Cairo\Http\{Request, Response};
+use Cairo\Http\{Request, Response, Server};
 use Cairo\Middleware;
+use function Cairo\go;
 
-$app = new App();
-
-$http = $app->http(':443');
+$http = new Server(':443');
 $http->autoTls(['example.com', 'www.example.com'], '/var/lib/cairo/certs', email: 'ops@example.com')
      ->redirectHttp(':80')                              // http:// answers with a redirect to https://
      ->timeouts(read: 30, write: 60, header: 10, idle: 120)
@@ -70,14 +68,16 @@ $http->autoTls(['example.com', 'www.example.com'], '/var/lib/cairo/certs', email
 
 $http->get('/', fn (): Response => Response::text("Hello from Cairo\n"));
 
-$app->http('127.0.0.1:9100')->metrics()->health();      // for monitoring, never public
+$ops = new Server('127.0.0.1:9100');
+$ops->metrics()->health();      // for monitoring, never public
 
-return $app;
+go(fn () => $ops->serve());
+$http->serve();
 ```
 
 ```dockerfile
 # Dockerfile
-FROM ghcr.io/cairophp/cairo:0.19
+FROM ghcr.io/cairophp/cairo:0.21
 USER root
 RUN mkdir -p /var/lib/cairo/certs && chown cairo:cairo /var/lib/cairo/certs
 COPY --chown=cairo:cairo . /app
@@ -118,7 +118,7 @@ Everything about bodies, paths and headers that reaches PHP:
 
 ## 4. How many threads
 
-`$app->threads()` (or `--threads`) is the number of PHP request threads;
+`Config::threads()` (or `--threads`) is the number of PHP request threads;
 the default is one per CPU that the process may use. In a container with a
 CPU limit that is the limit, not the host's CPUs
 ([Docker](docker.md)).
@@ -131,19 +131,24 @@ CPU limit that is the limit, not the host's CPUs
   database use no CPU, so start at about 4 per core and watch the slowest
   requests (the p99 of the metrics) as you raise it.
 
-`$app->offloadThreads()` is for `offload()` jobs, as many as the request
-threads by default.
-By default an offload thread loads your app when its first job comes, so an
-app without `offload()` pays nothing for them, and the first job on each
-thread waits for the app's boot there. Name a number and they load the app
-as the server starts, as the request threads do.
-Each thread has its own `memory_limit`, so the machine needs about
-threads times `memory_limit` at the worst.
+`Config::offloadThreads()` is for `offload()` jobs, as many as the request
+threads by default. By default an offload thread loads your app when its first
+job comes, so an app without `offload()` pays nothing for them, and the first
+job on each thread waits for the app's boot there. Name a number and they load
+the app as the server starts, as the request threads do. Each request has its
+own `memory_limit`, and in fiber mode a thread runs many at a time. Requests
+wait before they fill the machine: once the PHP threads have three quarters of
+the container's memory together ([When memory is almost
+full](overload.md#when-memory-is-almost-full)). So give the container a
+memory limit, and Cairo keeps to it. In isolated and classic mode a thread has
+one request at a time, and the machine needs about threads times
+`memory_limit` at the worst.
 
 Recycle threads if your app or an extension leaks memory:
 
 ```php
-$app->maxRequests(10_000)->maxMemory('256M');
+Config::maxRequests(10_000);
+Config::maxMemory('256M');
 ```
 
 A thread past a limit is replaced by a fresh one after its requests end;

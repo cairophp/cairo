@@ -44,7 +44,7 @@ nothing. A wait that blocks takes the thread from all of them.
 `server.php`:
 
 ```php
-$app->threads(1);
+Config::threads(1);
 
 $http->get('/orders', function () use ($pdo) {
     return Response::json($pdo->query(SQL));   // 20 ms
@@ -84,7 +84,7 @@ password_hash($secret, PASSWORD_BCRYPT, ['cost' => 14]);
 
 1. A waits in a function that Cairo hooks: `sleep()`, streams, curl, PDO MySQL and PostgreSQL. Its fiber parks and the thread is free. There is nothing for you to do.
 2. B waits inside a C extension that opens its own sockets. The ones Cairo has measured (memcached, amqp, the MongoDB driver) are on its list once they are loaded. This one is not, so its wait blocks and holds the thread.
-3. Name the extension once, with `$app->nonBlocking([...])`, and the same wait parks the fiber like a hooked one.
+3. Name the extension once, with `Config::nonBlocking([...])`, and the same wait parks the fiber like a hooked one.
 4. C does not wait at all: it computes, inside one call of a C function. A fiber gives way between two lines of PHP, never inside such a call, and no hook can change that.
 5. Send such work to `offload()`. It runs on threads of its own, and the request's fiber parks until the result is back.
 6. `detectBlocking()` tells you which of the three you have: it logs the request that held its thread, and for a C extension the function to list.
@@ -109,7 +109,7 @@ This is on from the start and covers most of what a web request waits for.
 `server.php`:
 
 ```php
-$app->threads(1)->hooks(Hook::ALL);  // the default
+Config::hooks(Hook::ALL);          // the default
 
 $http->get('/q', function () {
     $pdo = new PDO(DSN, USER, PASS);
@@ -136,7 +136,7 @@ thread's place. The extensions that Cairo has measured are
 once they are loaded. For another, one line names it:
 
 ```php
-$app->nonBlocking(['myextension']);
+Config::nonBlocking(['myextension']);
 ```
 
 **Illustration: A listed extension: how its wait leaves the thread.** On the site this is animated; these are its code and its steps.
@@ -144,7 +144,7 @@ $app->nonBlocking(['myextension']);
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);
+Config::nonBlocking(['memcached']);
 
 $http->get('/item', function () use ($cache) {
     $item = $cache->get('item:42');
@@ -172,7 +172,7 @@ keeps that true.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);   // takes turns
+Config::nonBlocking(['memcached']);   // takes turns
 
 $http->get('/item', function () use ($cache) {
     return Response::json($cache->get('item'));
@@ -202,7 +202,7 @@ gives an extension by itself wherever it was measured right.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached'], concurrent: true);
+Config::nonBlocking(['memcached'], concurrent: true);
 
 $http->get('/item', function () {
     $cache = new Memcached();           // its own
@@ -230,13 +230,13 @@ on a shared one.
 `server.php, taking turns`:
 
 ```php
-$app->nonBlocking(['memcached']);
+Config::nonBlocking(['memcached']);
 ```
 
 `server.php, concurrent`:
 
 ```php
-$app->nonBlocking(['memcached'], concurrent: true);
+Config::nonBlocking(['memcached'], concurrent: true);
 ```
 
 `the handler, the same for both`:
@@ -263,7 +263,7 @@ it.
 `server.php`:
 
 ```php
-$app->nonBlocking(['memcached']);   // takes turns
+Config::nonBlocking(['memcached']);   // takes turns
 
 $http->get('/user', function () use ($cache) {
     return Response::json($cache->get('user')); // 1 ms
@@ -290,7 +290,7 @@ each other.
 `server.php`:
 
 ```php
-$app->nonBlocking(['pdo:sqlite']);   // takes turns
+Config::nonBlocking(['pdo:sqlite']);   // takes turns
 ```
 
 `request A`:
@@ -321,8 +321,8 @@ $db->exec($update);        // needs the write lock
 `server.php`:
 
 ```php
-$app->nonBlocking(['sockets']);       // takes turns
-$app->nonBlocking(['sockets:socket_read'],
+Config::nonBlocking(['sockets']);    // takes turns
+Config::nonBlocking(['sockets:socket_read'],
     concurrent: true);                // this one does not
 
 socket_write($socket, $question);
@@ -428,9 +428,10 @@ offload pool, which has threads of its own.
 `server.php`:
 
 ```php
-$app->threads(1)->offloadThreads(2);
+Config::threads(1);
+Config::offloadThreads(2);
 
-$http = $app->http(':8080');
+$http = new Server(':8080');
 $http->post('/signup', function (Request $r) {
     $form = $r->form();
     $hash = offload('password_hash',
@@ -459,8 +460,8 @@ thread, and for a C extension it names the function to list.
 `server.php`:
 
 ```php
-$app->detectBlocking(0.1);
-$app->blocking(['sockets']);         // taken out in step 5
+Config::detectBlocking(0.1);
+Config::blocking(['sockets']);      // taken out in step 5
 
 $http->get('/feed', function () use ($sock) {
     socket_write($sock, "next\n");

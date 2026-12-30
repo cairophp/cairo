@@ -654,13 +654,13 @@ static void cairo_memory_enter(zend_long request, const cairo_fiber_data *d)
 
 static void cairo_values_switch(zend_fiber_context *to)
 {
-	if (cairo_main_errors_test_seen != NULL && cairo_state_count > 0) {
-		cairo_main_errors_check(to);
-	}
 	if (to == EG(main_fiber_context) && cairo_state_count > 0 && cairo_states[0]->holds_code && !cairo_states[0]->empty()) {
 		// The thread's loop runs with the thread's own functions and
 		// classes, so the request leaves with all that it has.
 		cairo_state_enter(0);
+	}
+	if (cairo_main_errors_test_seen != NULL && cairo_state_count > 0) {
+		cairo_main_errors_check(to);
 	}
 	if (cairo_state_count > 0) {
 		// To PHP's main context, or a fiber the app made: nothing moves.

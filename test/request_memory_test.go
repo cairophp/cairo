@@ -39,7 +39,7 @@ func (p *program) usage() memoryUsage {
 // have run their destructors, and the thread keeps nothing of it.
 func TestAHeavyRequestEndsAlone(t *testing.T) {
 	needsRequestMemory(t)
-	ways := []string{"loop", "foreach", "iterator", "string", "to_string", "getter", "sort", "arguments", "fast_call", "one_call",
+	ways := []string{"loop", "call", "foreach", "iterator", "string", "to_string", "getter", "sort", "arguments", "fast_call", "one_call",
 		"recursion", "finally", "silence", "task", "fiber", "pool", "waits", "destructor"}
 	for _, jit := range []string{"tracing", "disable"} {
 		t.Run("jit="+jit, func(t *testing.T) {
@@ -229,5 +229,36 @@ func recursionRunsOutOfMemory(t *testing.T, jit string) {
 	}
 	if status := p.stop(); status != 0 {
 		t.Errorf("exit status %d", status)
+	}
+}
+
+// PHP tells by its interrupt flag whether the opcode that was next had begun
+// as a request ends, and other threads set the same flag (a deadline, the
+// time slices): one that did in that moment had PHP free a value that was
+// freed before, which ended the process (internal/core/interrupt_flag.c).
+func TestAnInterruptAsAHeavyRequestEnds(t *testing.T) {
+	needsRequestMemory(t)
+	needsNative(t)
+	for _, jit := range []string{"tracing", "disable"} {
+		t.Run("jit="+jit, func(t *testing.T) {
+			p := serveProgram(t, "", []string{"-d", "memory_limit=64M", "-d", "opcache.jit=" + jit, "testdata/request-memory/server.php"})
+			p.get("/late")
+			for range 6 {
+				for _, way := range []string{"call", "loop", "destructor", "call", "waits", "iterator", "call"} {
+					if status, body := getBody(t, "http://"+p.addr+"/heavy/"+way); status != 500 {
+						t.Fatalf("%s: status %d: %.100s\n%s", way, status, body, p.logs.String())
+					}
+					if way != "call" {
+						continue
+					}
+					if last := p.get("/last"); !strings.HasPrefix(last, "name") || !strings.HasSuffix(last, "x") {
+						t.Fatalf("a string that is still held was freed: it is %q", last)
+					}
+				}
+			}
+			if status := p.stop(); status != 0 {
+				t.Errorf("exit status %d", status)
+			}
+		})
 	}
 }

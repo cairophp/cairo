@@ -108,6 +108,7 @@ $thing = new stdClass();
 $same('an object', own_t_object($thing), $thing);
 $same('an object that a function made', own_t_object_new(true) instanceof stdClass, true);
 $same('and none in its place', own_t_object_new(false), true);
+$same('a resource', own_t_resource(), [true, true, true]);
 $same('an array', own_t_array(['a' => $made, 'b' => [$made]]), ['a' => $made, 'b' => [$made], 0 => 2]);
 $same('an array that has no count', own_t_array([]), [0 => 0]);
 $same('tables', own_t_tables($made), 106);
@@ -227,6 +228,7 @@ for ($i = 0; $i < 20000; $i++) {
     own_t_object_new(($i & 1) === 0);
     own_t_buffer('abcd', 0);
     own_t_object($b);
+    own_t_resource();
     own_t_array($a);
     own_t_tables($made);
     own_t_named($i);

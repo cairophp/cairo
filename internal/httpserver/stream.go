@@ -99,6 +99,7 @@ type stream struct {
 	stall    time.Duration // how long one write may take; 0 for no limit
 	until    time.Time     // the write deadline that is set; the writer's
 	stopping atomic.Bool   // the server is stopping: PHP's next piece is refused
+	late     bool          // it began while the server was stopping, and has lateStream
 
 	mu      sync.Mutex  // a deadline is set
 	givenUp atomic.Bool // the client did not keep up: no write gets time any more
@@ -159,10 +160,13 @@ var errStopping = errors.New("the server is stopping")
 // stopStreams runs when the server begins to stop. A stream has no end of
 // its own for the server to wait for, so each is refused its next piece:
 // PHP's handler ends there as it does when its client leaves, what it had
-// queued is still written, and the client connects again elsewhere.
+// queued is still written, and the client connects again elsewhere. One that
+// has begun since the stop did can be among them, and has its own time.
 func stopStreams() {
 	streams.Range(func(_, v any) bool {
-		v.(*stream).stopping.Store(true)
+		if st := v.(*stream); !st.late {
+			st.stopping.Store(true)
+		}
 		return true
 	})
 }
@@ -191,8 +195,9 @@ func OpenStream(ctx context.Context, status int, header map[string][]string) (in
 	}
 	st := ev.openStream(status, header)
 	ev.began = st
+	st.late = ev.stops.now()
 	streams.Store(st.id, st)
-	if ev.stops.now() { // stopStreams may not have seen it
+	if ev.stops.now() { // stopStreams leaves it alone, or may not have seen it
 		time.AfterFunc(lateStream, func() { st.stopping.Store(true) })
 	}
 	return st.id, nil

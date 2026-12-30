@@ -25,7 +25,7 @@
 static zif_handler orig_wrapper, orig_filter, orig_alias;
 
 // Per thread, in its PHP request's memory: the class each name was
-// registered for since the thread has worlds. NULL until the first one.
+// registered for. NULL until the first one.
 REQUEST_PTR(HashTable *, wrappers);
 REQUEST_PTR(HashTable *, filters);
 
@@ -47,7 +47,7 @@ static bool again(const HashTable *seen, const HashTable *phps, const zval *name
 static void remember(HashTable **seen, const zval *name, const zval *class)
 {
 	zend_class_entry *ce = class_named(class);
-	if (ce == NULL || !cairo_worlds_on()) {
+	if (ce == NULL) {
 		return;
 	}
 	if (*seen == NULL) {
@@ -108,6 +108,49 @@ static ZEND_NAMED_FUNCTION(cairo_class_alias)
 		}
 	}
 	orig_alias(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+// $names[name] = the class's name, and for a wrapper [that, its flags].
+static void put_registered(zval *to, const HashTable *seen, const HashTable *wrappers_of_php)
+{
+	if (seen == NULL) {
+		return;
+	}
+	zend_string *name;
+	const zend_class_entry *ce;
+	EACH_STR_KEY_PTR(seen, name, ce) {
+		OWN_VAL(class);
+		val_set_str_shared(&class, ce->name);
+		if (wrappers_of_php == NULL) {
+			arr_put_key(to, ZSTR_VAL(name), ZSTR_LEN(name), &class);
+			continue;
+		}
+		const php_stream_wrapper *w = zend_hash_find_ptr(wrappers_of_php, name);
+		if (w == NULL) {
+			continue;   // it was unregistered
+		}
+		OWN_VAL(both);
+		array_init(val_of(&both));
+		arr_push(val_of(&both), &class);
+		add_next_index_long(val_of(&both), w->is_url ? PHP_STREAM_IS_URL : 0);
+		arr_put_key(to, ZSTR_VAL(name), ZSTR_LEN(name), &both);
+	}
+}
+
+// cairo_registered(): array{array<string, array{class-string, int}>, array<string, class-string>}
+// The stream wrappers that the thread's code registered, each with its class
+// and flags, and its stream filters.
+PHP_FUNCTION(cairo_registered)
+{
+	ZEND_PARSE_PARAMETERS_NONE();
+	array_init(return_value);
+	OWN_VAL(of);
+	array_init(val_of(&of));
+	put_registered(val_of(&of), wrappers, php_stream_get_url_stream_wrappers_hash());
+	arr_push(return_value, &of);
+	array_init(val_of(&of));
+	put_registered(val_of(&of), filters, NULL);
+	arr_push(return_value, &of);
 }
 
 static zif_handler wrap(const char *name, size_t len, zif_handler handler)

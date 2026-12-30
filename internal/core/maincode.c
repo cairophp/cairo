@@ -416,7 +416,7 @@ static zend_long line_of(const HashTable *lines, zend_string *name)
 // Declares what PHP declares only when the code gets there: a class whose
 // parent was not known while the file was compiled, and a class or a
 // function inside an if. Only where the program declared it: at the line it
-// has it from. A class that a function declares is not looked for.
+// has it from. What a function declares as it runs: cairo_code_declare().
 static void declare_late(const zend_op_array *op, const HashTable *classes, const HashTable *functions)
 {
 	for (uint32_t i = 0; i < op->last && EG(exception) == NULL; i++) {
@@ -472,6 +472,52 @@ PHP_FUNCTION(cairo_code_load)
 	zend_hash_add_empty_element(&EG(included_files), file);
 	declare_late(code, classes, functions);
 	RETURN_BOOL(EG(exception) == NULL);
+}
+
+// declare_late() for op and the closures and functions inside it.
+static void declare_inside(const zend_op_array *op, const HashTable *classes, const HashTable *functions)
+{
+	declare_late(op, classes, functions);
+	for (uint32_t i = 0; i < op->num_dynamic_func_defs; i++) {
+		declare_inside(op->dynamic_func_defs[i], classes, functions);
+	}
+}
+
+// cairo_code_declare(string $file, array $classes, array $functions): void
+// Declares what a function or a method of $file declares as it runs, where
+// the program had run it: $file is loaded, and the other two are as
+// cairo_code_load() has them. A walk through all functions, which only a
+// program that has such a class or function needs.
+PHP_FUNCTION(cairo_code_declare)
+{
+	zend_string *file;
+	HashTable *classes, *functions;
+	ZEND_PARSE_PARAMETERS_START(3, 3)
+		Z_PARAM_STR(file)
+		Z_PARAM_ARRAY_HT(classes)
+		Z_PARAM_ARRAY_HT(functions)
+	ZEND_PARSE_PARAMETERS_END();
+	const zend_op_array *top = files != NULL ? zend_hash_find_ptr(files, file) : NULL;
+	if (top != NULL) {
+		declare_inside(top, classes, functions);
+	}
+	const zend_function *f;
+	EACH_PTR(EG(function_table), f) {
+		if (f->type == ZEND_USER_FUNCTION && zend_string_equals(f->op_array.filename, file)) {
+			declare_inside(&f->op_array, classes, functions);
+		}
+	}
+	zend_class_entry *ce;
+	EACH_PTR(EG(class_table), ce) {
+		if (ce->type != ZEND_USER_CLASS || !zend_string_equals(ce->info.user.filename, file)) {
+			continue;
+		}
+		EACH_PTR(&ce->function_table, f) {
+			if (f->type == ZEND_USER_FUNCTION && f->common.scope == ce) {
+				declare_inside(&f->op_array, classes, functions);
+			}
+		}
+	}
 }
 
 // cairo_code_closure(string $file, ?string $scope, ?object $self, int $mark, ?string $function, ?string $class, int $nth, int $count): ?Closure

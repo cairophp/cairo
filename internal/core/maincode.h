@@ -9,6 +9,7 @@ PHP_FUNCTION(cairo_code_get);
 PHP_FUNCTION(cairo_code_of);
 PHP_FUNCTION(cairo_code_keep);
 PHP_FUNCTION(cairo_code_load);
+PHP_FUNCTION(cairo_code_declare);
 PHP_FUNCTION(cairo_code_closure);
 PHP_FUNCTION(cairo_code_variables);
 PHP_FUNCTION(cairo_error_handler);

@@ -527,6 +527,43 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **Objects that wait while PHP serializes them no longer crash the server**
+  (fiber mode, also in 0.20.0 and older). When two requests of a PHP thread
+  were in `serialize()` or `unserialize()` at the same time, each inside a
+  `__serialize()`, `__sleep()`, `__unserialize()` or `__wakeup()` that waited
+  (one that connects to a database, say), PHP went on in memory that was
+  freed. Two `array_multisort()` of objects whose `__toString()` waits did the
+  same. Two `usort()` whose comparisons wait were asked about each other's
+  values, and `preg_replace_callback()` could lose or mix matches beside one
+  with a pattern of 32 groups or more. Inside `array_multisort()`, and inside
+  the callback of such a pattern, PHP's own waits hold the thread now, and
+  Cairo's own (`Cairo\sleep()`, a channel) throw a `FiberError`.
+- **What a function of PHP's keeps for its next call is each request's own**
+  (fiber mode, also in 0.20.0 and older). PHP keeps it once for the thread,
+  so a request that waited between two calls, or whose time slice ended
+  there, went on with another request's: the text that `strtok()` cuts,
+  `http_get_last_response_headers()`, the fields that
+  `output_add_rewrite_var()` adds to forms, the directory of a `readdir()`
+  with no argument and the seed of `mt_srand()`. The thread's next request
+  finds none of them either, in isolated mode too. `mb_ereg_search_*()`, whose
+  text cannot be kept apart, throws a `RuntimeException` where another request
+  took it over.
+- **An error handler that a request sets is for that request** (fiber mode,
+  also in 0.20.0 and older). Where the code between `set_error_handler()` and
+  `restore_error_handler()` waited, the handler had the errors of the other
+  requests, and lost its own to theirs. And an app's handler that waited (it
+  wrote the error to a database) could be gone for every request after it.
+- **`is_file()` and its kin see that a file has gone.** PHP remembers the file
+  it looked at last. Under PHP-FPM that ends with the request; a thread of
+  Cairo's in fiber or isolated mode answered `true` for it until it looked at
+  another file.
+- **A class that one request is loading is there for the others.** Where its
+  autoloader waited, another request that asked for the class meanwhile got
+  "Class not found" (fiber mode).
+- **PHP 8.3: destructors can use databases, sockets and sleeps** in fiber mode.
+  PHP before 8.4 lets no fiber switch in a destructor, and those waits failed
+  with a `FiberError`. They hold the thread there now, as they do in a
+  handler of `pcntl_signal()` in a script with several fibers.
 - A request whose client has left goes on giving way to the other requests
   of its PHP thread at the end of each time slice. It kept the thread for
   itself until its deadline: a page that computes for 10 seconds, closed by

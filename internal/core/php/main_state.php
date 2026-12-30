@@ -2,8 +2,9 @@
 /**
  * What a program sets for its whole thread, which its handlers read without
  * holding it: constants, static properties, globals, the environment, the
- * error handler, class loaders. The other threads get it with the program's
- * code (main_code.php). Its ini settings and working directory go with them
+ * error handler, class loaders, and what PHP's extensions keep for a thread
+ * (main_settings.php). The other threads get it with the program's code
+ * (main_code.php). Its ini settings and working directory go with them
  * in C (cairo_code_put()).
  *
  * What cannot be copied stays with the program and is named in the log: it
@@ -32,6 +33,7 @@ namespace Cairo\Internal {
         /** @return array<string, mixed> */
         public static function give(MainValues $values): array
         {
+            MainSettings::join();
             $s = new self($values);
             $registered = class_exists(RequestLocal::class, false) ? array_keys(RequestLocal::registered()) : [];
             return [
@@ -85,6 +87,7 @@ namespace Cairo\Internal {
             foreach ($state['globals'] as $name => $value) {
                 $GLOBALS[$name] = $objects->get($value);
             }
+            MainSettings::join();
             foreach ($state['more'] as $name => $value) {
                 Main::$also[$name][1]($objects->get($value));
             }

@@ -219,6 +219,17 @@ cairo_request_fibers cairo_local_fibers(zend_long request)
 	return e != NULL ? (cairo_request_fibers){e->fibers, e->ended} : (cairo_request_fibers){.over = true};
 }
 
+// What the running code leaves is the thread's from here on, where an
+// extension has it so.
+static void cairo_states_stay(void)
+{
+	for (int i = 0; i < cairo_state_count; i++) {
+		if (cairo_states[i]->stays != NULL) {
+			cairo_states[i]->stays();
+		}
+	}
+}
+
 // A fiber of request runs: the state of the request that ran before goes to
 // its entry, and the one request left comes back. A switch inside one
 // request compares two numbers. A state that an extension could not take
@@ -226,6 +237,9 @@ cairo_request_fibers cairo_local_fibers(zend_long request)
 // incoming one does not read it.
 static void cairo_state_enter(zend_long request)
 {
+	if (cairo_state_request == 0) {
+		cairo_states_stay();
+	}
 	cairo_request_entry *out = NULL;
 	bool looked = false;
 	for (int i = 0; i < cairo_state_count; i++) {
@@ -258,12 +272,14 @@ static void cairo_state_enter(zend_long request)
 		cairo_held_count--;
 	}
 	cairo_state_request = request;
+	cairo_giveway_note_handlers();   // a turn can be counted before its states are back
 }
 
 // The request whose state is in PHP's globals is over: the thread is left
 // with none. e: its entry, when fibers of it run on.
 static void cairo_states_leave(cairo_request_entry *e)
 {
+	cairo_states_stay();
 	for (int i = 0; i < cairo_state_count; i++) {
 		void *state = cairo_states[i]->empty() ? NULL : cairo_states[i]->take();
 		if (state == NULL) {

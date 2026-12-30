@@ -13,6 +13,7 @@
 #include "fiber_output.h"
 #include "loop.h"
 #include "maincode.h"
+#include "world_repeats.h"
 #include "mainthread.h"
 #include "module.h"
 #include "_cgo_export.h"
@@ -193,9 +194,11 @@ static const zend_function_entry functions[] = {
 	PHP_FE(cairo_code_of, arginfo_closure)
 	PHP_FE(cairo_code_keep, arginfo_keep)
 	PHP_FE(cairo_code_load, arginfo_load)
+	PHP_FE(cairo_code_declare, arginfo_load)
 	PHP_FE(cairo_code_closure, arginfo_code_closure)
 	PHP_FE(cairo_code_variables, arginfo_variables)
 	PHP_FE(cairo_error_handler, arginfo_none)
+	PHP_FE(cairo_registered, arginfo_none)
 	PHP_FE_END
 };
 

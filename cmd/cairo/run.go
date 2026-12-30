@@ -134,14 +134,7 @@ func fileAndArguments(fs *flag.FlagSet, args []string, program bool) (string, []
 		file, err := oneArgument(fs, args)
 		return file, nil, err
 	}
-	args = slices.Clone(args)
-	for i, arg := range args { // PHP's -dname=value in one argument
-		if strings.HasPrefix(arg, "-d") && strings.Contains(arg, "=") && arg[2] != '=' {
-			args[i] = "-d=" + arg[2:]
-		} else if info, err := os.Stat(arg); err == nil && info.Mode().IsRegular() && (i == 0 || !strings.HasPrefix(args[i-1], "-")) {
-			break
-		}
-	}
+	args = joinedDefines(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return "", nil, err
 	}
@@ -149,6 +142,32 @@ func fileAndArguments(fs *flag.FlagSet, args []string, program bool) (string, []
 		return "", nil, nil
 	}
 	return fs.Arg(0), fs.Args()[1:], nil
+}
+
+// joinedDefines is args with PHP's -dname=value, in one argument, as the flag
+// package reads it: of the flags alone, which end where the file's name is.
+// What follows is the program's own.
+func joinedDefines(fs *flag.FlagSet, args []string) []string {
+	args = slices.Clone(args)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if len(arg) < 2 || arg[0] != '-' || arg == "--" {
+			break
+		}
+		name, _, joined := strings.Cut(strings.TrimPrefix(arg[1:], "-"), "=")
+		if joined && strings.HasPrefix(arg, "-d") && fs.Lookup(name) == nil {
+			args[i] = "-d=" + arg[2:]
+			continue
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			break // Parse says so
+		}
+		if on, ok := f.Value.(interface{ IsBoolFlag() bool }); !joined && (!ok || !on.IsBoolFlag()) {
+			i++ // its value
+		}
+	}
+	return args
 }
 
 // defineFlag is PHP's -d: a line of php.ini each.

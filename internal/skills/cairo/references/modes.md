@@ -31,6 +31,12 @@ next one. What PHP keeps once per thread follows from that:
   `Middleware::timeout()`.
 - `ini_set()`, `date_default_timezone_set()`, `setlocale()` change the
   thread for every request: set them in `server.php`.
+- Each request's own, also after a wait (from {{version}}): the place of
+  `strtok()`, `http_get_last_response_headers()`,
+  `output_add_rewrite_var()`, the seed of `mt_srand()`, and an error handler
+  between its `set_error_handler()` and `restore_error_handler()`. One that a
+  request leaves set stays for the thread. `mb_ereg_search_*()` throws where
+  another request took its text over: use `preg_match_all()`.
 - PHP's own way to read a request and to answer it works, each request with
   its own, also after a wait (from {{version}}): the superglobals,
   `php://input`, `filter_input()`, `echo`, `header()`, `setcookie()`,
@@ -105,7 +111,7 @@ $http->get('/legacy', function (): void {
   `flush()`, `headers_send(103)`, `fastcgi_finish_request()` work, and
   `exit()` ends the request alone (from {{version}}).
 - After each request: superglobals cleared, the session written and closed,
-  `mt_srand()` seed forgotten, `putenv()` undone, an open output buffer
+  `mt_srand()` seed and the place of `strtok()` forgotten, `putenv()` undone, an open output buffer
   flushed into the answer, and `reset()` called on everything given to
   `resetAfterRequest()` (objects with `reset()`, `Cairo\Resettable`,
   Symfony's `ResetInterface`, or callables).

@@ -26,6 +26,7 @@ namespace Cairo\Internal {
         }
     });
     Main::onSetting('timeSlice', slices(...));
+    Main::onAlone(static fn () => \cairo_error_handler_stays());
 
     /** The slices of a program's tasks: what $app says now. */
     function slices(App $app): void

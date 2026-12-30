@@ -711,7 +711,6 @@ void cairo_worlds_shutdown(void)
 	table_end(&known);
 	table_end(&worlds);
 	table_end(&bound);
-	cairo_world_repeats_shutdown();
 	// PHP code still runs after this, and starts with no world.
 	request_forget(enabled);
 	request_forget(runtime_dir);

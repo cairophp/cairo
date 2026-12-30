@@ -216,18 +216,19 @@ func TestPHPSignalsWakeAScriptThatWaits(t *testing.T) {
 	}
 }
 
-// PHP lets no fiber switch inside a handler: with several fibers a handler
-// that waits is refused, there and then, and the script's waits go on. A
-// script with one fiber waits with its thread, in a handler too.
+// PHP lets no fiber switch inside a handler. PHP's own waits in one hold the
+// thread, as under php, and the script's other waits go on after it. One of
+// Cairo's is refused, there and then.
 func TestPHPSignalsHandlerThatWaits(t *testing.T) {
 	const handler = `pcntl_async_signals(true);
 		pcntl_signal(SIGUSR1, function () {
-			try { echo gethostbyname("localhost"), "\n"; } catch (FiberError) { echo "refused\n"; }
+			echo gethostbyname("localhost"), "\n";
+			try { Cairo\sleep(0.001); } catch (FiberError) { echo "refused\n"; }
 		});`
 	for name, c := range map[string]struct{ code, want string }{
 		"several fibers": {`$task = Cairo\async(function () { Cairo\sleep(0.2); return gethostbyname("localhost"); });
-			posix_kill(getmypid(), SIGUSR1); echo Cairo\await($task), "\n";`, "refused\n127.0.0.1\n"},
-		"one fiber": {`posix_kill(getmypid(), SIGUSR1); sleep(1); echo gethostbyname("localhost"), "\n";`, "127.0.0.1\n127.0.0.1\n"},
+			posix_kill(getmypid(), SIGUSR1); echo Cairo\await($task), "\n";`, "127.0.0.1\nrefused\n127.0.0.1\n"},
+		"one fiber": {`posix_kill(getmypid(), SIGUSR1); sleep(1); echo gethostbyname("localhost"), "\n";`, "127.0.0.1\nrefused\n127.0.0.1\n"},
 	} {
 		got := runCLI(t, cliRun{args: []string{"php", "-r", handler + c.code}})
 		if got.stdout != c.want || got.status != 0 {

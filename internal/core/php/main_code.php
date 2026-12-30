@@ -89,12 +89,20 @@ namespace Cairo\Internal {
                     return;
                 }
                 $load($file);
+                if (!class_exists($name, false) && !interface_exists($name, false) && !trait_exists($name, false)) {
+                    \cairo_code_declare($file, $lines, $program['functions']);   // a function of the file declared it
+                }
                 if ($name !== $class && class_exists($name)) {
                     class_alias($name, $class);
                 }
             });
             foreach ($program['files'] as $file) {
                 $load($file);
+            }
+            if (array_filter(array_keys($program['functions']), static fn (string $name): bool => !\function_exists($name)) !== []) {
+                foreach ($program['files'] as $file) {
+                    \cairo_code_declare($file, $lines, $program['functions']);
+                }
             }
             $objects = new MainObjects($program['objects']);
             MainState::take($program['state'], $objects);

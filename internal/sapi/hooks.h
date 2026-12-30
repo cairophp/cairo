@@ -28,18 +28,19 @@ static inline int64_t cairo_mono_ns(void)
 // is libpq's, under Hook::PGSQL instead of Hook::SOCKETS.
 int cairo_hook_wait(int fd, int write, double timeout, bool pgsql);
 
-// Whether PHP's collector runs a destructor here that no wait can park:
-// before PHP 8.4 it lets no fiber switch meanwhile, and from then on the
-// destructor runs in a fiber of the collector's own. What waits there waits
-// with the thread, as on a thread's own stack, until the deadline of the
-// request (cairo_stack_deadline()). nonblock_free.c counts the collections.
-bool cairo_hook_collecting(void);
+// Whether no wait can park the running fiber. PHP lets none switch here: in
+// any destructor before PHP 8.4, and in what one_at_a_time.c runs. Or its
+// collector runs a destructor, from PHP 8.4 on in a fiber of the collector's
+// own. What waits there waits with the thread, as on a thread's own stack,
+// until the deadline of the request (cairo_stack_deadline()).
+// nonblock_free.c counts the collections.
+bool cairo_hook_held(void);
 
 // Whether the running code is in a fiber, and a hook may make its wait the
-// fiber's: not under the collector (cairo_hook_collecting()).
+// fiber's: not where it is held (cairo_hook_held()).
 bool cairo_hook_fiber(void);
 
-// cairo_fiber_parks() for a hook: not under the collector either.
+// cairo_fiber_parks() for a hook: not where the fiber is held either.
 bool cairo_hook_parks(void);
 
 // Whether the exception on its way says that a context ended. A wait that

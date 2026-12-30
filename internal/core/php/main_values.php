@@ -247,10 +247,16 @@ namespace Cairo\Internal {
         public function get(mixed $packed): mixed
         {
             $value = $this->value($packed);
-            while (($fill = array_pop($this->empty)) !== null) {
-                $fill();
-            }
+            $this->fillDownTo(0);
             return $value;
+        }
+
+        /** Gives the objects that were made last what they hold, until $left of them have nothing yet. */
+        private function fillDownTo(int $left): void
+        {
+            while (\count($this->empty) > $left) {
+                array_pop($this->empty)();
+            }
         }
 
         private function value(mixed $packed): mixed
@@ -288,7 +294,14 @@ namespace Cairo\Internal {
                     return $closure;
                 case 'internal':
                     $object = (new \ReflectionClass($packed[1]))->newInstanceWithoutConstructor();
-                    $this->empty[] = fn () => (new \ReflectionMethod($packed[2], '__unserialize'))->invoke($object, $this->value($packed[3]));
+                    $this->empty[] = function () use ($object, $packed): void {
+                        // PHP's own code reads what it is given at once: the
+                        // dates of a DatePeriod have to be dates by then.
+                        $left = \count($this->empty);
+                        $data = $this->value($packed[3]);
+                        $this->fillDownTo($left);
+                        (new \ReflectionMethod($packed[2], '__unserialize'))->invoke($object, $data);
+                    };
                     return $object;
             }
             $object = (new \ReflectionClass($packed[1]))->newInstanceWithoutConstructor();

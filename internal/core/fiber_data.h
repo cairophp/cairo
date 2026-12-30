@@ -4,6 +4,8 @@
 #include <php.h>
 #include <zend_fibers.h>
 
+#include "fiber_calls.h"
+
 // What Cairo keeps for each fiber, behind ONE of PHP's reserved pointers.
 // PHP has six of them for the whole process (ZEND_MAX_RESERVED_RESOURCES):
 // one index is a place in every fiber context, every function and every
@@ -21,6 +23,7 @@ typedef struct {
 	int64_t stopped;  // when the code learned that its request's deadline has passed, 0: not yet
 	bool unwound;     // then an unwind (exit) that cairo_guard() turns back into it
 	bool exited;      // exit() ended what cairo_guard() ran here last
+	cairo_fiber_calls calls;  // PHP's own functions that are calling its code (fiber_calls.h)
 	zval past_memory; // the error of its request, which passed memory_limit: cairo_guard() throws it (request_memory.c)
 } cairo_fiber_state;
 

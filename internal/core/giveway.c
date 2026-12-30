@@ -22,6 +22,7 @@
 
 #include "extension.h"
 #include "giveway.h"
+#include "autoload.h"
 #include "mainthread.h"
 #include "own.h"
 
@@ -37,6 +38,11 @@ static __thread int handlers;
 static int handlers_set(void)
 {
 	return zend_stack_count(&EG(user_error_handlers)) + zend_stack_count(&EG(user_exception_handlers));
+}
+
+void cairo_giveway_note_handlers(void)
+{
+	handlers = handlers_set();
 }
 
 void cairo_giveway_turn(void)
@@ -286,17 +292,6 @@ static bool before_argument(const zend_execute_data *top)
 	return false;
 }
 
-// Whether a class is being loaded on the thread. PHP answers a second lookup
-// of such a class with "not there" instead of calling the autoloader again.
-static bool loading_class(void)
-{
-#if PHP_VERSION_ID >= 80600
-	return zend_hash_num_elements(&EG(autoload_current_classnames)) > 0;
-#else
-	return EG(in_autoload) != NULL && zend_hash_num_elements(EG(in_autoload)) > 0;
-#endif
-}
-
 int cairo_fiber_may_give_way(zend_string **file)
 {
 	zend_fiber *fiber = EG(active_fiber);
@@ -312,7 +307,7 @@ int cairo_fiber_may_give_way(zend_string **file)
 	// turn and has not taken back, which is one for a few statements
 	// (set_error_handler() around a call that warns): the thread's other
 	// fibers would run with it, and could take it back in its place.
-	if (loading_class() || OG(running) != NULL || EG(fake_scope) != NULL || handlers_set() > handlers) {
+	if (cairo_autoloading() || OG(running) != NULL || EG(fake_scope) != NULL || handlers_set() > handlers) {
 		return CAIRO_KEEPS_ON;
 	}
 	// C code called the PHP code that runs, or goes on after it: the fiber

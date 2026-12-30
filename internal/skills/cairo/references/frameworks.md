@@ -6,7 +6,7 @@
 | Laravel that uses Octane's API (`Octane::concurrently()`, `tick()`, tables, Octane cache) or Octane commands | `cairophp/laravel-octane` | isolated (default) or `--mode=fibers` |
 | Symfony | `cairophp/symfony-runtime` | fibers (a kernel per request in flight) or isolated |
 | Slim, Mezzio, any PSR-15 | `$http->fallback($handler)` in `server.php` | fibers if the app is fiber-safe |
-| WordPress, Drupal 7, scripts | classic mode | classic |
+| WordPress, Drupal 7, scripts | `cairo run public/`, or `$http->scripts($dir)` in `server.php` | classic; fibers too from {{version}} ([modes.md](modes.md#whole-scripts-in-fiber-mode)) |
 
 All packages are on Packagist. Pin them; read their README for the release
 you install. Laravel packages need PHP 8.2+ and Laravel 11, 12 or 13.

@@ -2349,10 +2349,14 @@ namespace Cairo\Http {
          * a directory runs its index.php, and a path that names nothing runs
          * $front, the front controller ($dir/index.php by default). The other files under $dir
          * are served by Go, as publicDir() serves them; the source of a
-         * script never is, nor hidden files. Needs
-         * App::concurrency('classic'): each request has a PHP request of its
-         * own. The script sees the superglobals, php://input, echo and
-         * header() as under PHP-FPM.
+         * script never is, nor hidden files. The script sees the
+         * superglobals, php://input, echo and header() as under PHP-FPM.
+         *
+         * In classic mode each request is a PHP request of its own and has
+         * a thread until it ends. In fiber mode many scripts run at once on
+         * a thread, each with globals, functions, classes and settings of
+         * its own, and one that waits lets the others run. Not in isolated
+         * mode.
          */
         public function scripts(string $dir, string $front = 'index.php'): static
         {

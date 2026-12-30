@@ -21,26 +21,8 @@ change the PHP API; patch versions do not.
   whole up to 1 MiB, and is a stream from there or from `flush()` on.
   Before, the superglobals were empty in fiber mode, `echo` went to the
   server's output and the client got `null`. Global variables of your own
-  and shutdown functions are still the thread's in a handler, and each
-  script's own in the entry below. `examples/plain-php` has each of them.
-- **Whole PHP apps run in fiber mode: `$http->scripts($dir)`.** WordPress,
-  Laravel, Symfony or any set of scripts, from their own `index.php` and with
-  no change to them. Many scripts run at once on a PHP thread, where classic
-  mode needs a thread for each, and one that waits (a query, an HTTP call,
-  `sleep()`) lets the others run: 50 scripts that sleep a second end after
-  about a second on one thread. Each script has its own global variables,
-  functions, classes, static properties, constants, included files, class
-  loaders, error handlers, shutdown functions, `ini_set()` settings, time
-  zone, working directory and session, and starts from what `server.php` had
-  set up. What PHP's extensions keep for a thread is each script's own too:
-  `mb_*` encodings, libxml's errors and switches, `mysqli_report()`, the
-  client that `ob_gzhandler()` compresses for, and the sequence of
-  `mt_srand()`. An `exit()` ends its own script alone. So does a fatal error: its
-  client gets a 500, and its thread is replaced once the other requests on it
-  have ended. Before, `scripts()` was refused outside classic mode. A folder
-  (`cairo run public/`) is still served in classic mode. What is a process's
-  stays shared (`setlocale()`, `umask()`). A WordPress page took 42 ms
-  of CPU against 38 in classic mode.
+  and shutdown functions are still the thread's.
+  `examples/plain-php` has each of them.
 - **`header_register_callback()` works in every mode.** In fiber and isolated
   mode the callback was never called.
 - **`memory_limit` is each request's own in fiber mode.** Many requests run

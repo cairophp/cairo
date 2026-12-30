@@ -15,6 +15,7 @@ use function Cairo\go;
 $first = new Server(getenv('CAIRO_HTTP'));
 $first->get('/', static fn () => Response::text('up'));
 $first->get('/slow', static function () {
+    error_log('a slow page');
     sleep(1);
     return Response::text('slow');
 });

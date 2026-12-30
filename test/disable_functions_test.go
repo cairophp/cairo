@@ -139,9 +139,8 @@ func TestAnUncaughtExceptionIsLoggedWithFunctionsDisabled(t *testing.T) {
 			if next, err := s.fetch("/count"); err != nil || next != counted {
 				t.Errorf("the request after it is number %q of its thread (%v), want %s", next, err, counted)
 			}
-			if logs := s.logs.String(); !strings.Contains(logs, "thrown by the test") {
-				t.Errorf("the exception is not in the log:\n%s", logs)
-			}
+			// The line can come after the answer.
+			waitUntil(t, "the exception in the log", func() bool { return strings.Contains(s.logs.String(), "thrown by the test") })
 		})
 	}
 }

@@ -31,7 +31,6 @@ typedef struct cairo_fiber_data {
 	zend_long request;        // fiber_local.c: the request it runs for, 0 for none
 	uint64_t task;            // fibers.c: the number of the binding, which the thread gives once (cairo_running_task())
 	cairo_fiber_state state;  // cairo.c
-	uint8_t script;           // script_fatal.c: whether a script runs in it, and how it ended
 	struct cairo_fiber_data *orphan;  // fibers.c: the next whose fiber was destroyed while bound
 } cairo_fiber_data;
 

@@ -17,15 +17,13 @@
 		#real "." #field " is not where " #copy " has it: internal/sapi/copied_layouts.h")
 
 // Each extension that this PHP was built with, and no other: a PHP without
-// one has no globals of it for Cairo to read (cairo_globals_of() in last_errors.c,
+// one has no globals of it for Cairo to read (globals_of() in last_errors.c,
 // the driver's name in pdo_transactions.c).
 #ifdef HAVE_LIBXML
 #include <ext/libxml/php_libxml.h>
-SAME(cairo_libxml_globals, zend_libxml_globals, stream_context);
-SAME(cairo_libxml_globals, zend_libxml_globals, error_buffer);
-SAME(cairo_libxml_globals, zend_libxml_globals, error_list);
-SAME(cairo_libxml_globals, zend_libxml_globals, entity_loader_callback);
-SAME(cairo_libxml_globals, zend_libxml_globals, entity_loader_disabled);
+SAME(cairo_libxml_errors, zend_libxml_globals, stream_context);
+SAME(cairo_libxml_errors, zend_libxml_globals, error_buffer);
+SAME(cairo_libxml_errors, zend_libxml_globals, error_list);
 #endif
 
 #ifdef HAVE_OPENSSL_EXT
@@ -89,33 +87,22 @@ _Static_assert(sizeof(cairo_intl_error) == sizeof(intl_error), "intl_error has a
 #include <ext/mysqli/php_mysqli_structs.h>
 #pragma message("check-layouts: zend_mysqli_globals (mysqli) compared")
 // Every field up to the two that Cairo reads, which sit elsewhere in 8.6.
-SAME(cairo_mysqli_globals, zend_mysqli_globals, default_port);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, allow_persistent);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, allow_local_infile);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, default_host);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, default_user);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, default_pw);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, default_socket);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, local_infile_directory);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, num_links);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, max_links);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, num_active_persistent);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, num_inactive_persistent);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, max_persistent);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, error_no);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, error_msg);
-SAME_TYPE(cairo_mysqli_globals, zend_mysqli_globals, error_msg);
-SAME(cairo_mysqli_globals, zend_mysqli_globals, report_mode);
-
-#include <ext/zlib/php_zlib.h>
-#pragma message("check-layouts: zend_zlib_globals (zlib) compared")
-SAME(cairo_zlib_globals, zend_zlib_globals, output_compression);
-SAME(cairo_zlib_globals, zend_zlib_globals, output_compression_level);
-SAME(cairo_zlib_globals, zend_zlib_globals, output_handler);
-SAME(cairo_zlib_globals, zend_zlib_globals, ob_gzhandler);
-SAME(cairo_zlib_globals, zend_zlib_globals, output_compression_default);
-SAME(cairo_zlib_globals, zend_zlib_globals, handler_registered);
-SAME(cairo_zlib_globals, zend_zlib_globals, compression_coding);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, default_port);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, allow_persistent);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, allow_local_infile);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, default_host);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, default_user);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, default_pw);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, default_socket);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, local_infile_directory);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, num_links);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, max_links);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, num_active_persistent);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, num_inactive_persistent);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, max_persistent);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, error_no);
+SAME(cairo_mysqli_errors, zend_mysqli_globals, error_msg);
+SAME_TYPE(cairo_mysqli_errors, zend_mysqli_globals, error_msg);
 
 #ifndef HAVE_SOCKETS
 #define HAVE_SOCKETS 1   // the header declares its globals only then

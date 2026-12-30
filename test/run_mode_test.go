@@ -83,6 +83,8 @@ func TestRunModeRefuses(t *testing.T) {
 		"the code sets another":       {args: []string{"--mode", "classic", modeProgram}, env: []string{"MODE_IN_CODE=isolated"}, want: []string{"concurrency() is set in --mode and in ", "server.php:15"}},
 		"cairo.yml sets another":      {args: []string{"--config", isolated, modeProgram}, env: []string{"MODE_IN_CODE=classic"}, want: []string{"cairo.yml:2 (app.mode) and in ", "server.php:15"}},
 		"a folder in isolated mode":   {args: []string{"--mode", "isolated", "testdata/run/mode/site"}, want: []string{"--mode isolated is for a file that makes its servers"}},
+		"scripts() in fiber mode":     {args: []string{"testdata/run/mode/scripts.php"}, want: []string{"scripts() needs classic mode (cairo run --mode classic, "}},
+		"scripts() in isolated mode":  {args: []string{"--mode", "isolated", "testdata/run/mode/scripts.php"}, want: []string{"scripts() needs classic mode (cairo run --mode classic, "}},
 		"an option behind the folder": {args: []string{"testdata/run/mode/site", "--threads", "2"}, want: []string{"--threads stands before it"}},
 		"arguments of a served file":  {args: []string{"--mode", "classic", "testdata/run/mode/site/index.php", "a"}, want: []string{"takes no arguments"}},
 	}

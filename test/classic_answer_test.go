@@ -22,9 +22,8 @@ func TestClassicFinishRequest(t *testing.T) {
 		if body != "answered\n" || resp.ContentLength != 9 || time.Since(start) > 500*time.Millisecond {
 			t.Errorf("finish.php: %q, length %d, after %v", body, resp.ContentLength, time.Since(start))
 		}
-		// The one thread runs the script to its end before the next request,
-		// but for fiber mode, where the script waits aside.
-		if _, body := classicGet(t, http.DefaultClient, base+"/state.php"); (time.Since(start) < 700*time.Millisecond) != inFiberMode(t) || !strings.Contains(body, `"hits":1`) {
+		// The one thread runs the script to its end before the next request.
+		if _, body := classicGet(t, http.DefaultClient, base+"/state.php"); time.Since(start) < 700*time.Millisecond || !strings.Contains(body, `"hits":1`) {
 			t.Errorf("next request after %v: %q", time.Since(start), body)
 		}
 	})

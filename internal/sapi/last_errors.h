@@ -34,10 +34,6 @@ void cairo_last_errors_end(cairo_last_errors *own, bool back);
 // (openssl's errors, libxml's strings) would stay with the process.
 void cairo_last_errors_shutdown(void);
 
-// The globals of the extension name on this thread, at least size bytes, or
-// NULL where PHP was built without it (copied_layouts.h).
-void *cairo_globals_of(const char *name, size_t size);
-
 // Each request's own, which the core moves at a switch between fibers of
 // two requests (cairo_request_keeps, fiber_local.c).
 extern const cairo_request_keeps cairo_last_errors_state;

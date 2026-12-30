@@ -48,11 +48,6 @@ typedef struct cairo_cserver {
 // while its fiber waits (session_start(), for the lock of the session): it
 // does not end with its request, but with the last fiber of it, and is in
 // place whenever one of them runs.
-//
-// holds_code is for the one state that says which functions, classes and
-// global variables there are (code_state.c): it is put in place before the
-// others and taken after them, because they find what is theirs in it, and
-// the thread's own loop runs without it.
 typedef struct cairo_request_keeps {
 	bool (*empty)(void);          // the thread holds nothing of it
 	void *(*take)(void);          // the thread's, which is left with none; NULL: no memory, and it was cleared
@@ -60,7 +55,6 @@ typedef struct cairo_request_keeps {
 	void (*drop)(void *state);    // one that no request takes back
 	void (*sweep)(void);          // a request has ended, and no switch is under way: frees what drop() could not. May be NULL
 	bool with_fibers;             // a state ends with the last fiber of its request
-	bool holds_code;
 } cairo_request_keeps;
 
 // The C side of an extension: what the SAPI module (cairo.c) does on its
@@ -253,26 +247,11 @@ bool cairo_program_runs(void);
 // Either of a script or a program (`cairo run`), whose PHP goes by "cli".
 bool cairo_terminal(void);
 
-// From here on no object of the thread is told that it goes: a fatal error
-// ended the code that an extension now drops the variables of, and PHP runs
-// no destructor after one. Until cairo_objects_speak(), with no code of
-// another request run in between.
-void cairo_objects_silence(void);
-void cairo_objects_speak(void);
-
 // The task whose code runs on the calling PHP thread, a request's own or one
 // that it started, by a number that the thread gives no other task, and the
 // request it runs for (0: none). 0 for code of no task: server.php, a job of
 // offload(), PHP between the fibers.
 uint64_t cairo_running_task(int64_t *request);
-
-// Runs change() with every state of the running request (cairo_request_keeps)
-// taken out of PHP's globals, and puts them back after: for the state that
-// holds the code, which goes in under the others.
-void cairo_local_states_around(void (*change)(void *arg), void *arg);
-
-// Whether the running request has other tasks than the one that runs.
-bool cairo_request_has_tasks(void);
 
 // Whether every request of the calling thread has the one value of the
 // static property in slot: not one that is each request's own

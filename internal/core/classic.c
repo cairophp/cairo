@@ -17,7 +17,6 @@
 #include "parked.h"
 #include "sockets.h"
 #include "sync_semaphore.h"
-#include "script_fatal.h"
 #include "switch_guard.h"
 #include "worlds.h"
 #include "own.h"
@@ -157,9 +156,7 @@ static void enter_directory_of(const zend_string *file)
 // register_shutdown_function(), before the request is answered (as PHP-FPM
 // runs them before its output ends). exit() ends the script. Returns false
 // when a fatal error ended it, which PHP has reported: the request is then
-// answered with what was written, and in classic mode nothing more runs in
-// this PHP request. In the other modes the thread's other requests go on
-// (script_fatal.c).
+// answered with what was written, and nothing more runs in this PHP request.
 // Relative includes and file names start where the script is from here on,
 // as under PHP-FPM, where open_basedir allows that directory. Where it does
 // not, the script runs in the directory the code is in, as a file that
@@ -174,15 +171,12 @@ PHP_FUNCTION(cairo_run_script)
 	zend_file_handle fh;
 	zend_stream_init_filename_ex(&fh, file);
 	fh.primary_script = 1;
-	cairo_script_thread was = cairo_script_begins();
 	at_bottom(execute, &fh);
 	zend_destroy_file_handle(&fh);
-	bool fatal = cairo_script_ended(was);
+	bool fatal = CG(unclean_shutdown);
 	// PHP runs them after a fatal error too: WordPress shows its error page
 	// from one.
-	was = cairo_script_begins();
 	at_bottom(shutdown_functions, NULL);
-	fatal |= cairo_script_ended(was);
 	// The status of exit() is a script's, not the thread's.
 	EG(exit_status) = 0;
 	RETURN_BOOL(!fatal);

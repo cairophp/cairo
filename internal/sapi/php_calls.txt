@@ -109,6 +109,7 @@ cairo_retire	Cairo\Internal\Scheduler
 cairo_run_deferred	Cairo\Internal\Deferred
 cairo_run_ready	Cairo\Internal\Scheduler
 cairo_run_script	Cairo\Internal\Scripts
+cairo_sapi_name_beside	php/request_state.php
 cairo_sapi_name_of_program	php/request_state.php
 cairo_sapi_name_of_script	Cairo\Internal\Scripts
 cairo_see_new_code	internal/core/php/runtime.php

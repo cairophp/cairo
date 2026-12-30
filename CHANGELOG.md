@@ -39,8 +39,7 @@ change the PHP API; patch versions do not.
   client gets a 500, and its thread is replaced once the other requests on it
   have ended. Before, `scripts()` was refused outside classic mode. A folder
   (`cairo run public/`) is still served in classic mode. What is a process's
-  stays shared (`setlocale()`, `umask()`), and so are, for now, mbstring's
-  encodings, `bcscale()` and libxml's switches. A WordPress page took 42 ms
+  stays shared (`setlocale()`, `umask()`). A WordPress page took 42 ms
   of CPU against 38 in classic mode.
 - **`header_register_callback()` works in every mode.** In fiber and isolated
   mode the callback was never called.
@@ -283,7 +282,8 @@ change the PHP API; patch versions do not.
   admin reload` start it anew in place, and under `--watch` a program that
   ended by itself, with an error or without, runs again at the next change.
   In a program's servers `fastcgi_finish_request()` and `headers_send()` are
-  there as in any server. A folder is served as `cairo serve`
+  there as in any server, and `PHP_SAPI` is `cairo` in a handler where it is
+  `cli` in the program's own code. A folder is served as `cairo serve`
   serves it, and so is a file that returns a `Cairo\App`; `cairo serve` and
   `cairo php` work as before, and `cairo serve`, which is what the images
   start, runs a file that makes its own servers as `cairo run` does. `examples/run` has two HTTP servers, a gRPC
@@ -292,6 +292,27 @@ change the PHP API; patch versions do not.
   shows how a framework's runner serves one. `CAIRO_SCHEDULER=off cairo run
   worker.php` runs a script with no fiber scheduler, for a library with an
   event loop of its own, and refuses a file that makes servers.
+
+- **`cairo run --mode fiber|isolated|classic`.** How the servers of a program
+  run requests, chosen when it starts: many at once on a PHP thread (the
+  default), one at a time on each thread with the app in memory, or each in
+  a fresh PHP, as PHP-FPM does. `--mode classic` also serves a file that
+  makes no servers (`cairo run --mode classic public/index.php`): each
+  request runs it. A folder is served that way without the option. It takes
+  the place of `app.mode` in cairo.yml; code that sets another mode itself
+  is refused, with both places named, because code that asked for one mode
+  may not be right in another. A folder in another mode than classic is
+  refused too, and so are options and arguments that stand after a folder
+  or a served file, which were ignored without a word.
+
+- **The waits of a script hold only the task that waits.** Reading standard
+  input, a terminal or a pipe (`fgets(STDIN)`,
+  `file_get_contents('php://stdin')`, `SplFileObject`), opening a named pipe
+  whose other side is not there yet, and `pcntl_wait()`, `pcntl_waitpid()`
+  and `pcntl_waitid()` let the other tasks of a script, and the other
+  requests of a server's thread, run meanwhile, and end with their task's
+  context. `blocking()` takes any of them back, as for every function on
+  that list.
 
 - **`Cairo\Signal` and `$server->shutdown()`: a program stops its servers
   itself, as a Go program does.** `Signal::notify($channel, Signal::TERM,
@@ -524,6 +545,15 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- **A download or a copy from one stream to another holds only its own
+  fiber on PHP 8.6.** `copy('https://…', $file)`, `stream_copy_to_stream()`
+  from a socket and `file_put_contents($file, $stream)` kept every other
+  request of the PHP thread waiting until the last byte had come: PHP 8.6
+  hands both ends to the kernel (`splice()`, `sendfile()`), past the waits
+  that Cairo knows. PHP 8.5 and older were not affected.
+- **`stream_copy_to_stream()` from a file to a pipe copies the whole file on
+  PHP 8.6.** PHP 8.6.1 stops after 64 KiB and reports that as the length, also
+  under its own command line; under Cairo the rest follows.
 - **Code that calls itself without end could crash the server when it ran
   out of memory.** PHP reads the line that runs for its error, and in the
   middle of some opcodes that place holds what the memory had before: the

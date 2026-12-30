@@ -20,7 +20,7 @@ namespace Cairo\Internal {
         public const TURNS = 2;
         /** PHP code speaks the protocol: a wait that a context ends leaves the socket open. */
         public const RAW = 4;
-        /** Only pipes, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
+        /** Only pipes, terminals, locks and syncs: a stream's own socket is the entry's that connected it, or nobody's. */
         public const PIPES = 8;
         /** One fiber of a thread at a time on each connection: the object a call is made on, or the connection it belongs to. */
         public const EACH = 16;
@@ -30,7 +30,12 @@ namespace Cairo\Internal {
         /**
          * Reviewed: these functions keep no lock and nothing of the thread
          * across a wait. The stream functions are every wrapper's, so they
-         * cover what PHP's own hooks do not: the pipes of a child process.
+         * cover what PHP's own hooks do not: the pipes of a child process,
+         * standard input, a terminal, and a named pipe, whose opening waits
+         * for the other side (fifo_open.c). SplFileObject's are named one by
+         * one: the whole extension listed would have the end of each of its
+         * objects go through Cairo. A child's end is waited for in
+         * pcntl_wait.c.
          * The last ones wait inside libc, where a thread of Go's makes the
          * call (nonblock_libc.c), or for a semaphore or a message queue,
          * which the fiber asks for again (nonblock_sysv.c). Of a session

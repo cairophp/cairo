@@ -460,7 +460,7 @@ ssize_t read(int fd, void *buf, size_t len)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_read(fd, buf, len);
+		return NB_WATCHED("read", real_read(fd, buf, len));
 	}
 	if (kind == K_SOCKET) {
 		return nb_recv(fd, buf, len, 0, NULL, fl);
@@ -485,7 +485,7 @@ ssize_t readv(int fd, const struct iovec *iov, int n)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_readv(fd, iov, n);
+		return NB_WATCHED("readv", real_readv(fd, iov, n));
 	}
 	if (kind == K_SOCKET) {
 		struct msghdr m = over(iov, n);
@@ -557,7 +557,7 @@ ssize_t write(int fd, const void *buf, size_t len)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_write(fd, buf, len);
+		return NB_WATCHED("write", real_write(fd, buf, len));
 	}
 	if (kind == K_SOCKET) {
 		return nb_send(fd, buf, len, 0, NULL, fl);
@@ -577,7 +577,7 @@ ssize_t writev(int fd, const struct iovec *iov, int n)
 	int kind = nb_kind_of(fd);
 	fl = flags_on(fd, kind, fl);
 	if (kind == K_FILE || fl == 0) {
-		return real_writev(fd, iov, n);
+		return NB_WATCHED("writev", real_writev(fd, iov, n));
 	}
 	if (kind == K_SOCKET) {
 		struct msghdr m = over(iov, n);

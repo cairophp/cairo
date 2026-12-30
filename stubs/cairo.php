@@ -878,7 +878,7 @@ namespace Cairo {
          * How the servers will run their requests, as concurrency(), cairo.yml
          * or the default has it by now: 'fibers', 'isolated' or 'classic'.
          * For code that makes the handlers and does it another way in
-         * another mode. Ask it before the first serve().
+         * another mode, or for a handler that asks how it runs.
          */
         public static function mode(): string
         {

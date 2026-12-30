@@ -21,7 +21,7 @@ extern const cairo_extension cairo_fifo_open;   // fifo_open.c
 #define NB_CONCURRENT 1   // fibers of a thread are inside the extension at the same time
 #define NB_TURNS 2        // one fiber of a thread at a time: the others wait at its functions
 #define NB_RAW 4          // PHP code speaks the protocol: nb_park() leaves the sockets as they are (a recv or a send that a context ends cuts its own)
-#define NB_PIPES 8        // only reads and writes of pipes, locks and syncs: a socket below a stream is the entry's that connected it
+#define NB_PIPES 8        // only reads and writes of pipes and terminals, locks and syncs: a socket below a stream is the entry's that connected it
 #define NB_EACH 16        // one fiber of a thread at a time on each connection, the object a call is made on (nonblock_each.c)
 #define NB_SLEEPS 32      // the library's sleeps and its waits in flock(), and nothing else: SQLite sleeps between two looks at a lock, a session's file is locked
 

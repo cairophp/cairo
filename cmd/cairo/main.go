@@ -3,7 +3,7 @@
 //
 //	cairo serve server.php [--threads N] [--offload-threads N]
 //	cairo serve public/ [--listen :8080]
-//	cairo run server.php
+//	cairo run [--mode fiber|isolated|classic] server.php
 //	cairo php artisan migrate
 package main
 

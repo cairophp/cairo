@@ -527,6 +527,10 @@ change the PHP API; patch versions do not.
 
 ### Fixed
 
+- A request whose client has left goes on giving way to the other requests
+  of its PHP thread at the end of each time slice. It kept the thread for
+  itself until its deadline: a page that computes for 10 seconds, closed by
+  its visitor, held every other request of that thread for as long.
 - **A download or a copy from one stream to another holds only its own
   fiber on PHP 8.6.** `copy('https://…', $file)`, `stream_copy_to_stream()`
   from a socket and `file_put_contents($file, $stream)` kept every other

@@ -19,9 +19,17 @@ import (
 // the body and how long it took.
 func startDeadline(t *testing.T) (string, func(path string) (int, string, time.Duration)) {
 	t.Helper()
+	return serveDeadline(t, "0.5")
+}
+
+// serveDeadline is startDeadline with a deadline of timeout seconds and
+// flags of its own.
+func serveDeadline(t *testing.T, timeout string, flags ...string) (string, func(path string) (int, string, time.Duration)) {
+	t.Helper()
 	addr := freeAddr()
-	cmd := exec.Command(cairoBin, "run", "--threads", "1", "--offload-threads", "1", "../examples/deadline/server.php")
-	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_TIMEOUT=0.5")
+	args := append([]string{"run", "--threads", "1", "--offload-threads", "1"}, flags...)
+	cmd := exec.Command(cairoBin, append(args, "../examples/deadline/server.php")...)
+	cmd.Env = append(os.Environ(), "CAIRO_HTTP="+addr, "CAIRO_TIMEOUT="+timeout)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -106,20 +114,43 @@ func TestHardDeadlineStopsPHP(t *testing.T) {
 
 // A client that leaves before the deadline ends its request as canceled.
 // The deadline still stops the code, which never waits and so never learns
-// that nobody is there: the thread serves the next request at the deadline,
-// not when the loop gives up by itself.
+// that nobody is there: with no time slices the thread serves the next
+// request at the deadline, not when the loop gives up by itself.
 func TestHardDeadlineAfterTheClientLeft(t *testing.T) {
-	base, fetch := startDeadline(t)
-	gone := &http.Client{Timeout: 100 * time.Millisecond}
-	if resp, err := gone.Get(base + "/spin-left?for=4"); err == nil {
-		resp.Body.Close()
-		t.Fatal("/spin-left answered a client that waits 0.1 s")
-	}
+	base, fetch := serveDeadline(t, "0.5", "--time-slice", "0")
+	leaveLoop(t, base+"/spin-left?for=4")
 	if code, _, took := fetch("/ok"); code != 200 || took > 2*time.Second {
 		t.Fatalf("/ok behind a request whose client left: %d in %s", code, took)
 	}
 	if _, raw, _ := fetch("/stats"); !strings.Contains(raw, `"left":"Cairo\\Context\\DeadlineExceeded"`) {
 		t.Errorf("the loop was not stopped at its deadline: %s", raw)
+	}
+}
+
+// leaveLoop asks for a page that loops and leaves before it is answered.
+func leaveLoop(t *testing.T, url string) {
+	t.Helper()
+	gone := &http.Client{Timeout: 200 * time.Millisecond}
+	if resp, err := gone.Get(url); err == nil {
+		resp.Body.Close()
+		t.Fatalf("%s answered a client that waits 0.2 s", url)
+	}
+}
+
+// With time slices, a loop whose client left goes on giving way: the other
+// requests of its thread are answered while it runs, and it is stopped at
+// its deadline all the same.
+func TestLoopWhoseClientLeftGivesWay(t *testing.T) {
+	base, fetch := serveDeadline(t, "3")
+	leaveLoop(t, base+"/spin-left?for=20")
+	var longest time.Duration
+	waitUntil(t, "the loop to be stopped at its deadline", func() bool {
+		_, raw, took := fetch("/stats")
+		longest = max(longest, took)
+		return strings.Contains(raw, `"left":"Cairo\\Context\\DeadlineExceeded"`)
+	})
+	if longest > time.Second {
+		t.Errorf("a request beside the loop was answered after %s", longest)
 	}
 }
 

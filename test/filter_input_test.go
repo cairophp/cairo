@@ -24,6 +24,7 @@ func TestFilterInputReadsTheRequest(t *testing.T) {
 		{"isolated", func(t *testing.T) string { return startRequestHeaders(t, "isolated") + "/filter" }},
 		{"classic route", func(t *testing.T) string { return startRequestHeaders(t, "classic") + "/filter" }},
 		{"declared", func(t *testing.T) string { return startClassic(t, 1) + "/filter.php" }},
+		{"scripts in fiber mode", func(t *testing.T) string { return startFiberScripts(t, 1) + "/filter.php" }},
 	}
 	ask := func(t *testing.T, req *http.Request) map[string]any {
 		t.Helper()

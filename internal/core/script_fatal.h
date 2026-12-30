@@ -18,6 +18,9 @@ typedef struct {
 // Around the script, and around its shutdown functions.
 cairo_script_thread cairo_script_begins(void);
 
+// Whether the code that runs is a script's. For a thread that has PHP.
+bool cairo_script_runs(void);
+
 // The script has ended. Returns whether a fatal error ended it, and takes
 // back what PHP then did to the whole thread.
 bool cairo_script_ended(cairo_script_thread was);

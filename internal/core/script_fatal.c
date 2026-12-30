@@ -28,6 +28,7 @@
 
 #include "extension.h"
 #include "mainthread.h"
+#include "hardlimit.h"
 #include "script_fatal.h"
 #include "own.h"
 
@@ -145,6 +146,12 @@ cairo_script_thread cairo_script_begins(void)
 	return (cairo_script_thread){.fiber = fiber, .blocked = zend_fiber_switch_blocked(), .collector = gc_protected()};
 }
 
+bool cairo_script_runs(void)
+{
+	cairo_fiber_data *fiber = EG(current_fiber_context) == NULL ? NULL : cairo_fiber_data_of(EG(current_fiber_context));
+	return fiber != NULL && fiber->script == SCRIPT_RUNS;
+}
+
 bool cairo_script_ended(cairo_script_thread was)
 {
 	bool fatal = CG(unclean_shutdown);
@@ -161,6 +168,7 @@ bool cairo_script_ended(cairo_script_thread was)
 		return fatal;   // classic mode: the PHP request is the script's
 	}
 	CG(unclean_shutdown) = 0;
+	cairo_hardlimit_reported();
 	take_back();
 	gc_protect(was.collector);
 	while (!was.blocked && zend_fiber_switch_blocked()) {

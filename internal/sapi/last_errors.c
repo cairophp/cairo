@@ -495,7 +495,6 @@ static void drop(cairo_last_errors *e, bool request_memory)
 		free_intl(&e->intl);
 		mem_drop(e->mysqli_message);
 		free_date(&e->date);
-		cairo_own_handlers_drop(&e->handlers);
 	} else if (e->xml && e->xml_errors.dtor != NULL) {
 		for (zend_llist_element *el = e->xml_errors.head; el != NULL; el = el->next) {
 			e->xml_errors.dtor(el->data);   // libxml's own strings
@@ -505,6 +504,7 @@ static void drop(cairo_last_errors *e, bool request_memory)
 	mem_drop_persistent(e->ssl_mark);
 	drop_xml2(&e->xml_last);
 	cairo_call_places_drop(&e->places, request_memory);
+	cairo_own_handlers_drop(&e->handlers, request_memory);
 }
 
 void cairo_last_errors_end(cairo_last_errors *own, bool back)
@@ -582,9 +582,7 @@ static void *keep_take(void)
 	cairo_last_errors *taken = cairo_last_errors_take();
 	if (taken == NULL) {
 		forget();
-		cairo_own_handlers lost = {0};
-		cairo_own_handlers_take(&lost);
-		cairo_own_handlers_drop(&lost);
+		cairo_own_handlers_lose();
 	}
 	return taken;
 }

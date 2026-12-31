@@ -149,7 +149,8 @@ func TestASearchOfAnotherRequestIsRefused(t *testing.T) {
 // An error handler that a request sets around a call has that request's
 // errors alone, also where the call waits, and what the app set is in force
 // for the others and again after it. One that waits is lost for nobody, and
-// what a request leaves set stays, as a bootstrap file sets it.
+// what a request leaves set stays, as a bootstrap file sets it. How many a
+// request has set makes no difference.
 func TestAnErrorHandlerIsTheRequestsOwn(t *testing.T) {
 	eachMode(t, func(t *testing.T, p *program, _ string) {
 		for i, got := range p.together("/handler/a", "/handler/b", "/handler/c") {
@@ -159,6 +160,19 @@ func TestAnErrorHandlerIsTheRequestsOwn(t *testing.T) {
 		}
 		if got := p.get("/app"); got != "app a, app b, app c" {
 			t.Errorf("the app's handler had %q", got)
+		}
+		depths := []int{7, 8, 9, 40}
+		for i, got := range p.together("/nested/a/7", "/nested/b/8", "/nested/c/9", "/nested/d/40") {
+			var want []string
+			for n := depths[i]; n > 0; n-- {
+				want = append(want, fmt.Sprintf("%c%d:%[1]c%[2]d", 'a'+i, n))
+			}
+			if got != strings.Join(want, " ") {
+				t.Errorf("%d nested handlers caught %q", depths[i], got)
+			}
+		}
+		if got := p.get("/app"); got != "app a, app b, app c, app d" {
+			t.Errorf("the app's handler had %q beside nested ones", got)
 		}
 		p.together("/slow-error", "/silent", "/slow-error")
 		p.get("/error")

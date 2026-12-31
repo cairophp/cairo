@@ -5,6 +5,8 @@
 
 #include <php.h>
 
+#include "own.h"
+
 // The error handlers that a request set and has not taken back yet
 // (set_error_handler() around a call, restore_error_handler() after it).
 // PHP has one stack of them for the thread, so where such a call waited, the
@@ -19,13 +21,14 @@
 //
 // What a request has set as it ends stays, for the thread, as an app sets it
 // in a file that its first request includes.
-#define CAIRO_HANDLERS_MAX 8   // of one request at a time; more of them stay where they are
+typedef struct {
+	zval handler;
+	int levels;      // error_reporting's, of the errors it is for
+} cairo_own_handler;
 
 typedef struct {
-	int count;       // of what follows, the last one is in force; 0: nothing was taken
-	bool on_base;    // they stand on the thread's own handler
-	zval handler[CAIRO_HANDLERS_MAX];
-	int levels[CAIRO_HANDLERS_MAX];
+	LIBC_MEM(cairo_own_handler) set;   // as many as there were, the last one was in force; none: nothing was taken
+	bool on_base;                      // they stand on the thread's own handler
 } cairo_own_handlers;
 
 // The running request has none of its own. Called first as the thread comes to
@@ -33,9 +36,13 @@ typedef struct {
 bool cairo_own_handlers_empty(void);
 
 // Moves them into h, which is all zero, and the thread's own is in force.
+// Where libc has no memory for them the request loses them, as it loses its
+// last errors then: left where they are, they had the errors of others.
 void cairo_own_handlers_take(cairo_own_handlers *h);
+void cairo_own_handlers_lose(void);
 void cairo_own_handlers_give(cairo_own_handlers *h);
-void cairo_own_handlers_drop(cairo_own_handlers *h);
+// After a fatal error (request_memory is false) only the list itself is freed.
+void cairo_own_handlers_drop(cairo_own_handlers *h, bool request_memory);
 
 // What is set now is the thread's from here on: a request has ended, or a
 // program begins to answer requests on its own thread.

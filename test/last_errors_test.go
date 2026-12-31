@@ -80,7 +80,18 @@ $http->get('/outlive', function (Request $req, Cairo\Context $ctx): Response {
 $http->get('/no-memory', function (): Response {
     @trigger_error('mine', E_USER_WARNING);
     Cairo\Native::call('probe.no_memory_at_take', ['n' => 2]);
+    $caught = [];
+    for ($i = 0; $i < 12; $i++) {
+        set_error_handler(function (int $level, string $message) use (&$caught): bool {
+            $caught[] = $message;
+            return true;
+        });
+    }
     sleep(0.3);
+    return Response::text(implode(' ', [error_get_last()['message'] ?? 'none', ...$caught]));
+});
+$http->get('/warn', function (): Response {
+    @trigger_error('theirs', E_USER_WARNING);
     return Response::text(error_get_last()['message'] ?? 'none');
 });
 
@@ -187,6 +198,9 @@ func TestALastErrorThatCannotBeKeptIsNobodys(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if got := read("/read"); got != "none 0" {
 		t.Errorf("a request while another's state found no memory: %q, want none", got)
+	}
+	if got := read("/warn"); got != "theirs" {
+		t.Errorf("an error beside a request whose handlers found no memory: %q, want it to be its request's", got)
 	}
 	<-done
 	if mine != "none" {

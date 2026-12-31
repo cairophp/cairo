@@ -115,6 +115,26 @@ $http->get('/handler/{who}', function (Request $r): string {
     trigger_error("app $who");
     return implode(' ', $caught);
 });
+// So many handlers, one over the other, with a wait at each step up and down:
+// each error belongs to the handler that is on top then.
+$http->get('/nested/{who}/{depth}', function (Request $r): string {
+    [$who, $depth] = [$r->param('who'), (int) $r->param('depth')];
+    $caught = [];
+    for ($i = 1; $i <= $depth; $i++) {
+        set_error_handler(function (int $level, string $message) use (&$caught, $who, $i): bool {
+            $caught[] = "$who$i:$message";
+            return true;
+        });
+        sleep(0.002);
+    }
+    for (; $depth > 0; $depth--) {
+        trigger_error("$who$depth");
+        restore_error_handler();
+        sleep(0.002);
+    }
+    trigger_error("app $who");
+    return implode(' ', $caught);
+});
 $http->get('/slow-error', function (): string {
     trigger_error('slow 1');
     return 'ok';

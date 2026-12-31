@@ -8,6 +8,7 @@
 
 #include "filter_input.h"
 #include "hooks.h"
+#include "fiber_request.h"
 #include "own.h"
 
 enum { KINDS = CAIRO_INPUT_KINDS, SERVER = KINDS - 1 };
@@ -40,6 +41,7 @@ static zval *input_of(zend_long type)
 	if (kind == KINDS) {
 		return NULL;
 	}
+	cairo_request_superglobals();
 	zval *from = &kept[kind];
 	if (kind == SERVER && Z_TYPE_P(from) != IS_ARRAY && cairo_request_is_php()) {
 		zend_is_auto_global(ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_SERVER));   // PHP fills it at its first use

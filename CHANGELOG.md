@@ -7,6 +7,15 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- In fiber mode, a request's `$_GET`, `$_POST`, `$_COOKIE`, `$_SERVER`,
+  `$_FILES` and `$_REQUEST` are built where its code first uses one of them.
+  From 0.21.0 on every request paid for them, also one whose handler reads
+  only the `Request`. Nothing changes in what they hold. A warning about the
+  request's input (more than `max_input_vars` variables) goes to the log, as
+  under PHP-FPM, and only for a request that uses them.
+
 ## [0.21.1] - 2026-12-31
 
 One fix for fiber mode: an app whose requests nest many error handlers and

@@ -16,10 +16,9 @@ namespace Cairo\Internal {
         /** @var ?array<string, mixed> fiber mode: all that $_SERVER had as the thread started, the process's environment too */
         private static ?array $before = null;
         /**
-         * The request fill() last built for, by event id, and its build: a
-         * framework adapter that builds its request from the same values
-         * (Symfony, Laravel, PSR-7) takes them instead of building them a
-         * second time. An isolated thread runs one request at a time.
+         * The request that build() last built for, by event id, and its build:
+         * a framework adapter makes its request of the same values (Symfony,
+         * Laravel, PSR-7), and what comes second takes them.
          * @var ?array{int, array{get: array, post: array, cookies: array, server: array, files: array}}
          */
         private static ?array $filled = null;
@@ -50,6 +49,10 @@ namespace Cairo\Internal {
          * environment in it, and apps read their settings there: it stays,
          * under the request's own keys. No HTTP_ name does: in a request
          * that is a header of its client.
+         *
+         * The superglobals are built by of(), which C calls where the
+         * request's code first uses one (superglobals.h): most handlers use
+         * none.
          */
         public static function begin(array $event): void
         {
@@ -58,20 +61,17 @@ namespace Cairo\Internal {
                 self::ofTheApp(...),
                 ARRAY_FILTER_USE_KEY,
             );
-            $of = self::of($event);
-            $of[3] = array_replace(self::$before, $of[3]);
-            \cairo_request_begin((string) ($event['body'] ?? ''), ...$of);
+            \cairo_request_begin($event);
         }
 
-        /** @return array{array, array, array, array, array, array} $_GET, $_POST, $_COOKIE, $_SERVER (the request's own keys), $_FILES and $_REQUEST */
-        private static function of(array $event): array
+        /** @return array{array, array, array, array, array, array} $_GET, $_POST, $_COOKIE, $_SERVER (in isolated and classic mode the request's own keys), $_FILES and $_REQUEST */
+        public static function of(array $event): array
         {
             $g = self::build($event);
-            self::$filled = [(int) $event['id'], $g];
             // PHP reads a form for POST alone. The adapters take a body's
             // fields for the other methods too, as the frameworks do.
             $post = $event['method'] === 'POST' ? $g['post'] : [];
-            return [$g['get'], $post, $g['cookies'], $g['server'], $g['files'], array_merge($g['get'], $post)];
+            return [$g['get'], $post, $g['cookies'], self::$before === null ? $g['server'] : array_replace(self::$before, $g['server']), $g['files'], array_merge($g['get'], $post)];
         }
 
         /**
@@ -121,13 +121,17 @@ namespace Cairo\Internal {
             if (isset($server['HTTP_AUTHORIZATION'])) {
                 $server += self::authorization($server['HTTP_AUTHORIZATION']);
             }
-            return [
+            $built = [
                 'get' => $get,
                 'post' => Form::fields($event),
                 'cookies' => isset($server['HTTP_COOKIE']) ? \cairo_cookies($server['HTTP_COOKIE']) : [],   // by PHP's own rules
                 'server' => $server,
                 'files' => ($event['files'] ?? []) === [] ? [] : Form::superglobal($event['files']),
             ];
+            if (isset($event['id'])) {
+                self::$filled = [(int) $event['id'], $built];
+            }
+            return $built;
         }
 
         /**

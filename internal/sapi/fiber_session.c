@@ -363,6 +363,10 @@ static void alone(zif_handler original, INTERNAL_FUNCTION_PARAMETERS)
 		zend_throw_error(NULL, "No memory for the session of this request");
 		RETURN_THROWS();
 	}
+	cairo_request_superglobals();   // the module looks for the visitor's session in them
+	if (EG(exception) != NULL) {
+		RETURN_THROWS();
+	}
 	const zend_fiber_context *was = inside;
 	inside = EG(current_fiber_context);
 	zend_try {

@@ -110,11 +110,11 @@ namespace Cairo\Internal {
             }
             $used = \cairo_request_used();
             if ($out === null) {
-                if ($used === 0 || ($returned !== null && !isset(HttpOutput::$began[Context::current()->requestId]))) {
-                    \cairo_request_stray();   // what it wrote beside its answer goes where the server's output goes
-                }
                 if ($used === 0) {
                     return self::response($returned);
+                }
+                if ($returned !== null && !isset(HttpOutput::$began[Context::current()->requestId])) {
+                    \cairo_request_stray();   // what it wrote beside its answer goes where the server's output goes
                 }
                 $out = HttpOutput::page();
                 $page = $out?->end();

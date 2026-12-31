@@ -376,8 +376,8 @@ case "$PHP_MINOR" in
       rm -f "$PHP_SRC/configure"   # it comes from the patched config.m4
     fi
     OPCACHE="--enable-opcache --disable-opcache-jit" ;;
-  8.5) ;;
-  8.[6-9] | 9.*) NO_CLI="" ;;
+  8.5) "$ROOT/scripts/patch-php.sh" "$PHP_SRC" ;;   # a repair of the JIT, which the two above leave out
+  8.[6-9] | 9.*) "$ROOT/scripts/patch-php.sh" "$PHP_SRC"; NO_CLI="" ;;
   *) echo "PHP $PHP_VERSION: static builds need PHP 8.3 or later" >&2; exit 1 ;;
 esac
 

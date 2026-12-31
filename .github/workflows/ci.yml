@@ -83,7 +83,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /opt/php-zts
-          key: php-zts-${{ matrix.php }}-${{ hashFiles('scripts/build-php.sh') }}
+          key: php-zts-${{ matrix.php }}-${{ hashFiles('scripts/build-php.sh', 'scripts/patch-php.sh', 'scripts/php-patches/**') }}
       - name: Build PHP (ZTS, embed)
         if: steps.php-cache.outputs.cache-hit != 'true'
         run: |
@@ -236,6 +236,14 @@ jobs:
           CGO_ENABLED=0 go test -c -o e2e.test ./test
           docker run --rm --network host -v "$PWD:/src:ro" -w /src/test -e CAIRO_TEST_BIN=/usr/local/bin/cairo \
             --entrypoint /src/e2e.test cairo-native-errors -test.run '^TestEveryLastErrorIsTheRequestsOwn$' -test.v
+      # The PHP of this image is the official one but for the file with Cairo's
+      # repairs (Dockerfile.native): the crash that one of them ends is gone
+      # here too. Its JIT is there, so a skipped test is a failure.
+      - name: Its PHP has the repair of the JIT
+        run: |
+          docker run --rm --network host -v "$PWD:/src:ro" -w /src/test -e CAIRO_TEST_BIN=/usr/local/bin/cairo \
+            --entrypoint /src/e2e.test cairo-native -test.run '^TestAStaticMethodCalledOnAnObjectInCompiledCode$' -test.v | tee repaired.log
+          grep -q '^--- PASS: TestAStaticMethodCalled' repaired.log
       # This PHP loads pdo_pgsql as an extension, so the binary finds libpq's
       # PQsocket() among the loaded libraries, and no test of the suite runs
       # on such a PHP: a rollback on a connection that a task waits on is

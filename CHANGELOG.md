@@ -7,6 +7,20 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- A server could crash, or change memory that belongs to other code, where
+  often-run code calls a static method on an object (`$this->method()`,
+  `$object->method()`). PHP's JIT compiled the end of such a call wrongly: a
+  call that began a new page of PHP's stack did not give it back, and the
+  calls after it wrote past the end of the page before. PHP has this fault
+  itself (seen in 8.3 to 8.6), with and without Cairo, but a request in a fiber
+  has small pages and meets their end more often. Every Cairo release with
+  PHP's JIT has it: the binaries of PHP 8.5 and 8.6, and the `-trixie` images
+  of each PHP. Until you upgrade, `opcache.jit=off` avoids it. Cairo's
+  builds of PHP now repair it, and so does the PHP of the `-trixie` images. A
+  PHP that you built yourself needs `scripts/patch-php.sh` on its source.
+
 ### Changed
 
 - In fiber mode, a request's `$_GET`, `$_POST`, `$_COOKIE`, `$_SERVER`,

@@ -10,6 +10,8 @@ on:
       - Dockerfile
       - .dockerignore
       - scripts/build-php.sh
+      - scripts/patch-php.sh
+      - scripts/php-patches/**
       - scripts/check-layouts.sh
       - scripts/php-layouts/**
       - scripts/php-sha256

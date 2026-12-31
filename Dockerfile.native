@@ -34,12 +34,38 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     make build PHP_PREFIX=/usr/local VERSION="$CAIRO_VERSION" \
     && CGO_ENABLED=0 go build -trimpath -o bin/cairo-ext ./scripts/cairo-ext
 
+# The official PHP again, from the source that its image keeps, with Cairo's
+# repairs of PHP (scripts/patch-php.sh). It is configured and compiled as the
+# image's own is, which its php_config.h shows, and the image below gets the
+# one file that holds the repaired code: libphp.so, or opcache.so before PHP
+# 8.5. Everything else there stays the official image's.
+FROM ${PHP_IMAGE} AS php
+RUN apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS patch xz-utils \
+        libargon2-dev libcurl4-openssl-dev libonig-dev libreadline-dev libsodium-dev libsqlite3-dev \
+        libssl-dev libxml2-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/patch-php.sh /scripts/
+COPY scripts/php-patches /scripts/php-patches
+RUN set -eu; \
+    mkdir /php; tar -xJf /usr/src/php.tar.xz -C /php --strip-components=1; \
+    /scripts/patch-php.sh /php; cd /php; \
+    options="$(php-config --configure-options | sed 's/ PHP_UNAME=.*//')"; \
+    CFLAGS="$PHP_CFLAGS" CPPFLAGS="$PHP_CPPFLAGS" LDFLAGS="$PHP_LDFLAGS" ./configure $options \
+        PHP_UNAME="Linux - Docker" PHP_BUILD_PROVIDER="https://github.com/docker-library/php"; \
+    cmp main/php_config.h /usr/local/include/php/main/php_config.h; \
+    make -j"$(nproc)"; \
+    if [ -e modules/opcache.so ]; then built=modules/opcache.so to="$(php-config --extension-dir)"; \
+    else built=libs/libphp.so to=/usr/local/lib; fi; \
+    test -e "$to/${built##*/}"; mkdir -p "/out$to"; \
+    install -m 755 -s "$built" "/out$to/"
+
 FROM ${PHP_IMAGE}
 # PDO pgsql is PHP's own pdo_pgsql, on libpq, as in the static binary. The
 # official image leaves it out, so it is built here.
 RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libpq-dev \
     && docker-php-ext-install pdo_pgsql \
     && apt-get purge -y libpq-dev && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+COPY --from=php /out/ /
 # Not root: an app that is taken over cannot change the image or bind low
 # ports. Installing an extension needs root, so a Dockerfile switches to it
 # for that and back (above).

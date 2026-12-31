@@ -40,7 +40,12 @@ bool cairo_request_takes_output(void);
 // PHP's own state is of.
 bool cairo_request_set_head(void);
 
-// The request that is in place, as its event has it, or NULL.
-const zval *cairo_request_event(void);
+// A request's superglobals are built where its code first uses one
+// (superglobals.h). Whether that has not been so far, and the first use:
+// what runs PHP code, and can leave an exception.
+#define CAIRO_SUPERGLOBALS 6
+extern const char *const cairo_superglobal_names[CAIRO_SUPERGLOBALS];
+bool cairo_request_waits_for_use(void);
+void cairo_request_superglobals(void);
 
 #endif

@@ -3,6 +3,7 @@ package sapi
 /*
 #include "fiber_request.h"
 #include "header_callback.h"
+#include "superglobals.h"
 */
 import "C"
 
@@ -13,4 +14,5 @@ import "C"
 func init() {
 	registerC(&C.cairo_fiber_request)
 	registerC(&C.cairo_header_callbacks)
+	registerC(&C.cairo_superglobals)
 }

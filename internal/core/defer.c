@@ -31,9 +31,6 @@
 
 #include <php.h>
 #include <zend_ast.h>
-#if PHP_VERSION_ID >= 80300
-#include <zend_call_stack.h>
-#endif
 #include <zend_compile.h>
 #include <zend_exceptions.h>
 #include <zend_fibers.h>
@@ -41,6 +38,7 @@
 
 #include "defer.h"
 #include "extension.h"
+#include "syntax_tree.h"
 #include "own.h"
 
 static void (*process_before)(zend_ast *ast);
@@ -70,22 +68,16 @@ static bool spells(const char *want, const zend_string *first, const char *rest,
 	return strlen(want + at) == len && strncasecmp(want + at, rest, len) == 0;
 }
 
-static const zend_string *text_of_node(zend_ast *ast)
-{
-	return ast != NULL && ast->kind == ZEND_AST_ZVAL && Z_TYPE_P(zend_ast_get_zval(ast)) == IS_STRING
-		? Z_STR_P(zend_ast_get_zval(ast)) : NULL;
-}
-
 // What the uses in one statement say of `alias`: 0 when they do not name
 // it, 1 when it stands for `want`, -1 when it stands for something else.
 static int use_says(zend_ast *use, uint32_t type, const char *alias, size_t len, const char *want)
 {
 	bool group = use->kind == ZEND_AST_GROUP_USE;
-	const zend_string *prefix = group ? text_of_node(use->child[0]) : NULL;
+	const zend_string *prefix = group ? cairo_ast_text(use->child[0]) : NULL;
 	const zend_ast_list *names = zend_ast_get_list(group ? use->child[1] : use);
 	for (uint32_t i = 0; i < names->children; i++) {
 		zend_ast *one = names->child[i];
-		const zend_string *name = text_of_node(one->child[0]), *as = text_of_node(one->child[1]);
+		const zend_string *name = cairo_ast_text(one->child[0]), *as = cairo_ast_text(one->child[1]);
 		if ((use->attr != 0 ? use->attr : one->attr) != type || name == NULL) {
 			continue;
 		}
@@ -117,7 +109,7 @@ static int uses_say(const source *in, uint32_t type, const char *alias, size_t l
 // (zend_resolve_function_name() in PHP's compiler).
 static bool names_defer(const source *in, zend_ast *function)
 {
-	const zend_string *name = text_of_node(function);
+	const zend_string *name = cairo_ast_text(function);
 	if (name == NULL) {
 		return false;
 	}
@@ -142,19 +134,6 @@ static bool names_defer(const source *in, zend_ast *function)
 
 // ---- the tree ---------------------------------------------------------------
 
-// A node that is a string.
-static zend_ast *string_node(const char *text, size_t len, zend_ast_attr attr, uint32_t line)
-{
-	OWN_STR(copy);
-	str_set(&copy, text, len);
-	zval none;
-	ZVAL_UNDEF(&none);
-	zend_ast *node = zend_ast_create_zval_with_lineno(&none, line);
-	val_set_str(zend_ast_get_zval(node), &copy);
-	node->attr = attr;
-	return node;
-}
-
 #define WORD(text) (text), sizeof(text) - 1
 
 // The variable that keeps the calls of the function with that number.
@@ -165,7 +144,7 @@ static zend_ast *calls_node(uint32_t function, uint32_t line)
 	// around it: that one's calls are not its own.
 	char name[32];
 	int len = snprintf(name, sizeof(name), "%cdeferred%u", 0, function);
-	return zend_ast_create(ZEND_AST_VAR, string_node(name, (size_t)len, 0, line));
+	return zend_ast_create(ZEND_AST_VAR, cairo_ast_string(name, (size_t)len, 0, line));
 }
 
 // Writes the call in *place as a call on that object.
@@ -177,9 +156,9 @@ static void keep_for_the_end(zend_ast **place, uint32_t function)
 	call->child[1] = NULL;
 	zend_ast *nothing = zend_ast_create_list(0, ZEND_AST_ARG_LIST);
 	nothing->lineno = line;
-	zend_ast *made = zend_ast_create(ZEND_AST_NEW, string_node(WORD("Cairo\\Internal\\Deferred"), ZEND_NAME_FQ, line), nothing);
+	zend_ast *made = zend_ast_create(ZEND_AST_NEW, cairo_ast_string(WORD("Cairo\\Internal\\Deferred"), ZEND_NAME_FQ, line), nothing);
 	zend_ast *calls = zend_ast_create(ZEND_AST_ASSIGN_COALESCE, calls_node(function, line), made);
-	*place = zend_ast_create(ZEND_AST_METHOD_CALL, calls, string_node(WORD("defer"), 0, line), args);
+	*place = zend_ast_create(ZEND_AST_METHOD_CALL, calls, cairo_ast_string(WORD("defer"), 0, line), args);
 	(*place)->lineno = line;
 	zend_ast_destroy(call);  // its name: the tree's memory is freed as one
 }
@@ -188,9 +167,9 @@ static void keep_for_the_end(zend_ast **place, uint32_t function)
 // calls, on the line where the function ends.
 static void run_at_the_end(zend_ast **body, uint32_t function, uint32_t line)
 {
-	zend_ast *none = zend_ast_create(ZEND_AST_CONST, string_node(WORD("null"), ZEND_NAME_FQ, line));
+	zend_ast *none = zend_ast_create(ZEND_AST_CONST, cairo_ast_string(WORD("null"), ZEND_NAME_FQ, line));
 	zend_ast *calls = zend_ast_create(ZEND_AST_COALESCE, calls_node(function, line), none);
-	zend_ast *run = zend_ast_create(ZEND_AST_CALL, string_node(WORD("cairo_run_deferred"), ZEND_NAME_FQ, line),
+	zend_ast *run = zend_ast_create(ZEND_AST_CALL, cairo_ast_string(WORD("cairo_run_deferred"), ZEND_NAME_FQ, line),
 		zend_ast_create_list(1, ZEND_AST_ARG_LIST, calls));
 	zend_ast *whole = zend_ast_create(ZEND_AST_TRY, *body, zend_ast_create_list(0, ZEND_AST_CATCH_LIST),
 		zend_ast_create_list(1, ZEND_AST_STMT_LIST, run));
@@ -206,10 +185,8 @@ static void walk_all(source *in, zend_ast **children, uint32_t n, uint32_t funct
 	}
 }
 
-// The nodes that PHP keeps in structs of their own. Most have no node below
-// them; a function has a number of its own from here on, and what is in a
-// class but in none of its functions is in no function.
-static void walk_special(source *in, zend_ast *ast, uint32_t function)
+// Whether a node is a function, which has a body of its own.
+static bool is_function(const zend_ast *ast)
 {
 	switch (ast->kind) {
 		case ZEND_AST_FUNC_DECL:
@@ -219,39 +196,26 @@ static void walk_special(source *in, zend_ast *ast, uint32_t function)
 #if PHP_VERSION_ID >= 80400
 		case ZEND_AST_PROPERTY_HOOK:
 #endif
-			function = ++in->functions;
-			break;
-		case ZEND_AST_CLASS:
-			function = 0;
-			break;
-#if PHP_VERSION_ID >= 80600  // before, f(...) with nothing beside the dots
-		case ZEND_AST_CALLABLE_CONVERT:
-			walk(in, &((zend_ast_fcc *)ast)->args, function);
-			return;
-#endif
+			return true;
 		default:
-			return;
+			return false;
 	}
-	zend_ast_decl *decl = (zend_ast_decl *)ast;
+}
+
+// A function has a number of its own from here on.
+static void walk_function(source *in, zend_ast *ast)
+{
+	uint32_t function = ++in->functions;
 	bool around = in->defers;
 	in->defers = false;
-	walk_all(in, decl->child, sizeof(decl->child) / sizeof(decl->child[0]), function);
+	zend_ast **children;
+	uint32_t n = cairo_ast_children(ast, &children);
+	walk_all(in, children, n, function);
+	zend_ast_decl *decl = (zend_ast_decl *)ast;
 	if (in->defers && decl->child[2] != NULL && decl->child[2]->kind == ZEND_AST_STMT_LIST) {
 		run_at_the_end(&decl->child[2], function, decl->end_lineno);
 	}
 	in->defers = around;
-}
-
-// Whether the stack is used up: PHP's own compiler, which goes through the
-// same tree right after this with more stack for a step, then refuses the
-// file ("Maximum call stack size reached during compilation").
-static bool too_deep(void)
-{
-#ifdef ZEND_CHECK_STACK_LIMIT
-	return zend_call_stack_overflowed(EG(stack_limit));
-#else
-	return false;
-#endif
 }
 
 // Goes through what is in *place, a part of the function with that number (0:
@@ -259,19 +223,17 @@ static bool too_deep(void)
 static void walk(source *in, zend_ast **place, uint32_t function)
 {
 	zend_ast *ast = *place;
-	if (ast == NULL || too_deep()) {
+	if (ast == NULL || cairo_ast_too_deep()) {
 		return;
 	}
-	if (zend_ast_is_special(ast)) {
-		walk_special(in, ast, function);
+	if (is_function(ast)) {
+		walk_function(in, ast);
 		return;
 	}
-	if (zend_ast_is_list(ast)) {
-		zend_ast_list *list = zend_ast_get_list(ast);
-		walk_all(in, list->child, list->children, function);
-		return;
-	}
-	walk_all(in, ast->child, zend_ast_get_num_children(ast), function);
+	zend_ast **children;
+	uint32_t n = cairo_ast_children(ast, &children);
+	// What is in a class but in none of its functions is in no function.
+	walk_all(in, children, n, ast->kind == ZEND_AST_CLASS ? 0 : function);
 	// Not defer(...), which has no list of arguments and makes a closure of
 	// the function.
 	if (ast->kind == ZEND_AST_CALL && function != 0 && ast->child[1]->kind == ZEND_AST_ARG_LIST
@@ -295,7 +257,7 @@ static void walk_statements(source *in, zend_ast *ast)
 		if (statement->kind == ZEND_AST_USE || statement->kind == ZEND_AST_GROUP_USE) {
 			in->to = i + 1;
 		} else if (statement->kind == ZEND_AST_NAMESPACE) {
-			in->ns = text_of_node(statement->child[0]);
+			in->ns = cairo_ast_text(statement->child[0]);
 			in->from = in->to = i + 1;  // each namespace has its own uses
 			if (statement->child[1] != NULL) {
 				source inside = *in;

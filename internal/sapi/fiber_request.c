@@ -13,12 +13,13 @@
 #include "header_callback.h"
 #include "http_input.h"
 #include "http_stream.h"
+#include "superglobals.h"
 #include "switch_guard.h"
 #include "own.h"
 
+#define SUPERGLOBALS CAIRO_SUPERGLOBALS
 // The first four are what filter_input() reads, in its order.
-#define SUPERGLOBALS 6
-static const char *const superglobals[SUPERGLOBALS] = {"_GET", "_POST", "_COOKIE", "_SERVER", "_FILES", "_REQUEST"};
+const char *const cairo_superglobal_names[SUPERGLOBALS] = {"_GET", "_POST", "_COOKIE", "_SERVER", "_FILES", "_REQUEST"};
 static zend_string *names[SUPERGLOBALS];   // interned, at module startup
 
 typedef struct request_state request_state;
@@ -29,6 +30,8 @@ LIBC_SLOT(request_state, state_slot);
 struct request_state {
 	state_slot next;
 	request_state *prev;               // borrowed; NULL: the first of its list
+	zval event;                // what its superglobals are made of, until they are built
+	bool built;                // globals and input are the request's, and change places with the thread's
 	zval globals[SUPERGLOBALS];
 	sapi_headers_struct headers;
 	unsigned char headers_sent;
@@ -44,6 +47,7 @@ struct request_state {
 static __thread state_slot live;    // of the requests in flight
 static __thread state_slot over;    // to be freed, once no switch is under way
 REQUEST_PTR(request_state *, here);  // the one that is in place
+REQUEST_PTR(zend_function *, build_fn);
 
 // Where a superglobal is in the table of globals: a place is looked at
 // first and the table asked only when it has another name.
@@ -87,8 +91,7 @@ static bool one_missing(void)
 	return false;
 }
 
-// Puts what k holds in place and what was there into k.
-static void exchange(request_state *k)
+static void exchange_globals(request_state *k)
 {
 	if (UNEXPECTED(one_missing())) {
 		cairo_switch_guarded(add_missing, NULL);
@@ -99,6 +102,16 @@ static void exchange(request_state *k)
 			val_swap(place, &k->globals[i]);
 		}
 	}
+	cairo_filter_input_exchange(k->input);
+}
+
+// Puts what k holds in place and what was there into k. A request that has
+// used no superglobal leaves the thread's where they are.
+static void exchange(request_state *k)
+{
+	if (k->built) {
+		exchange_globals(k);
+	}
 	sapi_headers_struct headers = SG(sapi_headers);
 	SG(sapi_headers) = k->headers;
 	k->headers = headers;
@@ -107,7 +120,6 @@ static void exchange(request_state *k)
 	k->headers_sent = sent;
 	cairo_header_callback_exchange(&k->on_headers);
 	cairo_http_body_exchange(&k->body);
-	cairo_filter_input_exchange(k->input);
 }
 
 static void unlink_state(request_state *k, state_slot *list, state_slot *to)
@@ -132,13 +144,16 @@ static void unlink_state(request_state *k, state_slot *list, state_slot *to)
 // throws has nobody to catch it, and is told in the log.
 static void let_go(request_state *k)
 {
-	for (int i = 0; i < SUPERGLOBALS; i++) {
-		val_drop(&k->globals[i]);
+	if (k->built) {
+		for (int i = 0; i < SUPERGLOBALS; i++) {
+			val_drop(&k->globals[i]);
+		}
+		for (int i = 0; i < CAIRO_INPUT_KINDS; i++) {
+			val_drop(&k->input[i]);
+		}
 	}
+	val_drop(&k->event);
 	val_drop(&k->body);
-	for (int i = 0; i < CAIRO_INPUT_KINDS; i++) {
-		val_drop(&k->input[i]);
-	}
 	cairo_header_callback_drop(&k->on_headers);
 	zend_llist_destroy(&k->headers.headers);
 	mem_drop(k->headers.mimetype);
@@ -209,51 +224,90 @@ bool cairo_request_takes_output(void)
 	return here != NULL && here->takes_output && cairo_fiber_owner() == here->handler;
 }
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_request_begin, 0, 0, 7)
-	ZEND_ARG_INFO(0, body)
-	ZEND_ARG_INFO(0, get)
-	ZEND_ARG_INFO(0, post)
-	ZEND_ARG_INFO(0, cookie)
-	ZEND_ARG_INFO(0, server)
-	ZEND_ARG_INFO(0, files)
-	ZEND_ARG_INFO(0, request)
+bool cairo_request_waits_for_use(void)
+{
+	return here != NULL && !here->built;
+}
+
+static zend_function *builder(void)
+{
+	if (build_fn == NULL) {
+		OWN_STR(class);
+		str_set_lit(&class, "Cairo\\Internal\\Superglobals");
+		zend_class_entry *ce = zend_lookup_class(str_of(&class));
+		build_fn = ce != NULL ? zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("of")) : NULL;
+	}
+	return build_fn;
+}
+
+// Superglobals::of() in the runtime's PHP makes the arrays. PHP reads a
+// request's input before any code of the app runs, so a warning of that (a
+// query with more than max_input_vars) is for the log and not for an error
+// handler of the app, which would be called in the middle of whatever used
+// the superglobal first. No code of the app runs in here.
+void cairo_request_superglobals(void)
+{
+	if (!cairo_request_waits_for_use() || builder() == NULL) {
+		return;
+	}
+	OWN_ARGS(args, 1);
+	OWN_VAL(built);
+	OWN_VAL(handler);
+	val_move(arg(args, 0), &here->event);
+	val_move(&handler, &EG(user_error_handler));
+	bool made = own_call_known(build_fn, NULL, args, &built) && Z_TYPE_P(val_of(&built)) == IS_ARRAY;
+	val_move(&EG(user_error_handler), &handler);
+	if (!made) {
+		val_move(&here->event, arg(args, 0));   // the next use tries again
+		return;
+	}
+	for (int i = 0; i < SUPERGLOBALS; i++) {
+		zval *with = zend_hash_index_find(Z_ARRVAL_P(val_of(&built)), i);
+		if (with == NULL) {
+			continue;   // of() names all six
+		}
+		val_share(&here->globals[i], with);
+		if (i < CAIRO_INPUT_KINDS) {
+			val_share(&here->input[i], with);
+		}
+	}
+	add_missing(NULL);   // here a fatal error is any function's
+	here->built = true;
+	exchange_globals(here);
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_request_begin, 0, 0, 1)
+	ZEND_ARG_INFO(0, event)
 ZEND_END_ARG_INFO()
 
-// cairo_request_begin(string $body, array $get, array $post, array $cookie,
-// array $server, array $files, array $request): void. From here on the
-// running request has these superglobals, its body, a status (200), headers
-// (none) and a page of its own. The running fiber is its handler's.
+// cairo_request_begin(array $event): void. From here on the running request
+// has a body, a status (200), headers (none) and a page of its own, and
+// superglobals from where its code first uses one (superglobals.h). The
+// running fiber is its handler's.
 static PHP_FUNCTION(cairo_request_begin)
 {
-	zend_string *body;
-	zval *with[SUPERGLOBALS];
-	ZEND_PARSE_PARAMETERS_START(1 + SUPERGLOBALS, 1 + SUPERGLOBALS)
-		Z_PARAM_STR(body)
-		Z_PARAM_ARRAY(with[0])
-		Z_PARAM_ARRAY(with[1])
-		Z_PARAM_ARRAY(with[2])
-		Z_PARAM_ARRAY(with[3])
-		Z_PARAM_ARRAY(with[4])
-		Z_PARAM_ARRAY(with[5])
+	zval *event;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_ARRAY(event)
 	ZEND_PARSE_PARAMETERS_END();
 	if (here != NULL) {
 		zend_throw_error(NULL, "cairo_request_begin(): the request has begun");
 		RETURN_THROWS();
 	}
-	add_missing(NULL);   // here a fatal error is any function's
+	cairo_superglobals_watch();
 	OWN_LIBC_ONE(request_state, made);
 	if (!libc_one(made)) {
 		zend_throw_error(NULL, "cairo_request_begin(): no memory");
 		RETURN_THROWS();
 	}
 	request_state *k = &libc_at(made);
-	for (int i = 0; i < SUPERGLOBALS; i++) {
-		val_share(&k->globals[i], with[i]);
+	val_share(&k->event, event);
+	zval *body = zend_hash_str_find(Z_ARRVAL_P(event), ZEND_STRL("body"));
+	if (body != NULL && Z_TYPE_P(body) == IS_STRING) {
+		val_share(&k->body, body);
+	} else {
+		ZVAL_EMPTY_STRING(&k->body);
 	}
-	for (int i = 0; i < CAIRO_INPUT_KINDS; i++) {
-		val_share(&k->input[i], with[i]);
-	}
-	val_set_str_shared(&k->body, body);
 	zend_llist_init(&k->headers.headers, sizeof(sapi_header_struct), (llist_dtor_func_t)sapi_free_header, 0);
 	k->headers.http_response_code = 200;
 	k->takes_output = true;
@@ -282,7 +336,7 @@ ZEND_END_ARG_INFO()
 
 // cairo_request_used(): int says what the handler that has just returned
 // used of PHP's own ways to answer (the bits above), 0 for one that only
-// returned its answer.
+// returned its answer: what is written after that is no page.
 static PHP_FUNCTION(cairo_request_used)
 {
 	ZEND_PARSE_PARAMETERS_NONE();
@@ -295,6 +349,9 @@ static PHP_FUNCTION(cairo_request_used)
 	}
 	if (cairo_guard_exited()) {
 		used |= EXITED;
+	}
+	if (used == 0 && here != NULL) {
+		here->takes_output = false;
 	}
 	RETURN_LONG(used);
 }
@@ -339,7 +396,7 @@ static const zend_function_entry functions[] = {
 static void startup(void)
 {
 	for (int i = 0; i < SUPERGLOBALS; i++) {
-		names[i] = zend_string_init_interned(superglobals[i], strlen(superglobals[i]), true);
+		names[i] = zend_string_init_interned(cairo_superglobal_names[i], strlen(cairo_superglobal_names[i]), true);
 	}
 }
 

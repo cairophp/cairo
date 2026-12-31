@@ -14,6 +14,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -22,9 +24,19 @@ import (
 // there. An install that failed can leave an autoload.php beside packages that
 // are not there (a download that was cut off), so only Composer's word counts:
 // what a failed one left goes, and the next test that needs the packages asks
-// again.
+// again. The suite runs in several processes at once (parts_test.go), so the
+// directory is locked meanwhile: two installs at once delete each other's
+// files.
 func installFrameworks(t *testing.T, dir string) error {
 	t.Helper()
+	lock, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // which unlocks it
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	vendor := filepath.Join(dir, "vendor")
 	if _, err := os.Stat(filepath.Join(vendor, "autoload.php")); err == nil {
 		return nil
@@ -48,6 +60,28 @@ func installFrameworks(t *testing.T, dir string) error {
 		}
 	}
 	return errors.New("composer install failed (see above)")
+}
+
+// Tests that need the packages at the same time have them installed once.
+func TestFrameworksAreInstalledOnce(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\necho run >> runs\nmkdir vendor || exit 1\nsleep 0.2\necho > vendor/autoload.php\n"
+	if err := os.WriteFile(filepath.Join(bin, "composer"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	var installs sync.WaitGroup
+	for range 4 {
+		installs.Go(func() {
+			if err := installFrameworks(t, dir); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	installs.Wait()
+	if runs, err := os.ReadFile(filepath.Join(dir, "runs")); err != nil || string(runs) != "run\n" {
+		t.Errorf("composer ran %q (%v), want once", runs, err)
+	}
 }
 
 // startFrameworks runs examples/frameworks, installing its Composer packages

@@ -7,6 +7,11 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Fixed
+
+- In fiber mode, the error handlers of a request are its own however many it
+  has set, also where it waits. Up to now that held for the first eight.
+
 ## [0.21.0] - 2026-12-30
 
 A PHP file is a program. `cairo run server.php` runs it once, from top to

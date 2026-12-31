@@ -23,6 +23,13 @@ binary again. `cairo run` in the cairo CLI needs its newest release
 (`cairo upgrade --cli`), and a Symfony app served with `cairo run` the newest
 `cairophp/symfony-runtime`.
 
+## 0.21.1
+
+Nothing to change: the image tag `0.21` and the stubs `^0.21` bring it. In
+fiber mode, the error handlers that a request sets are its own however many
+it has set, also while it waits. In 0.21.0 that held for the first eight,
+and with more of them another request's error could reach them.
+
 ## From 0.20
 
 What can be different once you run it:

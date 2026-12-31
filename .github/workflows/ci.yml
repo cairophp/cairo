@@ -122,6 +122,11 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: make test
+      # A process that crashes before Go has its signal handlers writes
+      # nothing: the kernel has the address, and the library it is in.
+      - name: What the kernel says of the processes that crashed
+        if: failure()
+        run: sudo dmesg --ctime | grep -iE 'cairo|segfault|killed process' | tail -n 50
       # Once: the Go modules are the same for every PHP.
       - name: Check the Go modules for known vulnerabilities
         if: matrix.php == needs.versions.outputs.newest
@@ -535,6 +540,9 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: go test ./test -count=1 -v
+      - name: What the kernel says of the processes that crashed
+        if: failure()
+        run: sudo dmesg --ctime | grep -iE 'cairo|segfault|killed process' | tail -n 50
 
   # One static binary per PHP version that a release ships, architecture
   # and libc, then the whole suite against it: musl (Dockerfile.static,
@@ -665,6 +673,9 @@ jobs:
           CAIRO_TEST_PGSQL_USER: cairo
           CAIRO_TEST_PGSQL_PASSWORD: cairo
         run: go test ./test -count=1 -v
+      - name: What the kernel says of the processes that crashed
+        if: failure()
+        run: sudo dmesg --ctime | grep -iE 'cairo|segfault|killed process' | tail -n 50
       # The builder of this PHP (its stage builder, from the layers above),
       # and the binary of test/testdata/ext/cairo.lock built by it the way
       # the cairo CLI builds one: one of PHP's own extensions, a PECL

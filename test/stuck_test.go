@@ -3,13 +3,42 @@ package test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 )
+
+// A server that ended before it listened is reported with how it ended, and
+// can still be waited for.
+func TestAServerThatEndedIsReportedWithHow(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	for want, end := range map[string]string{
+		"exit status 3,":    "exit(3);",
+		"signal 9, killed,": "posix_kill(getmypid(), 9);",
+	} {
+		cmd := exec.Command(cairoBin, "php", "-r", end)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stat := fmt.Sprintf("/proc/%d/stat", cmd.Process.Pid)
+		for deadline := time.Now().Add(10 * time.Second); state(stat) != "Z" && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := stuckServer("no server's address"); !strings.Contains(got, fmt.Sprintf("(pid %d) has ended (%s after ", cmd.Process.Pid, want)) {
+			t.Errorf("a server that ended with %q is reported so: %s", end, got)
+		}
+		if err := cmd.Wait(); err == nil {
+			t.Errorf("%q: the server's status is gone", end)
+		}
+	}
+}
 
 // stuckServer says what became of a server that did not listen on addr in
 // time: the child of this test process that has addr in its command line,
@@ -18,8 +47,9 @@ import (
 // from /proc) and is sent SIGQUIT, so that Go's runtime prints every
 // goroutine's stack on the server's own output (the goroutine inside a cgo
 // call names its C function). Where there is none, a child of the binary's
-// name that has ended and is not reaped yet is said to have ended. Linux
-// only, and bounded.
+// name that has ended and is not reaped yet is named with how it ended: one
+// that crashes before Go has its signal handlers writes nothing itself.
+// Linux only, and bounded.
 func stuckServer(addr string) string {
 	if runtime.GOOS != "linux" {
 		return ""
@@ -27,7 +57,7 @@ func stuckServer(addr string) string {
 	pid := childWith(addr)
 	if pid == 0 {
 		if ended := endedChild(); ended != 0 {
-			return fmt.Sprintf("\nno live child of the test has the address in its command line, its environment or its cairo.yml; a child named %s (pid %d) has ended and is not reaped yet", filepath.Base(cairoBin), ended)
+			return fmt.Sprintf("\nno live child of the test has the address in its command line, its environment or its cairo.yml; a child named %s (pid %d) has ended (%s) and is not reaped yet", filepath.Base(cairoBin), ended, howItEnded(ended))
 		}
 		return "\nno live child of the test has the address in its command line, its environment or its cairo.yml"
 	}
@@ -84,6 +114,29 @@ func endedChild() int {
 		}
 	}
 	return 0
+}
+
+// howItEnded is the exit status of an ended child that is not reaped yet, or
+// the signal that ended it, and the CPU time it had, which tells how far it
+// came. It is read from the child's stat (proc_pid_stat(5): utime, stime and
+// exit_code are the fields 14, 15 and 52, and afterName begins at the third),
+// so that whoever started the child can still wait for it.
+func howItEnded(pid int) string {
+	f := strings.Fields(afterName(field(fmt.Sprintf("/proc/%d/stat", pid))))
+	if len(f) < 50 {
+		return "its status is not known"
+	}
+	user, _ := strconv.Atoi(f[11])
+	system, _ := strconv.Atoi(f[12])
+	code, err := strconv.Atoi(f[49])
+	if err != nil {
+		return "its status is not known"
+	}
+	how := fmt.Sprintf("exit status %d", syscall.WaitStatus(code).ExitStatus())
+	if status := syscall.WaitStatus(code); status.Signaled() {
+		how = fmt.Sprintf("signal %d, %v", int(status.Signal()), status.Signal())
+	}
+	return fmt.Sprintf("%s, after %d ms of CPU time", how, (user+system)*10) // a tick is 10 ms
 }
 
 // children are the /proc directories of this process's children.

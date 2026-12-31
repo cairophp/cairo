@@ -1,0 +1,18 @@
+--- a/ext/opcache/jit/zend_jit_trace.c
++++ b/ext/opcache/jit/zend_jit_trace.c
+@@ -6178,7 +6178,14 @@
+ 								on_this = op_array->opcodes[op_array_ssa->vars[op_array_ssa->ops[opline-op_array->opcodes].op1_use].definition].opcode == ZEND_FETCH_THIS;
+ 							}
+ 						}
+-						frame_flags = TRACE_FRAME_MASK_NESTED;
++						/* The frame of a static method, or of a method that is not known,
++						 * may be on a new page of the VM stack: ZEND_CALL_ALLOCATED has
++						 * to be checked when it is freed. */
++						if ((p+1)->op == ZEND_JIT_TRACE_INIT_CALL
++						 && (p+1)->func
++						 && !((p+1)->func->common.fn_flags & ZEND_ACC_STATIC)) {
++							frame_flags = TRACE_FRAME_MASK_NESTED;
++						}
+ 						if (!zend_jit_init_method_call(&dasm_state, opline,
+ 								op_array_ssa->cfg.map ? op_array_ssa->cfg.map[opline - op_array->opcodes] : -1,
+ 								op_array, ssa, ssa_op, frame->call_level,

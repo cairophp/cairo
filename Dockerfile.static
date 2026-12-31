@@ -33,7 +33,7 @@ COPY scripts/build-static.sh scripts/
 # The C libraries first, in a layer of their own: nothing below changes
 # them, so a change of the extensions builds PHP again and no library.
 RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
-COPY scripts/php-sha256 scripts/pgo-check.sh scripts/
+COPY scripts/php-sha256 scripts/pgo-check.sh scripts/patch-php.sh scripts/
 COPY scripts/php-patches scripts/php-patches
 # More extensions built in (scripts/build-static.sh): PHP's own that are off
 # by default and PECL packages, with APK_PACKAGES for the static libraries

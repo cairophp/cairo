@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # What build-php.sh reads, laid out as in the repository: the check of the
 # copied layouts (scripts/check-layouts.sh) finds its files from the root.
-COPY scripts/build-php.sh scripts/check-layouts.sh scripts/php-sha256 /php-build/scripts/
+COPY scripts/build-php.sh scripts/patch-php.sh scripts/check-layouts.sh scripts/php-sha256 /php-build/scripts/
+COPY scripts/php-patches /php-build/scripts/php-patches
 COPY scripts/php-layouts /php-build/scripts/php-layouts
 COPY internal/sapi/copied_layouts.h /php-build/internal/sapi/
 RUN /php-build/scripts/build-php.sh 8.6.1 /opt/php-zts

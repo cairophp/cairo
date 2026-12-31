@@ -35,7 +35,7 @@ ARG PHP_VERSION=8.6.1
 ENV WORK=/work
 COPY scripts/build-static.sh scripts/
 RUN STAGE=libs scripts/build-static.sh "$PHP_VERSION"
-COPY scripts/php-sha256 scripts/pgo-check.sh scripts/
+COPY scripts/php-sha256 scripts/pgo-check.sh scripts/patch-php.sh scripts/
 COPY scripts/php-patches scripts/php-patches
 # PHP, compiled with the profile where the build names one. It is mounted
 # for this step alone and cannot be written, so no image keeps it.

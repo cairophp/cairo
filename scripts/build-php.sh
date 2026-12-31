@@ -16,6 +16,7 @@ curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
   "https://www.php.net/distributions/php-${VERSION}.tar.xz" -o "$WORK/php.tar.xz"
 echo "$SUM  $WORK/php.tar.xz" | sha256sum -c --quiet -
 tar -xJf "$WORK/php.tar.xz" -C "$WORK"
+"$SCRIPTS/patch-php.sh" "$WORK/php-${VERSION}"
 cd "$WORK/php-${VERSION}"
 ./buildconf --force
 

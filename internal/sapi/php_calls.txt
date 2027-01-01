@@ -59,6 +59,8 @@ cairo_go_file	Cairo\Grpc\Client, php/net.php
 cairo_grpc_client_send	Cairo\Grpc\ClientStream
 cairo_grpc_send	Cairo\Grpc\ServerStream
 cairo_guard	Cairo\Internal\GrpcAnswer, Cairo\Internal\HandlerAnswer, Cairo\Internal\HttpAnswer, Cairo\Internal\Session, Cairo\Internal\Spawned, Cairo\Task
+cairo_head	Cairo\Http\Request
+cairo_head_value	Cairo\Http\Request, Cairo\Internal\Form
 cairo_hold_calls	Cairo\Internal\PlainRequest, Cairo\Internal\Scheduler
 cairo_http_body	Cairo\Internal\Superglobals
 cairo_http_capture	Cairo\Internal\HttpOutput
@@ -98,7 +100,7 @@ cairo_race_handed_on	Cairo\Pool
 cairo_random_forget	php/request_state.php
 cairo_ready	Cairo\Internal\Scheduler
 cairo_registered	Cairo\Internal\MainSettings
-cairo_request_begin	Cairo\Internal\Superglobals
+cairo_request_begin	Cairo\Internal\HttpAnswer
 cairo_request_over	Cairo\Internal\Scheduler
 cairo_request_state_end	php/request_state.php
 cairo_request_stray	Cairo\Internal\HttpAnswer, Cairo\Internal\HttpOutput
@@ -115,10 +117,10 @@ cairo_sapi_name_of_program	php/request_state.php
 cairo_see_new_code	internal/core/php/runtime.php
 cairo_select	internal/core/php/channel.php
 cairo_server_vars	Cairo\Internal\Superglobals
-cairo_session_auto_start	Cairo\Internal\Session
+cairo_session_auto_start	Cairo\Internal\HttpAnswer
 cairo_session_begin	Cairo\Internal\HttpOutput
 cairo_session_handler	php/request_state.php
-cairo_session_open	Cairo\Internal\Session, php/request_state.php
+cairo_session_open	Cairo\Internal\HttpAnswer, Cairo\Internal\Session, php/request_state.php
 cairo_session_save	Cairo\Internal\Session
 cairo_session_share	Cairo\Internal\Session
 cairo_shared	Cairo\Sync\Map, Cairo\Sync\Once, internal/core/php/shared.php
@@ -235,7 +237,7 @@ sprintf	Cairo\Context, Cairo\Net\Conn, Cairo\Pool, php/blocking.php
 str_contains	Cairo\Internal\GrpcServices, Cairo\Internal\MainCode, Cairo\Internal\MainValues
 str_ends_with	Cairo\Internal\Declares, Cairo\Internal\MainCode
 str_starts_with	Cairo\Internal\Form, Cairo\Internal\MainState, Cairo\Internal\PlainRequest, Cairo\Internal\Superglobals
-strcasecmp	Cairo\Http\Request, Cairo\Http\Server, Cairo\Internal\Form
+strcasecmp	Cairo\Http\Server
 stream_context_get_default	Cairo\Internal\MainSettings
 stream_context_get_options	Cairo\Internal\MainSettings
 stream_context_set_default	Cairo\Internal\MainSettings

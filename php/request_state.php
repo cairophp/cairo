@@ -45,12 +45,9 @@ namespace Cairo\Internal {
             self::$starts = \cairo_session_share();
         }
 
-        /** A request of such a thread has its cookies. */
-        public static function begin(): void
+        public static function starts(): bool
         {
-            if (self::$starts) {
-                \cairo_session_auto_start();
-            }
+            return self::$starts;
         }
 
         /**

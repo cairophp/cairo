@@ -10,6 +10,9 @@ enum {
 	TAG_RECORD
 };
 
+// Once, as PHP starts: the strings of the keys that events have.
+void cairo_wire_startup(void);
+
 // Decodes one internal/wire value filling all of buf into out. Returns
 // SUCCESS, or FAILURE (out is then null) for a malformed buffer.
 int cairo_wire_decode(const char *buf, size_t len, zval *out);
@@ -31,6 +34,20 @@ int cairo_wire_decode_held(const char *buf, size_t len, zval *out);
 // (tail is NULL).
 #define CAIRO_WIRE_NO_ROOM (-2)
 int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_t tn, zval *out);
+
+// A request's headers as Go packs them in its event ("head"): a map of lists
+// of strings, read from its bytes with no array in between. The names and the
+// values are the bytes' own, not NUL-terminated.
+typedef struct {
+	const char *p, *end;
+	uint32_t names, values;   // that are left, and those of the name that was read last
+} cairo_wire_head;
+cairo_wire_head cairo_wire_head_of(const char *buf, size_t len);
+// The next name, past the values that were not read. False at the end, and
+// for bytes that are no such map.
+bool cairo_wire_head_name(cairo_wire_head *h, const char **name, uint32_t *len);
+// The next value of that name; false, and an empty one, when there is none.
+bool cairo_wire_head_value(cairo_wire_head *h, const char **value, uint32_t *len);
 
 // Finds the integer under key in an encoded map without decoding it, among
 // the entries before the map's first list or map. FAILURE when it is not

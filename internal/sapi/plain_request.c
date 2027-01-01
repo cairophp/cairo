@@ -27,6 +27,7 @@
 REQUEST_FLAG(serving);           // a request of this server runs on the thread
 static __thread int64_t call;
 REQUEST_VALS(ev, 1);             // the call's event (internal/wire, decoded)
+REQUEST_VALS(headers, 1);        // its headers, for what PHP reads as the request starts
 REQUEST_PTR(HashTable *, script);
 REQUEST_PTR(const char *, cookie);
 static __thread size_t posted;   // what read_post gave of the body
@@ -34,8 +35,7 @@ static __thread size_t posted;   // what read_post gave of the body
 // The first value of request header name (Go has it canonical), or NULL.
 static const char *header(const char *name)
 {
-	zval *hs = cairo_event_field(Z_ARRVAL_P(ev), "headers");
-	zval *list = hs != NULL && Z_TYPE_P(hs) == IS_ARRAY ? cairo_event_field(Z_ARRVAL_P(hs), name) : NULL;
+	zval *list = Z_TYPE_P(headers) == IS_ARRAY ? cairo_event_field(Z_ARRVAL_P(headers), name) : NULL;
 	zval *first = list != NULL && Z_TYPE_P(list) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(list), 0) : NULL;
 	return first != NULL && Z_TYPE_P(first) == IS_STRING ? Z_STRVAL_P(first) : NULL;
 }
@@ -92,7 +92,10 @@ static void begin(int64_t id, const char *event, size_t len)
 	}
 	zval *sc = cairo_event_field(Z_ARRVAL_P(ev), "script");
 	script = sc != NULL && Z_TYPE_P(sc) == IS_ARRAY ? Z_ARRVAL_P(sc) : NULL;
-	if (script == NULL) {
+	size_t n;
+	const char *head = cairo_event_str(Z_ARRVAL_P(ev), "head", &n);
+	if (script == NULL || cairo_wire_decode_event(head, n, NULL, 0, headers) != SUCCESS) {
+		script = NULL;
 		val_drop(ev);
 		return;
 	}
@@ -239,6 +242,7 @@ static void closed(void)
 {
 	cairo_plain_answer_closed();
 	val_drop(ev);
+	val_drop(headers);
 	script = NULL;
 	cookie = NULL;
 }
@@ -252,6 +256,7 @@ static void end(void)
 	cookie = NULL;
 	posted = 0;
 	ZVAL_UNDEF(ev);
+	ZVAL_UNDEF(headers);
 	cairo_plain_answer_end();
 	SG(request_info).request_method = NULL;
 	SG(request_info).query_string = NULL;

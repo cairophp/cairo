@@ -43,7 +43,45 @@ typedef struct {
 	size_t tn;
 } wire_reader;
 
-static int read_u32(wire_reader *r, uint32_t *out)
+// The keys of the events that Go sends (wire.AppendKey in Go), as strings
+// that PHP keeps for the life of the process: a request has a dozen of them,
+// and each was a string to make, to hash and to free. A key that is not here,
+// or that another one's place hides, is made as any other. Written once, at
+// startup, and read by every thread.
+static const char *const event_keys[] = {
+	"type", "id", "error", "deadline", "values", "tls", "result", "port", "name", "method", "message",
+	"tmp_name", "stream", "size", "service", "server_streaming", "script", "route", "root", "remote",
+	"raw_path", "query", "proto", "path_info", "path", "params", "io", "host", "head", "handler",
+	"full_path", "form", "files", "file", "field", "client_streaming", "body", "args",
+};
+#define KEY_PLACES 128
+static zend_string *known_keys[KEY_PLACES];
+
+static zend_always_inline uint32_t key_place(const char *key, uint32_t len)
+{
+	return (len + (unsigned char)key[0] * 36 + (unsigned char)key[len - 1] * 3) & (KEY_PLACES - 1);
+}
+
+void cairo_wire_startup(void)
+{
+	for (size_t i = 0; i < sizeof(event_keys) / sizeof(event_keys[0]); i++) {
+		uint32_t len = (uint32_t)strlen(event_keys[i]), at = key_place(event_keys[i], len);
+		if (known_keys[at] == NULL) {
+			known_keys[at] = zend_string_init_interned(event_keys[i], len, true);
+		}
+	}
+}
+
+static zend_always_inline zend_string *known_key(const char *key, uint32_t len)
+{
+	if (len == 0) {
+		return NULL;
+	}
+	zend_string *known = known_keys[key_place(key, len)];
+	return known != NULL && ZSTR_LEN(known) == len && memcmp(ZSTR_VAL(known), key, len) == 0 ? known : NULL;
+}
+
+static zend_always_inline int read_u32(wire_reader *r, uint32_t *out)
 {
 	if (r->end - r->p < 4) {
 		return FAILURE;
@@ -68,7 +106,7 @@ static int read_u64(wire_reader *r, uint64_t *out)
 }
 
 // A length-prefixed run of bytes, checked to fit in the buffer.
-static int read_bytes(wire_reader *r, const char **s, uint32_t *len)
+static zend_always_inline int read_bytes(wire_reader *r, const char **s, uint32_t *len)
 {
 	if (read_u32(r, len) == FAILURE) {
 		return FAILURE;
@@ -199,6 +237,11 @@ static int decode_value(wire_reader *r, zval *out, int depth)
 			if (read_bytes(r, &key, &klen) == FAILURE || decode_value(r, &v, depth + 1) == FAILURE) {
 				return drop(out);
 			}
+			zend_string *known = known_key(key, klen);
+			if (known != NULL) {
+				zend_hash_update(Z_ARRVAL_P(out), known, &v);
+				continue;
+			}
 			// symtable: numeric keys become integer keys, as json_decode does.
 			zend_symtable_str_update(Z_ARRVAL_P(out), key, klen, &v);
 		}
@@ -259,6 +302,56 @@ int cairo_wire_decode_event(const char *buf, size_t len, const char *tail, size_
 	drop(out);
 	within_limit(zend_memory_usage(false));
 	return CAIRO_WIRE_NO_ROOM;
+}
+
+static wire_reader head_reader(const cairo_wire_head *h)
+{
+	return (wire_reader){(const unsigned char *)h->p, (const unsigned char *)h->end, NULL, 0};
+}
+
+// Reads the tag of a list or a map and its count, 0 for anything else.
+static uint32_t read_count(wire_reader *r, unsigned char tag)
+{
+	uint32_t n;
+	return r->p < r->end && *r->p++ == tag && read_u32(r, &n) == SUCCESS ? n : 0;
+}
+
+cairo_wire_head cairo_wire_head_of(const char *buf, size_t len)
+{
+	wire_reader r = {(const unsigned char *)buf, (const unsigned char *)buf + len, NULL, 0};
+	uint32_t names = read_count(&r, TAG_MAP);
+	return (cairo_wire_head){(const char *)r.p, (const char *)r.end, names, 0};
+}
+
+bool cairo_wire_head_value(cairo_wire_head *h, const char **value, uint32_t *len)
+{
+	wire_reader r = head_reader(h);
+	if (h->values == 0 || r.p >= r.end || *r.p++ != TAG_STRING || read_bytes(&r, value, len) == FAILURE) {
+		h->values = 0;
+		*value = "";
+		*len = 0;
+		return false;
+	}
+	h->values--;
+	h->p = (const char *)r.p;
+	return true;
+}
+
+bool cairo_wire_head_name(cairo_wire_head *h, const char **name, uint32_t *len)
+{
+	const char *value;
+	uint32_t n;
+	while (cairo_wire_head_value(h, &value, &n)) {
+	}
+	wire_reader r = head_reader(h);
+	if (h->names == 0 || read_bytes(&r, name, len) == FAILURE) {
+		h->names = 0;
+		return false;
+	}
+	h->names--;
+	h->values = read_count(&r, TAG_LIST);
+	h->p = (const char *)r.p;
+	return true;
 }
 
 int cairo_wire_find_int(const char *buf, size_t len, const char *key, int64_t *out)

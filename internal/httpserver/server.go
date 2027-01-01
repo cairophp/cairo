@@ -273,7 +273,8 @@ func (ev *event) AppendWire(b []byte, id int64, deadline int64) []byte {
 		b = wire.AppendString(wire.AppendKey(b, "raw_path"), ev.rawPath)
 	}
 	b = wire.AppendString(wire.AppendKey(b, "query"), ev.query)
-	b = appendHeaders(wire.AppendKey(b, "headers"), ev.headers)
+	b = wire.BeginPacked(wire.AppendKey(b, "head"))
+	b = wire.EndPacked(appendHeaders(b, ev.headers), len(b))
 	b = wire.AppendValue(wire.AppendKey(b, "params"), ev.params)
 	b = wire.AppendString(wire.AppendKey(b, "remote"), ev.remote)
 	b = wire.AppendString(wire.AppendKey(b, "host"), ev.host)

@@ -12,6 +12,7 @@
 
 #include "extension.h"
 #include "server_vars.h"
+#include "wire.h"
 #include "own.h"
 
 zval *cairo_event_field(HashTable *ht, const char *key)
@@ -106,74 +107,61 @@ static size_t host_name(const char *host, size_t n)
 	return colon != NULL ? (size_t)(colon - host) : n;
 }
 
-// The values of a header in one, as a client that sends one field for each
-// means them: joined by ", ", a cookie's by "; ". One value, which is what
-// nearly every header has, is the event's own string.
-static void put_values(zval *arr, const char *key, size_t key_len, HashTable *values, const char *sep)
+// Joins the values of one header: the client sent it more than once, and it
+// means them: joined by ", ", a cookie's by "; ".
+static void put_joined(zval *arr, const char *key, size_t key_len, cairo_wire_head *head, const char *first, uint32_t n, const char *sep)
 {
-	zval *only = zend_hash_num_elements(values) == 1 ? zend_hash_index_find(values, 0) : NULL;
-	if (only != NULL && Z_TYPE_P(only) == IS_STRING) {
-		arr_put_shared_key(arr, key, key_len, only);
-		return;
-	}
 	OWN_TEXT(joined);
-	bool more = false;
-	zval *item;
-	EACH_VAL(values, item) {
-		if (Z_TYPE_P(item) == IS_STRING) {
-			if (more) {
-				smart_str_appendl(text_of(&joined), sep, 2);
-			}
-			smart_str_appendl(text_of(&joined), Z_STRVAL_P(item), Z_STRLEN_P(item));
-			more = true;
-		}
+	smart_str_appendl(text_of(&joined), first, n);
+	const char *value;
+	while (cairo_wire_head_value(head, &value, &n)) {
+		smart_str_appendl(text_of(&joined), sep, 2);
+		smart_str_appendl(text_of(&joined), value, n);
 	}
-	OWN_STR(value);
-	str_new(&value, smart_str_extract, text_of(&joined));
-	arr_put_str_key(arr, key, key_len, &value);
+	OWN_STR(all);
+	str_new(&all, smart_str_extract, text_of(&joined));
+	arr_put_str_key(arr, key, key_len, &all);
+}
+
+static bool named(const char *name, size_t len, const char *is)
+{
+	return len == strlen(is) && strncasecmp(name, is, len) == 0;
 }
 
 // One request header as CGI names it: HTTP_X_Y, or CONTENT_TYPE and
-// CONTENT_LENGTH as they are.
-static void put_header(zval *arr, zend_string *name, HashTable *values)
+// CONTENT_LENGTH as they are. Nearly every header has one value.
+static void put_header(zval *arr, const char *name, size_t len, cairo_wire_head *head)
 {
 	char key[256];
-	bool plain = zend_string_equals_literal_ci(name, "Content-Type") || zend_string_equals_literal_ci(name, "Content-Length");
-	size_t off = plain ? 0 : 5;
-	if (ZSTR_LEN(name) + off >= sizeof(key)) {
+	size_t off = named(name, len, "Content-Type") || named(name, len, "Content-Length") ? 0 : 5;
+	if (len + off >= sizeof(key)) {
 		return;   // Go's header limit lets no such name through
 	}
 	memcpy(key, "HTTP_", off);
-	for (size_t i = 0; i < ZSTR_LEN(name); i++) {
-		char c = ZSTR_VAL(name)[i];
-		key[off + i] = c == '-' ? '_' : (char)toupper((unsigned char)c);
+	for (size_t i = 0; i < len; i++) {
+		key[off + i] = name[i] == '-' ? '_' : (char)toupper((unsigned char)name[i]);
 	}
-	key[off + ZSTR_LEN(name)] = '\0';
-	put_values(arr, key, off + ZSTR_LEN(name), values, zend_string_equals_literal_ci(name, "Cookie") ? "; " : ", ");
+	key[off + len] = '\0';
+	const char *value = "";
+	uint32_t n = 0;
+	cairo_wire_head_value(head, &value, &n);
+	if (head->values > 0) {
+		put_joined(arr, key, off + len, head, value, n, named(name, len, "Cookie") ? "; " : ", ");
+		return;
+	}
+	OWN_STR(only);
+	str_new(&only, zend_string_init_fast, value, n);
+	arr_put_str_key(arr, key, off + len, &only);
 }
 
 static void put_headers(zval *arr, HashTable *event)
 {
-	zval *headers = cairo_event_field(event, "headers");
-	if (headers == NULL || Z_TYPE_P(headers) != IS_ARRAY) {
-		return;
-	}
-	zend_ulong idx;
-	zend_string *name;
-	zval *values;
-	EACH_KEY_VAL(Z_ARRVAL_P(headers), idx, name, values) {
-		if (Z_TYPE_P(values) != IS_ARRAY) {
-			continue;
-		}
-		if (name != NULL) {
-			put_header(arr, name, Z_ARRVAL_P(values));
-			continue;
-		}
-		// PHP keeps a name that is a whole number as an integer key: the
-		// header is named by the number, with its sign.
-		OWN_STR(number);
-		str_new(&number, zend_long_to_str, (zend_long)idx);
-		put_header(arr, str_of(&number), Z_ARRVAL_P(values));
+	size_t len;
+	const char *bytes = cairo_event_str(event, "head", &len), *name;
+	cairo_wire_head head = cairo_wire_head_of(bytes, len);
+	uint32_t n;
+	while (cairo_wire_head_name(&head, &name, &n)) {
+		put_header(arr, name, n, &head);
 	}
 }
 
@@ -237,7 +225,54 @@ static PHP_FUNCTION(cairo_server_vars)
 	cairo_server_vars_peer(return_value, event);
 }
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_head, 0, 0, 1)
+	ZEND_ARG_TYPE_INFO(0, head, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+// cairo_head(string $head): array<int|string, list<string>> unpacks the
+// headers of an event.
+static PHP_FUNCTION(cairo_head)
+{
+	zend_string *head;
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_STR(head)
+	ZEND_PARSE_PARAMETERS_END();
+	if (cairo_wire_decode(ZSTR_VAL(head), ZSTR_LEN(head), return_value) != SUCCESS || Z_TYPE_P(return_value) != IS_ARRAY) {
+		val_drop(return_value);
+		RETURN_EMPTY_ARRAY();
+	}
+}
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_head_value, 0, 0, 2)
+	ZEND_ARG_TYPE_INFO(0, head, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, name, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+// cairo_head_value(string $head, string $name): ?string is the first value
+// of one header, by its name in any case.
+static PHP_FUNCTION(cairo_head_value)
+{
+	zend_string *bytes, *want;
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+		Z_PARAM_STR(bytes)
+		Z_PARAM_STR(want)
+	ZEND_PARSE_PARAMETERS_END();
+	cairo_wire_head head = cairo_wire_head_of(ZSTR_VAL(bytes), ZSTR_LEN(bytes));
+	const char *name, *value;
+	uint32_t n;
+	while (cairo_wire_head_name(&head, &name, &n)) {
+		if (n == ZSTR_LEN(want) && strncasecmp(name, ZSTR_VAL(want), n) == 0) {
+			if (cairo_wire_head_value(&head, &value, &n)) {
+				RETVAL_STRINGL(value, n);
+			}
+			return;
+		}
+	}
+}
+
 static const zend_function_entry cairo_server_vars_functions[] = {
+	PHP_FE(cairo_head, arginfo_cairo_head)
+	PHP_FE(cairo_head_value, arginfo_cairo_head_value)
 	PHP_FE(cairo_server_vars, arginfo_cairo_server_vars)
 	PHP_FE_END
 };

@@ -21,7 +21,7 @@ namespace Cairo\Internal {
          */
         public static function run(Request $req): void
         {
-            self::runScript($req->event()['script'], $req->body());
+            self::runScript($req->sent()['script'], $req->body());
         }
 
         /**

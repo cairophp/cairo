@@ -8,8 +8,8 @@ package sapi
 import "C"
 
 // Each request's own superglobals, headers and page in fiber mode
-// (fiber_request.c): cairo_request_begin(), called by Superglobals::begin(),
-// and cairo_request_used(), called by HttpAnswer. With them what
+// (fiber_request.c): cairo_request_begin(), called by HttpAnswer,
+// and cairo_request_used(). With them what
 // header_register_callback() set, which HttpOutput calls.
 func init() {
 	registerC(&C.cairo_fiber_request)

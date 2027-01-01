@@ -101,6 +101,7 @@ struct cairo_request_entry {
 	cairo_entry_slot next;
 };
 static __thread cairo_entry_slot cairo_entries[CAIRO_REQUEST_BUCKETS];
+static __thread cairo_entry_slot cairo_spare_entry;   // of the request that ended last, all zero: for the next one
 static __thread uint32_t cairo_entry_count;
 static __thread uint32_t cairo_held_count;      // entries whose states wait
 static __thread zend_long cairo_state_request;   // whose is in PHP's globals; 0: nobody's
@@ -127,7 +128,9 @@ static cairo_request_entry *cairo_entry(zend_long request)
 static zend_never_inline cairo_request_entry *cairo_entry_new(zend_long request)
 {
 	OWN_LIBC_ONE(cairo_request_entry, made);
-	if (!libc_one(made)) {
+	if (libc_in(cairo_spare_entry) != NULL) {
+		libc_take(made, cairo_spare_entry);
+	} else if (!libc_one(made)) {
 		return NULL;
 	}
 	cairo_entry_slot *first = cairo_bucket(request);
@@ -190,6 +193,11 @@ static zend_never_inline void cairo_entry_remove(cairo_request_entry *e)
 	libc_take(out, *at);
 	libc_move(*at, libc_at(out).next);
 	cairo_entry_count--;
+	// Its states and its account are gone.
+	libc_at(out).request = 0;
+	libc_at(out).fibers = 0;
+	libc_at(out).ended = false;
+	libc_keep(cairo_spare_entry, out);
 }
 
 // A fiber is bound to request (0: to none) instead of old.
@@ -932,6 +940,7 @@ void cairo_local_states_freed(void)
 			libc_move(cairo_entries[b], libc_at(out).next);
 		}
 	}
+	libc_drop(cairo_spare_entry);
 	cairo_entry_count = cairo_held_count = 0;
 	cairo_request_memory_forget();
 }

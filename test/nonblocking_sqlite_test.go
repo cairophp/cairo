@@ -1,6 +1,7 @@
 package test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -41,6 +42,26 @@ func TestSQLiteWaitsForALockOnTheFiber(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// PDO's methods are every driver's: a thread that runs statements of MySQL
+// and of SQLite in turn still suspends the fiber where SQLite waits.
+func TestSQLiteWaitsBesideAnotherDriver(t *testing.T) {
+	if os.Getenv("CAIRO_TEST_MYSQL") == "" {
+		t.Skip("CAIRO_TEST_MYSQL is not set")
+	}
+	s := startSQLite(t)
+	held := s.hold(t, "pdo", "1000")
+	took, err := s.together(20, "/write?with=pdo&beside=mysql", "written")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took > 3*time.Second {
+		t.Errorf("took %s: the lock was not given back while they waited", took)
+	}
+	if err := <-held; err != nil {
+		t.Error(err)
 	}
 }
 

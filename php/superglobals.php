@@ -42,26 +42,26 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Fiber mode: the running request has superglobals, headers and a
-         * page of its own from here on, which change places with those of
-         * the thread's other requests (fiber_request.c). Before requests had
-         * one, $_SERVER was the thread's here, with the process's
-         * environment in it, and apps read their settings there: it stays,
-         * under the request's own keys. No HTTP_ name does: in a request
-         * that is a header of its client.
+         * Fiber mode, before the thread's first request: from
+         * cairo_request_begin() on a request has superglobals, headers and a
+         * page of its own, which change places with those of the thread's
+         * other requests (fiber_request.c). Before requests had one,
+         * $_SERVER was the thread's there, with the process's environment in
+         * it, and apps read their settings there: it stays, under the
+         * request's own keys. No HTTP_ name does: in a request that is a
+         * header of its client.
          *
          * The superglobals are built by of(), which C calls where the
          * request's code first uses one (superglobals.h): most handlers use
          * none.
          */
-        public static function begin(array $event): void
+        public static function keepThreads(): void
         {
-            self::$before ??= array_filter(
+            self::$before = array_filter(
                 $_SERVER,
                 self::ofTheApp(...),
                 ARRAY_FILTER_USE_KEY,
             );
-            \cairo_request_begin($event);
         }
 
         /** @return array{array, array, array, array, array, array} $_GET, $_POST, $_COOKIE, $_SERVER (in isolated and classic mode the request's own keys), $_FILES and $_REQUEST */

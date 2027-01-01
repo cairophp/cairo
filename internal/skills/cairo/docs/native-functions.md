@@ -512,7 +512,7 @@ the binary that [loads extensions](extensions.md)), for amd64 and arm64.
 
   ```console
   $ cairo version
-  cairo v0.21.1
+  cairo v0.21.2
     github.com/acme/geo v1.4.0 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=
     example.com/billing => /app/go/billing
   ```

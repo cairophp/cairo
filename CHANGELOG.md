@@ -7,6 +7,13 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+## [0.21.2] - 2027-01-01
+
+A server on PHP 8.5 or 8.6, or on a `-trixie` image, could crash because of a
+fault in PHP's JIT. It is repaired: upgrade soon. And a request in fiber mode
+costs again what it cost in 0.20.0, or less. No change to the PHP API: an app
+on the image tag `0.21` and the stubs `^0.21` has nothing to change.
+
 ### Fixed
 
 - A server could crash, or change memory that belongs to other code, where
@@ -29,7 +36,7 @@ change the PHP API; patch versions do not.
   only the `Request`. Nothing changes in what they hold. A warning about the
   request's input (more than `max_input_vars` variables) goes to the log, as
   under PHP-FPM, and only for a request that uses them.
-- A request in fiber mode costs less again what it cost in 0.20.0, or less: its
+- A request in fiber mode costs again what it cost in 0.20.0, or less: its
   headers are unpacked where its code asks for one, its memory limit and the
   page it may write with `echo` are set up in fewer steps, and a PDO call on
   MySQL or PostgreSQL no longer looks for SQLite's settings each time.
@@ -4671,7 +4678,8 @@ PHP, with many requests per PHP thread as fibers.
 - `Cairo\Sql` returns timestamps in UTC instead of the server's time zone
   (#40).
 
-[Unreleased]: https://github.com/cairophp/cairo/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/cairophp/cairo/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/cairophp/cairo/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/cairophp/cairo/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/cairophp/cairo/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/cairophp/cairo/compare/v0.19.0...v0.20.0

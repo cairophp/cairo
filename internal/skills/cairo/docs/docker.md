@@ -9,10 +9,10 @@ newest of them.
 
 | Tag | What it follows |
 |---|---|
-| `0.21.1` | That release with the newest PHP, never moved |
+| `0.21.2` | That release with the newest PHP, never moved |
 | `0.21` | The newest `0.21.x` with the newest PHP |
 | `latest` | The newest release with the newest PHP |
-| `0.21.1-php8.4` | That release with PHP 8.4, never moved |
+| `0.21.2-php8.4` | That release with PHP 8.4, never moved |
 | `0.21-php8.4` | The newest `0.21.x` with PHP 8.4 |
 | `php8.4` | The newest release with PHP 8.4 |
 
@@ -26,10 +26,10 @@ Cairo adds one: to keep your PHP too, build on `0.21-php8.6`.
 ## Checking an image
 
 A tag such as `latest`, `0.21` or `php8.4` moves to each new release, and even
-`0.21.1` names whatever was pushed under it last. The digest is the image's
+`0.21.2` names whatever was pushed under it last. The digest is the image's
 fixed name:
-`docker buildx imagetools inspect ghcr.io/cairophp/cairo:0.21.1-php8.4` shows
-it, and `FROM ghcr.io/cairophp/cairo:0.21.1-php8.4@sha256:…` builds on that
+`docker buildx imagetools inspect ghcr.io/cairophp/cairo:0.21.2-php8.4` shows
+it, and `FROM ghcr.io/cairophp/cairo:0.21.2-php8.4@sha256:…` builds on that
 image and no other. A lock of the [cairo CLI](cairo-cli.md) names the images
 by their digests.
 
@@ -38,9 +38,9 @@ beside it in the registry: the image workflow made it at the commit of the
 release's tag. Check it with GitHub's CLI, `gh`, as the cairo CLI does:
 
 ```sh
-gh attestation verify oci://ghcr.io/cairophp/cairo:0.21.1-php8.4 --repo cairophp/cairo \
+gh attestation verify oci://ghcr.io/cairophp/cairo:0.21.2-php8.4 --repo cairophp/cairo \
     --signer-workflow cairophp/cairo/.github/workflows/image.yml \
-    --source-ref refs/tags/v0.21.1
+    --source-ref refs/tags/v0.21.2
 ```
 
 The images of 0.18.0 and before have no attestation (the command answers

@@ -23,6 +23,16 @@ binary again. `cairo run` in the cairo CLI needs its newest release
 (`cairo upgrade --cli`), and a Symfony app served with `cairo run` the newest
 `cairophp/symfony-runtime`.
 
+## 0.21.2
+
+Nothing to change: the image tag `0.21` and the stubs `^0.21` bring it.
+Upgrade soon if you run PHP 8.5 or 8.6, or a `-trixie` image of any PHP: a
+fault in PHP's own JIT could crash a server where often-run code calls a
+static method on an object (`$this->method()`). Cairo's builds of PHP now
+repair it. If you turned the JIT off for it (`opcache.jit=off`), you can turn
+it on again. A PHP that you built yourself needs `scripts/patch-php.sh` on
+its source.
+
 ## 0.21.1
 
 Nothing to change: the image tag `0.21` and the stubs `^0.21` bring it. In

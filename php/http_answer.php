@@ -18,6 +18,8 @@ namespace Cairo\Internal {
         private readonly App $app;
         /** @var array<int, mixed> route id => its handler, a framework object already wrapped */
         private array $handlers = [];
+        /** Whether a request in fiber mode starts its session as it begins (session.auto_start); null until the first one. */
+        private ?bool $startsSession = null;
 
         public function __construct(private readonly Scheduler $scheduler)
         {
@@ -36,6 +38,12 @@ namespace Cairo\Internal {
             return $this->handlers[$id] = $handler;
         }
 
+        private function beforeTheFirst(): bool
+        {
+            Superglobals::keepThreads();
+            return Session::starts();
+        }
+
         /** @param array<string, mixed> $event */
         public function answer(array $event): void
         {
@@ -47,14 +55,25 @@ namespace Cairo\Internal {
                 if ($isolated) {
                     Superglobals::fill($event);
                 } else {
-                    Superglobals::begin($event);
-                    Session::begin();
+                    $this->startsSession ??= $this->beforeTheFirst();
+                    \cairo_request_begin($event);
+                    if ($this->startsSession) {
+                        \cairo_session_auto_start();   // it has its cookies
+                    }
                 }
                 if (isset($event['files'])) {
                     Form::track($event['files'], $id);
                 }
                 $handler = $this->handler((int) $event['route']);
-                $response = self::run(static fn () => $handler(new Http\Request($event), Context::current()), $isolated);
+                if ($isolated) {
+                    $response = self::run($handler, new Http\Request($event));
+                } else {
+                    $returned = \cairo_guard($handler, false, new Http\Request($event), Context::current());
+                    $used = \cairo_request_used();
+                    $response = $used === 0 && $returned instanceof Http\Response
+                        ? $returned
+                        : self::ended($returned, $used);
+                }
                 if (($writer = $response->writer()) !== null) {
                     \cairo_guard(static fn () => $writer($response->headers));
                 }
@@ -72,7 +91,9 @@ namespace Cairo\Internal {
                 }
                 $response = Http\Response::text("Internal Server Error\n", 500);
             }
-            Session::save();   // before the answer: the visitor's next request can follow it at once
+            if (\cairo_session_open()) {
+                Session::save();   // before the answer: the visitor's next request can follow it at once
+            }
             if (isset($event['files'])) {
                 Form::untrack($event['files']);   // Go removes what is left once we respond
             }
@@ -92,33 +113,42 @@ namespace Cairo\Internal {
         }
 
         /**
-         * Runs the handler. Its answer is what it returns, or, when that is
-         * nothing, what it wrote with echo, under the status and the headers
-         * that it set (header(), http_response_code(), setcookie()): PHP's
-         * own way, which exit() ends too. flush() sends what is written so
-         * far, and the answer is a stream from then on. In isolated and
-         * classic mode every handler is asked for its page; in fiber mode
-         * one that used nothing of the kind is through at once.
+         * Runs the handler in isolated mode, where each one is asked for
+         * its page.
          */
-        private static function run(\Closure $handler, bool $isolated): Http\Response
+        private static function run(mixed $handler, Http\Request $request): Http\Response
         {
-            $out = $isolated ? HttpOutput::classic() : null;
+            $out = HttpOutput::classic();
             try {
-                $returned = \cairo_guard($handler);
+                $returned = \cairo_guard($handler, false, $request, Context::current());
             } finally {
                 $page = $out?->end();
             }
-            $used = \cairo_request_used();
-            if ($out === null) {
-                if ($used === 0) {
-                    return self::response($returned);
-                }
-                if ($returned !== null && !isset(HttpOutput::$began[Context::current()->requestId])) {
-                    \cairo_request_stray();   // what it wrote beside its answer goes where the server's output goes
-                }
-                $out = HttpOutput::page();
-                $page = $out?->end();
+            return self::answered($returned, \cairo_request_used(), $out, $page);
+        }
+
+        /** The answer of a handler in fiber mode that returned no Response, or used some of PHP's own ways to answer ($used). */
+        private static function ended(mixed $returned, int $used): Http\Response
+        {
+            if ($used === 0) {
+                return self::response($returned);
             }
+            if ($returned !== null && !isset(HttpOutput::$began[Context::current()->requestId])) {
+                \cairo_request_stray();   // what it wrote beside its answer goes where the server's output goes
+            }
+            $out = HttpOutput::page();
+            return self::answered($returned, $used, $out, $out?->end());
+        }
+
+        /**
+         * A handler's answer is what it returned, or, when that is nothing,
+         * what it wrote with echo, under the status and the headers that it
+         * set (header(), http_response_code(), setcookie()): PHP's own way,
+         * which exit() ends too. flush() sends what is written so far, and
+         * the answer is a stream from then on.
+         */
+        private static function answered(mixed $returned, int $used, ?HttpOutput $out, ?string $page): Http\Response
+        {
             if ($out?->stream !== null) {
                 $out->stream->write($page);
                 // One without a body can stand for the stream (Adapter::fromSymfony()).

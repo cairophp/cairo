@@ -15,7 +15,7 @@
 // They are where PHP has them (the globals' table, SG(sapi_headers)), so PHP
 // code and extensions find them with nothing in between. A request's are
 // exchanged with the thread's own when it begins (cairo_request_begin(),
-// from Superglobals::begin()), and at a switch between fibers of two
+// from HttpAnswer), and at a switch between fibers of two
 // requests the core moves them as it moves a call's last error
 // (cairo_request_keeps): values and a struct change places, nothing is
 // copied, and no step of it can fail but the one that puts a superglobal

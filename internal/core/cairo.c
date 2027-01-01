@@ -619,6 +619,7 @@ static PHP_MINIT_FUNCTION(cairo)
 	cairo_channel_startup();
 	cairo_semaphore_startup();
 	cairo_defer_startup();
+	cairo_wire_startup();
 	cairo_records_startup();
 	cairo_runtime_files_startup();
 	cairo_autoload_startup();

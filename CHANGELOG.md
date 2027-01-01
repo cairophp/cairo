@@ -29,6 +29,10 @@ change the PHP API; patch versions do not.
   only the `Request`. Nothing changes in what they hold. A warning about the
   request's input (more than `max_input_vars` variables) goes to the log, as
   under PHP-FPM, and only for a request that uses them.
+- A request in fiber mode costs less again what it cost in 0.20.0, or less: its
+  headers are unpacked where its code asks for one, its memory limit and the
+  page it may write with `echo` are set up in fewer steps, and a PDO call on
+  MySQL or PostgreSQL no longer looks for SQLite's settings each time.
 
 ## [0.21.1] - 2026-12-31
 

@@ -12,6 +12,7 @@
 ZEND_BEGIN_ARG_INFO_EX(arginfo_cairo_guard, 0, 0, 1)
 	ZEND_ARG_INFO(0, fn)
 	ZEND_ARG_INFO(0, must_return)
+	ZEND_ARG_VARIADIC_INFO(0, args)
 ZEND_END_ARG_INFO()
 
 // exit() in code that is not the program's own: the program goes on. A fatal
@@ -36,7 +37,8 @@ static void throw_past_memory(cairo_fiber_state *st, zval *return_value)
 	zend_throw_exception_object(&thrown);
 }
 
-// cairo_guard(callable $fn, bool $must_return = false): mixed calls $fn. An
+// cairo_guard(callable $fn, bool $must_return = false, mixed ...$args): mixed
+// calls $fn with $args. An
 // unwind that was started at the deadline ends here and becomes
 // Context\DeadlineExceeded, and one of exit() ends the code that called it
 // and nothing else: $fn has returned null. One of a request that passed
@@ -48,10 +50,11 @@ PHP_FUNCTION(cairo_guard)
 	zend_fcall_info fci;
 	zend_fcall_info_cache fcc;
 	bool must_return = false;
-	ZEND_PARSE_PARAMETERS_START(1, 2)
+	ZEND_PARSE_PARAMETERS_START(1, -1)
 		Z_PARAM_FUNC(fci, fcc)
 		Z_PARAM_OPTIONAL
 		Z_PARAM_BOOL(must_return)
+		Z_PARAM_VARIADIC('*', fci.params, fci.param_count)
 	ZEND_PARSE_PARAMETERS_END();
 	cairo_fiber_data *d = EG(current_fiber_context) != NULL ? cairo_fiber_data_for(EG(current_fiber_context)) : NULL;
 	cairo_fiber_state *st = d != NULL ? &d->state : NULL;

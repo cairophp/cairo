@@ -108,6 +108,11 @@ static __thread bool nb_any;
 static __thread bool nb_settled;         // this PHP request has its list
 static __thread uint8_t nb_pdo[16];      // its PDO entries
 static __thread int nb_pdo_count;
+// The driver that was asked for last and its entry here (-1: not listed).
+// PDO's functions are every driver's, so where one driver is listed the calls
+// on a connection of another one are asked about too.
+static __thread const pdo_driver_t *nb_driver;
+static __thread int nb_driver_entry;
 REQUEST_STRUCTS(nb_gate, nb_gates, NB_MAX);
 static __thread int64_t nb_watch_ns;     // App::detectBlocking()'s threshold; 0: off
 REQUEST_PTR(zend_function *, turn_wait_fn);   // Turns::wait and next of this PHP request
@@ -164,6 +169,23 @@ static int connects_with(const zend_execute_data *ex, const char *driver)
 	return ZSTR_LEN(dsn) > n && ZSTR_VAL(dsn)[n] == ':' && memcmp(ZSTR_VAL(dsn), driver, n) == 0;
 }
 
+// PDOStatement, for which PDO has no getter: found once, from the first
+// object of it, and there for as long as PHP is.
+static const zend_class_entry *statement_class(const zend_class_entry *of)
+{
+	static const zend_class_entry *found;
+	const zend_class_entry *ce = __atomic_load_n(&found, __ATOMIC_RELAXED);
+	if (ce != NULL) {
+		return ce;
+	}
+	for (ce = of; ce != NULL && !zend_string_equals_literal_ci(ce->name, "PDOStatement"); ce = ce->parent) {
+	}
+	if (ce != NULL) {
+		__atomic_store_n(&found, ce, __ATOMIC_RELAXED);
+	}
+	return ce;
+}
+
 // The connection of a PDO object, its own or its statement's, or NULL: of
 // an object that is neither, of a statement that never had one, and of one
 // whose connection went before it (at request shutdown, in the collector).
@@ -172,12 +194,8 @@ static const pdo_dbh_t *dbh_of(zend_object *obj)
 	if (instanceof_function(obj->ce, php_pdo_get_dbh_ce())) {
 		return php_pdo_dbh_fetch_inner(obj);
 	}
-	// PDO has no getter for its statement class: walk to PDOStatement.
-	const zend_class_entry *ce = obj->ce;
-	while (ce != NULL && !zend_string_equals_literal_ci(ce->name, "PDOStatement")) {
-		ce = ce->parent;
-	}
-	if (ce == NULL) {
+	const zend_class_entry *ce = statement_class(obj->ce);
+	if (ce == NULL || !instanceof_function(obj->ce, ce)) {
 		return NULL;
 	}
 	const pdo_stmt_t *stmt = php_pdo_stmt_fetch_object(obj);
@@ -189,20 +207,41 @@ static const pdo_dbh_t *dbh_of(zend_object *obj)
 	return owner != NULL && !(OBJ_FLAGS(owner) & IS_OBJ_FREE_CALLED) ? stmt->dbh : NULL;
 }
 
-static int has_driver(const pdo_dbh_t *dbh, const char *driver)
+// The entry of a connection's driver on this thread, or -1.
+static int driver_entry(const pdo_driver_t *driver)
 {
-	return dbh != NULL && dbh->driver != NULL
-		&& lower_eq(dbh->driver->driver_name, dbh->driver->driver_name_len, driver);
+	if (driver == nb_driver) {
+		return nb_driver_entry;
+	}
+	int e = -1;
+	for (int i = 0; i < nb_pdo_count && e < 0; i++) {
+		if (lower_eq(driver->driver_name, driver->driver_name_len, nb_entries[nb_pdo[i]].driver)) {
+			e = nb_pdo[i];
+		}
+	}
+	nb_driver = driver;
+	nb_driver_entry = e;
+	return e;
 }
 
-// Whether the PDO object that a method runs on has this driver.
-static int driver_matches(const zend_execute_data *ex, const char *driver)
+// The entry of the driver that a call of one of PDO's functions is for, or -1.
+static int driver_of(const zend_execute_data *ex)
 {
-	if (Z_TYPE(ex->This) != IS_OBJECT) {
-		return connects_with(ex, driver);   // PDO::connect()
+	if (nb_pdo_count == 0) {
+		return -1;
 	}
-	const pdo_dbh_t *dbh = dbh_of(Z_OBJ(ex->This));
-	return dbh != NULL && dbh->driver == NULL ? connects_with(ex, driver) : has_driver(dbh, driver);
+	if (Z_TYPE(ex->This) == IS_OBJECT) {
+		const pdo_dbh_t *dbh = dbh_of(Z_OBJ(ex->This));
+		if (dbh == NULL || dbh->driver != NULL) {
+			return dbh == NULL ? -1 : driver_entry(dbh->driver);
+		}
+	}
+	for (int i = 0; i < nb_pdo_count; i++) {   // a call that connects
+		if (connects_with(ex, nb_entries[nb_pdo[i]].driver)) {
+			return nb_pdo[i];
+		}
+	}
+	return -1;
 }
 
 const void *nb_pdo_connection(zend_object *obj)
@@ -213,23 +252,15 @@ const void *nb_pdo_connection(zend_object *obj)
 int nb_pdo_entry(zend_object *obj)
 {
 	const pdo_dbh_t *dbh = nb_pdo_count > 0 ? dbh_of(obj) : NULL;
-	for (int i = 0; dbh != NULL && i < nb_pdo_count; i++) {
-		if (has_driver(dbh, nb_entries[nb_pdo[i]].driver)) {
-			return nb_pdo[i];
-		}
-	}
-	return -1;
+	return dbh != NULL && dbh->driver != NULL ? driver_entry(dbh->driver) : -1;
 }
 
 // The entry that a call of marked function f falls under on this thread, or -1.
 static int entry_of(const zend_execute_data *ex, const nb_fn *f)
 {
-	if (__atomic_load_n(&f->pdo, __ATOMIC_RELAXED)) {
-		for (int i = 0; i < nb_pdo_count; i++) {
-			if (driver_matches(ex, nb_entries[nb_pdo[i]].driver)) {
-				return nb_pdo[i];
-			}
-		}
+	int driver = __atomic_load_n(&f->pdo, __ATOMIC_RELAXED) ? driver_of(ex) : -1;
+	if (driver >= 0) {
+		return driver;
 	}
 	uint16_t e = __atomic_load_n(&f->own, __ATOMIC_RELAXED);
 	if (e != NB_NONE && nb_on[e] != 0) {
@@ -761,6 +792,7 @@ PHP_FUNCTION(cairo_nonblocking)
 		gate(e, 0);
 	}
 	nb_pdo_count = 0;
+	nb_driver = NULL;
 	nb_any = false;
 	nb_watch_ns = watch > 0 && watch < 1e6 ? (int64_t)(watch * 1e9) : 0;
 	zend_long kept = 0;
@@ -905,6 +937,7 @@ static void nb_request_end(void)
 	nb_watch_ns = 0;
 	memset(nb_on, 0, sizeof(nb_on));
 	nb_pdo_count = 0;
+	nb_driver = NULL;
 	nb_free_stacks_freed();   // of the fibers that waited since the shutdown
 	nb_wait_request_end();
 }

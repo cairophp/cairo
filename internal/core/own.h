@@ -234,6 +234,7 @@ OWN_FN_ zend_string **own_str_filled_(zend_string **place)
 #define str_new(place, maker, ...) \
 	(OWN_SAID_(MAKES_STR, maker), own_str_put_(OWN_STR_PLACE_(place), maker(__VA_ARGS__)))
 MAKES_STR(zend_string_init);
+MAKES_STR(zend_string_init_fast);
 MAKES_STR(zend_string_concat2);
 MAKES_STR(zend_string_concat3);
 MAKES_STR(zend_string_dup);

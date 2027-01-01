@@ -48,6 +48,7 @@
 // What a request may have past its limit once it is being ended: for the
 // error, and for the destructors of what goes.
 #define ROOM (4 * 1024 * 1024)
+#define LIMIT_STEP (64 * 1024)   // the heap's limit is a multiple of it, so most switches leave it as it is
 #define TRACE_FRAMES 64   // of the error: code that calls itself without end has a million
 
 REQUEST_FLAG(apart);   // each request of the thread has the limit for itself
@@ -55,6 +56,7 @@ static __thread zend_long own_limit;   // memory_limit outside the requests: eac
 static __thread cairo_request_memory own;
 static __thread cairo_request_memory *running;   // whose code runs, never NULL while apart
 static __thread bool strict;       // it is the code that cairo_guard() can end
+static __thread size_t limited;    // the heap's limit, as it was set last
 static __thread int64_t since;     // what the thread had when the account was last brought up to date
 static __thread int64_t held;      // what the accounts of the requests come to
 static __thread uint32_t requests; // that have an account
@@ -91,9 +93,9 @@ static void begin(cairo_request_memory *m)
 	requests++;
 }
 
-static void tell(void)
+static void tell(int64_t real)
 {
-	cairo_total_memory_tell((int64_t)zend_memory_usage(true) + reserved, held + reserved);
+	cairo_total_memory_tell(real + reserved, held + reserved);
 }
 
 static void settle(void)
@@ -103,10 +105,10 @@ static void settle(void)
 	since = now;
 }
 
-// What the code that runs may add to what the thread has.
+// What the code that runs may add to what the thread has (since).
 static int64_t may_have(int64_t limit)
 {
-	int64_t beside = (int64_t)zend_memory_usage(false) - held;   // the requests
+	int64_t beside = since - held;   // the requests
 	switch (running->owner) {
 		case CAIRO_MEMORY_OF_PROGRAM:
 			return MAX(limit - beside, 0);
@@ -118,18 +120,29 @@ static int64_t may_have(int64_t limit)
 	return MAX(limit - (running->used - (strict ? 0 : running->from)), 0) + running->room;
 }
 
+static void limit_heap(size_t limit)
+{
+	if (limit != limited && zend_set_memory_limit(limit) == SUCCESS) {
+		limited = limit;
+	}
+}
+
+// Follows settle(): the accounts are up to date.
 static void set_limit(void)
 {
 	int64_t limit = memory_limit(), real = (int64_t)zend_memory_usage(true);
-	tell();
+	tell(real);
 	if (limit < 0) {
-		zend_set_memory_limit((size_t)-1);
+		limit_heap((size_t)-1);
 		return;
 	}
 	// A program that serves nothing on its thread has what PHP gives a
 	// script, chunk by chunk.
-	bool alone = running->owner == CAIRO_MEMORY_OF_PROGRAM && requests == 0 && real <= limit;
-	zend_set_memory_limit((size_t)(alone ? limit : real + may_have(limit)));
+	if (running->owner == CAIRO_MEMORY_OF_PROGRAM && requests == 0 && real <= limit) {
+		limit_heap((size_t)limit);
+		return;
+	}
+	limit_heap(ZEND_MM_ALIGNED_SIZE_EX((size_t)(real + may_have(limit)), LIMIT_STEP));
 }
 
 // An error that PHP noted and did not raise yet is the request's whose code
@@ -220,7 +233,7 @@ void cairo_request_memory_end(cairo_request_memory *m)
 		held -= m->used;
 		reserved -= m->promised - MIN(m->peak, m->promised);
 		cairo_total_memory_ended(m->peak);
-		tell();
+		tell((int64_t)zend_memory_usage(true));
 	}
 	str_drop(&m->error.message);
 	str_drop(&m->error.filename);
@@ -239,6 +252,7 @@ void cairo_request_memory_begin(void)
 	brought = 0;
 	since = (int64_t)zend_memory_usage(false);
 	own_limit = PG(memory_limit);
+	limited = 0;   // PHP set the one that the heap has
 	zend_ini_entry *setting = zend_hash_str_find_ptr(EG(ini_directives), ZEND_STRL("memory_limit"));
 	if (setting != NULL) {
 		cairo_local_ini_own(setting);
@@ -263,6 +277,8 @@ static ZEND_INI_MH(limit_changes)
 	if ((zend_ulong)limit > (zend_ulong)PG(max_memory_limit)) {
 		zend_result done = limit_as_php(entry, new_value, mh_arg1, mh_arg2, mh_arg3, stage);
 		own_limit = running->owner == CAIRO_MEMORY_OF_REQUEST ? own_limit : PG(memory_limit);
+		limited = 0;   // PHP set another
+		settle();
 		set_limit();
 		return done;
 	}
@@ -296,8 +312,9 @@ void cairo_request_memory_forget(void)
 bool cairo_request_memory_took_event(size_t before)
 {
 	int64_t limit = memory_limit();
-	int64_t size = (int64_t)zend_memory_usage(false) - (int64_t)before;
+	limited = 0;   // none, for the event (wire.c)
 	settle();
+	int64_t size = since - (int64_t)before;
 	bool fits = limit < 0 || size <= limit;
 	if (running->owner == CAIRO_MEMORY_OF_PROGRAM || strict) {
 		fits = limit < 0 || size <= 0 || may_have(limit) > 0;

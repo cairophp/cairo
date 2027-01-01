@@ -119,6 +119,18 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPackedValueIsAString(t *testing.T) {
+	b := AppendMap(nil, 2)
+	b = BeginPacked(AppendKey(b, "packed"))
+	b = EndPacked(AppendString(AppendMap(b, 1), "x"), len(b))
+	b = AppendString(AppendKey(b, "after"), "y")
+	got, err := decode(b)
+	want := map[string]any{"packed": string(AppendString(AppendMap(nil, 1), "x")), "after": "y"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, %v", got, err)
+	}
+}
+
 func TestFallsBackToJSON(t *testing.T) {
 	got, err := decode(Encode(struct {
 		A int `json:"a"`

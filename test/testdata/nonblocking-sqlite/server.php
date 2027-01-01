@@ -81,10 +81,20 @@ $http->get('/hold', function (Request $req) use ($open): Response {
     return Response::text('held');
 });
 
-// Writes a row, which waits for whoever has the lock.
+// Writes a row, which waits for whoever has the lock. With ?beside=mysql a
+// statement of a MySQL connection runs before it and after it.
 $http->get('/write', function (Request $req) use ($open): Response {
     $db = $open((string) $req->query('with'));
     try {
+        if ($req->query('beside') === 'mysql') {
+            $mysql = new PDO((string) getenv('CAIRO_TEST_MYSQL'), (string) getenv('CAIRO_TEST_MYSQL_USER'), (string) getenv('CAIRO_TEST_MYSQL_PASSWORD'));
+            $one = $mysql->prepare('SELECT 1');
+            $one->execute();
+            $one->fetchAll();
+            $db->exec("insert into t values ('written')");
+            $one->execute();
+            return Response::text((int) $one->fetchColumn() === 1 ? 'written' : 'no row');
+        }
         $db->exec("insert into t values ('written')");
         return Response::text('written');
     } catch (Exception $e) {

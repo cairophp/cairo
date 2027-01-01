@@ -14,12 +14,19 @@ namespace Cairo\Http {
         /** @var ?array<int|string, mixed> the query string, parsed at its first use */
         private ?array $query = null;
 
-        public function __construct(private readonly array $event)
+        public function __construct(private array $event)
         {
         }
 
-        /** @internal the request as Go sent it */
+        /** @internal the request as Go sent it, its headers unpacked */
         public function event(): array
+        {
+            $this->event['headers'] ??= \cairo_head($this->event['head'] ?? '');
+            return $this->event;
+        }
+
+        /** @internal the request as Go sent it: its headers are packed ("head"), because most handlers read few or none */
+        public function sent(): array
         {
             return $this->event;
         }
@@ -53,18 +60,7 @@ namespace Cairo\Http {
 
         public function header(string $name): ?string
         {
-            $headers = $this->event['headers'] ?? [];
-            // Go sends the names in their canonical form ("Content-Type"),
-            // which is how most code asks for them.
-            if (isset($headers[$name])) {
-                return $headers[$name][0] ?? null;
-            }
-            foreach ($headers as $key => $values) {
-                if (strcasecmp((string) $key, $name) === 0) {
-                    return $values[0] ?? null;
-                }
-            }
-            return null;
+            return \cairo_head_value($this->event['head'] ?? '', $name);
         }
 
         /** The request's protocol: "HTTP/1.1" or "HTTP/2.0". */

@@ -46,6 +46,7 @@ struct request_state {
 // switch, and what its fields hold is the PHP request's.
 static __thread state_slot live;    // of the requests in flight
 static __thread state_slot over;    // to be freed, once no switch is under way
+static __thread state_slot spare;   // of the request that was let go of last, which holds nothing: for the next one
 REQUEST_PTR(request_state *, here);  // the one that is in place
 REQUEST_PTR(zend_function *, build_fn);
 
@@ -180,6 +181,10 @@ static void sweep(void)
 			libc_in(over)->prev = NULL;
 		}
 		let_go(&libc_at(out));
+		libc_at(out).built = false;
+		libc_at(out).headers = (sapi_headers_struct){.http_response_code = 0};
+		libc_at(out).headers_sent = 0;
+		libc_keep(spare, out);
 	}
 }
 
@@ -296,7 +301,9 @@ static PHP_FUNCTION(cairo_request_begin)
 	}
 	cairo_superglobals_watch();
 	OWN_LIBC_ONE(request_state, made);
-	if (!libc_one(made)) {
+	if (libc_in(spare) != NULL) {
+		libc_take(made, spare);
+	} else if (!libc_one(made)) {
 		zend_throw_error(NULL, "cairo_request_begin(): no memory");
 		RETURN_THROWS();
 	}
@@ -414,8 +421,10 @@ static void request_shutdown(void)
 	}
 	if (clean) {
 		sweep();
+		libc_drop(spare);
 		return;
 	}
+	libc_drop(spare);
 	while (libc_in(over) != NULL) {
 		OWN_LIBC_ONE(request_state, out);
 		libc_take(out, over);

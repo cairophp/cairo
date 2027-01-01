@@ -153,6 +153,18 @@ func AppendBytes(b []byte, s []byte) []byte {
 	return append(b, s...)
 }
 
+// BeginPacked starts a string whose bytes are a value of this format, which
+// the caller appends next: PHP decodes it only when somebody asks for it.
+// EndPacked, with the length of b that BeginPacked returned, ends it.
+func BeginPacked(b []byte) []byte {
+	return binary.LittleEndian.AppendUint32(append(b, TagString), 0)
+}
+
+func EndPacked(b []byte, begun int) []byte {
+	binary.LittleEndian.PutUint32(b[begun-4:], length(len(b)-begun))
+	return b
+}
+
 // AppendJSON appends JSON text that PHP decodes as it would json_decode().
 func AppendJSON(b []byte, raw []byte) []byte {
 	b = binary.LittleEndian.AppendUint32(append(b, TagJSON), length(len(raw)))

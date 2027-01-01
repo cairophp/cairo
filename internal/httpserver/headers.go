@@ -22,7 +22,8 @@ import (
 // The names go sorted, as they always have: the order PHP sees is the same
 // for every request. The map is walked once, into room on the stack (a
 // request has a dozen or two), and nothing is looked up again. Every way a
-// request reaches PHP writes its headers here (event.AppendWire).
+// request reaches PHP writes its headers here (event.AppendWire), packed: PHP
+// makes no array of them until code asks for one.
 func appendHeaders(b []byte, h http.Header) []byte {
 	var room [32]field
 	fields := room[:0]

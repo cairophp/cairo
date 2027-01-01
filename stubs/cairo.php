@@ -2527,12 +2527,17 @@ namespace Cairo\Http {
 namespace Cairo\Http {
     final class Request
     {
-        public function __construct(private readonly array $event)
+        public function __construct(private array $event)
         {
         }
 
-        /** @internal the request as Go sent it */
+        /** @internal the request as Go sent it, its headers unpacked */
         public function event(): array
+        {
+        }
+
+        /** @internal the request as Go sent it: its headers are packed ("head"), because most handlers read few or none */
+        public function sent(): array
         {
         }
 

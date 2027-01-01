@@ -149,7 +149,7 @@ namespace Cairo\Http {
          */
         public static function toSymfony(Request $req, string $class = 'Symfony\Component\HttpFoundation\Request'): object
         {
-            $event = $req->event();
+            $event = $req->sent();
             $g = \Cairo\Internal\Superglobals::build($event);
             $server = $g['server'];
             // What a web server says of itself and Go does not: no script,

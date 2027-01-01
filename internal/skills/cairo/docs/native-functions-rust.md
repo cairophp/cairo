@@ -80,7 +80,7 @@ edition = "2021"
 crate-type = ["staticlib"]
 
 [dependencies]
-cairo = { git = "https://github.com/cairophp/cairo", tag = "v0.21.1" }
+cairo = { git = "https://github.com/cairophp/cairo", tag = "v0.21.2" }
 serde = { version = "1.0", features = ["derive"] }
 ```
 

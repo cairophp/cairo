@@ -63,7 +63,7 @@ or bring your [Laravel](https://github.com/cairophp/docs/blob/main/guides/larave
 [Symfony](https://github.com/cairophp/docs/blob/main/guides/symfony.md) or
 [WordPress](https://github.com/cairophp/docs/blob/main/guides/wordpress.md) app.
 
-> Status: v0.21.1. The PHP API may still change before 1.0:
+> Status: v0.21.2. The PHP API may still change before 1.0:
 > [Stability](https://github.com/cairophp/docs/blob/main/stability.md) says what a release may change, and
 > [CHANGELOG.md](CHANGELOG.md) lists what changed.
 

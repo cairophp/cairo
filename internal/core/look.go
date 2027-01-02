@@ -21,9 +21,9 @@ import (
 // that only prints: 10,000 requests a second and 147 µs of CPU for each,
 // with 7.4 sleeps of a thread; 14,600 and 106 µs with 4.6 when the request
 // looks). So the goroutine of a call that a thread took a moment ago does
-// not sleep at once: for lookTime it has the collecting goroutine's place
-// (cairo_outbox_look()), reads the queue's head with no call, and hands on
-// whatever comes, its own answer among it (deliver).
+// not sleep at once: for lookTime it has the collecting goroutine's place at
+// its thread's outbox (cairo_outbox_look()), reads the queue's head with no
+// call, and hands on whatever comes, its own answer among it (deliver).
 //
 // It is for a server with CPUs to spare and for an answer that comes soon,
 // and costs the others next to nothing:
@@ -70,8 +70,9 @@ func (l *looks) due() bool {
 	}
 }
 
-// looked notes what a look came to. The goroutine that looked calls it
-// while it still has the place, so one at a time.
+// looked notes what a look came to. Two calls that came one right after the
+// other, on threads of two outboxes, can be here at once: one of the two
+// counts is then lost, and the next look sets both again.
 func (l *looks) looked(caught bool) {
 	if caught {
 		l.skip.Store(0)
@@ -82,12 +83,12 @@ func (l *looks) looked(caught bool) {
 	l.left.Store(n)
 }
 
-// outboxQueue is where the queue that the PHP threads push their messages
-// onto begins, in C's memory (outbox.c). What is there is read as a number:
-// it is a message of C's, which is freed while Go may still hold what it
-// read, and Go's collector is to take no such value for a pointer.
-func outboxQueue() *uintptr {
-	return (*uintptr)(unsafe.Pointer(C.cairo_outbox_queue()))
+// outboxQueue is where the queue of an outbox begins, in C's memory
+// (outbox.c). What is there is read as a number: it is a message of C's,
+// which is freed while Go may still hold what it read, and Go's collector is
+// to take no such value for a pointer.
+func outboxQueue(box C.int) *uintptr {
+	return (*uintptr)(unsafe.Pointer(C.cairo_outbox_queue(box)))
 }
 
 // lookFor has the goroutine of call c, which a thread has just been given,
@@ -101,22 +102,23 @@ func (e *Engine) lookFor(c *call) {
 	if t == nil || t.inflight.Load() != 1 || !e.looks.due() || !e.idle(t) {
 		return
 	}
-	if C.cairo_outbox_look() == 0 {
+	o := e.outboxes.of(t)
+	if C.cairo_outbox_look(o.box) == 0 {
 		return // the collecting goroutine is at work, or another call looks
 	}
-	e.looks.looked(e.catch(c))
-	C.cairo_outbox_looked()
+	e.looks.looked(e.catch(c, o))
+	C.cairo_outbox_looked(o.box)
 }
 
-// catch is the look, by the goroutine that has the collecting one's place:
-// it reports whether the answer of c came within lookTime.
-func (e *Engine) catch(c *call) bool {
+// catch is the look, by the goroutine that has the collecting one's place at
+// outbox o: it reports whether the answer of c came within lookTime.
+func (e *Engine) catch(c *call, o *outbox) bool {
 	for start := time.Now(); time.Since(start) < lookTime; {
 		if len(c.resp) > 0 {
 			return true
 		}
-		if atomic.LoadUintptr(e.queue) != 0 {
-			e.deliver()
+		if atomic.LoadUintptr(o.queue) != 0 {
+			e.deliver(o)
 		}
 	}
 	return len(c.resp) > 0

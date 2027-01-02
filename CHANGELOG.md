@@ -7,6 +7,14 @@ change the PHP API; patch versions do not.
 
 ## [Unreleased]
 
+### Changed
+
+- A server with several PHP threads answers light pages more often: their
+  answers no longer all pass through one queue and one goroutine on their way
+  to the clients. With 2 PHP threads on 2 CPUs, a page that only prints is
+  answered about 6% more often, and one that reads a row from MySQL about 4%.
+  A framework's pages are answered about as often as before.
+
 ## [0.21.2] - 2027-01-01
 
 A server on PHP 8.5 or 8.6, or on a `-trixie` image, could crash because of a

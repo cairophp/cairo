@@ -11,65 +11,79 @@
 #include "outbox.h"
 #include "own.h"
 
-static cairo_msg *outbox;
-static int32_t waited;   // 1 while the collecting goroutine waits on fd
-static int fd = -1;
+// Each on a cache line of its own: threads that answer at the same time
+// write to none in common.
+typedef struct {
+	_Alignas(64) cairo_msg *queue;
+	int32_t waited;   // 1 while the collecting goroutine waits on fd
+	int fd;
+} outbox;
 
-int cairo_outbox_open(void)
+static outbox outboxes[CAIRO_OUTBOXES];
+static bool opened;   // before the first PHP thread starts
+
+int cairo_outbox_of(int tid)
 {
-	fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-	return fd;
+	return tid % CAIRO_OUTBOXES;
+}
+
+int cairo_outbox_open(int box)
+{
+	opened = true;
+	return outboxes[box].fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 }
 
 // A thread queues its message and then reads waited; Go writes waited and
 // then reads the queue: one of the two sees the other.
-static void wake(void)
+static void wake(outbox *o)
 {
 	uint64_t one = 1;
-	while (write(fd, &one, sizeof(one)) < 0 && errno == EINTR) {
+	while (write(o->fd, &one, sizeof(one)) < 0 && errno == EINTR) {
 	}
 }
 
 static void push(cairo_msg *m)
 {
-	cairo_queue_push(&outbox, m);
-	if (__atomic_load_n(&waited, __ATOMIC_SEQ_CST) != 0 && __atomic_exchange_n(&waited, 0, __ATOMIC_SEQ_CST) != 0) {
-		wake();
+	outbox *o = &outboxes[cairo_outbox_of(m->tid)];
+	cairo_queue_push(&o->queue, m);   // m is Go's from here on
+	if (__atomic_load_n(&o->waited, __ATOMIC_SEQ_CST) != 0 && __atomic_exchange_n(&o->waited, 0, __ATOMIC_SEQ_CST) != 0) {
+		wake(o);
 	}
 }
 
-cairo_msg *cairo_outbox_take(void)
+cairo_msg *cairo_outbox_take(int box)
 {
-	return cairo_queue_take(&outbox);
+	return cairo_queue_take(&outboxes[box].queue);
 }
 
-int cairo_outbox_wait(void)
+int cairo_outbox_wait(int box)
 {
-	__atomic_store_n(&waited, 1, __ATOMIC_SEQ_CST);
-	if (__atomic_load_n(&outbox, __ATOMIC_SEQ_CST) == NULL) {
+	outbox *o = &outboxes[box];
+	__atomic_store_n(&o->waited, 1, __ATOMIC_SEQ_CST);
+	if (__atomic_load_n(&o->queue, __ATOMIC_SEQ_CST) == NULL) {
 		return 1;
 	}
-	__atomic_store_n(&waited, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&o->waited, 0, __ATOMIC_SEQ_CST);
 	return 0;
 }
 
-const void *cairo_outbox_queue(void)
+const void *cairo_outbox_queue(int box)
 {
-	return &outbox;
+	return &outboxes[box].queue;
 }
 
 // The place is waited itself: while it is 0, no thread writes the
 // descriptor, and whoever made it 0 takes what is queued.
-int cairo_outbox_look(void)
+int cairo_outbox_look(int box)
 {
 	int32_t asleep = 1;
-	return __atomic_compare_exchange_n(&waited, &asleep, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return __atomic_compare_exchange_n(&outboxes[box].waited, &asleep, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 
-void cairo_outbox_looked(void)
+void cairo_outbox_looked(int box)
 {
-	if (!cairo_outbox_wait()) {
-		wake();
+	if (!cairo_outbox_wait(box)) {
+		wake(&outboxes[box]);
 	}
 }
 
@@ -138,7 +152,7 @@ static void tell(int tid, int kind, int64_t id)
 
 void cairo_outbox_ready(int tid)
 {
-	if (fd < 0) {
+	if (!opened) {
 		return;   // the command line: Go collects nothing
 	}
 	tell(tid, CAIRO_MSG_READY, 0);

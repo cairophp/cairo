@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/cairophp/cairo/internal/middleware"
 	"github.com/cairophp/cairo/internal/servertls"
@@ -23,8 +24,9 @@ import (
 )
 
 // Dispatcher sends a call to PHP and returns PHP's answer: its status and
-// headers (decodeAnswer) and the response body. A large body is lent, not
-// copied: lent is then not nil (response.keep, response.free, response.own).
+// headers, as bytes that nobody writes to again (response.decode), and the
+// response body. A large body is lent, not copied: lent is then not nil
+// (response.keep, response.free, response.own).
 type Dispatcher interface {
 	DispatchLent(ctx context.Context, ev wire.Event) (meta, body []byte, lent wire.Lent, err error)
 }
@@ -399,7 +401,11 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 				st.finish(err != nil || resp.status >= http.StatusInternalServerError)
 				return
 			}
+			if err == nil {
+				err = resp.decode(w.Header())
+			}
 			if err != nil {
+				resp.free()
 				writeError(w, req, err, log)
 				return
 			}
@@ -409,6 +415,10 @@ func routeHandler(r Route, php Dispatcher, cache *responseCache, log *slog.Logge
 		}
 		call := func(ctx context.Context) (*response, error) {
 			r, err := callPHP(ctx, php, ev)
+			if err == nil {
+				r.header = http.Header{}
+				err = r.decode(r.header)
+			}
 			r.own() // the cache and the requests that share the answer keep it
 			srv.comp.keep(&r, policy)
 			return &r, err
@@ -494,8 +504,12 @@ func (ev *event) fill(w http.ResponseWriter, req *http.Request, route int, param
 // own (Dispatcher): the request gives it back when it has written it, what
 // may wait for the client keeps it first, and what outlives the request
 // takes a copy.
+//
+// Its headers are in header only where the response is kept: those of an
+// answer to one request go from fields straight to that request's (decode).
 type response struct {
 	status int
+	fields []byte // the headers as PHP sent them, in memory that nobody writes to again
 	header http.Header
 	body   []byte
 	lent   wire.Lent
@@ -529,13 +543,13 @@ func (r *response) own() {
 var errBadResponse = errors.New("bad php response")
 
 // callPHP returns a value, not a pointer: uncached routes then allocate
-// nothing for it.
+// nothing for it. Its headers are still to be decoded.
 func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
 	raw, body, lent, err := php.DispatchLent(ctx, ev)
 	if err != nil {
 		return response{}, err
 	}
-	status, header, err := decodeAnswer(raw)
+	status, fields, err := decodeStatus(raw)
 	if err != nil {
 		if lent != nil {
 			lent.Release()
@@ -545,12 +559,24 @@ func callPHP(ctx context.Context, php Dispatcher, ev *event) (response, error) {
 	if status == 0 {
 		status = http.StatusOK
 	}
-	return response{status: status, header: header, body: body, lent: lent}, nil
+	return response{status: status, fields: fields, body: body, lent: lent}, nil
 }
 
-// write sends the response. Its header may be the cache's, so the map is
-// never handed over; a value slice is, because decodeAnswer left it no room
-// to be appended to in place. req is nil where w does not write the body to
+// decode adds the response's headers to h, whose strings are then parts of
+// fields: that memory is this answer's alone (Dispatcher). The headers of an
+// answer that is malformed are none, and what was in h goes with them.
+func (r *response) decode(h http.Header) error {
+	if err := decodeFields(unsafe.String(unsafe.SliceData(r.fields), len(r.fields)), h); err != nil {
+		clear(h)
+		return fmt.Errorf("%w: %w", errBadResponse, err)
+	}
+	return nil
+}
+
+// write sends the response, whose headers are in w's already where they were
+// decoded there. Its own header may be the cache's, so the map is never
+// handed over; a value slice is, because decodeFields left it no room to be
+// appended to in place. req is nil where w does not write the body to
 // the request's connection as it is.
 func (r *response) write(w http.ResponseWriter, req *http.Request, pace time.Duration) {
 	r.head(w.Header())

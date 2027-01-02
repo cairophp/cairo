@@ -13,32 +13,50 @@ var errMalformed = errors.New("wire: malformed buffer")
 
 // decodeAnswer reads what cairo_respond_http() sends for a request
 // (internal/sapi/http_answer.c), with internal/wire's tags: the status as
-// TagInt, then the headers as a map of lists of strings.
-//
-// The header it returns has canonical names, and its strings are parts of one
-// copy of b: an answer costs that copy, the map and one slice of values,
-// however many headers it has. No value slice has spare capacity, so one can
-// be shared with a response's header and an append to it there copies it.
+// TagInt, then the headers as a map of lists of strings. It keeps nothing
+// of b.
 func decodeAnswer(b []byte) (status int, header http.Header, err error) {
-	if len(b) < 9 || b[0] != wire.TagInt {
-		return 0, nil, errMalformed
-	}
-	status = int(int64(binary.LittleEndian.Uint64(b[1:])))
-	s := string(b[9:])
-	n, s, err := count(s, wire.TagMap)
+	status, fields, err := decodeStatus(b)
 	if err != nil {
 		return 0, nil, err
 	}
-	header = make(http.Header, n)
+	header = http.Header{}
+	if err := decodeFields(string(fields), header); err != nil {
+		return 0, nil, err
+	}
+	return status, header, nil
+}
+
+// decodeStatus reads the status of an answer and returns what is left, its
+// headers.
+func decodeStatus(b []byte) (status int, fields []byte, err error) {
+	if len(b) < 9 || b[0] != wire.TagInt {
+		return 0, nil, errMalformed
+	}
+	return int(int64(binary.LittleEndian.Uint64(b[1:]))), b[9:], nil
+}
+
+// decodeFields adds the headers of an answer to header, behind the values
+// that are there.
+//
+// The names are canonical, and the strings are parts of s: an answer costs
+// one slice of values, however many headers it has. No value slice has spare
+// capacity, so one can be shared with a response's header and an append to
+// it there copies it. After an error header has a part of them.
+func decodeFields(s string, header http.Header) error {
+	n, s, err := count(s, wire.TagMap)
+	if err != nil {
+		return err
+	}
 	vals := make([]string, 0, n) // one value for a name is the usual case
 	for range n {
 		var key string
 		if key, s, err = chunk(s); err != nil {
-			return 0, nil, err
+			return err
 		}
 		var m uint32
 		if m, s, err = count(s, wire.TagList); err != nil {
-			return 0, nil, err
+			return err
 		}
 		if int(m) > cap(vals)-len(vals) {
 			vals = make([]string, 0, m)
@@ -46,16 +64,16 @@ func decodeAnswer(b []byte) (status int, header http.Header, err error) {
 		first := len(vals)
 		for range m {
 			if len(s) == 0 || s[0] != wire.TagString {
-				return 0, nil, errMalformed
+				return errMalformed
 			}
 			var v string
 			if v, s, err = chunk(s[1:]); err != nil {
-				return 0, nil, err
+				return err
 			}
 			vals = append(vals, v)
 		}
 		k := http.CanonicalHeaderKey(key)
-		if old, ok := header[k]; ok { // PHP sent the name twice, in two spellings
+		if old, ok := header[k]; ok { // it is there, or PHP sent the name in two spellings
 			header[k] = append(old, vals[first:]...)
 			header[k] = header[k][:len(header[k]):len(header[k])]
 			continue
@@ -63,9 +81,9 @@ func decodeAnswer(b []byte) (status int, header http.Header, err error) {
 		header[k] = vals[first:len(vals):len(vals)]
 	}
 	if len(s) != 0 {
-		return 0, nil, errMalformed
+		return errMalformed
 	}
-	return status, header, nil
+	return nil
 }
 
 // count reads a list or map header with the given tag. Every entry takes at

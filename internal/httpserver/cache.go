@@ -148,7 +148,7 @@ func cacheable(r *response) bool {
 	if r.status != http.StatusOK || len(r.body) > cacheMaxEntry {
 		return false
 	}
-	// decodeAnswer made the names canonical, however PHP spelled them: a
+	// decodeFields made the names canonical, however PHP spelled them: a
 	// missed Set-Cookie would leak one client's session.
 	if len(r.header["Set-Cookie"]) > 0 || strings.Contains(strings.Join(r.header["Vary"], ","), "*") {
 		return false

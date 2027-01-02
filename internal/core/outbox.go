@@ -145,9 +145,13 @@ func (t *thread) answer(m *C.cairo_msg) (lent bool) {
 		c.reply.body = unsafe.Slice((*byte)(body), int(m.blen))
 		c.reply.mem, lent = unsafe.Pointer(m), true
 	} else if m.blen > 0 {
-		c.reply.body = C.GoBytes(body, C.int(m.blen))
+		// One copy for both, each with no room behind it but its own.
+		all := C.GoBytes(data, C.int(m.len+m.blen))
+		c.reply.meta, c.reply.body = all[:m.len:m.len], all[m.len:]
 	}
-	c.reply.meta = C.GoBytes(data, C.int(m.len))
+	if c.reply.meta == nil {
+		c.reply.meta = C.GoBytes(data, C.int(m.len))
+	}
 	// Read before the send: once the reply is taken, c belongs to the next
 	// request. Released after it, so that the goroutine of the request that
 	// waits for this thread is the one that runs next.

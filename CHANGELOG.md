@@ -14,6 +14,9 @@ change the PHP API; patch versions do not.
   to the clients. With 2 PHP threads on 2 CPUs, a page that only prints is
   answered about 6% more often, and one that reads a row from MySQL about 4%.
   A framework's pages are answered about as often as before.
+- The headers of an answer cost the server less: they are copied once on their
+  way from PHP to the client, not three times. A page that only prints is
+  answered about 2% more often; a framework's page costs the same.
 
 ## [0.21.2] - 2027-01-01
 

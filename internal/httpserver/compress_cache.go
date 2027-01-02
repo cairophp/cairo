@@ -32,7 +32,7 @@ func (c *compressor) write(w http.ResponseWriter, req *http.Request, r *response
 		r.write(w, req, pace)
 		return
 	}
-	if len(r.body) > 0 && len(r.header["Content-Length"]) == 0 {
+	if len(r.body) > 0 && len(r.header["Content-Length"]) == 0 && len(w.Header()["Content-Length"]) == 0 {
 		w.Header()["Content-Length"] = []string{strconv.Itoa(len(r.body))}
 	}
 	r.write(w, nil, 0)

@@ -195,7 +195,7 @@ func (e *Engine) submit(tid C.int, request int64, scope float64, o op) C.longlon
 		w = t.worker()
 	}
 	t.mu.Unlock()
-	t.box.handed = 1
+	t.box.handed |= 1 // beside what C noted of another thread (mailbox.go)
 	if !handed {
 		e.start(w, run)
 	}

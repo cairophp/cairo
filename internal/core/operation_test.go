@@ -186,10 +186,16 @@ func TestSubmitMakesTheThreadLook(t *testing.T) {
 	if e.submit(0, 7, 0, op{handler: &handler{name: "no such operation"}}); a.box.handed != 1 {
 		t.Error("an operation did not mark the thread as having handed Go something")
 	}
+	// An offload() job that the thread gave another PHP thread before it is
+	// C's to note, and stays noted.
+	a.box.handed = 2
+	if e.submit(0, 7, 0, op{handler: &handler{name: "no such operation"}}); a.box.handed != 3 {
+		t.Errorf("an operation after an offload() job left %d of what the thread handed over, want 3", a.box.handed)
+	}
 	a.box.handed = 0
-	for end := time.Now().Add(5 * time.Second); a.queued() < 1; runtime.Gosched() {
+	for end := time.Now().Add(5 * time.Second); a.queued() < 2; runtime.Gosched() {
 		if time.Now().After(end) {
-			t.Fatal("the result was not queued for the thread")
+			t.Fatal("the results were not queued for the thread")
 		}
 	}
 }

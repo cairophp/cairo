@@ -10,46 +10,80 @@ import "C"
 import (
 	"errors"
 	"os"
+	"sync"
 	"unsafe"
 )
 
-// openOutbox opens what the PHP threads queue their messages for Go in
-// (outbox.h), and returns what Go waits on while it is empty.
-func openOutbox() (*os.File, error) {
-	fd := C.cairo_outbox_open()
-	if fd < 0 {
-		return nil, errors.New("cairo: could not open the queue from the PHP threads to Go")
-	}
-	return os.NewFile(uintptr(fd), "cairo outbox"), nil
+// outbox is Go's side of one of the queues in which the PHP threads have
+// their messages for Go (outbox.h).
+type outbox struct {
+	box   C.int
+	wake  *os.File // what its collect waits on; closed once the PHP threads have ended
+	queue *uintptr // where the queue begins, in C's memory
+	// One goroutine at a time hands on what was queued here: the collecting
+	// one, or a call's that looks for its own answer (look.go).
+	delivering sync.Mutex
+	_          [64]byte // no outbox's lock shares a cache line with another's
 }
 
-// collect takes what the PHP threads have for Go, the answers to their
-// calls, that they have booted and their own end, for as long as wake is open. A thread hands
-// these over without running Go code: it keeps none of Go's processors, and
-// Go's scheduler wakes nothing on the thread's account.
-func (e *Engine) collect(wake *os.File) {
+type outboxes [C.CAIRO_OUTBOXES]outbox
+
+func (all *outboxes) of(t *thread) *outbox {
+	return &all[C.cairo_outbox_of(C.int(t.id))]
+}
+
+// openOutboxes opens the outboxes and starts the goroutine of each.
+func (e *Engine) openOutboxes() error {
+	for i := range e.outboxes {
+		o := &e.outboxes[i]
+		o.box = C.int(i)
+		fd := C.cairo_outbox_open(o.box)
+		if fd < 0 {
+			return errors.New("cairo: could not open the queue from the PHP threads to Go")
+		}
+		o.wake, o.queue = os.NewFile(uintptr(fd), "cairo outbox"), outboxQueue(o.box)
+		go e.collect(o)
+	}
+	return nil
+}
+
+// close ends the goroutines: no thread is left to send.
+func (all *outboxes) close() {
+	for i := range all {
+		all[i].wake.Close() // nil, which Close takes, where the start failed before
+	}
+}
+
+// collect takes what the PHP threads of outbox o have for Go, the answers to
+// their calls, that they have booted and their own end, for as long as
+// o.wake is open. A thread hands these over without running Go code: it
+// keeps none of Go's processors, and Go's scheduler wakes nothing on the
+// thread's account.
+func (e *Engine) collect(o *outbox) {
 	var count [8]byte
 	for {
-		if e.deliver() || C.cairo_outbox_wait() == 0 {
+		if e.deliver(o) || C.cairo_outbox_wait(o.box) == 0 {
 			continue
 		}
 		// Waits as a goroutine, in Go's poller: a thread that queues a
 		// message meanwhile writes the descriptor.
-		if _, err := wake.Read(count[:]); err != nil {
+		if _, err := o.wake.Read(count[:]); err != nil {
 			return
 		}
 	}
 }
 
-// deliver takes what the threads have queued and hands each message on, and
+// deliver takes what is queued in outbox o and hands each message on, and
 // reports whether there was any. The collecting goroutine calls it, and the
 // goroutine of a call that looks for its own answer (look.go): one of them
 // at a time, from the take to the last message, because a thread's end is
-// to come after its answers. What it does for a message waits for nothing.
-func (e *Engine) deliver() bool {
-	e.delivering.Lock()
-	defer e.delivering.Unlock()
-	list := C.cairo_outbox_take()
+// to come after its answers. Threads of two outboxes can end at the same
+// time: what this changes of the engine's has a lock of its own. What it
+// does for a message waits for nothing.
+func (e *Engine) deliver(o *outbox) bool {
+	o.delivering.Lock()
+	defer o.delivering.Unlock()
+	list := C.cairo_outbox_take(o.box)
 	if list == nil {
 		return false
 	}
@@ -85,7 +119,7 @@ func (e *Engine) deliver() bool {
 // answer hands PHP's answer to a call that thread t took to the goroutine
 // that waits for it. It reports whether m is no longer the caller's: the call
 // has it, which a large body is lent with instead of being copied here, by
-// the one goroutine that collects for all threads, or PHP has it back.
+// the one goroutine that collects for the threads of an outbox, or PHP has it back.
 func (t *thread) answer(m *C.cairo_msg) (lent bool) {
 	id := int64(m.id)
 	t.mu.Lock()

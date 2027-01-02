@@ -11,7 +11,7 @@ use Cairo\Http\Request;
 use Cairo\Http\Response;
 
 $app = (new App())
-    ->threads(2)
+    ->threads((int) (getenv('CAIRO_LOOK_THREADS') ?: 2))
     ->concurrency((string) (getenv('CAIRO_MODE') ?: 'fibers'))
     ->maxRequests(60);
 $http = $app->http((string) getenv('CAIRO_HTTP'));

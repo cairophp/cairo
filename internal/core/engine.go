@@ -112,12 +112,8 @@ type Engine struct {
 	nextID atomic.Int64 // ids of calls and operations
 	counts counters     // what Stats reports of the threads' lives
 
-	outbox *os.File // what collect waits on; closed once the PHP threads have ended
-	// One goroutine at a time hands on what the threads queued: the
-	// collecting one, or a call's that looks for its own answer (look.go).
-	delivering sync.Mutex
-	looks      looks
-	queue      *uintptr // where the outbox's queue begins, in C's memory
+	outboxes outboxes // what the PHP threads have for Go (outbox.go)
+	looks    looks
 
 	main    *mainRun // the server file runs as a program (mainthread.go)
 	program bool     // Options.Program
@@ -189,7 +185,7 @@ type thread struct {
 	kept     int           // replacements in a row that did not start (keep)
 	bootMark int64         // calls served (mailbox) when the thread last started
 	ready    chan struct{} // closed when the thread first came to its loop, or ended before
-	up       bool          // ready is closed; collect's goroutine alone reads and sets it
+	up       bool          // ready is closed; the goroutine that collects for the thread alone reads and sets it
 	left     chan struct{} // closed when the thread ended after it asked for a replacement
 	drains   bool          // replaced at a limit, it has one of the places of drain.go; under drainMu, as overdue
 	overdue  string        // the limit it reached while all those places were taken, or ""
@@ -372,11 +368,9 @@ func Start(opts Options) (_ *Engine, failed error) {
 	if err := e.offloadPool(); err != nil {
 		return nil, err
 	}
-	if e.outbox, err = openOutbox(); err != nil {
+	if err := e.openOutboxes(); err != nil {
 		return nil, err
 	}
-	e.queue = outboxQueue()
-	go e.collect(e.outbox)
 	for _, t := range all {
 		e.threadsWG.Add(1)
 		if err := e.startThread(t); err != nil {
@@ -484,7 +478,7 @@ func (e *Engine) bootThread() {
 
 	<-e.shutdownCh
 	e.threadsWG.Wait()
-	e.outbox.Close()              // ends collect: no thread is left to send
+	e.outboxes.close()
 	status := C.cairo_boot_stop() // cairo_shutdown() on the boot thread, which then ends
 	if e.main != nil {
 		e.main.status.Store(int32(status))

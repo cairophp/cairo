@@ -46,3 +46,21 @@ func TestEachRequestGetsItsOwnAnswerWhoeverCollectsIt(t *testing.T) {
 		})
 	}
 }
+
+// More threads than the core has outboxes, so several have one in common: each request still gets its own answer, and the end of each
+// thread that is replaced comes after the answers it gave.
+func TestThreadsThatShareAnOutboxAnswerTheirOwnRequests(t *testing.T) {
+	s := serveArgsIn(t, "", freeAddr(), []string{"testdata/look/server.php"}, "CAIRO_MODE=isolated", "CAIRO_LOOK_THREADS=20")
+	t.Cleanup(http.DefaultClient.CloseIdleConnections)
+	for round := range 5 {
+		paths := make([]string, 400)
+		for i := range paths {
+			paths[i] = fmt.Sprintf("/n?n=%d&pad=%d", round*1000+i, 20*(i%3))
+		}
+		for i, got := range s.each(t, paths) {
+			if want := fmt.Sprintf("%d:%s", round*1000+i, strings.Repeat(".", 20*(i%3))); got != want {
+				t.Errorf("request %d: got %.40q, want %.40q", round*1000+i, got, want)
+			}
+		}
+	}
+}
